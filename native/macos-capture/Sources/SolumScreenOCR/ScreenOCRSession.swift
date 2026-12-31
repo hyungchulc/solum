@@ -35,6 +35,12 @@ public struct ScreenCaptureContext: Equatable, Sendable {
         self.visibleWindowTitles = visibleWindowTitles
         self.hasCompleteSourceInventory = hasCompleteSourceInventory
     }
+
+    /// Many titles change all the time, such as the one of a terminal at work, so a title alone makes no other window. Whoever goes on
+    /// after this asks the rules again with the title of now.
+    public func isSameWindow(as other: Self) -> Bool {
+        windowIdentity == other.windowIdentity && activeApp == other.activeApp && displayID == other.displayID
+    }
 }
 
 /// The host supplies its current rules. This library deliberately does not invent or persist defaults.

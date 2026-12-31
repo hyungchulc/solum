@@ -24,12 +24,6 @@ mod managed_transport;
 mod media_permissions;
 #[cfg(target_os = "macos")]
 mod speech_permission;
-#[cfg(target_os = "macos")]
-mod native_capture_identity;
-#[cfg(target_os = "macos")]
-mod native_capture_transport;
-#[cfg(target_os = "macos")]
-mod native_capture_writer_bridge;
 #[cfg(desktop)]
 mod native_captions;
 #[cfg(desktop)]
@@ -236,8 +230,6 @@ pub fn run() {
             managed_daemon::managed_daemon_cancel_restore,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_last_error,
-            #[cfg(target_os = "macos")]
-            managed_daemon::native_capture_host_identity_status,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_request,
             #[cfg(any(target_os = "macos", target_os = "linux"))]

@@ -1,8 +1,15 @@
 import Foundation
 import CoreGraphics
 
+/// What finds the window in front and takes its pixels. Nothing here stores or logs a frame.
 @MainActor
-public protocol OwnedWindowCaptureSource: WindowCaptureSource {
+public protocol OwnedWindowCaptureSource: AnyObject {
+    /// Only the permission of macOS.
+    func screenAllowed() -> Bool
+    /// The permission, and a screen that is awake and not locked.
+    func hasPermission() -> Bool
+    func currentContext() async throws -> ScreenCaptureContext?
+    /// Asks `authorize` right before it asks macOS for the pixels.
     func acquireOwned(expected: ScreenCaptureContext, privacy: ScreenCapturePrivacy,
                       authorize: @MainActor () async -> Bool, secureAllowed: @MainActor () -> Bool) async throws -> CGImage?
 }
@@ -43,7 +50,17 @@ public struct NativeWireSample: Codable, Equatable, Sendable {
     public let context: NativeWireContext
     public let text: String
     public let capturedAt: String
-    public init(context:NativeWireContext,text:String,capturedAt:String){self.context=context;self.text=text;self.capturedAt=capturedAt}
+    /// The picture as JPEG in Base64. Missing when it could not be made small enough.
+    public let picture: String?
+    public init(context:NativeWireContext,text:String,capturedAt:String,picture:String?=nil){
+        self.context=context;self.text=text;self.capturedAt=capturedAt;self.picture=picture
+    }
+}
+public enum NativeCaptureOutcome: Sendable {
+    case taken(NativeWireSample)
+    /// The same window without a changed pixel, so there is nothing new to keep.
+    case unchanged
+    case skipped
 }
 
 /// No pixels, permission requests, external calls or writes are made without an explicit prepare + daemon grant.
@@ -52,66 +69,58 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
     private let source: OwnedWindowCaptureSource
     private let secureState: @MainActor () -> NativeSecureFieldState
     private let currentAuthority: @MainActor () -> Bool
-    private let securePermission: @MainActor () -> Bool
-    private let switchWait: Duration
-    private var prepared: (context:ScreenCaptureContext,secure:Bool)?
+    private let request: @MainActor () -> Void
+    private var prepared: ScreenCaptureContext?
     private var reader = ScreenOCRSession()
-    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,currentAuthority: @escaping @MainActor () -> Bool = {true}, securePermission: @escaping @MainActor () -> Bool = {true}, switchWait: Duration = .zero) {
-        self.source=source; self.secureState=secureState;self.currentAuthority=currentAuthority
-        self.securePermission=securePermission;self.switchWait=min(.seconds(4),max(.zero,switchWait))
+    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,
+                currentAuthority: @escaping @MainActor () -> Bool = {true}, request: @escaping @MainActor () -> Void = {}) {
+        self.source=source;self.secureState=secureState;self.currentAuthority=currentAuthority;self.request=request
     }
-    public func permitted() -> Bool { currentAuthority() && source.hasPermission() && securePermission() }
-    /// Explicit one-shot user can switch from the confirmation dialog back to
-    /// their chosen app. Only metadata, after admitted writer authority, no
-    /// automatic retry after an excluded/secure/unknown source is selected.
-    private func contextAfterSwitch() async -> ScreenCaptureContext? {
-        let clock=ContinuousClock(),deadline=clock.now.advanced(by:switchWait)
-        while permitted() {
-            do {
-                if let context=try await source.currentContext() { return permitted() ? context : nil }
-                guard permitted(),clock.now<deadline else{return nil}
-                try await Task.sleep(for:.milliseconds(100))
-            } catch{return nil}
-        }
-        return nil
+    public func permitted() -> Bool { currentAuthority() && source.screenAllowed() }
+    public func ask() { if currentAuthority() && !source.screenAllowed() { request() } }
+    private func ready() -> Bool { currentAuthority() && source.hasPermission() }
+
+    /// The window that is in front now, if the rules allow it with the title that it has now.
+    private func stillAllowed(_ expected: ScreenCaptureContext, _ policy: NativeWirePolicy) async -> Bool {
+        guard ready(), let now=try? await source.currentContext(), now.isSameWindow(as:expected) else{return false}
+        return ready() && policy.privacy.preflight(now)
     }
     public func prepare(policy: NativeWirePolicy) async -> NativeWireContext? {
         prepared=nil
-        guard policy.enabled, permitted(), let context=await contextAfterSwitch(), permitted(),
+        guard policy.enabled, ready(), let context=try? await source.currentContext(), ready(),
               policy.privacy.preflight(context) else { reader=ScreenOCRSession();return nil }
         let secure=secureState().secureOrUnknown
-        if !secure { prepared=(context,secure) }
-        else { reader=ScreenOCRSession() }
-        // Even an unknown/secure field is explicitly conveyed to the private owner, which retains only a count.
+        if secure { reader=ScreenOCRSession() } else { prepared=context }
+        // A password field is told, because solumd keeps a number of how often that happened, and nothing else.
         return NativeWireContext(context, secure:secure)
     }
-    public func capture(policy: NativeWirePolicy, authorize: @MainActor (NativeWireContext) async -> Bool) async -> NativeWireSample? {
-        guard let before=prepared else{return nil}; prepared=nil
-        let expected=before.context
-        var secureEver=before.secure
+    /// `fresh` when solumd did not keep the last one, so that a screen without a change since is not left out for good.
+    public func capture(policy: NativeWirePolicy, fresh: Bool, authorize: @MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome {
+        guard let expected=prepared else{return .skipped}; prepared=nil
+        if fresh { reader=ScreenOCRSession() }
+        var secureEver=false
         func secureAllowed() -> Bool {
             secureEver = secureState().secureOrUnknown || secureEver
             return !secureEver && self.currentAuthority()
         }
-        var accepted=false
-        defer { if !accepted { reader=ScreenOCRSession() } }
-        guard policy.enabled, permitted(), secureAllowed(), policy.privacy.preflight(expected),
-              (try? await source.currentContext()) == expected, permitted(), secureAllowed() else{return nil}
+        var kept=false
+        defer { if !kept { reader=ScreenOCRSession() } }
+        guard policy.enabled, secureAllowed(), await stillAllowed(expected,policy), secureAllowed() else{return .skipped}
         do {
             guard let image=try await source.acquireOwned(expected:expected,privacy:policy.privacy,authorize:{
-                guard self.permitted(), secureAllowed(),
-                      let fresh=try? await self.source.currentContext(),fresh==expected,
-                      self.permitted(),secureAllowed() else{return false}
-                return await authorize(NativeWireContext(fresh,secure:secureEver))
-            },secureAllowed:secureAllowed) else{return nil}
+                guard secureAllowed(), await self.stillAllowed(expected,policy), secureAllowed() else{return false}
+                return await authorize(NativeWireContext(expected,secure:secureEver))
+            },secureAllowed:secureAllowed) else{return .skipped}
             let captured=Date()
             // Immediate check before any OCR, then again after potentially suspended work.
-            guard permitted(), secureAllowed(), try await source.currentContext()==expected, permitted(), secureAllowed(),
+            guard secureAllowed(), await stillAllowed(expected,policy), secureAllowed(),
                   case .accepted(let result)=try await reader.process(image,context:expected,privacy:policy.privacy),
-                  permitted(),secureAllowed(),try await source.currentContext()==expected,permitted(),secureAllowed() else{return nil}
+                  secureAllowed(), await stillAllowed(expected,policy), secureAllowed() else{return .skipped}
+            kept=true
+            if let areas=result.changedAreas, areas.isEmpty { return .unchanged }
             let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
-            accepted=true
-            return NativeWireSample(context:NativeWireContext(expected,secure:secureEver),text:result.text,capturedAt:time.string(from:captured))
-        } catch { return nil }
+            return .taken(NativeWireSample(context:NativeWireContext(expected,secure:secureEver),text:result.text,
+                                           capturedAt:time.string(from:captured),picture:CapturePicture.jpeg(image)?.base64EncodedString()))
+        } catch { return .skipped }
     }
 }

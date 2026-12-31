@@ -1,15 +1,8 @@
 //! Bounded startup and direct-child shutdown on Unix (macOS/Linux); no app or daemon command selection.
-use crate::{
-    CaptureWriterKey, LaunchChallenge, ManagedHttpToken, ReceiptError, ReceiptState, StartProgress,
-};
-use sha2::{Digest, Sha256};
+use crate::{LaunchChallenge, ManagedHttpToken, ReceiptError, ReceiptState, StartProgress};
 use std::{
     io::{self, Read, Write},
-    net::Shutdown,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::{net::UnixStream, process::CommandExt},
-    },
+    os::fd::AsRawFd,
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -63,44 +56,6 @@ pub enum ShutdownError {
     Force,
 }
 
-/// Exact private inherited stream, key and generation. No serializer,
-/// clone or public HTTP use. Owner keeps a separate shutdown handle even
-/// after taking this once, so child shutdown invalidates the same stream.
-#[derive(Clone)]
-pub struct CaptureWriterLiveness(Arc<AtomicBool>);
-impl CaptureWriterLiveness {
-    pub fn is_live(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-}
-pub struct OwnedCaptureWriterChannel {
-    stream: UnixStream,
-    key: CaptureWriterKey,
-    launch_digest: String,
-    live: Arc<AtomicBool>,
-}
-impl OwnedCaptureWriterChannel {
-    pub fn launch_digest(&self)->&str{&self.launch_digest}
-    pub fn into_parts(self) -> (UnixStream, CaptureWriterKey, String, CaptureWriterLiveness) {
-        (
-            self.stream,
-            self.key,
-            self.launch_digest,
-            CaptureWriterLiveness(self.live),
-        )
-    }
-}
-struct WriterRevocation {
-    stream: UnixStream,
-    live: Arc<AtomicBool>,
-}
-impl Drop for WriterRevocation {
-    fn drop(&mut self) {
-        self.live.store(false, Ordering::Release);
-        let _ = self.stream.shutdown(Shutdown::Both);
-    }
-}
-
 /// Owns exactly the child spawned for this attempt. Dropping it directly
 /// force-terminates/reaps that child and stops its pipe readers. It does not
 /// signal process groups or unrelated processes.
@@ -114,8 +69,6 @@ pub struct OwnedChild {
     lifeline: Option<ChildStdin>,
     stop: Arc<AtomicBool>,
     drain: Option<JoinHandle<()>>,
-    writer: Option<OwnedCaptureWriterChannel>,
-    writer_revocation: Option<WriterRevocation>,
 }
 
 impl OwnedChild {
@@ -125,28 +78,11 @@ impl OwnedChild {
 
     /// A receipt was observed at startup; liveness is only a point-in-time check.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let result = self.child.try_wait();
-        if !matches!(result, Ok(None)) {
-            self.revoke_writer();
-        }
-        result
-    }
-    /// After authenticated readiness and native owner admission only. Not
-    /// exposed to renderer; extracting twice fails, child retains revoker.
-    pub fn take_capture_writer_channel(&mut self) -> Option<OwnedCaptureWriterChannel> {
-        if !matches!(self.try_wait(), Ok(None)) {
-            return None;
-        }
-        self.writer.take()
-    }
-    fn revoke_writer(&mut self) {
-        self.writer_revocation.take();
-        self.writer.take();
+        self.child.try_wait()
     }
 
     /// Force-stop and reap only this child.
     pub fn terminate(&mut self) -> io::Result<ExitStatus> {
-        self.revoke_writer();
         let result = (|| {
             if let Some(status) = self.child.try_wait()? {
                 return Ok(status);
@@ -183,7 +119,6 @@ impl OwnedChild {
         if grace.is_zero() || grace > MAX_GRACE {
             return Err(ShutdownError::InvalidGrace);
         }
-        self.revoke_writer();
         let deadline = Instant::now()
             .checked_add(grace)
             .ok_or(ShutdownError::InvalidGrace)?;
@@ -319,7 +254,7 @@ pub fn start_owned_authenticated(
     port: u16,
     timeout: Duration,
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
-    start_owned_with_cancel(command, port, timeout, None, &mut |_| (), None)
+    start_owned_with_cancel(command, port, timeout, None, &mut |_| ())
 }
 
 /// Native owner can end an admission in progress before exiting its event loop,
@@ -331,57 +266,7 @@ pub fn start_owned_authenticated_cancellable(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(StartProgress),
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
-    start_owned_with_cancel(command, port, timeout, Some(cancel), progress, None)
-}
-/// Optional writer socket for an explicitly capture-profile native build.
-/// Consume Command: the retained pre_exec closure cannot be reused after
-/// its reserved descriptor has closed. The ordinary stdin/receipt
-/// protocol stays unchanged. Descriptor hint is not proof or key.
-pub fn start_owned_authenticated_with_writer_channel(
-    mut command: Command,
-    port: u16,
-    timeout: Duration,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(StartProgress),
-) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
-    if cancel.load(Ordering::Acquire) {
-        return Err(StartupError::Cancelled);
-    }
-    let (parent, child) = UnixStream::pair().map_err(|_| StartupError::Pipe)?;
-    // Reserve a vacant high fd before spawning; no dup2 over Rust's
-    // stdio/error pipe or another descriptor. Child retains only this
-    // explicitly cleared descriptor; parent copy remains CLOEXEC.
-    let fd = unsafe { libc::fcntl(child.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 64) };
-    if fd < 0 {
-        return Err(StartupError::Pipe);
-    }
-    let inherited = unsafe { OwnedFd::from_raw_fd(fd) };
-    if fd > 4096 {
-        return Err(StartupError::Pipe);
-    }
-    drop(child);
-    command.env("SOLUM_MANAGED_WRITER_FD", fd.to_string());
-    // SAFETY: post-fork closure is exactly one async-signal-safe fcntl,
-    // no allocator, locks, formatting, IO or arbitrary descriptor lookup.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(inherited.as_raw_fd(), libc::F_SETFD, 0) < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
-        });
-    }
-    let result = start_owned_with_cancel(
-        &mut command,
-        port,
-        timeout,
-        Some(cancel),
-        progress,
-        Some(parent),
-    );
-    drop(command); // closes parent copy of inherited endpoint on every path
-    result
+    start_owned_with_cancel(command, port, timeout, Some(cancel), progress)
 }
 
 fn start_owned_with_cancel(
@@ -390,7 +275,6 @@ fn start_owned_with_cancel(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
     progress: &mut dyn FnMut(StartProgress),
-    writer_stream: Option<UnixStream>,
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
     let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
     if cancelled() {
@@ -404,18 +288,6 @@ fn start_owned_with_cancel(
         .ok_or(StartupError::InvalidExpectation)?;
     let challenge = LaunchChallenge::new().map_err(|_| StartupError::Random)?;
     let token = challenge.http_token();
-    let writer_key = writer_stream
-        .as_ref()
-        .map(|_| challenge.capture_writer_key());
-    let launch_digest = writer_stream.as_ref().map(|_| {
-        Sha256::digest(&challenge.frame()[..64])
-            .iter()
-            .map(|x| format!("{x:02x}"))
-            .collect::<String>()
-    });
-    if writer_stream.is_none() {
-        command.env_remove("SOLUM_MANAGED_WRITER_FD");
-    }
     if cancelled() {
         return Err(StartupError::Cancelled);
     }
@@ -433,8 +305,6 @@ fn start_owned_with_cancel(
         lifeline: None,
         stop: Arc::new(AtomicBool::new(false)),
         drain: None,
-        writer: None,
-        writer_revocation: None,
     };
     let mut input = owned.child.stdin.take().ok_or(StartupError::Pipe)?;
     let mut stdout = Some(owned.child.stdout.take().ok_or(StartupError::Pipe)?);
@@ -520,21 +390,6 @@ fn start_owned_with_cancel(
             }
             if cancelled() {
                 return Err(StartupError::Cancelled);
-            }
-            if let (Some(stream), Some(key), Some(launch_digest)) =
-                (writer_stream, writer_key, launch_digest)
-            {
-                let live = Arc::new(AtomicBool::new(true));
-                owned.writer_revocation = Some(WriterRevocation {
-                    stream: stream.try_clone().map_err(|_| StartupError::Pipe)?,
-                    live: Arc::clone(&live),
-                });
-                owned.writer = Some(OwnedCaptureWriterChannel {
-                    stream,
-                    key,
-                    launch_digest,
-                    live,
-                });
             }
             return Ok((owned, token));
         }

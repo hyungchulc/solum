@@ -96,7 +96,7 @@ pub fn decode(name:&str,base64:&str)->Option<Vec<u8>>{
 }
 extern "C" {
     #[cfg(target_os = "macos")]
-    fn solum_capture_confirm_text_only(title:*const c_char,message:*const c_char,cancel:*const c_char,confirm:*const c_char)->bool;
+    fn solum_confirm_desktop_action(title:*const c_char,message:*const c_char,cancel:*const c_char,confirm:*const c_char)->bool;
     #[cfg(target_os = "macos")]
     fn solum_open_desktop_url(url:*const c_char)->bool;
     fn solum_write_download(folder:*const c_char,name:*const c_char,bytes:*const u8,len:usize,out:*mut c_char,outlen:usize)->i32;
@@ -132,7 +132,7 @@ pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)
     let window_now=window.clone();
     let deadline=Instant::now()+Duration::from_secs(120);
     window.run_on_main_thread(move||{
-        let accepted=Instant::now()<deadline&&trusted(&window_now)&&{crate::native_timeline::keep_open_for_review(&window_now);true}&&unsafe{solum_capture_confirm_text_only(title.as_ptr(),detail.as_ptr(),cancel.as_ptr(),confirm.as_ptr())};
+        let accepted=Instant::now()<deadline&&trusted(&window_now)&&{crate::native_timeline::keep_open_for_review(&window_now);true}&&unsafe{solum_confirm_desktop_action(title.as_ptr(),detail.as_ptr(),cancel.as_ptr(),confirm.as_ptr())};
         let _=tx.send(accepted);
     }).map_err(|_|"Desktop action unavailable.")?;
     tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(deadline.saturating_duration_since(Instant::now())))
