@@ -586,10 +586,11 @@ export const api = {
   stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
   goOnWithHistories: async(receipt:string,maker:{modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
   takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
-  importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** `views` are those of the preview that the user wants. */
+  importNotes: ({workspace,source,options}:NotesToImport,receipt:string,views:string[]) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt,views}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
   notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
-  readNotion: async(workspace:string,token:string) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token})).reading,
+  readNotion: async(workspace:string,token:string,everyComment:boolean) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token,everyComment})).reading,
   /** Stops it, or throws away what it has read. */
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */

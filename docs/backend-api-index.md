@@ -577,9 +577,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
 | DELETE | `/api/sent` | — | write | — | — | Clears the sent log |
 | POST | `/api/notes/preview` | — | read | — | — | Previews a notes import from one of `path`, `files` or `notion` (the id of a finished reading; 409 when it is gone) |
-| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview; a `notion` reading is forgotten after it |
+| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview, and of its views those in `views` (identities; without it those with `ticked`); a `notion` reading is forgotten after it |
 | GET | `/api/notes/notion` | — | read | — | #277 | The last reading of a Notion workspace: `{ id, running, read, known, files, ready?, stopped?, error? }`, or null |
-| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
+| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token, everyComment? }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
 | DELETE | `/api/notes/notion/:id` | — | write | — | #277 | Stops a reading, or throws away what it has read |
 | POST | `/api/notes/export` | — | write | — | — | Exports notes to a folder |
 | GET | `/api/export/plan` | — | read | — | — | What a full data export would include |

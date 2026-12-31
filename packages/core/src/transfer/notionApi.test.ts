@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { applyView, DEFAULT_VIEW } from "../db/recordViews.js";
+import { SavedViews } from "../db/savedViews.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
 import { importNotes, previewImport, type ImportOptions } from "./importNotes.js";
 import { checkNotionToken, readNotion, type NotionCopy } from "./notionApi.js";
@@ -23,6 +25,10 @@ class FakeNotion {
   readonly children = new Map<string, Item[]>();
   readonly rows = new Map<string, string[]>();
   readonly hidden = new Set<string>();
+  /** The sources of a database that has several, its views, and what was said about a page or a block. */
+  readonly sources = new Map<string, string[]>();
+  readonly views = new Map<string, Item[]>();
+  readonly comments = new Map<string, Item[]>();
   readonly files = new Map<string, Buffer>();
   readonly requests: { method: string; path: string; token: string | undefined; version: string | undefined }[] = [];
   /** Answers in place of the usual one, such as an error. */
@@ -51,6 +57,23 @@ class FakeNotion {
     this.objects.set(hex, { object: "database", id: uuidOf(hex), parent, title: [run(title)], description: [], properties: Object.fromEntries(Object.entries({ Name: "title", ...columns }).map(([name, type]) => [name, { id: name, name, type }])), ...more });
     this.rows.set(hex, rows);
   }
+  /** A database with several sources. Each of them has rows and columns as another database has. */
+  several(hex: string, title: string, parent: Item, sources: string[]) {
+    this.objects.set(hex, { object: "database", id: uuidOf(hex), parent, title: [run(title)], description: [], data_sources: sources.map((id) => ({ id: uuidOf(id), name: plain(this.objects.get(id)!) })) });
+    this.sources.set(hex, sources);
+    for (const id of sources) Object.assign(this.objects.get(id)!, { object: "data_source", parent: rowOf(hex), database_parent: parent });
+  }
+  view(database: string, view: Item) {
+    const all = this.views.get(database) ?? [];
+    this.views.set(database, [...all, { object: "view", id: uuidOf(id(900 + this.views.size * 20 + all.length)), parent: rowOf(database), filter: null, sorts: null, quick_filters: null, configuration: null, ...view }]);
+  }
+  comment(on: string, words: string, more: Item = {}, isPage = true) {
+    const all = this.comments.get(on) ?? [];
+    this.comments.set(on, [...all, {
+      object: "comment", id: uuidOf(id(2000 + this.comments.size * 20 + all.length)), parent: isPage ? { type: "page_id", page_id: uuidOf(on) } : { type: "block_id", block_id: uuidOf(on) }, discussion_id: uuidOf(id(3000)), created_time: "2026-05-03T05:07:00.000Z",
+      created_by: { object: "user", id: "u1" }, display_name: { type: "user", resolved_name: "Kim" }, rich_text: [run(words)], ...more,
+    }]);
+  }
   block(type: string, data: Item = {}, below?: Item[]): Item {
     const hex = (0xb10c0000 + ++this.blocks).toString(16).repeat(4);
     if (below) this.children.set(hex, below);
@@ -76,7 +99,20 @@ class FakeNotion {
       const cursor = Number(url.searchParams.get("start_cursor") ?? body.start_cursor ?? 0), list = (all: unknown[]) =>
         send(200, { object: "list", results: all.slice(cursor, cursor + this.pageSize), has_more: cursor + this.pageSize < all.length, next_cursor: cursor + this.pageSize < all.length ? String(cursor + this.pageSize) : null });
       const [, what, raw, more, part] = /^\/v1\/(\w+)(?:\/([\w-]+))?(?:\/(\w+))?(?:\/(.+))?$/.exec(path) ?? [], id = (raw ?? "").replaceAll("-", "");
-      if (what === "search" && req.method === "POST") return list([...this.objects].filter(([hex]) => !this.hidden.has(hex)).map(([, object]) => object));
+      const isNewer = req.headers["notion-version"] === "2026-03-11", inSources = new Set([...this.sources.values()].flat());
+      if (what === "search" && req.method === "POST") {
+        const wanted = (body.filter as Item | undefined)?.value;
+        // Each database has a source of its own. The older version says nothing of one with several, nor of sources.
+        if (wanted === "data_source") return list([...this.objects].filter(([hex, { object }]) => isNewer && !this.hidden.has(hex) && object === "data_source").map(([, object]) => object));
+        return list([...this.objects].filter(([hex]) => !this.hidden.has(hex) && !this.sources.has(hex) && !inSources.has(hex)).map(([, object]) => object));
+      }
+      if (what === "comments" && isNewer) return list(this.comments.get(url.searchParams.get("block_id")!) ?? []);
+      if (what === "views" && isNewer) {
+        if (!id) return list((this.views.get(url.searchParams.get("database_id")!) ?? []).map((view) => ({ object: "view", id: view.id })));
+        return send(200, [...this.views.values()].flat().find((view) => view.id === uuidOf(id)));
+      }
+      if (this.sources.has(id) && !isNewer) return send(400, { object: "error", status: 400, code: "validation_error", message: "Databases with multiple data sources are not supported in this API version." });
+      if (what === "data_sources" && isNewer && inSources.has(id)) return more === "query" ? list(this.rows.get(id)!.map((hex) => this.objects.get(hex))) : send(200, this.objects.get(id));
       if (what === "databases" && more === "query" && req.method === "POST" && this.rows.has(id)) return list(this.rows.get(id)!.map((hex) => this.objects.get(hex)));
       if (what === "blocks" && more === "children" && this.children.has(id)) return list(this.children.get(id)!);
       if (what === "pages" && more === "properties") {
@@ -89,6 +125,7 @@ class FakeNotion {
   }
 }
 
+const plain = ({ title }: Item) => (title as Item[]).map((one) => one.plain_text).join("");
 let dir: string, db: OneDb, memory: MemoryForestAdapter, notion: FakeNotion;
 const limits = { ...TRANSFER_LIMITS }, TOKEN = "ntn_made_up_for_this_test_only", RECORDS: ImportOptions = { destination: "records", conflicts: "skip" };
 
@@ -164,7 +201,7 @@ describe("reading a workspace of Notion", () => {
     });
     expect(launch).toMatchObject({ startAt: "2026-05-03T00:00:00.000Z", endAt: "2026-05-04T00:00:00.000Z", properties: { Status: "Waiting", Ok: false }, body: expect.stringContaining("- **Ok**: false") });
     expect(tasks.body).toBe("All that is to do.\n\n- **Name** `title`\n- **Status** `status` In progress, Waiting\n- **Due** `date`\n- **Cost** `number`\n- **Labels** `multi_select` web, urgent\n- **Ok** `checkbox`\n- **Next** `relation`\n- **Brief** `file`\n- **Owner** `person`\n- **Sum** `formula`\n- **Press** `button`");
-    expect(told(seen, "Tasks")).toEqual({ view: [], unsupported: ["Press"], computed: ["Sum"], people: ["Owner"] });
+    expect(told(seen, "Tasks")).toEqual({ unsupported: ["Press"], computed: ["Sum"], people: ["Owner"] });
     expect(told(seen, "Design")).toMatchObject({ relation: [`https://www.notion.so/${OTHER}`] });
     expect(told(seen, "Notes")).toEqual({ link: ["Elsewhere"] });
   });
@@ -175,8 +212,9 @@ describe("reading a workspace of Notion", () => {
     const { requests } = notion, files = requests.filter(({ path }) => path.startsWith("/files/"));
     expect(files.map(({ token, version }) => [token, version])).toEqual(Array(3).fill([undefined, undefined]));
     for (const { method, path, token, version } of requests.filter((one) => !files.includes(one))) {
-      expect([token, version]).toEqual([`Bearer ${TOKEN}`, "2022-06-28"]);
-      if (method !== "GET") expect(path).toMatch(/^\/v1\/(?:search|databases\/[\w-]+\/query)$/);
+      expect(token).toBe(`Bearer ${TOKEN}`);
+      expect(version).toBe(/^\/v1\/(?:comments|views)/.test(path) || (path === "/v1/search" && version !== "2022-06-28") ? "2026-03-11" : "2022-06-28");
+      if (method !== "GET") expect(path).toMatch(/^\/v1\/(?:search|(?:databases|data_sources)\/[\w-]+\/query)$/);
     }
   });
 
@@ -237,6 +275,190 @@ describe("reading a workspace of Notion", () => {
     expect(db.listRecords().filter(({ title }) => title === "Log").map(({ attachments }) => attachments.length)).toEqual([1, 1]);
     expect(db.getRecord(titled("Day").partOf![0]!)!.body).toContain(link("Day"));
     expect(planned(seen, "Day").differences).toEqual([]);
+  });
+});
+
+describe("views", () => {
+  const properties = { Status: { id: "s%3A1", name: "Status", type: "status", status: { options: [{ name: "Not started" }, { name: "In progress" }, { name: "Waiting" }] } }, Due: { id: "d", name: "Due", type: "date" }, Kind: { id: "k", name: "Kind", type: "select", select: { options: [{ name: "Web" }] } }, Owner: { id: "w", name: "Owner", type: "people" }, Labels: { id: "l", name: "Labels", type: "multi_select", multi_select: { options: [] } }, Ok: { id: "o", name: "Ok", type: "checkbox" }, Name: { id: "title", name: "Name", type: "title" } };
+  const views = () => new SavedViews(db).list();
+  const set = () => {
+    workspace();
+    Object.assign(notion.objects.get(TASKS)!, { properties });
+    notion.view(TASKS, { name: "By status", type: "board", configuration: { type: "board", group_by: { type: "status", property_id: "s%3A1", group_by: "option" }, properties: [{ property_id: "w", visible: false }, { property_id: "d", visible: true }] },
+      filter: { and: [{ property: "o", checkbox: { equals: true } }, { property: "Kind", select: { equals: "Web" } }, { property: "Status", status: { does_not_equal: "Done" } }] }, sorts: [{ property: "Due", direction: "descending" }, { property: "title", direction: "ascending" }] });
+    notion.view(TASKS, { name: "When", type: "calendar", configuration: { type: "calendar", date_property_id: "d" }, quick_filters: { "s%3A1": { status: { equals: "In progress" } } } });
+    notion.view(TASKS, { name: "", type: "table", filter: { or: [{ property: "Kind", select: { equals: "Web" } }, { property: "Owner", people: { contains: "u1" } }] }, sorts: [{ timestamp: "last_edited_time", direction: "descending" }] });
+    notion.view(TASKS, { name: "By kind", type: "board", configuration: { type: "board", group_by: { type: "select", property_id: "k" } } });
+    notion.view(TASKS, { name: "Costs", type: "chart", configuration: { type: "chart", chart_type: "bar" } });
+  };
+
+  it("brings what One DB can show in the same way, and names the rest of each", async () => {
+    set();
+    const { seen, views: made } = await bring();
+    expect(seen.views.map(({ name, action, mode, lost }) => [name, action, mode, lost.map(({ what, name }) => `${what}: ${name}`)])).toEqual([
+      ["Tasks · By status", "create", "Board", ["filter: Status", "sort: Name", "hidden: Owner"]],
+      ["Tasks · When", "create", "Calendar", []],
+      ["Tasks", "create", "Table", ["filter: Kind / Owner", "sort: last_edited_time"]],
+      ["Tasks · By kind", "create", "Table", ["group: Kind"]],
+      ["Tasks · Costs", "none", undefined, []],
+    ]);
+    expect([made, views().map(({ name }) => name)]).toEqual([4, ["Tasks · By status", "Tasks · When", "Tasks", "Tasks · By kind"]]);
+    const plain = { ...DEFAULT_VIEW, tags: ["Tasks"] };
+    expect(views()[0]!.view).toEqual({ ...plain, mode: "Board", group: "status", properties: [{ name: "Ok", value: "true" }, { name: "Kind", value: "Web" }], sort: { field: "dueAt", direction: -1 } });
+    expect(views()[1]!.view).toEqual({ ...plain, mode: "Calendar", status: "in_progress" });
+    // They show the rows that they are of.
+    expect(applyView(db.listRecords(), views()[1]!.view).map(({ title }) => title)).toEqual(["Design"]);
+    expect(applyView(db.listRecords(), views()[2]!.view).map(({ title }) => title).sort()).toEqual(["Design", "Launch"]);
+    expect(told(seen, "Tasks")).not.toHaveProperty("view");
+  });
+
+  it("makes none twice, takes over what changed there, and leaves what the user has changed or deleted", async () => {
+    set();
+    new SavedViews(db).create("Tasks · When", {});
+    await bring();
+    const before = views(), saved = new SavedViews(db);
+    expect(before.map(({ name }) => name)).toContain("Tasks · When (2)");
+    const again = await bring();
+    expect([again.views, again.seen.views.map(({ action }) => action), views()]).toEqual([undefined, ["duplicate", "duplicate", "duplicate", "duplicate", "none"], before]);
+    const [status, when, all] = notion.views.get(TASKS)!;
+    Object.assign(status!, { name: "Board", sorts: null });
+    Object.assign(when!, { quick_filters: null });
+    Object.assign(all!, { type: "gallery" });
+    const of = (name: string) => views().find((view) => view.name === name)!;
+    saved.update(of("Tasks").id, { view: { mode: "Board" } });
+    saved.remove(of("Tasks · When (2)").id);
+    const third = await bring();
+    expect(third.seen.views.map(({ name, action }) => [name, action])).toEqual([["Tasks · Board", "update"], ["Tasks · When (2)", "deleted"], ["Tasks", "edited"], ["Tasks · By kind", "duplicate"], ["Tasks · Costs", "none"]]);
+    expect([third.views, of("Tasks · Board").view.sort, of("Tasks").view.mode, views().length]).toEqual([1, null, "Board", 4]);
+    // Only when the user asks for it.
+    const copy = await read(), seen = await look(copy);
+    expect((await importNotes(target(), { notion: copy }, RECORDS, seen.receipt, [seen.views[1]!.identity, "notion:nobody", seen.views[2]!.identity])).views).toBe(1);
+    expect([of("Tasks · When (2)").view.mode, of("Tasks").view.mode]).toEqual(["Calendar", "Board"]);
+    expect((await bring()).seen.views[1]!.action).toBe("duplicate");
+  });
+
+  it("offers a board and a calendar where Notion gives no views, and makes them only when they are chosen", async () => {
+    set();
+    notion.before = (path, res) => path.startsWith("/v1/views") && !!res.writeHead(404).end("{}");
+    const { seen, views: made } = await bring();
+    expect([made, views(), told(seen, "Tasks").view]).toEqual([undefined, [], []]);
+    expect(seen.views).toMatchObject([{ name: "Tasks · Board", suggested: true, action: "create", mode: "Board" }, { name: "Tasks · Calendar", suggested: true, action: "create", mode: "Calendar" }]);
+    const korean = { ...RECORDS, language: "ko" as const }, copy = await read(), again = await look(copy, korean);
+    expect((await importNotes(target(), { notion: copy }, korean, again.receipt, [again.views[1]!.identity])).views).toBe(1);
+    expect(views().map(({ name }) => name)).toEqual(["Tasks · 캘린더"]);
+    expect((await bring()).seen.views.map(({ action }) => action)).toEqual(["create", "duplicate"]);
+    // A memory has none.
+    expect((await look(copy, { destination: "memory", conflicts: "skip" })).views).toEqual([]);
+  });
+
+  it("is not written with an older preview", async () => {
+    set();
+    const copy = await read(), seen = await look(copy);
+    new SavedViews(db).create("Tasks · When", {});
+    await expect(importNotes(target(), { notion: copy }, RECORDS, seen.receipt)).rejects.toThrow("changed since the preview");
+    expect([views().length, db.countRecords()]).toEqual([1, 0]);
+  });
+});
+
+describe("a database with several sources", () => {
+  const OPEN = id(40), CLOSED = id(41), BOTH = id(42), ONE = id(43), TWO = id(44), THREE = id(45);
+  const set = (parent: Item = top) => {
+    notion.page(HOME, "Home", top, parent === top ? [] : [notion.sub("child_database", BOTH, "Work")]);
+    notion.table(OPEN, "Open", top, { Cost: "number" }, [ONE, TWO]);
+    notion.table(CLOSED, "Closed", top, {}, [THREE]);
+    for (const [hex, name] of [[ONE, "One"], [TWO, "Two"], [THREE, "Three"]] as const) notion.page(hex, name, { type: "data_source_id", data_source_id: uuidOf(hex === THREE ? CLOSED : OPEN), database_id: uuidOf(BOTH) });
+    notion.several(BOTH, "Work", parent, [OPEN, CLOSED]);
+  };
+
+  it.each([["at the top", top], ["on a page", on(HOME)]])("is named %s with how many rows each source has, and comes as a database for each", async (_, parent) => {
+    set(parent);
+    notion.view(BOTH, { name: "All", type: "table", data_source_id: uuidOf(CLOSED) });
+    const { seen, created } = await bring();
+    expect([created, told(seen, "Work"), seen.counts.create]).toEqual([7, { sources: ["Open: 2", "Closed: 1"] }, 7]);
+    const above = (title: string) => (titled(title).partOf ?? []).map((whole) => db.getRecord(whole)!.title);
+    expect(["Work", "Open", "Closed", "One", "Two", "Three"].map(above)).toEqual([parent === top ? [] : ["Home"], ["Work"], ["Work"], ["Open"], ["Open"], ["Closed"]]);
+    expect(titled("Work").body).toBe(`${link("Open")}\n\n${link("Closed")}`);
+    expect([titled("Two").tags, new SavedViews(db).list().map(({ name, view }) => [name, view.tags])]).toEqual([["Open"], [["Closed · All", ["Closed"]]]]);
+    notion.rows.get(OPEN)!.pop();
+    const again = await bring();
+    expect([again.seen.counts, told(again.seen, "Work")]).toMatchObject([{ create: 0, conflict: 0 }, { sources: ["Open: 1", "Closed: 1"] }]);
+  });
+
+  it("leaves a source alone that does not come, with its rows", async () => {
+    set();
+    notion.before = (path, res) => path === `/v1/data_sources/${OPEN}/query` && !!res.writeHead(400).end("{}");
+    const { seen } = await bring();
+    expect([planned(seen, "Open").because, planned(seen, "Closed").action, told(seen, "Work").sources]).toEqual(["unread", "create", ["Open: ?", "Closed: 1"]]);
+  });
+});
+
+describe("comments", () => {
+  const BLOCK = () => notion.children.get(NOTES)![0]!;
+  const all = () => readNotion({ token: TOKEN, signal: new AbortController().signal, everyComment: true, place: notion.place });
+  const take = async (copy: NotionCopy, options = RECORDS) => {
+    const seen = await look(copy, options);
+    return { seen, ...(await importNotes(target(), { notion: copy }, options, seen.receipt)) };
+  };
+  const set = () => {
+    workspace();
+    notion.comment(NOTES, "Is *this* right?");
+    notion.comment(NOTES, "See ", { display_name: undefined, rich_text: [run("See "), mention(DESIGN, "Design")], attachments: [{ category: "image", ...notion.file("shot.png", "SHOT") }] });
+    notion.comment((BLOCK().id as string).replaceAll("-", ""), "Who?", {}, false);
+  };
+  const PAGE = () => `## Comments\n\n**Kim** · 2026-05-03 05:07 UTC\n\n> Is \\*this\\* right?\n\n**u1** · 2026-05-03 05:07 UTC\n\n> See ${link("Design")}\n>\n> [shot.png](Notes/shot.png)`;
+
+  it("come at the end of the page with who and when, and those beside a text only when asked for", async () => {
+    set();
+    const { seen } = await take(await read());
+    expect(seen.comments).toEqual({ how: "pages", count: 2 });
+    expect(titled("Notes").body.split("\n\n## ")[1]).toBe(PAGE().slice(3));
+    expect(titled("Notes").attachments.map(({ name }) => name)).toEqual(["shot.png"]);
+    expect(notion.requests.filter(({ path }) => path === "/v1/comments")).toHaveLength(4);
+    const { seen: again, updated } = await take(await all());
+    expect([again.comments, updated]).toEqual([{ how: "all", count: 3 }, 1]);
+    expect(titled("Notes").body.endsWith(`${PAGE()}\n\n“Ask about Design and Elsewhere.”\n\n**Kim** · 2026-05-03 05:07 UTC\n\n> Who?`)).toBe(true);
+  });
+
+  it("are not made twice, are brought up to date, and stay when a later reading does not have them", async () => {
+    set();
+    await take(await all());
+    const before = titled("Notes"), same = async (copy: NotionCopy, options = RECORDS) => {
+      const { seen } = await take(copy, options);
+      expect([planned(seen, "Notes").action, titled("Notes")]).toEqual(["duplicate", before]);
+      return seen;
+    };
+    await same(await all());
+    await same(await all(), { ...RECORDS, language: "ko" });
+    // Those beside a text were not asked for, so nobody says that they are gone.
+    await same(await read());
+    // The connection may not read them any more. It is said, and asked for once.
+    notion.requests.length = 0;
+    notion.before = (path, res) => path === "/v1/comments" && !!res.writeHead(403).end("{}");
+    expect((await same(await all())).comments).toEqual({ how: "refused", count: 0 });
+    expect(notion.requests.filter(({ path }) => path === "/v1/comments")).toHaveLength(1);
+    // Only one page does not give them.
+    let asked = 0;
+    notion.before = (path, res) => path === "/v1/comments" && ++asked > 1 && !!res.writeHead(400).end("{}");
+    expect((await same(await read())).notes.filter(({ differences }) => differences.some(({ what }) => what === "comments")).length).toBeGreaterThan(1);
+    notion.before = () => false;
+    notion.comments.get(NOTES)!.pop();
+    Object.assign(notion.comments.get(NOTES)![0]!, { rich_text: [run("Changed")] });
+    expect(planned((await take(await read())).seen, "Notes")).toMatchObject({ action: "update", fields: ["body"] });
+    expect(titled("Notes").body).toMatch(/> Changed\n\n“Ask about/);
+    notion.comments.clear();
+    await take(await all());
+    expect(titled("Notes").body).toBe(`Ask about ${link("Design")} and [Elsewhere](https://www.notion.so/${OTHER}).`);
+  });
+
+  it("of a row make no other row of it, and go into a memory too", async () => {
+    workspace();
+    await bring();
+    notion.comment(LAUNCH, "Now?");
+    expect(planned((await bring()).seen, "Launch").action).toBe("update");
+    expect([titled("Launch").body.includes("> Now?"), db.countRecords()]).toEqual([true, 5]);
+    await bring({ destination: "memory", conflicts: "skip", language: "ko" });
+    const pages = [...await memory.exportEntries(), ...await memory.listProposals()].map(({ content }) => content);
+    expect(pages.filter((content) => content.includes("## 댓글\n\n**Kim**"))).toHaveLength(1);
   });
 });
 

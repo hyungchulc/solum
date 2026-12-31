@@ -46,7 +46,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
 /** Tables that stay on the device, whatever is in them. */
 export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
-  "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
+  "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes", "imported_views",
   // What was done here.
   "brief_items",
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",

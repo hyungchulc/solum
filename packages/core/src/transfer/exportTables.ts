@@ -90,6 +90,8 @@ export const EXPORTED: Record<string, Kept> = {
   // `written` is what the last import wrote, to tell an edit of the user from it. The note itself is in the records.
   imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash written" },
   dashboards: { file: "dashboards", plain: "id title description prompt created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
+  // The same for views. The view itself is in the next one.
+  imported_views: { file: "imported-views", plain: "identity view_id", not: "written" },
   saved_views: { file: "saved-views", plain: "id name created_at", json: "view", flags: "pinned" },
   saved_searches: { file: "searches", plain: "id query searched_at", json: "filters" },
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
