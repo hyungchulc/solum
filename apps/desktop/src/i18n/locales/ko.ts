@@ -6117,4 +6117,7 @@ export const ko = {
   "Try now": "지금 다시 시도",
   "With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.": "이 컴퓨터의 모델을 고르면, 연결할 수 없는 모델 대신 Ollama의 모델이 답하고 답변에 그렇게 표시합니다. 선택해 둔 모델은 그대로 유지됩니다. 기다리기를 고르면, 메시지가 대화에 남아 있다가 연결되면 한 번만 전송됩니다. 메시지가 도착하지 않은 것이 확실할 때만 그렇게 합니다. 예를 들어 Codex는 이를 알려 주지 않습니다. 그럴 때는 Solum이 알려 주고, 쓴 내용이 입력란에 남아 다시 보낼 수 있습니다.",
   "This message waits for a connection, and with these words it cannot, because you exclude one of them. Nothing was changed.": "이 메시지는 연결을 기다리고 있습니다. 제외한 단어가 들어 있어 이 내용으로는 기다릴 수 없습니다. 아무것도 바뀌지 않았습니다.",
+  "Keep this Mac awake while a Task works": "작업이 진행되는 동안 이 Mac을 깨워 두기",
+  "Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.": "전원에 연결되어 있을 때, 저절로 잠드는 것만 막습니다. 덮개를 닫거나 잠자기를 선택하거나 배터리가 부족하면 평소처럼 잠듭니다. Solum이 깨워 두는 동안에는 실시간 활동에 표시됩니다.",
+  "Solum keeps this Mac awake while a Task works. With the lid closed, it sleeps as always.": "작업이 진행되는 동안 Solum이 이 Mac을 깨워 두고 있습니다. 덮개를 닫으면 평소처럼 잠듭니다.",
 } satisfies Record<MessageKey, string>

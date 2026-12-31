@@ -326,7 +326,10 @@ for workers, because it would count sleep; the dispatcher stops the program.
   in the receipt, and the app says from when to when the computer was asleep, that no
   answer came after that, and that Solum does not ask again by itself.
 
-Not there: keeping the Mac awake while a Task runs, which needs native code, and a button
+A Mac can be kept from falling asleep by itself while a Task works, as a setting that is
+off at first (docs/decisions.md, #748). A closed lid still puts it to sleep.
+
+Not there: a button
 that starts one part again.
 
 ### Which settings make a waiting Task stale

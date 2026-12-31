@@ -365,6 +365,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
+          {can.staysAwake && field('general', 'awakeForTasks', 'Keep this Mac awake while a Task works', undefined, 'Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.')}
         </Group>
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}

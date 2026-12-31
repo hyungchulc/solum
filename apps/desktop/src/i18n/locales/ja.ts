@@ -6117,4 +6117,7 @@ export const ja = {
   "Try now": "今すぐ試す",
   "With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.": "このコンピュータのモデルを選ぶと、接続できないモデルの代わりに Ollama のモデルが答え、回答にその旨が表示されます。選んだモデルはそのままです。待つことを選ぶと、メッセージは会話に残り、接続できたときに一度だけ送信されます。メッセージが届いていないことが確実なときだけです。たとえば Codex はそれを知らせません。その場合は Solum がお知らせし、書いた内容が入力欄に残るので、もう一度送信できます。",
   "This message waits for a connection, and with these words it cannot, because you exclude one of them. Nothing was changed.": "このメッセージは接続を待っています。除外している言葉が含まれているため、この内容では待てません。何も変更していません。",
+  "Keep this Mac awake while a Task works": "タスクの実行中はこの Mac をスリープさせない",
+  "Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.": "電源に接続しているときに、自動的なスリープだけを防ぎます。ふたを閉じたとき、スリープを選んだとき、バッテリー残量が少ないときは、いつもどおりスリープします。Solum が防いでいる間は、ライブアクティビティに表示されます。",
+  "Solum keeps this Mac awake while a Task works. With the lid closed, it sleeps as always.": "タスクの実行中、Solum はこの Mac をスリープさせないようにしています。ふたを閉じると、いつもどおりスリープします。",
 } satisfies Record<MessageKey, string>

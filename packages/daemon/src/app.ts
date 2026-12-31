@@ -41,7 +41,7 @@ import { mayKeepProjects } from "./homeProjects.js";
 import { placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
-import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
+import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
@@ -135,6 +135,8 @@ export interface SolumContext {
   notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
+  /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
+  keepAwake?: KeepAwake;
   /** Where this Solum has something, on this computer. */
   places(): Promise<PlaceList>;
   /** What Solum has put into the settings of other programs. */
@@ -2360,6 +2362,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
   await ctx.followSettings();
+  void ctx.keepAwake?.look();
   return { settings };
 }
 
@@ -2374,6 +2377,7 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
   await ctx.followSettings();
+  void ctx.keepAwake?.look();
   return { settings };
 }
 

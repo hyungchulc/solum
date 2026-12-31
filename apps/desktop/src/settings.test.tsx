@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
+import { ComputerHere } from './computer'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { mockHome, homeSnapshot } from './homeTestFixture'
@@ -606,6 +608,16 @@ describe('Settings window integration',()=>{
     expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
     expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
     expect(screen.getByRole('switch',{name:'Reprise capture enabled'})).toBeTruthy()
+  })
+  it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{
+    const {unmount}=modal('general'),choice=screen.getByRole('switch',{name:'Keep this Mac awake while a Task works'})
+    expect(choice.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(choice);await saved();expect(stored.general.awakeForTasks).toBe(true);unmount()
+    for(const system of ['linux','win32']){
+      const {unmount}=render(<ComputerHere value={computerAbilities(system)}><SettingsModal data={fixture()} initialTab="general" close={vi.fn()} onSettings={vi.fn()}/></ComputerHere>)
+      expect(screen.getByRole('combobox',{name:'Language'})).toBeTruthy()
+      expect(screen.queryByRole('switch',{name:'Keep this Mac awake while a Task works'})).toBeNull();unmount()
+    }
   })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement

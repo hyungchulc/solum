@@ -57,6 +57,8 @@ export interface LiveActivity {
   /** Only projects with a positively linked running background worker. */
   projects: LiveProject[];
   recent: LiveWork[];
+  /** Solum keeps this Mac from falling asleep by itself now. */
+  awake?: true;
 }
 
 export const emptyLiveActivity = (): LiveActivity => ({

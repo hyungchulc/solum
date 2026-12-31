@@ -79,7 +79,7 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     id:"job-"+run.id,kind:"job" as const,jobId:run.jobId,jobRunId:run.id,agent:"Solum",task:run.jobName,
     status:run.status==="ok"?"done" as const:run.status==="error"?"failed" as const:"cancelled" as const,startedAt:run.startedAt,finishedAt:run.finishedAt,
   }));
-  return assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects);
+  return { ...assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects), ...(ctx.keepAwake?.on && { awake: true as const }) };
 }
 
 /** What is over, also from before Solum was started. One page. */

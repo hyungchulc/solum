@@ -9,7 +9,7 @@ let desk: HomeDesk;
 beforeEach(() => { desk = new HomeDesk(); vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", desk.env.OLLAMA_HOST); });
 afterEach(async () => { await desk.close(); vi.unstubAllEnvs(); });
 
-const OFFLINE = { when: "", refused: true };
+const OFFLINE = { when: "", refused: true as const };
 type Choice = "wait" | "tell" | "local";
 const choose = (whenOffline: Choice) => updateSettings(desk.ctx!.db, { models: { whenOffline } });
 const open = async (whenOffline: Choice = "wait") => { await desk.open(); choose(whenOffline); };
