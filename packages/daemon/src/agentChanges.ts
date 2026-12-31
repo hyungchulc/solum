@@ -3,6 +3,7 @@ import {
   AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
   type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
 } from "@solum/core";
+import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { reqEnum, reqString, type Input } from "./validate.js";
@@ -40,14 +41,19 @@ interface Change {
 }
 const settingAt = (settings: object, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], settings);
 
+/** A record as an agent may have it, which can be nothing. */
+const seenBy = (db: SolumContext["db"], id: string) => { const record = db.getRecord(id); return (record && new AgentView(db).record(record)) ?? null; };
+
 /** What an agent wants of an event. A field that is null goes away. */
 export interface EventWish { id: string; title?: string; startAt?: string; endAt?: string | null; location?: string | null; body?: string | null; scope?: RowScope }
 /** The event as it is, what would change, and where that goes. Throws for one that no agent may change. */
 function eventChange({ db }: Pick<SolumContext, "db">, { id, scope, ...wish }: EventWish) {
-  const record = db.getRecord(id), place = eventPlace(db, id);
-  if (!record || record.type !== "event") throw new Error("There is no event with this id in One DB.");
+  const record = db.getRecord(id), place = eventPlace(db, id), seen = record && new AgentView(db).record(record);
+  // One that the user keeps from agents is none for them.
+  if (!record || !seen || record.type !== "event") throw new Error("There is no event with this id in One DB.");
   // A server can send a mail to all guests about each change, and that is for the user to decide in the event itself.
   if (place?.guests) throw new Error(place.guests < 0 ? "Solum has not read this calendar again yet, so it is not known whether this event has guests. Ask again later." : "This event has guests, who may get a message about a change. Only the user can change it, in Solum.");
+  if (wish.body !== undefined && seen.body !== record.body) throw new Error("The user keeps a part of the notes of this event from agents, so an agent cannot replace them. Leave body out.");
   if (place?.asks && !scope) throw new Error('This event repeats in its calendar. Give scope: "one" for only this one, "following" for this one and all that follow, or "all".');
   const startAt = wish.startAt ?? record.startAt, moves = wish.startAt !== undefined && wish.startAt !== record.startAt, same = (a?: string, b?: string) => (a?.length === 10) === (b?.length === 10);
   // It takes as long as before when only its start is given.
@@ -95,7 +101,8 @@ const CHANGES: Record<string, Change> = {
       return { record };
     },
     idOf: ({ record }: { record: OneDbRecord }) => record.id,
-    again: ({ db }, id) => ({ record: db.getRecord(id!) }),
+    // The user can have written something into it since.
+    again: ({ db }, id) => ({ record: seenBy(db, id!) }),
   },
   db_change_event: {
     action: "change_record", keepMs: DAY, target: () => "change_record",
@@ -113,7 +120,7 @@ const CHANGES: Record<string, Change> = {
       return { record: ctx.db.getRecord(id), receipt: made?.receipt };
     },
     idOf: ({ record, receipt = "" }: { record: OneDbRecord; receipt?: string }) => `${record.id} ${receipt}`,
-    again: ({ db }, id, { id: own }: EventWish) => ({ record: db.getRecord(id?.split(" ")[0] ?? own) }),
+    again: ({ db }, id, { id: own }: EventWish) => ({ record: seenBy(db, id?.split(" ")[0] ?? own) }),
   },
   db_change_task: {
     action: "change_record", keepMs: DAY, target: () => "change_record",
@@ -140,7 +147,7 @@ const CHANGES: Record<string, Change> = {
     },
     start: async ({ scheduler, memoryHub }, { jobId }: { jobId: string }, take) => ({ run: await scheduler.runJobNow(jobId, memoryHub, take) }),
     idOf: ({ run }: { run: SchedulerRunRecord }) => run.id,
-    again: ({ scheduler }, id, { jobId }: { jobId: string }) => ({ run: scheduler.runDetail(jobId, id!)?.run ?? null }),
+    again: ({ db, scheduler }, id, { jobId }: { jobId: string }) => ({ run: new AgentView(db).texts(scheduler.runDetail(jobId, id!)?.run ?? null) }),
   },
   settings_update: {
     // Doing it twice is the same as once, and the same call says that it is so already.
