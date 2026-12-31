@@ -161,9 +161,10 @@ it("goes by the alarm that an event or a task has in its calendar, and tells it 
   db.sqlite.exec("CREATE TABLE calendar_events (calendar_id TEXT, uid TEXT, record_id TEXT); CREATE TABLE calendar_tasks (list_id TEXT, uid TEXT, record_id TEXT)");
   for (const { id, type } of records) db.sqlite.exec(`INSERT INTO calendar_${type}s VALUES ('c', 'u', '${id}')`);
   due.setTells("c", true, new Date());
-  // One of Solum's own keeps to the settings, whatever a property of that name says.
+  // One of Solum's own goes by the alarm that the user has chosen for it, and by the settings without one, or with a property of that name that is none.
+  add("Plain", { type: "event", startAt: at("2026-03-04T12:00").toISOString(), properties: { alarms: "loud" } });
   add("Own", { type: "event", startAt: at("2026-03-04T12:00").toISOString(), properties: { alarms: "45" } });
-  expect([passes("2026-03-03T12:01"), passes("2026-03-04T11:14"), passes("2026-03-04T11:15")]).toEqual([[], [["ahead", "Fair"]], [["ahead", "Flight"]]]);
-  expect([passes("2026-03-04T11:50"), passes("2026-03-04T12:00"), passes("2026-03-05T09:00")]).toEqual([[["ahead", "Own"]], [], []]);
+  expect([passes("2026-03-03T12:01"), passes("2026-03-04T11:14"), passes("2026-03-04T11:15")]).toEqual([[], [["ahead", "Fair"]], [["ahead", "Flight", "Own"]]]);
+  expect([passes("2026-03-04T11:50"), passes("2026-03-04T12:00"), passes("2026-03-05T09:00")]).toEqual([[["ahead", "Plain"]], [], []]);
   expect([passes("2026-03-06T08:59"), passes("2026-03-06T09:00"), passes("2026-03-07T11:49"), passes("2026-03-07T11:50"), passes("2026-03-13T12:00")]).toEqual([[], [["now", "Rent"]], [], [["ahead", "Odd"]], [["ahead", "Late"]]]);
 });

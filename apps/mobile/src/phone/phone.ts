@@ -64,6 +64,7 @@ export class Phone {
   private once = false;
   private looks?: Promise<void>;
   private until = 0;
+  private begun?: Promise<void>;
 
   constructor(private readonly world: World) {
     this.state = { notes: [], sending: false, looking: false };
@@ -71,11 +72,13 @@ export class Phone {
   }
 
   /** What was kept from another install of the app is good for nothing here. A keychain can outlive the app. */
-  async begin(): Promise<void> {
+  begin(): Promise<void> {
     const { keep, secrets } = this.world;
-    if (keep.get("begun")) return;
-    for (const place of PLACES) await secrets.delete(place);
-    keep.set("begun", true);
+    return this.begun ??= (async () => {
+      if (keep.get("begun")) return;
+      for (const place of PLACES) await secrets.delete(place);
+      keep.set("begun", true);
+    })();
   }
 
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -93,6 +96,7 @@ export class Phone {
   async pair(text: string, name: string): Promise<PairTrouble | null> {
     const code = readCode(text), { keep, secrets, fetch } = this.world;
     if (!code) return "no_code";
+    await this.begin();
     let answer: Answer;
     try { answer = await ask(fetch, code.address, "POST", "/v1/pair", { body: { secret: code.secret, name, may: WISHES } }); } catch { return "unreachable"; }
     const { status, data: { id, token, check, until } } = answer;

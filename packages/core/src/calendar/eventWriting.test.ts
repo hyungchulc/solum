@@ -381,3 +381,30 @@ it("reads once more what a server has made of an event, and keeps one that is mo
   await sync();
   expect([named("A3").body, lines("a").includes("SUMMARY:A3"), lines("a").includes("DESCRIPTION:notes")]).toEqual(["notes", true, true]);
 });
+
+it("sets, changes and takes away an alarm where the user has chosen that here, and never one that nobody has touched", async () => {
+  const sound = ["BEGIN:VALARM", "ACTION:AUDIO", "TRIGGER:-PT15M", "X-WR-ALARMUID:k", "END:VALARM"], mail = ["BEGIN:VALARM", "ACTION:EMAIL", "TRIGGER:-PT5M", "SUMMARY:s", "DESCRIPTION:d", "END:VALARM"], end = ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:-", "TRIGGER;RELATED=END:-PT15M", "END:VALARM"];
+  fake.put("a", event("a", "Dinner", "DTSTART:20300110T190000Z", "DTEND:20300110T200000Z", ...sound, ...mail)); fake.put("b", event("b", "Class", "DTSTART:20300111T190000Z", "DTEND:20300111T200000Z", ...end));
+  await connect(READ, WRITE, NEW);
+  const rings = (title: string, alarms?: string) => { const { alarms: _, ...others } = named(title).properties; return change(title, { properties: { ...others, ...(alarms && { alarms }) } }); }, triggers = (name: string) => lines(name).filter((line) => /^(TRIGGER|X-WR)/.test(line));
+  expect([named("Dinner").properties.alarms, named("Class").properties.alarms]).toEqual(["15", "-45"]);
+  change("Dinner", { title: "Late dinner" }); await sync();
+  expect(triggers("a")).toEqual(["TRIGGER:-PT15M", "X-WR-ALARMUID:k", "TRIGGER:-PT5M"]);
+  rings("Late dinner", "15, 60"); await sync();
+  expect(triggers("a")).toEqual(["TRIGGER:-PT15M", "X-WR-ALARMUID:k", "TRIGGER:-PT5M", "TRIGGER:-PT60M"]);
+  rings("Late dinner"); await sync();
+  expect([triggers("a"), cal().refused, "alarms" in named("Late dinner").properties]).toEqual([["TRIGGER:-PT5M"], 0, false]);
+  // It takes longer, so an alarm that counts from the end is further from the start. That is no other alarm, and it is shown as it is now.
+  change("Class", { endAt: "2030-01-11T21:00:00.000Z" }); await sync(); await sync();
+  expect([triggers("b"), named("Class").properties.alarms, cal().refused, fake.writes.length]).toEqual([["TRIGGER;RELATED=END:-PT15M"], "-105", 0, 4]);
+  // On the phone, and here at the same time: the newer one counts.
+  rings("Class", "10"); fake.put("b", event("b", "Class", "DTSTART:20300111T190000Z", "DTEND:20300111T210000Z", ...sound, "LAST-MODIFIED:20200101T000000Z")); await sync();
+  expect([triggers("b"), named("Class").properties.alarms]).toEqual([["TRIGGER:-PT10M"], "10"]);
+  make("New", { startAt: "2030-05-01T10:00:00.000Z", properties: { alarms: "0" } }); await sync();
+  expect(lines(named("New").id).filter((line) => /^(BEGIN:VALARM|DESC|TRIGGER)/.test(line))).toEqual(["BEGIN:VALARM", "DESCRIPTION:New", "TRIGGER:PT0S"]);
+  // Known from before Solum looked at alarms: what the calendar has comes in, however new the record is.
+  fake.put("b", event("b", "Class", "DTSTART:20300111T190000Z", "DTEND:20300111T210000Z", ...sound)); await sync();
+  db.sqlite.exec("UPDATE calendar_events SET seen = json_remove(seen, '$.alarms')"); rings("Class"); db.sqlite.exec("UPDATE calendar_files SET again_at = '2020'");
+  const { length } = fake.writes; await sync(); await sync();
+  expect([named("Class").properties.alarms, triggers("b"), fake.writes.length]).toEqual(["15", ["TRIGGER:-PT15M", "X-WR-ALARMUID:k"], length]);
+});

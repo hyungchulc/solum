@@ -297,6 +297,15 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
     expect(values()).toEqual([undefined,undefined,undefined])
   })
+  it('switches the number on the app icon, only in the app',async()=>{
+    const {unmount}=modal(), name={name:'New notices on the app icon'}
+    expect(screen.queryByRole('switch',name)).toBeNull();unmount()
+    Object.assign(window,{__TAURI_INTERNALS__:{}})
+    try{
+      modal();const badge=screen.getByRole('switch',name);expect(badge.getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(badge);await saved();expect(stored.general.noticeBadge).toBe(false)
+    }finally{Reflect.deleteProperty(window,'__TAURI_INTERNALS__')}
+  })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));expect(document.documentElement.dataset.theme).toBe('dark');await saved()
