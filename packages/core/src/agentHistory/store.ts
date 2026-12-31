@@ -159,7 +159,8 @@ export class AgentHistoryStore {
   /** Takes what still waits and has such a text out of the batch. */
   leaveOut(receipt: string, is: (text: string) => boolean): void {
     const waiting = this.sqlite.prepare("SELECT record_id, text FROM agent_history_records WHERE receipt = ? AND handed_at IS NULL");
-    const ids = [...waiting.iterate(receipt) as Iterable<{ record_id: string; text: string }>].filter(({ text }) => is(text)).map(({ record_id }) => record_id);
+    const ids: string[] = [];
+    for (const { record_id: id, text } of waiting.iterate(receipt) as Iterable<{ record_id: string; text: string }>) if (is(text)) ids.push(id);
     const remove = this.sqlite.prepare("DELETE FROM agent_history_records WHERE receipt = ? AND record_id = ?");
     this.db.transaction(() => {
       for (const id of ids) remove.run(receipt, id);
