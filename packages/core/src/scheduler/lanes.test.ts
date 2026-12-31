@@ -115,6 +115,16 @@ describe("a night with one slow and one failing step", () => {
     expect(states(stepsOf(await run()))).toEqual({ old_captures: "error", old_pictures: "ok" });
   });
 
+  it("makes a backup also after a cleanup that failed, and deletes nothing below a backup that failed", async () => {
+    answer("old_captures", async () => { throw new Error("No such folder"); });
+    const deletes = answer("old_sound", async () => fine), copies = answer("backup", async () => fine);
+    store([step("old_captures"), step("backup"), step("old_sound")]);
+    expect(states(stepsOf(await run()))).toEqual({ old_captures: "error", backup: "ok", old_sound: "ok" });
+    copies.mockRejectedValue(new Error("The disk is away")); deletes.mockClear();
+    expect(states(stepsOf(await run()))).toEqual({ old_captures: "error", backup: "error", old_sound: "not_run" });
+    expect(deletes).not.toHaveBeenCalled();
+  });
+
   it("names what a step waits for, and for a place how many there are", async () => {
     const slow = hold("old_captures"), asks = [hold("retrieval_eval"), hold("answer_eval")];
     store([step("old_captures"), step("old_trash"), step("retrieval_eval"), step("answer_eval"), words("Morning")]);
@@ -219,5 +229,28 @@ describe("another model for a prompt of the night", () => {
     store([words("Morning", "auto")]);
     expect((await run()).status).toBe("error");
     expect(asked()).not.toContain("codex");
+  });
+});
+
+describe("a job whose time has come", () => {
+  const late = (at: string) => new Date(`2030-01-02T${at}:00.000Z`);
+  it("says what holds it up, and nothing when it begins at the next look", async () => {
+    updateSettings(db, { scheduler: { timeZone: "UTC" } });
+    const slow = hold("retrieval_eval");
+    store([step("retrieval_eval")]);
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(late("01:00").toISOString());
+    // 2:00 the night, 8:00 the brief. Only one of them has come at three.
+    expect(engine.waitingJobs(late("03:00"))).toEqual([]);
+    const pass = engine.runDue(hub, late("08:30"));
+    await vi.waitFor(() => expect(slow.calls).toHaveBeenCalled());
+    const night = { id: NIGHTLY, type: NIGHTLY, name: "Nightly Memory Maintenance" };
+    const before = engine.waitingJobs(late("08:30"));
+    // The brief comes before it in the list, so it is over. The two evals are not due before half past ten.
+    expect(before).toEqual([]);
+    expect(engine.waitingJobs(late("10:45"))).toEqual([{ id: "retrieval_eval", name: "Memory Retrieval Eval", since: late("10:30").toISOString(), waits: { why: "job", job: night } }]);
+    slow.go(); await pass;
+    expect(engine.waitingJobs(late("10:45"))).toEqual([]);
+    beginIncognito(db, false);
+    expect(engine.waitingJobs(late("10:45"))).toMatchObject([{ id: "retrieval_eval", waits: { why: "incognito" } }]);
   });
 });

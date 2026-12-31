@@ -6,6 +6,7 @@ import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
+import { workspaceKey } from "./db/workspaceKey.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
@@ -14,6 +15,9 @@ import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
+import { homePolicy } from "./models/homePolicy.js";
+import { isSafeMode } from "./recovery/recovery.js";
+import { taskPolicyRevision } from "./scheduler/taskLifecycleSchema.js";
 import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
@@ -55,6 +59,8 @@ export type Notice = {
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
+  /** A Task that Solum has proposed. Nothing of it begins before the user has seen what goes to whom and says yes. */
+  | { kind: "task_waiting"; recordId: string; title: string }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
   | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
@@ -106,7 +112,7 @@ export class Notices {
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
     const { notices: jobs, held } = this.jobs(now, told);
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...this.proposedTasks(), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
@@ -217,6 +223,18 @@ export class Notices {
     if (!row) return [];
     const { day, told } = JSON.parse(row.metrics as string) as { day: string; told: number };
     return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
+  }
+
+  /** Those that could begin with a yes. One that a change of the settings holds needs a new proposal, so nothing waits for the user there. */
+  private proposedTasks(): Fresh[] {
+    const { sqlite } = this.db;
+    if (!["task_api_policy", "task_admissions"].every((name) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name))) return [];
+    // As the start of one asks: a Task goes to a service, so none can begin while only models on this computer may answer.
+    if (homePolicy(this.db).localOnly || isSafeMode(this.db.workspaceDir)) return [];
+    return sqlite.prepare(
+      `SELECT a.id, a.created_at, r.id AS record_id, r.title FROM task_admissions a JOIN records r ON r.id = a.record_id AND r.type = 'task'
+       WHERE a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND a.policy_revision = ? AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
+    ).all(workspaceKey(this.db), taskPolicyRevision(this.db)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */

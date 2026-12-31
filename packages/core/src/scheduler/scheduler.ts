@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { pluginJobId } from "../appPlugins/jobs.js";
 import { StoppedBackupError } from "../backup/errors.js";
+import type { LiveWait } from "../activity/liveActivity.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses } from "../memory/forestPasses.js";
@@ -243,6 +244,8 @@ export class SchedulerEngine {
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
   private readonly simpleRunIds = new Map<string,string>();
+  /** The one that the schedule has come to. Those after it wait until it is over. */
+  private turnOf?: string;
   private halted = false;
   /** When this program began to look for due jobs, and its last look, by the clock and by a watch that nobody can set. */
   private began?: number;
@@ -711,6 +714,7 @@ export class SchedulerEngine {
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, id);
       if (!unlock) continue;
+      this.turnOf = id;
       try {
         // Only now can nobody change it. The user may have while an earlier job was running.
         const job = this.find(id);
@@ -727,6 +731,7 @@ export class SchedulerEngine {
         } else due = this.claim(job, now, now.getTime() + performance.now() - looked);
         if (due) runs.push(await this.run(job.id, hub, undefined, { ...due, begins: new Date(now.getTime() + performance.now() - looked) }));
       } finally {
+        this.turnOf = undefined;
         unlock();
       }
     }
@@ -811,14 +816,30 @@ export class SchedulerEngine {
       if (!job) continue;
       const open = this.pipelines.open(id);
       const startedAt = this.startedAt.get(id) ?? open?.startedAt ?? new Date().toISOString();
-      const step = open && this.pipelines.stepsOf(open.runId).find((item) => item.state === "running");
+      const steps = open ? this.pipelines.stepsOf(open.runId).filter((item) => item.state === "running") : [];
+      const models = [...new Set(steps.flatMap(({ modelId }) => modelId ?? []))];
       const runId=open?.runId??this.simpleRunIds.get(id);
       jobs.push({
         id, name: job.name, type: job.type, startedAt, owned:this.running.has(id)||this.startedAt.has(id),stoppable:this.running.has(id), ...(runId&&{runId}),
-        ...(step && { step: step.name ?? step.kind, ...(step.modelId && { model: step.modelId }) }),
+        ...(steps.length && { step: steps.map((step) => step.name ?? step.kind).join(", "), ...(models.length === 1 && { model: models[0] }) }),
       });
     }
     return jobs;
+  }
+
+  /** Jobs whose time has come and that something holds up, with what that is. One that nothing holds up begins at the next look. */
+  waitingJobs(now = new Date()): { id: string; name: string; since: string; waits: LiveWait }[] {
+    const { enabled, timeZone } = getSettings(this.db).scheduler;
+    if (!enabled) return [];
+    const ahead = this.turnOf !== undefined && this.startedAt.has(this.turnOf) ? this.find(this.turnOf) : undefined;
+    const common: LiveWait | undefined = isIncognito(this.db) ? { why: "incognito" } : isSafeMode(this.db.workspaceDir) ? { why: "safe_mode" } : ahead && { why: "job", job: { id: ahead.id, type: ahead.type, name: ahead.name } };
+    return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob).flatMap((job) => {
+      // One that waits for a change and not for a time has none that could be over.
+      if (!isScheduled(job) || this.startedAt.has(job.id) || job.schedule.startsWith("@")) return [];
+      const waits = common ?? (NEEDS_ROOM.has(job.type) && isPausedForSpace(this.db) ? { why: "no_room" as const } : undefined);
+      const slot = waits && previousSlot(job.schedule, now, jobTimeZone(job, timeZone).timeZone);
+      return waits && slot && slot > this.handledUntil(job.id, now) ? [{ id: job.id, name: job.name, since: slot.toISOString(), waits }] : [];
+    });
   }
 
   /** Real persisted finishes only; no speculative completion from a live row. */

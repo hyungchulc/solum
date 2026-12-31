@@ -76,8 +76,10 @@ export function planSteps(db: OneDb, steps: readonly PlannedStep[], { programs =
   const most = Math.max(1, Math.min(NIGHT_PROGRAMS, programs - taskPrograms(db, now) - Number(local)));
   const lanes = { own: OWN_WORK, model: most, local: 1 };
   const stateOf = ({ step, state }: PlannedStep): QueueTaskState => state === "waiting" ? "queued" : state === "running" ? "running" : state === "not_run" || state === "stopped" || state === "interrupted" || state === "error" && step.onFailure === "stop" ? "failed" : "succeeded";
+  // One that only reads or copies waits for the end of another, whatever that end was. A failed cleanup is no reason to have no backup.
+  const needs = ({ step: { kind }, waitsFor: earlier }: PlannedStep) => PLACES[kind]?.changes ? earlier : earlier.filter((index) => ["waiting", "running"].includes(steps[index]!.state));
   const plan = planQueue(steps.map((item, index) => ({
-    id: String(index), state: stateOf(item), dependsOn: item.waitsFor.map(String), lane: isLocal(item.step) ? "local" : asksModel(item.step.kind) ? "model" : "own",
+    id: String(index), state: stateOf(item), dependsOn: needs(item).map(String), lane: isLocal(item.step) ? "local" : asksModel(item.step.kind) ? "model" : "own",
   })), { concurrent: OWN_WORK + most + 1, lanes });
   const waits = new Map<number, LiveWait>(), held: number[] = [];
   for (const wait of plan.waiting) {

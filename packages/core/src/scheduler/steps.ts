@@ -45,7 +45,7 @@ export interface PipelineStep {
   id: string;
   kind: StepKind;
   enabled: boolean;
-  /** Whether a failure ends the run. */
+  /** Whether what waits for it still runs after a failure. What does not wait for it always does. */
   onFailure: "stop" | "continue";
   prompt?: PromptSettings;
   /** Of a pass in the Memory Forest. */
@@ -227,7 +227,7 @@ const isKind = (value: unknown): value is StepKind => typeof value === "string" 
 /** For the app, without the code. */
 export const stepCatalog = (): StepInfo[] => Object.values(STEPS).map(({ run: _, ...info }) => info);
 
-/** What the nightly job did before it had steps, in the same order. A failure has always ended it. */
+/** What the nightly job did before it had steps, in the same order. */
 export const defaultSteps = (): PipelineStep[] =>
   (["old_captures", "old_pictures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"] as const)
     .map((kind) => ({ id: kind, kind, enabled: true, onFailure: "stop" }));

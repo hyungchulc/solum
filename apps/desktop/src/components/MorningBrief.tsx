@@ -39,7 +39,7 @@ export function MorningBrief({ data, open, go }: { data: Bootstrap; open: (recor
   }
   const follow = ({ record, notice }: BriefItem) => {
     if (record) return open(record.id)
-    if (notice!.kind === 'task_ended') return open(notice!.recordId)
+    if (notice!.kind === 'task_ended' || notice!.kind === 'task_waiting') return open(notice!.recordId)
     go(noticePage(notice!), notice!.kind === 'meeting_summary' ? notice!.recordId : undefined)
   }
   return <section className="card first-card" style={{ gridColumn: '1 / -1' }} aria-label={t('This morning')}>

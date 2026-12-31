@@ -3,6 +3,7 @@ import type {LiveWork} from '../../../../packages/core/src/activity/liveActivity
 import type {Api} from '../api'
 import {useApi} from '../workspace'
 import {useI18n} from '../i18n'
+import {waitText} from '../runText'
 import {TaskReceipt} from './TaskReceipt'
 import {errorMessage} from './ui'
 
@@ -14,7 +15,7 @@ type Detail={kind:'task';receipt:Receipt}|{kind:'inbox';task:Inbox}|{kind:'job';
 /** The live row is only a pointer. Read exact local records on user click,
  * never automatically send work, and never retry uncertain execution. */
 export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRecord}:{item:LiveWork;modelName:(id:string)=>string;onOpenModelSettings?:()=>void;onOpenRecord?:(id:string)=>Promise<unknown>|void}){
-  const api=useApi(),{t}=useI18n(),[detail,setDetail]=useState<Detail>(),[problem,setProblem]=useState(''),[valid,setValid]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('')
+  const api=useApi(),{t,locale}=useI18n(),[detail,setDetail]=useState<Detail>(),[problem,setProblem]=useState(''),[valid,setValid]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('')
   const translate=useRef(t);translate.current=t
   const alive=useRef(false),request=useRef<AbortController|undefined>(undefined),actionLock=useRef(false),latest=useRef(item);latest.current=item
   const read=useCallback(async()=>{
@@ -58,6 +59,7 @@ export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRec
   return <div className="activity-detail-body">
     <p><strong>{t('Model')}:</strong> {item.model?modelName(item.model):item.agent}</p>
     <p className="muted">{t('Began')}: <time dateTime={item.startedAt}>{date(item.startedAt)}</time>{item.finishedAt&&<> · {t('Finished')}: <time dateTime={item.finishedAt}>{date(item.finishedAt)}</time></>}</p>
+    {item.waits&&<p>{waitText(item.waits,t,locale)}</p>}
     {!valid&&<p role="status">{t(detail?'Activity status not verified.':'No detailed receipt available yet.')}</p>}
     {(problem||actionError)&&<p role="alert">{problem||actionError}</p>}
     {detail?.kind==='inbox'&&<><h3>{t('Instructions')}</h3><pre>{detail.task.text}</pre><p>{t('Status')}: {t(detail.task.state==='claimed'?'Running':detail.task.state==='waiting'?'Waiting':detail.task.state==='silent'?'No word from the agent':detail.task.state==='done'?'Done':detail.task.state==='cancelled'?'Cancelled':'Failed')}</p>
@@ -66,6 +68,7 @@ export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRec
       {!!detail.task.late.length&&<><h3>{t('Late answers')}</h3>{detail.task.late.map((answer,index)=><div key={index}><time>{date(answer.at)}</time><pre>{answer.text}</pre></div>)}</>}
     </>}
     {detail?.kind==='job'&&<>{detail.job.run&&<><h3>{t('Results')}</h3><p>{detail.job.run.summary}</p></>}{detail.job.steps.map(step=><section key={step.stepId} className="activity-step"><h3>{step.name??step.kind}</h3><p>{step.modelId?modelName(step.modelId):'Solum'} · {t(({waiting:'Waiting',running:'Running',ok:'Done',error:'Failed',skipped:'Skipped',stopped:'Stopped',interrupted:'Interrupted',not_run:'Not started',off:'Off'} as const)[step.state])}</p>
+      {step.waits&&<p>{waitText(step.waits,t,locale)}</p>}
       {step.prompt&&<><h4>{t('Instructions')}</h4><pre>{step.prompt.prompt}</pre></>}
       {step.summary&&<p>{step.summary}</p>}{step.log&&<><h4>{t('Log')}</h4><pre>{step.log}</pre></>}
     </section>)}</>}

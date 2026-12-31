@@ -429,3 +429,24 @@ it("stops at the per-worker dispatch boundary when Solum goes incognito in the m
   expect(sent).toHaveLength(1);
   expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts WHERE state='running'").get()!.n).toBe(0);
 });
+it("says what each queued worker waits for, and what waits for a yes is in the bell until the yes, a no or another setting",async()=>{
+  const bell=async()=>(await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices.filter(notice=>notice.kind==="task_waiting");
+  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+  await api.close();
+  api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);if(worker.id==="0")await held;return {text:"done",status:"succeeded"};}}));
+  const request="Synthetic direct task",ref={kind:"direct_request" as const,id:"chain",digest:createHash("sha256").update(request).digest("hex")};
+  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});
+  const worker=(id:string,role:string,destination:Destination,dependsOn:string[]=[])=>({id,role,instruction:"Synthetic instruction",dependsOn,deadlineMs:15_000,...route(destination)});
+  const run=api.admit({submissionId:"chain",title:"Chain",request,plan:{main:route(claude),workers:[worker("0","Research",claude),worker("1","Write",codex,["0"]),worker("2","Check",codex)],maxConcurrent:1,budget:{maxTokens:400,maxCostMicros:4000},localOnly:false}});
+  expect(await bell()).toMatchObject([{id:`task-waits:${run.id}`,recordId:run.recordId,title:"Chain",seen:false}]);
+  const other=api.admit(fixture("other"));expect(await bell()).toHaveLength(2);
+  api.cancel(other.id);expect(await bell()).toHaveLength(1);
+  const pending=api.start(run.id,approve(api,run.id),signal());
+  await vi.waitFor(()=>expect(api.activity([]).live.map(({task,status,waits})=>[task,status,waits])).toEqual([
+    ["Chain · Research","running",undefined],["Chain · Write","waiting",{why:"after",names:["Research"]}],["Chain · Check","waiting",{why:"room",most:1}]]));
+  expect(await bell()).toEqual([]);
+  release();expect((await pending).start).toBe("finished");
+  // With a change of who may get it, it needs a new proposal, so nothing waits for a yes there.
+  api.admit(fixture("stale"));expect(await bell()).toHaveLength(1);
+  db.setSetting("privacy.homeLocalOnly",true);db.setSetting("privacy.homeLocalOnly",false);expect(await bell()).toEqual([]);
+});

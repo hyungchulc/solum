@@ -457,6 +457,20 @@ describe("the inbox for agents outside", () => {
     expect((await ok("GET", "")).agents[0]).toMatchObject({ lastRoute: "mcp", tasks: [{ state: "done" }] });
   });
 
+  it("lets one that is slow or silent hold up nobody, neither the next task of the same agent nor another agent, and says what each one waits for", async () => {
+    await open();
+    const slow = await connect(), quick = await connect("muse", "Muse"), ask = async (token: string) => (await outside("POST", "/v1/inbox/claim", { token, body: {} })).data.task;
+    for (const [id, text] of [[slow.id, "Takes days"], [slow.id, "Short one"], [slow.id, "Later"], [quick.id, "Of another"]] as const) await give(id, text, text);
+    expect((await ask(slow.token)).text).toBe("Takes days");
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ? WHERE state = 'claimed'").run(Date.now() - 60_000);
+    for (const [token, text] of [[slow.token, "Short one"], [quick.token, "Of another"]] as const) {
+      const { claim, text: got } = await ask(token);
+      expect([got, (await outside("POST", "/v1/inbox/reply", { token, body: { claim, text: "Done", status: "done" } })).status]).toEqual([text, 200]);
+    }
+    const now = Object.fromEntries(liveActivity(ctx).items.map(({ task, status, waits }) => [task, [status, waits]]));
+    expect(now).toEqual({ "Takes days": ["uncertain", undefined], Later: ["waiting", { why: "agent", name: expect.any(String), seenAt: expect.any(String) }] });
+  });
+
   it("leaves a task with an agent that has gone silent, tells the user, and gives it to the next run only on the user's word", async () => {
     await open();
     const { id, token } = await connect(), task = await give(id, "Call the shop", "k"), ask = async (key: string) => (await outside("POST", "/v1/inbox/claim", { token, body: { key } })).data.task;

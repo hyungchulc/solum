@@ -3,7 +3,7 @@ import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,isAccountProgram,ledgerOf,withoutAccount,
   budgetStatus, getSettings, taskAnswerPayload, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
-  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,type LiveWork,type LiveProject,
+  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,type LiveWork,type LiveProject,taskRoom,taskPolicyRevision,
 } from "@solum/core";
 import { HttpError } from "./refuse.js";
 import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
@@ -109,9 +109,8 @@ export class TaskLifecycle {
     // a malformed restriction fails closed. Monotonic triggers invalidate even off/on/off within one clock tick.
     const local=this.db.sqlite.prepare("SELECT value FROM settings WHERE key='privacy.homeLocalOnly'").get()?.value;
     const safe=isSafeMode(this.db.workspaceDir);
-    const revision=this.db.sqlite.prepare("SELECT revision FROM task_api_policy WHERE singleton=1").get()!.revision;
     return { provenance:"user_direct",workspace:workspaceKey(this.db),
-      policyRevision:hash([revision,safe]),localOnly:safe||(local!==undefined&&local!=="false") } as const;
+      policyRevision:taskPolicyRevision(this.db),localOnly:safe||(local!==undefined&&local!=="false") } as const;
   }
   private authority(plan:TaskPlan):TaskAdmissionAuthority {
     return {...this.policy(),recipients:grants(plan),maxWorkers:4,maxConcurrent:MAX_CONCURRENT,budget:plan.budget};
@@ -439,7 +438,9 @@ export class TaskLifecycle {
         }
         if(owned&&run.state==="admitted"&&worker.state==="sending"){live.push(item("running","sending"));represented++;continue;}
         if(owned&&run.state==="admitted"&&worker.state==="claimed"){live.push(item("waiting","reserved"));represented++;continue;}
-        if(owned&&run.state==="admitted"&&worker.state==="queued"){live.push(item("waiting","queued"));represented++;continue;}
+        if(owned&&run.state==="admitted"&&worker.state==="queued"){
+          const needs=planned.dependsOn.filter(other=>workers.some(one=>one.workerId===other&&one.state!=="succeeded"));
+          live.push({...item("waiting","queued"),waits:needs.length?{why:"after",names:needs.map(other=>planWorkers.get(other)?.role??other)}:{why:"room",most:taskRoom(this.db,run.plan.maxConcurrent)}});represented++;continue;}
         if(worker.state==="succeeded"&&recentAt(finishedAt))recent.push(item("done","succeeded",finishedAt));
         else if(worker.state==="failed"&&recentAt(finishedAt))recent.push(item("failed","failed",finishedAt));
         else if(worker.state==="cancelled"&&recentAt(finishedAt))recent.push(item("cancelled","cancelled",finishedAt));
