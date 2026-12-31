@@ -29,6 +29,13 @@ extern void solum_download_test_hook(int phase, int dirfd, int stagefd, const ch
 #define HOOK(phase,dir,stagefd,stage) ((void)0)
 #endif
 
+#ifdef __linux__
+/* Many distributions let the group write by default, because each user has a
+ * group of their own with the number of the user. No other group may. */
+static bool shared(const struct stat *st){return (st->st_mode&0002)||((st->st_mode&0020)&&st->st_gid!=st->st_uid);}
+#else
+static bool shared(const struct stat *st){return (st->st_mode&0022)!=0;}
+#endif
 static bool same(const struct stat *a,const struct stat *b) {
     return a->st_dev==b->st_dev && a->st_ino==b->st_ino;
 }
@@ -55,7 +62,7 @@ static int directory(const char *path) {
 }
 static bool bound(const char *path,const struct stat *expected) {
     int fd=directory(path);struct stat st;
-    bool ok=fd>=0&&fstat(fd,&st)==0&&same(&st,expected)&&st.st_uid==geteuid()&&!(st.st_mode&0022);
+    bool ok=fd>=0&&fstat(fd,&st)==0&&same(&st,expected)&&st.st_uid==geteuid()&&!shared(&st);
     if(fd>=0)close(fd);
     return ok;
 }
@@ -89,7 +96,7 @@ int solum_write_download(const char *folder,const char *name,const unsigned char
     bool stage_known=false,file_known=false;
     char stage[80]={0},final[256]={0};
     if(dir<0)return 1;
-    if(fstat(dir,&owner)<0||owner.st_uid!=geteuid()||!S_ISDIR(owner.st_mode)||(owner.st_mode&0022))goto done;
+    if(fstat(dir,&owner)<0||owner.st_uid!=geteuid()||!S_ISDIR(owner.st_mode)||shared(&owner))goto done;
     HOOK(1,dir,-1,stage);
     if(!bound(folder,&owner))goto done;
     for(unsigned attempt=0;attempt<8;attempt++){

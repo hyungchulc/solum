@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { launcherOf } from "../adapters/localAgents.js";
 import type { McpServerInfo, NewMcpServer } from "../adapters/mcpServers.js";
 import type { OneDb } from "../db/oneDb.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 import { insteadOfCursor, programProblem } from "../models/programs.js";
 import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
 import { secretParts, SHORTEST_SECRET } from "../adapters/mcpSession.js";
-import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, isUsedHere, readEntry, programIdentity, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
+import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, isUsedHere, readEntry, programIdentity, runCli, startedBy, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
 import { ConfigError, contentOf, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
 import { assertText, checkedName, checkedSpec, downloadsFrom, joinCommand, samePlace, type ServerSpec } from "./server.js";
@@ -225,6 +226,8 @@ export class Extensions {
     const found: FoundServer[] = [];
     for (const [id, read] of reads) if (!(read instanceof Error)) for (const table of read.tables) for (const [name, entry] of this.entries(read, table)) {
       const seen = readEntry(CLIS[id], name, entry);
+      // Solum itself, for one agent alone. Taken over for others, it would let them in as that one.
+      if (startedBy(entry)[0] === launcherOf(this.db.workspaceDir)) continue;
       if (!rows.some((row) => row.name.toLowerCase() === name.toLowerCase() || samePlace(row.spec, seen))) found.push(this.found(id, name, entry));
     }
     return { clis, items, found, choices: this.choices() };
@@ -235,6 +238,7 @@ export class Extensions {
     const read = this.read(CLIS[cli]), entry = read.tables.map((table) => entryAt(read.root, table, name)).find((value) => value !== undefined);
     if (entry === undefined) throw told(TypeError, "This server is not there any more.");
     const { problem, bare: _, more: __, ...spec } = readEntry(CLIS[cli], name, entry);
+    if (startedBy(entry)[0] === launcherOf(this.db.workspaceDir)) throw new TypeError("This is Solum itself, for this agent alone.");
     if (problem) throw problem;
     return this.insert(this.checked({ ...spec, name: as, title: name.length > 80 ? as : name, source: { type: "found", ref: CLIS[cli].name } }));
   }

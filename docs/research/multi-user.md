@@ -33,7 +33,7 @@ The access control itself (lists, reading for an asker, memory from answers, the
 | --- | --- | --- |
 | Reach | `127.0.0.1` only. No password: a local program has the user's authority | `daemon/src/server.ts`, `handle` in `app.ts`, `docs/security.md` |
 | Identity | Every REST change is by `desktop_ui`, every MCP call is `agent_service`. No table of people | `UI_ACTOR` in `app.ts`, `MCP_PROVENANCE` in `mcp.ts` |
-| Messengers | One chat for each. All its people get answers from the same notes | `channelRuntime.ts` |
+| Messengers | One or more chats for each. All their people get answers from the same notes | `channelRuntime.ts` |
 | Models | Starts `claude` or `codex` with the login of solumd's own account | `runCli` in `providers.ts` |
 
 Two parts help: `createSolumContext` takes a workspace folder, and `updateRecordIf` refuses an edit when the record has changed.
