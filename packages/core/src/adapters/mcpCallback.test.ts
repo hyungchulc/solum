@@ -18,7 +18,7 @@ it("shows its page in the language of the app", async () => {
 });
 
 it.each([
-  ["de-AT,de;q=0.9,en;q=0.8", "de"], ["zh-TW,zh;q=0.9", "zh-Hant"], ["zh-CN", "zh-Hans"], ["pt-PT", "pt-BR"], ["ko", "ko"], ["sv-SE,sv", "en"], ["*", "en"], [undefined, "en"],
+  ["de-AT,de;q=0.9,en;q=0.8", "de"], ["zh-TW,zh;q=0.9", "zh-Hant"], ["zh-CN", "zh-Hans"], ["pt-PT", "pt-BR"], ["ko", "ko"], ["sv-SE,sv", "sv"], ["it-IT,it", "en"], ["*", "en"], [undefined, "en"],
 ])("goes by the browser when the app follows the system: %s is %s", async (asks, language) => {
   expect(await pageFor("system", asks)).toContain(`lang="${language}"`);
 });

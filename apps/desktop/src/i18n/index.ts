@@ -32,6 +32,7 @@ export const LOCALES: Record<SupportedLocale, Locale> = {
   'pt-BR': { name: 'Português (Brasil)', intl: 'pt-BR', load: async () => (await import('./locales/pt-BR')).ptBR },
   fr: { name: 'Français', intl: 'fr-FR', load: async () => (await import('./locales/fr')).fr },
   de: { name: 'Deutsch', intl: 'de-DE', load: async () => (await import('./locales/de')).de },
+  sv: { name: 'Svenska', intl: 'sv-SE', load: async () => (await import('./locales/sv')).sv },
 }
 export const RTL_LOCALES: readonly string[] = ['ar', 'fa', 'he', 'ur']
 export const languageStorageKey = 'solum.language'
