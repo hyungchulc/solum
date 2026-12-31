@@ -21,7 +21,7 @@ const fixture = (): Bootstrap => ({
   savedViews: [], captures: { total: 0, listed: 0 }, records: [record('a', 'Launch note'), meeting], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [memory], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: '' } } }, exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: '', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 const cited = { at, updatedAt: at, cited: true }
 const turn = homeTurnFixture('When is the launch?', {
@@ -154,4 +154,21 @@ describe('the timeline and Quick Ask', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Show on Home' })[0]!)
     await waitFor(() => expect(expand).toHaveBeenCalledTimes(1))
   })
+})
+
+it('lead to the card of what a connected service gave, with a link only to Google, and say what was not asked', async () => {
+  const from = (label: string, more: object) => ({ label, place: 'gmail' as const, title: 'Order', ...more })
+  render(<ChatAnswer modelName={id => id} answer={{ ...turn, recordContext: undefined, memoryContext: undefined, context: [], reply: 'It costs 47 [C1], see [C2].', tools: [
+    { server: 'Gmail', tool: 'search_connected', input: { query: 'order' }, outcome: 'answered', text: 'Found: [C1], [C2].', looked: [{ place: 'gmail', found: 2 }], sources: [from('[C1]', { link: 'https://mail.google.com/mail/#all/t1', at, account: 'o***@example.test', cited: true }), from('[C2]', { place: 'apple_mail', title: 'Offer', link: 'https://evil.example/' })] },
+    { server: 'Google Calendar', tool: 'search_connected', input: {}, outcome: 'unused', text: '', looked: [{ place: 'google_calendar', found: null }] },
+    { server: 'Google Drive', tool: 'search_connected', input: {}, outcome: 'unused', text: '', looked: [{ place: 'google_drive', found: null, why: 'signed_out' }] },
+  ] }}/>)
+  screen.getByText('Could not look here, so something may be there all the same: Google Calendar')
+  screen.getByText(/Google does not let Solum in any more/)
+  fireEvent.click(button('[C1]'))
+  const card = document.activeElement as HTMLElement
+  expect([card.dataset.chatCitation, card.textContent]).toEqual(['[C1]', expect.stringMatching(/Order.*Mail in Gmail · o\*\*\*@example\.test · .*Cited by the model/)])
+  expect(within(card).getByRole('link', { name: 'Open at Google' }).getAttribute('href')).toBe('https://mail.google.com/mail/#all/t1')
+  fireEvent.click(button('[C2]'))
+  expect(within(document.activeElement as HTMLElement).queryByRole('link')).toBeNull()
 })

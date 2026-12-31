@@ -491,7 +491,8 @@ describe("what this list goes by", () => {
       "packages/core/src/recovery/recovery.ts",
       // Puts what one of the others in this list has written in the place of the old one (#830).
       "packages/core/src/replaceFile.ts",
-      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
+      // A full-size picture in the folder of an import, from where it moves to uploads/ (#131).
+      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseFrames.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",
@@ -503,6 +504,8 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // Only tests use this stand-in for the helper that records the screen. It writes into the folder of the test.
+      "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
@@ -553,7 +556,10 @@ describe("what this list goes by", () => {
       "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
-      // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
+      // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
+      "packages/daemon/src/movieFrames.ts",
+      "packages/daemon/src/nativeCapture.testPrograms.ts",
+      // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
       "packages/daemon/src/nativeSpeechOwner.ts",
@@ -566,7 +572,7 @@ describe("what this list goes by", () => {
       // Only reads the history folders of Claude Code and Codex (transcripts and sessions); never ~/.claude.json, config.toml, auth.json or any credential file (#622).
       "packages/core/src/agentHistory/records.ts", "packages/core/src/agentHistory/sources.ts",
       "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts",
-      ...["de", "es", "fr", "pt-BR", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
+      ...["de", "es", "fr", "pt-BR", "sv", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
     ]);
   });
 
@@ -610,42 +616,24 @@ describe("what this list goes by", () => {
       "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata", "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
     ]], ["managed_daemon.rs", [
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
-      // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
+      // Metadata of the fixed packaged helpers for speech and for the screen + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
       // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace. Windows has a trait of the same name for it.
       "fs::OpenOptionsExt", "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
-      // Only disposable fixture files: never start the synthetic executable.
-      "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::set_permissions",
+      // Only disposable fixture files: never start the synthetic executables for speech and for the screen.
+      "fs::create_dir_all", "fs::write", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::set_permissions", "fs::Permissions", "fs::set_permissions", "fs::Permissions", "fs::set_permissions",
       "fs::Permissions", "fs::write", "fs::remove_file", "fs::remove_file",
-    ]], ["native_capture_identity.rs", [
-      // Production only checks the metadata of canonical packaged code; the remaining writes, symlink and cleanup are isolated test fixtures.
-      "fs,", "fs::{MetadataExt, PermissionsExt}", "fs::symlink_metadata", "fs::symlink_metadata",
-      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
-    ]], ["native_capture_writer_bridge.rs", [
-      // Isolated synthetic cross-language fixture scratch only.
-      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir",
     ]], ["quick_ask_apps.rs", [
       // Read-only bundle metadata for explicit app selection; writes only in test fixtures.
       "fs,","fs::MetadataExt","fs::symlink_metadata","fs::symlink_metadata","fs::symlink_metadata","fs::read_dir","fs::symlink_metadata","fs::symlink","fs::create_dir","fs::create_dir_all","fs::write","fs::write","fs::remove_dir_all",
     ]]]);
-    // The native shell only plugs in notifications, and on Linux its own answer to the window's request for the microphone. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
+    // The native shell only plugs in notifications, and on Linux its own answer to the window's request for the microphone.
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification", "linux_media"]);
-    // Capture v2 has one dormant native-only fixed nested child spawn, not an IPC command or a persistent service.
-    // Explicitly audit the exact libc launch/signal/wait references rather than permit arbitrary native process execution.
-    const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/g;
-    expect(native.flatMap((path) => {
-      const refs = [...readFileSync(path, "utf8").matchAll(ownedProcess)].map(([name]) => name);
-      return refs.length ? [[basename(path), refs]] : [];
-    })).toEqual([["native_capture_transport.rs", [
-      "libc::posix_spawn_file_actions_t", "libc::posix_spawn_file_actions_destroy",
-      "libc::posix_spawnattr_t", "libc::posix_spawnattr_destroy",
-      "libc::waitpid", "libc::kill", "libc::waitpid", "libc::kill",
-      "libc::posix_spawn_file_actions_init", "libc::posix_spawn_file_actions_addopen",
-      "libc::posix_spawn_file_actions_adddup2", "libc::posix_spawnattr_init",
-      "libc::posix_spawnattr_setflags", "libc::posix_spawn",
-    ]]]);
+    // No process is started, ended or waited for with libc: solumd starts the helper that records the screen, as it starts the one for speech.
+    const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/;
+    expect(native.filter((path) => ownedProcess.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual([]);
     // Timeline compares the current PID to an already-running application's PID only, for safe focus restoration.
     // Permit exactly both read-only std::process::id() expressions in that file, not any other process API or Command::new.
     const selfPid = /\bstd::process::id\(\)/g;
@@ -659,11 +647,6 @@ describe("what this list goes by", () => {
     expect([...readFileSync(oneAtATime, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     // These name a file or a test folder by their own number. They start nothing.
     const named = new Set(["autostart.rs", "desktop_actions.rs"]);
-    const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
-    const writerSource=readFileSync(writerFixture,"utf8");
-    const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
-    expect(writerProduction).not.toMatch(/\bprocess::|Command::new/);
-    expect([...writerTests.matchAll(/\bprocess::Command|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Command","Command::new","Command::new"]);
     // Quick Ask uses only a fixed Info.plist reader and an explicitly selected, revalidated app launch.
     const quick = native.find((path) => basename(path) === "quick_ask_apps.rs")!;
     const quickSource = readFileSync(quick,"utf8");
@@ -671,7 +654,7 @@ describe("what this list goes by", () => {
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
     expect(native.filter((path) => {
       if(path===quick)return false;
-      const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
+      const source = readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
