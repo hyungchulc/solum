@@ -9,6 +9,7 @@ export { contentDigest, forestIdentity, forestIntake, importAgentHistory, normal
 export { isPrivateMark, isoOf, limitedText, scanExport, scanLocal, type AgentRecordRole, type ReadAgentRecord, type SourceScan } from "./records.js";
 export { AGENT_HISTORY_SCHEMA, AgentHistoryStore, type AgentHistoryImportRow, type AgentHistoryImportState, type StagedAgentRecord, type StoredAgentRecord } from "./store.js";
 export {
-  goOnWithHistoryPages, historyRuns, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, unfinishedHistoryRun,
-  type HistoryAsk, type HistoryMaker, type HistoryPagesPreview, type HistoryPageState, type HistoryRun, type HistoryRunState, type HistoryTakenBack,
+  goOnWithHistoryPages, historyMessages, historyRuns, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, unfinishedHistoryRun,
+  type HistoryAsk, type HistoryMaker, type HistoryMessage, type HistoryPagesPreview, type HistoryPageState, type HistoryRun, type HistoryRunState, type HistoryTakenBack,
 } from "./pages.js";
+export type { HistoryForest, HistoryForestKeeper, HistoryForestRun } from "./toForest.js";

@@ -77,6 +77,29 @@ it('cannot be pressed when macOS has no such service or the state cannot be read
   expect(login().disabled).toBe(true)
 })
 
+it('has the switch on Linux too, in words that fit there', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+  const answer = invoke.getMockImplementation()!
+  show(); await ready()
+  expect(screen.getByText('Opens Solum when you log in to this computer.')).toBeTruthy()
+  fireEvent.click(login())
+  await waitFor(() => expect(login().getAttribute('aria-checked')).toBe('true'))
+  expect(sets()).toEqual([true])
+  // Switched off in the system while Solum was behind.
+  os = 'disabled'
+  act(() => { window.dispatchEvent(new Event('focus')) })
+  await waitFor(() => expect(login().getAttribute('aria-checked')).toBe('false'))
+  invoke.mockImplementation(async (name: string, input) => { if (name === 'set_login_item') throw new Error('The system refused the change'); return answer(name, input) })
+  await ready(); fireEvent.click(login())
+  expect((await screen.findByRole('alert')).textContent).toBe('The system did not change this. It is as it was before.')
+  cleanup()
+  os = 'unsupported'
+  show()
+  expect(await screen.findByText(/This needs the installed app, in a folder/)).toBeTruthy()
+  expect(login().disabled).toBe(true)
+  expect(document.body.textContent).not.toMatch(/macOS did not|macOS 13|this Mac\./)
+})
+
 it('has no switch in a browser or on another system, and asks nothing', async () => {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
   show()

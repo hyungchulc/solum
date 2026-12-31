@@ -353,3 +353,26 @@ it("starts a program again for the next call when it ended during one, and goes 
   ]);
   expect(starts() - before).toBe(3);
 });
+
+it("asks in private mode before a free tool gets personal data, shows the real values, and lets it run where there are none", async () => {
+  updateSettings(db, { privacy: { privateMode: true } });
+  const message = "Find mail of kim@example.com about the flight";
+  plans(use("s1.find", { q: "flight" }), use("s1.find", { q: "from:[EMAIL_1]" }), done);
+  const chat = run({ message }), call = await chat.next();
+  // The first call had nothing personal in it. The model never saw the address, and the user sees what the tool would get.
+  expect(calls).toEqual(['mail.find {"q":"flight"}']); expect(asked().join()).not.toContain("kim@example.com");
+  expect(call).toMatchObject({ tool: "find", input: { q: "from:kim@example.com" }, personal: ["email"] });
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls.at(-1)).toBe('mail.find {"q":"from:kim@example.com"}');
+  // "Always" is for the tool. What is personal is asked about each time.
+  calls.length = 0; plans(use("s1.find", { q: "[EMAIL_1]" }), done);
+  expect(await run({ message }).next()).toMatchObject({ personal: ["email"] }); expect(calls).toEqual([]);
+  updateSettings(db, { privacy: { privateMode: false } }); plans(use("s1.find", { q: "kim@example.com" }), done);
+  expect(await run({ message }).next()).toBeUndefined(); expect(calls).toHaveLength(1);
+});
+
+it("asks too when private mode is switched on while the server of a free tool starts", async () => {
+  opening = () => { updateSettings(db, { privacy: { privateMode: true } }); };
+  plans(use("s1.find", { q: "kim@example.com" }), done);
+  expect(await run().next()).toMatchObject({ tool: "find", personal: ["email"] }); expect(calls).toEqual([]);
+});

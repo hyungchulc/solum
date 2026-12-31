@@ -1,8 +1,10 @@
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { CREDENTIAL_SHAPE, PRIVATE_HOME, showableAgentId } from '../../../../packages/core/src/memory/forestAgentName'
+import type { MemoryLayer } from '../../../../packages/core/src/types'
 import { openedAsk } from '../openedAsk'
 import { formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { layers as LAYER_NAMES } from './memoryLayers'
 import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
 
 /**
@@ -16,7 +18,12 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  * - Nothing is allowed without an explicit yes. An agent with no grant, a switched-off, expired or revoked grant, or
  *   a page outside its scope is refused on every request (the daemon reads the saved row for each check). The card
  *   states this at the top and marks each saved grant `Can read`, `Switched off`, `Expired` or `Revoked`.
- * - The scope is shown in words (`All pages`, `Folders: …`, `Tags: …`) and the mode as `Read only` or
+ * - `Switch off` closes it at once and keeps what was chosen, and `Switch on` opens exactly the permission that the row
+ *   shows: the request names the state of the row, so one that was changed meanwhile is not switched on. A permission that was
+ *   revoked or has ended has no such switch.
+ * - The form offers the folders, tags and layers that the memory has now (`/api/forest-grants/choices`). They are only a help:
+ *   other folders and tags can be written, and nothing is chosen by itself.
+ * - The scope is shown in words (`All pages`, `Folders: …`, `Tags: …`, `Layers: …`) and the mode as `Read only` or
  *   `Read and propose changes`. A folders or tags scope with no listed value allows no page. A list row summarizes
  *   a long scope after twelve values; the confirmation before saving always lists every selected value.
  * - An ask is answered with `Allow…`, which only opens the form, or with `Do not allow`, which keeps everything closed.
@@ -56,7 +63,7 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  *   generic sentence with the list read again — the rejection's message is never rendered.
  */
 
-export const FOREST_GRANT_SCOPE_KINDS = ['all', 'folders', 'tags'] as const
+export const FOREST_GRANT_SCOPE_KINDS = ['all', 'layers', 'folders', 'tags'] as const
 export type ForestGrantScopeKind = (typeof FOREST_GRANT_SCOPE_KINDS)[number]
 export const FOREST_GRANT_MODES = ['read-only', 'propose'] as const
 export type ForestGrantModeValue = (typeof FOREST_GRANT_MODES)[number]
@@ -69,6 +76,7 @@ export type ForestGrantScopeView =
   | { kind: 'all' }
   | { kind: 'folders'; folders: string[] }
   | { kind: 'tags'; tags: string[] }
+  | { kind: 'layers'; layers: MemoryLayer[] }
 
 /** One saved grant, built only from the typed fields below; any other key in a row is dropped. */
 export interface ForestGrantView {
@@ -83,6 +91,8 @@ export interface ForestGrantView {
   revokedAt?: string
   /** The agent of an inbox token, and not only a name. */
   viaInbox?: true
+  /** An agent on this computer that the user has let in, known by its key. */
+  onThisComputer?: true
 }
 
 /** One recorded one-time prompt: an agent that asked for access and was not granted yet (asked or declined). */
@@ -93,6 +103,8 @@ export interface ForestPromptView {
   askedAt: string
   declinedAt?: string
   viaInbox?: true
+  /** An agent on this computer that the user has let in, known by its key. */
+  onThisComputer?: true
 }
 
 /** `GET /api/forest-grants`, and the status part carried by every write answer. */
@@ -121,6 +133,10 @@ export interface ForestGrantsClient {
   revoke: (agentId: string) => Promise<unknown>
   /** `POST /api/forest-grants/:agentId/decline`; the answer carries the new status. */
   decline: (agentId: string) => Promise<unknown>
+  /** `POST /api/forest-grants/:agentId/enable` or `/disable`, with the `updatedAt` of the row that the user has looked at. */
+  turn?: (agentId: string, on: boolean, seen: string) => Promise<unknown>
+  /** `GET /api/forest-grants/choices`, to choose from. Without it, folders and tags are only written. */
+  choices?: (signal?: AbortSignal) => Promise<unknown>
 }
 
 export interface ForestGrantsCardProps {
@@ -146,7 +162,7 @@ export interface ForestGrantFormInput {
 }
 
 export type ForestGrantFormError =
-  | 'agentId' | 'agentName' | 'scopeKind' | 'foldersEmpty' | 'tagsEmpty'
+  | 'agentId' | 'agentName' | 'scopeKind' | 'foldersEmpty' | 'tagsEmpty' | 'layersEmpty'
   | 'folderValue' | 'tagValue' | 'scopeTooMany' | 'mode' | 'expiry'
 
 export type ForestGrantBuildResult =
@@ -173,7 +189,24 @@ const COPY = {
   stateDisabled: 'Switched off',
   stateExpired: 'Expired',
   stateRevoked: 'Revoked',
-  disabledNote: 'Switched off. The agent’s next read is refused until you allow it again.',
+  disabledNote: 'Switched off. The agent reads nothing until you switch it on again. What you have chosen for it stays.',
+  switchOff: 'Switch off',
+  switchOn: 'Switch on',
+  switchedOffNotice: 'Switched off. The next read from this agent is refused.',
+  switchedOnNotice: 'Switched on. The agent can read the scope shown from its next request.',
+  switchFailed: 'Whether the switch was saved is unconfirmed: the reply was refused or lost. The list was read again to show its current state.',
+  scopeLayersPrefix: 'Layers',
+  scopeLayersOption: 'Only these layers',
+  layersLabel: 'Layers of the memory',
+  layersHint: 'A layer covers all of its pages, also those that are added later.',
+  errLayersEmpty: 'Choose at least one layer.',
+  choicesFolders: 'Folders in your memory now',
+  choicesTags: 'Tags in your memory now',
+  choicesLoading: 'Looking at what is in your memory…',
+  choicesFailed: 'Solum could not list what is in your memory now. Write it yourself.',
+  choicesUnlisted: 'This memory gives out no list of its folders and tags. Write them yourself.',
+  choicesNone: 'There is none in your memory now.',
+  choicesMore: 'There can be more than these. Write others yourself.',
   expiredNote: 'The permission expired. The agent’s next read is refused until you allow it again.',
   revokedNote: 'Revoked for good. Allowing the agent again needs a new explicit grant.',
   scopeLabel: 'Scope',
@@ -204,6 +237,7 @@ const COPY = {
   promptDeclinedLine: 'You said no. It reads nothing, and Solum does not ask you about it again.',
   promptDecline: 'Do not allow',
   onlyAName: 'The name is only what the agent calls itself, and Solum cannot check it. Every program that gives this name gets what you allow.',
+  byKey: 'It is an agent on this computer that you have let in under Connections, with a key of its own.',
   byToken: 'It comes in through the inbox, with the token that you gave it.',
   declinedNotice: 'Declined. The agent reads nothing, and Solum does not ask you about it again.',
   declineFailed: 'Whether the no was saved is unconfirmed: the reply was refused or lost. The list was read again to show its current state.',
@@ -237,7 +271,7 @@ const COPY = {
   formClose: 'Close',
   errAgentId: 'Enter the name that the agent gives: at most 120 characters, and nothing that looks like a key or like a folder of yours.',
   errAgentName: 'The agent name must be at most 200 characters, with no control characters.',
-  errScopeKind: 'Choose what the agent may read: all pages, folders or tags.',
+  errScopeKind: 'Choose what the agent may read: all pages, layers, folders or tags.',
   errFoldersEmpty: 'Add at least one folder.',
   errTagsEmpty: 'Add at least one tag.',
   errFolderValue: 'Each folder must be a relative path like 02-ltm/projects: no leading or trailing slash, no backslashes, no . or .. segments, no wildcards, and not Solum’s own metadata folder.',
@@ -254,6 +288,7 @@ const COPY = {
 } as const satisfies Record<string, MessageKey>
 
 const SCOPE_VALUES_SHOWN = 12
+const LAYERS = Object.keys(LAYER_NAMES) as MemoryLayer[]
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/
 
 type Dict = Record<string, unknown>
@@ -361,6 +396,10 @@ export function buildForestGrantRequest(input: ForestGrantFormInput, now: number
     }
     const values = uniqueValues(cleaned)
     scope = input.scopeKind === 'folders' ? { kind: 'folders', folders: values } : { kind: 'tags', tags: values }
+  } else if (input.scopeKind === 'layers') {
+    const chosen = scopeLines(input.scopeValues), layers = LAYERS.filter(layer => chosen.includes(layer))
+    if (layers.length === 0) return { ok: false, error: 'layersEmpty' }
+    scope = { kind: 'layers', layers }
   } else {
     return { ok: false, error: 'scopeKind' }
   }
@@ -417,7 +456,19 @@ function parseScope(value: unknown): ForestGrantScopeView | undefined {
     }
     return { kind: 'tags', tags: uniqueValues(tags) }
   }
+  if (value.kind === 'layers') {
+    const named = value.layers
+    return Array.isArray(named) ? { kind: 'layers', layers: LAYERS.filter(layer => named.includes(layer)) } : undefined
+  }
   return undefined
+}
+
+/** What the form offers. Anything that could not be a scope is left out. */
+interface Choices { folders: string[]; tags: string[]; layers: MemoryLayer[]; more: boolean; unlisted: boolean }
+export function parseForestChoices(value: unknown): Choices | undefined {
+  if (!isDict(value) || !Array.isArray(value.folders) || !Array.isArray(value.tags) || !Array.isArray(value.layers)) return undefined
+  const named = value.layers, texts = (all: unknown[], clean: (raw: string) => string | undefined) => uniqueValues(all.flatMap(one => typeof one === 'string' ? clean(one) ?? [] : []))
+  return { folders: texts(value.folders, cleanFolderScopeValue), tags: texts(value.tags, cleanTagScopeValue), layers: LAYERS.filter(layer => named.includes(layer)), more: value.more === true, unlisted: value.unlisted === true }
 }
 
 function parseGrant(value: unknown): ForestGrantView | undefined {
@@ -442,6 +493,7 @@ function parseGrant(value: unknown): ForestGrantView | undefined {
     ...(isTime(value.expiresAt) && { expiresAt: value.expiresAt }),
     ...(isTime(value.revokedAt) && { revokedAt: value.revokedAt }),
     ...(value.viaInbox === true && { viaInbox: true as const }),
+    ...(value.onThisComputer === true && { onThisComputer: true as const }),
   }
 }
 
@@ -459,6 +511,7 @@ function parsePrompt(value: unknown): ForestPromptView | undefined {
     ...(agentName !== undefined && { agentName }),
     ...(isTime(value.declinedAt) && { declinedAt: value.declinedAt }),
     ...(value.viaInbox === true && { viaInbox: true as const }),
+    ...(value.onThisComputer === true && { onThisComputer: true as const }),
   }
 }
 
@@ -500,7 +553,7 @@ export function parseForestGrantsStatus(value: unknown): ForestGrantsStatusView 
 export function sameForestGrantScope(a: ForestGrantScopeView, b: ForestGrantScopeView): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === 'all' || b.kind === 'all') return true
-  const key = (scope: ForestGrantScopeView) => (scope.kind === 'folders' ? scope.folders : scope.kind === 'tags' ? scope.tags : []).map(value => value.toLowerCase()).sort()
+  const key = (scope: ForestGrantScopeView) => (scope.kind === 'folders' ? scope.folders : scope.kind === 'tags' ? scope.tags : scope.kind === 'layers' ? scope.layers : []).map(value => value.toLowerCase()).sort()
   const left = key(a)
   const right = key(b)
   return left.length === right.length && left.every((value, index) => value === right[index])
@@ -531,6 +584,12 @@ export function revokeAnswerMatches(status: ForestGrantsStatusView, agentId: str
   if (matches.length !== 1) return false
   const grant = matches[0]!
   return grant.revokedAt !== undefined && !grant.enabled
+}
+
+/** Whether a switch shows in the answer: the same permission, on or off. */
+export function turnAnswerMatches(status: ForestGrantsStatusView, before: ForestGrantView, on: boolean): boolean {
+  const grant = status.incomplete ? undefined : status.grants.find(one => one.agentId === before.agentId)
+  return !!grant && grant.enabled === on && !grant.revokedAt && grant.mode === before.mode && sameForestGrantScope(grant.scope, before.scope) && grant.expiresAt === before.expiresAt
 }
 
 /** Whether a no shows in the answer: the agent is declined, and no permission of it is on. */
@@ -568,13 +627,13 @@ type Translate = ReturnType<typeof useI18n>['t']
  */
 function scopeDescription(t: Translate, scope: ForestGrantScopeView, limit: number = SCOPE_VALUES_SHOWN): string {
   if (scope.kind === 'all') return t(COPY.scopeAll)
-  const values = scope.kind === 'folders' ? scope.folders : scope.tags
+  const values = scope.kind === 'folders' ? scope.folders : scope.kind === 'tags' ? scope.tags : scope.layers.map(layer => t(LAYER_NAMES[layer]))
   if (values.length === 0) return t(COPY.scopeNothing)
   const taken = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : values.length
   const shown = values.slice(0, taken).join(', ')
   const rest = values.length - Math.min(values.length, taken)
   const more = rest > 0 ? `, ${t(COPY.moreValues, { count: rest })}` : ''
-  const prefix = t(scope.kind === 'folders' ? COPY.scopeFoldersPrefix : COPY.scopeTagsPrefix)
+  const prefix = t(scope.kind === 'folders' ? COPY.scopeFoldersPrefix : scope.kind === 'tags' ? COPY.scopeTagsPrefix : COPY.scopeLayersPrefix)
   return `${prefix}: ${shown}${more}`
 }
 
@@ -596,6 +655,7 @@ const FORM_ERROR_TEXT: Record<ForestGrantFormError, MessageKey> = {
   scopeKind: COPY.errScopeKind,
   foldersEmpty: COPY.errFoldersEmpty,
   tagsEmpty: COPY.errTagsEmpty,
+  layersEmpty: COPY.errLayersEmpty,
   folderValue: COPY.errFolderValue,
   tagValue: COPY.errTagValue,
   scopeTooMany: COPY.errScopeTooMany,
@@ -603,12 +663,12 @@ const FORM_ERROR_TEXT: Record<ForestGrantFormError, MessageKey> = {
   expiry: COPY.errExpiry,
 }
 
-type WriteKind = 'grant' | 'revoke' | 'decline'
+type WriteKind = 'grant' | 'revoke' | 'decline' | 'on' | 'off'
 type WriteFailure = WriteKind | 'unconfirmed'
 const WRITE_FAILURE_TEXT: Record<WriteFailure, MessageKey> = {
-  grant: COPY.grantFailed, revoke: COPY.revokeFailed, decline: COPY.declineFailed, unconfirmed: COPY.unconfirmedNotice,
+  grant: COPY.grantFailed, revoke: COPY.revokeFailed, decline: COPY.declineFailed, on: COPY.switchFailed, off: COPY.switchFailed, unconfirmed: COPY.unconfirmedNotice,
 }
-const NOTICE_TEXT: Record<WriteKind, MessageKey> = { grant: COPY.grantedNotice, revoke: COPY.revokedNotice, decline: COPY.declinedNotice }
+const NOTICE_TEXT: Record<WriteKind, MessageKey> = { grant: COPY.grantedNotice, revoke: COPY.revokedNotice, decline: COPY.declinedNotice, on: COPY.switchedOnNotice, off: COPY.switchedOffNotice }
 
 const EMPTY_FORM: ForestGrantFormInput = {
   agentId: '', agentName: '', scopeKind: '', scopeValues: '', mode: 'read-only', expiresDate: '',
@@ -620,6 +680,7 @@ interface GrantReview {
   request: ForestGrantRequest
   replacing?: ForestGrantView
   viaInbox?: true
+  onThisComputer?: true
 }
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -640,9 +701,10 @@ interface GrantRowProps {
   onCancelRevoke: () => void
   onConfirmRevoke: () => void
   onChangeAccess: () => void
+  onTurn?: (on: boolean) => void
 }
 
-function GrantRow({ grant, headingId, busy, confirming, onAskRevoke, onCancelRevoke, onConfirmRevoke, onChangeAccess }: GrantRowProps) {
+function GrantRow({ grant, headingId, busy, confirming, onAskRevoke, onCancelRevoke, onConfirmRevoke, onChangeAccess, onTurn }: GrantRowProps) {
   const { t, locale } = useI18n()
   const state = forestGrantState(grant)
   const label = agentLabel(grant)
@@ -671,6 +733,9 @@ function GrantRow({ grant, headingId, busy, confirming, onAskRevoke, onCancelRev
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
+          {onTurn && (state === 'active' || state === 'disabled' && !expiredNow(grant)) && (
+            <button type="button" className="btn" disabled={busy} aria-label={`${t(state === 'active' ? COPY.switchOff : COPY.switchOn)}: ${label}`} onClick={() => onTurn(state !== 'active')}>{t(state === 'active' ? COPY.switchOff : COPY.switchOn)}</button>
+          )}
           {state !== 'revoked' && (
             <button type="button" className="btn danger" disabled={busy} onClick={onAskRevoke}>{t(COPY.revokeAsk)}</button>
           )}
@@ -681,8 +746,19 @@ function GrantRow({ grant, headingId, busy, confirming, onAskRevoke, onCancelRev
   )
 }
 
+const expiredNow = (grant: ForestGrantView) => forestGrantState({ ...grant, enabled: true }) === 'expired'
+
 /** How far Solum knows who this is. */
-const whoLine = (agent: { viaInbox?: true }): MessageKey => agent.viaInbox ? COPY.byToken : COPY.onlyAName
+const whoLine = (agent: { viaInbox?: true; onThisComputer?: true }): MessageKey => agent.viaInbox ? COPY.byToken : agent.onThisComputer ? COPY.byKey : COPY.onlyAName
+
+/** The values to choose from, each on or off. What is on stands in the field too. */
+function Choose({ label, values, chosen, name = value => value, disabled, onChange }: { label: string; values: readonly string[]; chosen: readonly string[]; name?: (value: string) => string; disabled: boolean; onChange: (chosen: string[]) => void }) {
+  const has = (value: string) => chosen.some(one => one.toLowerCase() === value.toLowerCase())
+  return <div role="group" aria-label={label} className="flex flex-wrap gap-1.5 max-h-40 overflow-auto">
+    {values.map(value => <button type="button" key={value} className={`btn !min-h-0 !py-1 break-all ${has(value) ? 'primary' : ''}`} aria-pressed={has(value)} disabled={disabled}
+      onClick={() => onChange(has(value) ? chosen.filter(one => one.toLowerCase() !== value.toLowerCase()) : [...chosen, value])}>{name(value)}</button>)}
+  </div>
+}
 
 interface PromptRowProps {
   prompt: ForestPromptView
@@ -742,6 +818,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
   const [review, setReview] = useState<GrantReview | undefined>(undefined)
   const [opened, setOpened] = useState(0)
   const [gone, setGone] = useState(false)
+  const [choices, setChoices] = useState<Choices | 'failed'>()
   const card = useRef<HTMLElement>(null)
   const formHeading = useRef<HTMLHeadingElement>(null)
   const questionLine = useRef<HTMLParagraphElement>(null)
@@ -865,6 +942,14 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
     await run(client, false)
   }, [applyStatus, client, run, setBusy])
 
+  // Read anew for each form, because pages come and go.
+  useEffect(() => {
+    if (!formOpen || !client.choices) return
+    const stop = new AbortController()
+    setChoices(undefined)
+    client.choices(stop.signal).then(value => { if (!stop.signal.aborted) setChoices(parseForestChoices(value) ?? 'failed') }, () => { if (!stop.signal.aborted) setChoices('failed') })
+    return () => stop.abort()
+  }, [client, formOpen, opened])
   // The keyboard and a screen reader follow to what has just opened, and to what became of it.
   useEffect(() => { if (formOpen) (review ? questionLine : formHeading).current?.focus() }, [formOpen, opened, review])
   useEffect(() => { if (notice) noticeLine.current?.focus() }, [notice])
@@ -894,6 +979,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
       return
     }
     setFormError(undefined)
+    const rowOf = (agentId: string) => [...status?.grants ?? [], ...status?.prompts ?? []].find(row => row.agentId === agentId && (row.viaInbox || row.onThisComputer))
     const replacing = status?.grants.find(grant => grant.agentId === built.agentId)
     const agentName = built.request.agentName ?? replacing?.agentName
     setReview({
@@ -901,7 +987,8 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
       label: agentLabel({ agentId: built.agentId, ...(agentName !== undefined && { agentName }) }),
       request: built.request,
       ...(replacing !== undefined && { replacing }),
-      ...([...status?.grants ?? [], ...status?.prompts ?? []].some(row => row.agentId === built.agentId && row.viaInbox) && { viaInbox: true as const }),
+      ...(rowOf(built.agentId)?.viaInbox && { viaInbox: true as const }),
+      ...(rowOf(built.agentId)?.onThisComputer && { onThisComputer: true as const }),
     })
   }, [form, review, status])
 
@@ -918,6 +1005,10 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
 
   const decline = (agentId: string) => {
     void perform('decline', () => client.decline(agentId), next => declineAnswerMatches(next, agentId))
+  }
+
+  const turn = (grant: ForestGrantView, on: boolean) => {
+    void perform(on ? 'on' : 'off', () => client.turn!(grant.agentId, on, grant.updatedAt), next => turnAnswerMatches(next, grant, on))
   }
 
   const openNewForm = () => {
@@ -943,7 +1034,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
       agentId: grant.agentId,
       agentName: grant.agentName ?? '',
       scopeKind: grant.scope.kind,
-      scopeValues: grant.scope.kind === 'folders' ? grant.scope.folders.join('\n') : grant.scope.kind === 'tags' ? grant.scope.tags.join('\n') : '',
+      scopeValues: grant.scope.kind === 'folders' ? grant.scope.folders.join('\n') : grant.scope.kind === 'tags' ? grant.scope.tags.join('\n') : grant.scope.kind === 'layers' ? grant.scope.layers.join('\n') : '',
       mode: grant.mode,
       expiresDate: grant.expiresAt !== undefined && Date.parse(grant.expiresAt) > Date.now() ? localDateValue(grant.expiresAt) : '',
     })
@@ -983,6 +1074,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
     setForm(previous => ({ ...previous, ...patch }))
   }
 
+  const chosen = scopeLines(form.scopeValues), choose = (values: string[]) => changeForm({ scopeValues: values.join('\n') }), offered = choices === 'failed' ? undefined : choices
   const grants = status?.grants ?? []
   const prompts = status?.prompts ?? []
   const now = Date.now()
@@ -1128,6 +1220,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
                   value={form.scopeKind}
                   options={[
                     { value: 'all', label: t(COPY.scopeAllOption) },
+                    { value: 'layers', label: t(COPY.scopeLayersOption) },
                     { value: 'folders', label: t(COPY.scopeFoldersOption) },
                     { value: 'tags', label: t(COPY.scopeTagsOption) },
                   ]}
@@ -1136,6 +1229,18 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
                 />
               </div>
 
+              {form.scopeKind === 'layers' && <div className="space-y-1">
+                <p className="text-sm">{t(COPY.layersLabel)}</p>
+                <Choose label={t(COPY.layersLabel)} values={LAYERS.filter(layer => !offered?.layers.length || offered.layers.includes(layer) || chosen.includes(layer))} chosen={chosen} name={layer => t(LAYER_NAMES[layer as MemoryLayer])} disabled={locked} onChange={choose} />
+                <p className="muted text-sm">{t(COPY.layersHint)}</p>
+              </div>}
+              {client.choices && (form.scopeKind === 'folders' || form.scopeKind === 'tags') && <div className="space-y-1">
+                <p className="text-sm">{t(form.scopeKind === 'folders' ? COPY.choicesFolders : COPY.choicesTags)}</p>
+                {offered ? <>
+                  <Choose label={t(form.scopeKind === 'folders' ? COPY.choicesFolders : COPY.choicesTags)} values={offered[form.scopeKind]} chosen={chosen} disabled={locked} onChange={choose} />
+                  {(offered.unlisted || offered.more || !offered[form.scopeKind].length) && <p className="muted text-sm">{t(offered.unlisted ? COPY.choicesUnlisted : offered.more ? COPY.choicesMore : COPY.choicesNone)}</p>}
+                </> : <p role="status" className="muted text-sm">{t(choices === 'failed' ? COPY.choicesFailed : COPY.choicesLoading)}</p>}
+              </div>}
               {form.scopeKind === 'folders' && (
                 <label className="block space-y-1">
                   <span>{t(COPY.foldersLabel)}</span>
@@ -1222,6 +1327,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
               onCancelRevoke={() => { if (!busyRef.current) setRevoking(undefined) }}
               onConfirmRevoke={() => confirmRevoke(grant.agentId)}
               onChangeAccess={() => openChangeForm(grant)}
+              onTurn={client.turn && (on => turn(grant, on))}
             />
           ))}
         </ul>

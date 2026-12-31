@@ -10,7 +10,7 @@ import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
 import { LimitChecks } from "./limitChecks.js";
-import { privateMode, type PrivateCover } from "../privacy/privateMode.js";
+import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
@@ -403,14 +403,14 @@ export async function runRouted(
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
       // Only a place that askModel proves to be this computer gets the words as they are.
-      const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
+      const privateNow = privateMode(db), cover = localOnly ? undefined : outgoingCover(db);
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
       // What another request or another model has written is not this answer.
       shown?.text(undefined);
       // The words of a service are covered in private mode until the end of a placeholder is there.
       const live = shown && cover ? liveThrough(shown, (text) => cover.showPart(text)) : shown;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
-      const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, options.turn) : undefined;
+      const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, { ...options.turn, covered: !!Object.keys(cover?.counts ?? {}).length }) : undefined;
       const level = namedChoice(modelId) ? effort : request.effort;
       const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, effort: level, ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
         captureRoute?.({name:name??null,effort});
@@ -421,11 +421,11 @@ export async function runRouted(
         // A session can have begun while the request got ready.
         if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
         const latest = privateMode(db);
-        if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
+        if (!localOnly && (latest.localOnly || latest.on && !privateNow.on)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {

@@ -224,6 +224,8 @@ export const RESTORED: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
     inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
+    // No agent on this computer is let in by a backup. The key that each one needs is in none either.
+    local_agents: "narrower",
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
     channel_connections: "narrower", mcp_servers: "narrower",
     // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.
@@ -368,6 +370,7 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes), cases = narrowerEvalCases(sqlite, old, writes);
     usageOfBoth(sqlite, old, writes);
     narrowerProfiles(sqlite, old, writes);
+    privateHome(sqlite, old, writes);
     extensionsOfBoth(sqlite, old, writes);
     replaceRows(sqlite, old, "model_limits", rowsOf(old, "model_limits"), writes);
     return { settings: narrowerSettings(sqlite, old, writes), servers, chats, cases, write: () => { for (const write of writes) write(); } };
@@ -511,6 +514,19 @@ function usageOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => voi
   const calls = new Map([...rowsOf(sqlite, "model_usage"), ...rowsOf(old, "model_usage")].map((row) => [row.id, row]));
   // The last one in the table counts as the newest.
   replaceRows(sqlite, old, "model_usage", [...calls.values()].sort((a, b) => a.at! < b.at! ? -1 : Number(a.at! > b.at!)), writes);
+}
+
+/** A backup from before private mode was on for the conversation, or for a message, does not switch it off. It can be older than the columns. */
+function privateHome(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const column = (table: string) => { if (!columnsOf(sqlite, table).has("private_mode")) sqlite.exec(`ALTER TABLE ${table} ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0`); };
+  const on = (table: string) => columnsOf(old, table).has("private_mode") && has(sqlite, table);
+  if (on("home_conversation") && rowsOf(old, "home_conversation")[0]?.private_mode === 1) writes.push(() => { column("home_conversation"); sqlite.exec("UPDATE home_conversation SET private_mode = 1"); });
+  if (!on("conversation_turns")) return;
+  const turns = old.prepare("SELECT id, message FROM conversation_turns WHERE private_mode = 1").all();
+  if (turns.length) writes.push(() => {
+    column("conversation_turns");
+    for (const { id, message } of turns) sqlite.prepare("UPDATE conversation_turns SET private_mode = 1 WHERE id = ? AND message = ?").run(id!, message!);
+  });
 }
 
 function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {

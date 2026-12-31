@@ -338,6 +338,9 @@ export class RecordTrash {
       `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
        FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
     ).run(value);
+    // What the user has set for a project goes with the project.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'project_profiles'").get())
+      sqlite.prepare(`DELETE FROM project_profiles WHERE id IN (SELECT json_extract(record, '$.id') FROM trash WHERE ${where})`).run(value);
     const count = Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
     // The mark commits with the delete: a crash after this point still finds it and scrubs at the next start.
     if (count > 0) this.db.markScrubNeeded();

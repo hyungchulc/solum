@@ -4626,7 +4626,6 @@ export const zhHans: LoadedTexts = {
   "Assignee": "负责人",
   "Manual choice required": "需要手动选择",
   "Current routing preview": "目前的路由预览",
-  "This saves a preference and preview only. It does not start or send the task.": "这只会存储偏好和预览，不会开始或发送任务。",
   "Save the other changes before changing the execution target.": "更改执行位置之前，请先存储其他更改。",
   "Save execution target": "存储执行位置",
   "Assigned to the named assignee.": "已分配给指定的负责人。",

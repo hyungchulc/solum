@@ -405,7 +405,7 @@ describe('ForestGrantsCard — list and states', () => {
     expect(within(muse).getByText('Switched off')).toBeTruthy()
     expect(within(muse).getByText('Folders: 02-ltm, 03-mtm')).toBeTruthy()
     expect(within(muse).getByText('Read and propose changes')).toBeTruthy()
-    expect(within(muse).getByText('Switched off. The agent’s next read is refused until you allow it again.')).toBeTruthy()
+    expect(within(muse).getByText('Switched off. The agent reads nothing until you switch it on again. What you have chosen for it stays.')).toBeTruthy()
 
     const claude = row(view.container, 'claude')
     expect(claude.getAttribute('data-grant-state')).toBe('expired')
@@ -465,7 +465,7 @@ describe('ForestGrantsCard — list and states', () => {
       expect(screen.getByRole('radio', { name }).getAttribute('aria-checked')).toBe('false')
     }
     fireEvent.click(button('Review access…'))
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose what the agent may read: all pages, folders or tags.')
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose what the agent may read: all pages, layers, folders or tags.')
     expect(screen.queryByRole('group', { name: 'Confirm the Memory Forest access' })).toBeNull()
     expect(grant).not.toHaveBeenCalled()
 
@@ -516,7 +516,7 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
     // No scope chosen yet: nothing is preselected and the form refuses to continue.
     fireEvent.click(button('Review access…'))
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose what the agent may read: all pages, folders or tags.')
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose what the agent may read: all pages, layers, folders or tags.')
     fireEvent.click(screen.getByRole('radio', { name: 'Only these folders' }))
     fireEvent.click(button('Review access…'))
     expect((await screen.findByRole('alert')).textContent).toBe('Add at least one folder.')

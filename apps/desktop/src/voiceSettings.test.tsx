@@ -2,7 +2,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import axe from 'axe-core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { MicrophoneTest, SpokenAnswerVoice } from './components/VoiceSettings'
+import { ComputerHere } from './computer'
 import { initializeI18n } from './i18n'
 import { microphone } from './microphone'
 
@@ -36,6 +38,8 @@ it('shows in a test that sound arrives, in words too, and lets go of the microph
   fireEvent.click(screen.getByRole('button')); await pass(0); act(() => track.onended!()); expect(said()).toContain('The microphone is gone')
   refuse = true; fireEvent.click(screen.getByRole('button')); await pass(0); expect(said()).toContain('Solum may not use the microphone.')
   refuse = false; fireEvent.click(screen.getByRole('button')); await pass(0); cleanup(); expect(microphone.used()).toBe(false)
+  // On Linux it is Solum that asks.
+  refuse = true; render(<ComputerHere value={computerAbilities('linux')}><MicrophoneTest/></ComputerHere>); fireEvent.click(screen.getByRole('button')); await pass(0); expect(said()).toBe('Solum may not use the microphone. Try again and choose “Allow”.')
 })
 
 it('lets the voice for answers be heard, and says when there is none on this computer', async () => {

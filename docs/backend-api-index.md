@@ -253,6 +253,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/tasks/routing/audit` | — | read* | no secrets | #517 · #549 | One page of kept routing decisions, newest first (`limit` 1–200 default 50, `recordId`, `before` cursor → `nextBefore`). Audit rows hold fixed codes, ids and the fixed explanation only — never a task title, body or credential |
 | GET | `/api/tasks/routing/summary` | — | read | no secrets | #517 · #579 | Selector counts (`delegate`/`auto`/`local`/`cloud`/`unassigned`/`invalid`), 24h/7d audit counts by resolved target, and the workspace's own routing conditions now (`environment` snapshot; quota headroom `"unknown"` without a fresh signal). Writes nothing, creates no table, no task title/body/path/token |
+| GET | `/api/task-runs/for/:id` | yes | read | app only | #517 | What has come of the start of this One DB task: a plan that waits, the last run or the last task of an agent |
+| POST | `/api/task-runs/for/:id/plan` | yes | write | app only | #517 | Who would do the task now, with the exact text (`{ model? }`). Leaves an inert Task proposal for a model; starts nothing |
+| DELETE | `/api/task-runs/for/:id/plan` | yes | write | app only | #517 | Ends a plan that waits, never a run |
+| POST | `/api/task-runs/for/:id/agent` | yes | write | app only | #517 | The yes to one agent and one text (`{ agent, digest }`): one task in its inbox. 409 when anything has changed |
 | POST | `/api/tasks/routing/plan` | — | pure / write | no secrets | #517 · #549 | Routes the waiting tasks together under one condition set (`ids`, `environment`, `needs`, optional `record: true`). Without `record` nothing is written; with `record: true` each decision is kept in the audit log (`recorded` count) |
 | GET | `/api/tasks/:id/routing` | — | read* | — | #517 · #549 | The task's selector (Auto + `defaulted: true` when none stored) and its current routing decision; any condition/need may be asked in the query as a "what if" (`?offline=true&requiresLocal=true` …). 404 unknown, 400 not a task; private mode still forces `privateOnly`/`localOnly` |
 | PUT | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Sets the selector (`{ target: "delegate", assignee }` / `{ target: "auto" }` / `local` / `cloud`), resolved under current conditions; kept on the record as `desktop_ui` and recorded in `task_routing_audit`. Returns `{ routing, audit }` |
@@ -274,6 +278,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
 | GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
 | PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
@@ -380,11 +385,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/forest-grants` | — | read | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. `viaInbox` marks an agent known by its inbox token. Scope words only (folders/tags), no page content. Creates no table |
-| PUT | `/api/forest-grants/:agentId` | **yes**¹ | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
+| GET | `/api/forest-grants` | — | read | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. `onThisComputer` marks an agent known by its key (#823). `viaInbox` marks an agent known by its inbox token. Scope words only (folders/tags), no page content. Creates no table |
+| PUT | `/api/forest-grants/:agentId` | **yes**¹ | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags" \| "layers", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
 | POST | `/api/forest-grants/revoke-all` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
 | POST | `/api/forest-grants/:agentId/disable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
-| POST | `/api/forest-grants/:agentId/enable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
+| POST | `/api/forest-grants/:agentId/enable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked, expired, or changed since `seen` |
+| GET | `/api/forest-grants/choices` | — | read | no secrets | **#524** | Folders, tags and layers of the memory in use, for the form of a permission |
 | POST | `/api/forest-grants/:agentId/revoke` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
 | POST | `/api/forest-grants/:agentId/decline` | **yes**¹ | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
 | POST | `/api/forest-grants/:agentId/reopen` | **yes**¹ | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
@@ -396,6 +402,16 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 
 ¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
 workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
+
+### 3.8a Agents on this computer (#823) (5)
+
+| Method | Route | Asked | Effect | Secrets | Issue | What |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/local-agents` | — | read | no secrets | **#823** | Claude Code and Codex with the state of their entry, and the other agents that are let in. Reads the settings of the programs, starts nothing |
+| POST | `/api/local-agents` | **yes**¹ | write | no secrets | **#823** | Lets in an agent by `name`; the answer has the command to copy and never the key |
+| DELETE | `/api/local-agents/:id` | — | write | no secrets | **#823** | Takes one back, with its Memory Forest permission |
+| POST | `/api/local-agents/entries/preview` | **yes** | read | no secrets | **#823** | `{ action: "add" \| "remove", cli: "claude" \| "codex" }`: the exact commands, the file and a `digest` |
+| POST | `/api/local-agents/entries/apply` | **yes**¹ | starts the program | no secrets | **#823** | Runs what was shown; 409 when it is not that any more. `remove` takes the agent back in any case |
 
 ### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490 and 8 of #489 that came after the count above)
 
@@ -566,8 +582,8 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/scheduler` | — | read | — | — | Scheduler status: jobs, time zone, pause |
-| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times, what they read, where the answer goes |
-| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times and `yes`, which stands for exactly that; saves nothing |
+| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times or event, what they read, where the answer goes, their end. `places`: the connected chats, whether pages can start a job, and whether there are Tasks |
+| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times, who reads in its chat, and `yes`, which stands for exactly that; saves nothing |
 | POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
 | PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
 | DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |

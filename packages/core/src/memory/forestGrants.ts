@@ -1,12 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import type { MemoryLayer } from "../types.js";
 import { showableAgentId } from "./forestAgentName.js";
 import { validatePath } from "./memoryForest.js";
 
 /**
  * Per-agent read permission for the Memory Forest (#524). A cloud agent (Pickle, Muse, a named MCP client or a local
  * CLI agent) reads Memory Forest pages only while the user has explicitly said yes to that agent, for one scope
- * (`all`, a list of folders, or a list of tags) and in one mode (`read-only` or `propose`). Nothing is allowed by
+ * (`all`, a list of folders, of tags, or of layers) and in one mode (`read-only` or `propose`). Nothing is allowed by
  * default: a missing, switched-off, revoked or expired grant closes memory, and every check reads the database again
  * so that a revoke takes effect before the next read, also for a read that is already waiting.
  *
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS forest_read_grants (
   agent_id TEXT PRIMARY KEY,
   agent_name TEXT,
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-  scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'folders', 'tags')),
+  scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'folders', 'tags', 'layers')),
   scope_values TEXT NOT NULL,
   mode TEXT NOT NULL CHECK (mode IN ('read-only', 'propose')),
   created_at TEXT NOT NULL,
@@ -40,7 +41,7 @@ CREATE TABLE IF NOT EXISTS forest_read_prompts (
   declined_at TEXT
 );`;
 
-export const FOREST_GRANT_SCOPES = ["all", "folders", "tags"] as const;
+export const FOREST_GRANT_SCOPES = ["all", "folders", "tags", "layers"] as const;
 export type ForestGrantScopeKind = typeof FOREST_GRANT_SCOPES[number];
 export const FOREST_GRANT_MODES = ["read-only", "propose"] as const;
 export type ForestGrantMode = typeof FOREST_GRANT_MODES[number];
@@ -49,11 +50,15 @@ export type ForestPromptState = typeof FOREST_PROMPT_STATES[number];
 /** What an agent may do with a page: read it, or also propose a change (which still waits for the user's yes). */
 export type ForestGrantAction = "read" | "propose";
 
+/** The layers of a memory, from what stays for good to the notes of a day. `wiki` is every page outside of them. */
+export const FOREST_LAYERS = ["xltm", "ltm", "mtm", "stm", "daily", "wiki"] as const satisfies readonly MemoryLayer[];
+
 /** Where a grant applies. Folders and tags are relative to the Memory Forest; `all` covers every page. */
 export type ForestGrantScope =
   | { kind: "all" }
   | { kind: "folders"; folders: string[] }
-  | { kind: "tags"; tags: string[] };
+  | { kind: "tags"; tags: string[] }
+  | { kind: "layers"; layers: MemoryLayer[] };
 
 /** Why a prompt was not shown (or will not be shown again). */
 export type ForestPromptBlock = "granted" | "asked" | "declined" | "revoked" | "disabled" | "name" | "full";
@@ -93,6 +98,8 @@ export interface ForestPage {
   path: string;
   /** Tags the page carries, when the index knows them. Missing means none, so a `tags` grant allows nothing. */
   tags?: readonly string[];
+  /** The layer that the memory in use has the page in. Missing means none, so a `layers` grant allows nothing. */
+  layer?: MemoryLayer;
   /** When `tags` is missing and content is given, tags are read from a front matter `tags:` block. */
   content?: string;
 }
@@ -235,6 +242,12 @@ function cleanScope(scope: unknown): ForestGrantScope {
     for (const item of raw) { const tag = cleanTag(item); if (!tags.has(tagKey(tag))) tags.set(tagKey(tag), tag); }
     return { kind: "tags", tags: [...tags.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, tag]) => tag) };
   }
+  if (kind === "layers") {
+    const raw = (scope as { layers?: unknown }).layers;
+    if (!Array.isArray(raw) || raw.length === 0) throw new TypeError("A layers scope needs at least one layer.");
+    if (!raw.every((item) => (FOREST_LAYERS as readonly unknown[]).includes(item))) throw new TypeError(`A layer must be one of: ${FOREST_LAYERS.join(", ")}.`);
+    return { kind: "layers", layers: FOREST_LAYERS.filter((layer) => raw.includes(layer)) };
+  }
   throw new TypeError(`The scope kind must be one of: ${FOREST_GRANT_SCOPES.join(", ")}.`);
 }
 
@@ -255,15 +268,17 @@ function cleanExpiresAt(value: unknown, at: Date): string | undefined {
   return new Date(ms).toISOString();
 }
 
-function scopeValues(scope: ForestGrantScope): string[] {
-  return scope.kind === "all" ? [] : scope.kind === "folders" ? scope.folders : scope.tags;
+/** Also for the screen and the log. */
+export function scopeValues(scope: ForestGrantScope): string[] {
+  return scope.kind === "all" ? [] : scope.kind === "folders" ? scope.folders : scope.kind === "tags" ? scope.tags : scope.layers;
 }
 
 function grantFromRow(row: Row): ForestReadGrant {
   let values: string[] = [];
   try { const parsed: unknown = JSON.parse(row.scope_values as string); if (Array.isArray(parsed)) values = parsed.filter((item): item is string => typeof item === "string"); } catch { values = []; }
   const kind = row.scope_kind as ForestGrantScopeKind;
-  const scope: ForestGrantScope = kind === "all" ? { kind: "all" } : kind === "folders" ? { kind: "folders", folders: values } : { kind: "tags", tags: values };
+  const scope: ForestGrantScope = kind === "all" ? { kind: "all" } : kind === "folders" ? { kind: "folders", folders: values }
+    : kind === "layers" ? { kind: "layers", layers: FOREST_LAYERS.filter((layer) => values.includes(layer)) } : { kind: "tags", tags: values };
   return {
     agentId: row.agent_id as string,
     ...(row.agent_name !== null && row.agent_name !== undefined && { agentName: row.agent_name as string }),
@@ -287,8 +302,9 @@ function promptFromRow(row: Row): ForestPrompt {
 }
 
 /** Whether a page path lies inside the grant's scope. Paths and tags are compared in NFC, without case. */
-function scopeCovers(scope: ForestGrantScope, path: string, tags: readonly string[]): boolean {
+function scopeCovers(scope: ForestGrantScope, path: string, tags: readonly string[], layer?: MemoryLayer): boolean {
   if (scope.kind === "all") return true;
+  if (scope.kind === "layers") return layer !== undefined && scope.layers.includes(layer);
   const key = pathKey(path);
   if (scope.kind === "folders") {
     return scope.folders.some((folder) => {
@@ -360,7 +376,15 @@ export class ForestReadGrants {
   }
 
   private create(): void {
-    if (!this.exists()) this.db.sqlite.exec(TABLE);
+    if (!this.exists()) return this.db.sqlite.exec(TABLE);
+    // Made before there were layers. SQLite cannot change what a column may hold, so the table is made anew with all that is in it.
+    const old = () => !this.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'forest_read_grants' AND sql LIKE '%''layers''%'").get();
+    if (old()) this.db.transaction(() => {
+      // Another process on the workspace can have done it in between.
+      if (old()) this.db.sqlite.exec(`ALTER TABLE forest_read_grants RENAME TO forest_read_grants_before;${TABLE}
+        INSERT INTO forest_read_grants SELECT agent_id, agent_name, enabled, scope_kind, scope_values, mode, created_at, updated_at, expires_at, revoked_at FROM forest_read_grants_before;
+        DROP TABLE forest_read_grants_before;`);
+    });
   }
 
   /** The grant stored for an agent, in whatever state it is. Read fresh from the database. */
@@ -480,9 +504,8 @@ export class ForestReadGrants {
     if (action === "propose" && grant.mode !== "propose") return { allowed: false, reason: `Agent ${id} may only read Memory Forest pages, not propose changes.` };
     const rawTags = page.tags !== undefined ? page.tags : typeof page.content === "string" ? tagsOfPage(page.content) : [];
     const tags = Array.isArray(rawTags) ? rawTags.filter((tag): tag is string => typeof tag === "string") : [];
-    if (!scopeCovers(grant.scope, path, tags)) {
-      const what = grant.scope.kind === "folders" ? "granted folders" : "granted tags";
-      return { allowed: false, reason: `Memory page ${path} is outside the ${what} of agent ${id}.` };
+    if (!scopeCovers(grant.scope, path, tags, page.layer)) {
+      return { allowed: false, reason: `Memory page ${path} is outside the granted ${grant.scope.kind} of agent ${id}.` };
     }
     return { allowed: true, reason: `Allowed by the Memory Forest grant for agent ${id}.`, grant };
   }

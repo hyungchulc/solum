@@ -87,7 +87,16 @@ CREATE TABLE IF NOT EXISTS inbox_notes (
   text TEXT NOT NULL,
   UNIQUE (claim_id, note_key)
 );
-CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);`;
+CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);
+-- From a task of the user that is gone now. Whoever has it already hears of it with the next request.
+CREATE TRIGGER IF NOT EXISTS inbox_task_record_deleted AFTER DELETE ON records
+BEGIN
+  UPDATE inbox_tasks SET state='cancelled',reason='user',finished_at=CAST(strftime('%s','now') AS INTEGER)*1000,lease_until=NULL
+  WHERE state IN ('waiting','claimed','silent') AND post_key >= 'record:'||OLD.id||':' AND post_key < 'record:'||OLD.id||';' AND instr(substr(post_key,length(OLD.id)+9),':')=0;
+END;`;
+
+/** The key of a task that comes from a record of the user, so that the two find each other and one press leaves one task. */
+const RECORD_KEY = /^record:(.+):[^:]*$/;
 
 /** Whether agents can come in from outside. It is no setting, so that nothing that changes settings can switch it. */
 const DOOR_KEY = "agentInbox.door", KEPT_KEY = "agentInbox.keptPorts";
@@ -126,6 +135,8 @@ export interface InboxTask {
   number: number;
   id: string;
   text: string;
+  /** The task of the user that this came from. */
+  recordId?: string;
   createdAt: string;
   state: InboxTaskState;
   reason?: InboxReason;
@@ -338,6 +349,13 @@ export class AgentInbox {
     return row ? this.toTask(row) : null;
   }
 
+  /** What agents got from this record, the newest first. */
+  ofRecord(recordId: string): { agentId: string; task: InboxTask }[] {
+    this.settleNow();
+    return this.db.sqlite.prepare("SELECT * FROM inbox_tasks WHERE post_key >= ? AND post_key < ? ORDER BY number DESC").all(`record:${recordId}:`, `record:${recordId};`)
+      .map((row) => ({ agentId: row.agent_id as string, task: this.toTask(row) })).filter(({ task }) => task.recordId === recordId);
+  }
+
   /** Whether this task is one of this agent. */
   has(agentId: string, id: string): boolean {
     return !!this.db.sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE id = ? AND agent_id = ?").get(id, agentId);
@@ -493,12 +511,12 @@ export class AgentInbox {
   private claimRow(agentId: string, id: string): Row | undefined { return this.db.sqlite.prepare("SELECT * FROM inbox_claims WHERE id = ? AND agent_id = ?").get(id, agentId); }
 
   private toTask(row: Row): InboxTask {
-    const id = row.id as string, { sqlite } = this.db;
+    const id = row.id as string, recordId = RECORD_KEY.exec(row.post_key as string)?.[1], { sqlite } = this.db;
     const answers = sqlite.prepare("SELECT * FROM inbox_claims WHERE task_id = ? AND answered_at IS NOT NULL ORDER BY answered_at, rowid").all(id);
     const toAnswer = (claim: Row): InboxAnswer => ({ at: iso(claim.answered_at), text: claim.answer as string, status: claim.answer_status as InboxAnswer["status"] });
     const answer = answers.find(({ late }) => late === 0);
     return {
-      number: row.number as number, id, text: row.text as string, createdAt: iso(row.created_at), state: row.state as InboxTaskState,
+      number: row.number as number, id, text: row.text as string, ...(recordId && { recordId }), createdAt: iso(row.created_at), state: row.state as InboxTaskState,
       ...(row.reason !== null && { reason: row.reason as InboxReason }), ...(row.finished_at !== null && { finishedAt: iso(row.finished_at) }), claims: row.claims as number,
       ...(row.state === "claimed" && { leaseUntil: iso(row.lease_until) }), ...(row.state === "silent" && { silentSince: iso(row.lease_until) }),
       noteCount: sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_notes WHERE task_id = ?").get(id)!.n as number,

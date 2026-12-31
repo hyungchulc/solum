@@ -95,7 +95,7 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported private_mode", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // Messages sent on Home during an answer that have not gone out yet. What the user let them do counts only here.
@@ -109,7 +109,7 @@ export const EXPORTED: Record<string, Kept> = {
   scheduler_jobs: { file: "jobs", plain: "id name type schedule time_zone owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
   scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics late", scrubbed: "summary" },
   // The jobs that the user made: what they ask, of whom, what they read and where the answer goes. Which proposal of a chat one came from means nothing elsewhere.
-  scheduler_own_jobs: { file: "own-jobs", plain: "job_id version prompt model_id", flags: "on_device reads_records reads_memory to_note to_notice", not: "proposal_id" },
+  scheduler_own_jobs: { file: "own-jobs", plain: "job_id version prompt model_id answers ended", json: "more", flags: "on_device reads_records reads_memory to_note to_notice", not: "proposal_id" },
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
   scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
   scheduler_run_steps: {
@@ -280,6 +280,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
+  // Which agents on this computer are let in. That counts only here, and each needs a key that is in no backup and no export.
+  "local_agents",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
   "drive_picked_files",
   // Which connection has stopped, and since when. It is looked at again with every try, so it says nothing anywhere else (#721).

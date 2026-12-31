@@ -167,7 +167,7 @@ function NativeNoticeSetting() {
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
-/** What macOS says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
+/** What the system says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
 function LoginItemSetting() {
   const {t}=useI18n()
   const [login]=useState(()=>{const adapter=nativeLoginItem();return adapter&&createLoginItemController(adapter)})
@@ -182,8 +182,12 @@ function LoginItemSetting() {
   },[login])
   if(!login) return null
   const label=t('Launch at login'), on=found?.status==='enabled'
-  const problem:MessageKey|undefined=found?.outcome==='refused'?'macOS did not change this. It is as it was before.':found?.status==='unknown'?'Solum could not find out from macOS whether this is on.':undefined
-  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?'This needs macOS 13 or later and the installed app.':'Opens Solum when you log in to this Mac.')}>
+  const mac=/Mac/.test(navigator.platform)
+  const refused:MessageKey=mac?'macOS did not change this. It is as it was before.':'The system did not change this. It is as it was before.'
+  const unknown:MessageKey=mac?'Solum could not find out from macOS whether this is on.':'Solum could not find out from the system whether this is on.'
+  const problem=found?.outcome==='refused'?refused:found?.status==='unknown'?unknown:undefined
+  const unsupported:MessageKey=mac?'This needs macOS 13 or later and the installed app.':'This needs the installed app, in a folder without characters such as $ or " in its path.'
+  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?unsupported:mac?'Opens Solum when you log in to this Mac.':'Opens Solum when you log in to this computer.')}>
     <button id="login-item" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={busy||!found||found.status==='unsupported'||found.status==='unknown'} onClick={async()=>{
       setBusy(true)
       const result=await login.setEnabled(!on)
@@ -576,8 +580,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSent)}>{t('Open the list')}</button></Row>}
         </Group>
-        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools, messengers and agents get what they need as before.')}>
-          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. It does not recognize street addresses, health or money matters, or names that are not in the list.')}
+        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools get the real data, so a call that has any asks you first. Messengers and agents get what they need as before.')}>
+          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. Other names, street addresses and dates of birth it takes out where the words around them make it sure, in English, Korean and Japanese. It misses some, and does not recognize health or money matters. You can also switch it on for one message, for the conversation or for a project.')}
           {field('privacy','privateLocalOnly','Only models on this computer',undefined,'With private mode on, no other model is asked at all. What needs one, such as a search of the web, does not work then.')}
           <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
           <PrivateModeTry/>

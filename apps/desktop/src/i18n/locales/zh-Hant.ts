@@ -4626,7 +4626,6 @@ export const zhHant: LoadedTexts = {
   "Assignee": "負責人",
   "Manual choice required": "需要手動選擇",
   "Current routing preview": "目前的分配預覽",
-  "This saves a preference and preview only. It does not start or send the task.": "這只會儲存偏好設定和預覽，不會開始或傳送任務。",
   "Save the other changes before changing the execution target.": "更改執行對象前，請先儲存其他變更。",
   "Save execution target": "儲存執行對象",
   "Assigned to the named assignee.": "已指派給指定的負責人。",
