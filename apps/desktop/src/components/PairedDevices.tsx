@@ -104,7 +104,7 @@ export function PairedDevices() {
       <div className="flex items-center gap-2 flex-wrap"><Smartphone className="text-accent"/><h3>{t('Paired devices')}</h3>
         <span className="ml-auto flex items-center gap-2"><StatusPill tone={door.open?'success':door.enabled?'destructive':'neutral'}>{t(door.open?'Devices are let in':door.enabled?'Could not be opened':'No device is let in')}</StatusPill>
           <Toggle label={t('Let devices in')} checked={door.enabled} disabled={!!busy} onChange={on=>{ setPort(String(door.port));setAsking(on);if (!on) void act(()=>api.changeDevices({enabled:false})) }}/></span></div>
-      <p>{t('There is no Solum app for phones yet. This is the way in that it will use, and a program of your own can use it now.')}</p>
+      <p>{t('The Solum app for phones is in no store yet. Who builds it can use it now, and a program of your own can come in the same way.')}</p>
       {(lost||error) && <p role="alert">{error||lost}</p>}
       {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
       {asking && !door.enabled && <form role="group" aria-label={t('Let devices in?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({enabled:true,port:Number(port)})).then(done=>{ if (done) setAsking(false) }) }}>
