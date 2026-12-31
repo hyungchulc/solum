@@ -22,7 +22,8 @@ let page: (address: string, signal: AbortSignal) => Promise<PluginFetched>;
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "solum-plugin-points-")));
   dir = join(root, "plugin");
-  vi.stubEnv("TMPDIR", join(root, "tmp"));
+  // As everywhere else: Windows reads TEMP and TMP where the others read TMPDIR.
+  vi.stubEnv("TMPDIR", join(root, "tmp")); vi.stubEnv("TEMP", join(root, "tmp")); vi.stubEnv("TMP", join(root, "tmp"));
   mkdirSync(join(root, "tmp"));
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   asked.length = 0;
