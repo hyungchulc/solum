@@ -1,26 +1,27 @@
 // The app without its screens, against the real solumd over HTTP. Only the way between them and the phone are made up.
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "../../../packages/daemon/src/app";
-import { isOfToday } from "../src/phone/due";
+import { daysAhead, isOfToday } from "../src/phone/due";
 import { NOTE_LIMIT, type PhoneState } from "../src/phone/phone";
+import { isOver, remindersOf } from "../src/phone/reminders";
 import type { Fetch } from "../src/phone/requests";
 import { Handset, sqlOf } from "./world";
 
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
 let folder: string, ctx: SolumContext, server: http.Server, port: number, said: string[], handset: Handset;
 /** What becomes of a request: it comes through, the phone has no way out, or the way breaks before the answer is back. */
-let way: "open" | "closed" | "lost", asked: string[];
+let way: "open" | "closed" | "lost", asked: string[], cut: (method: string) => boolean;
 
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 const over: Fetch = (url, { method, headers, body, signal }) => new Promise((resolve, reject) => {
   const { origin, pathname, search } = new URL(url), now = way;
   asked.push(`${method} ${pathname}`);
-  if (origin !== ADDRESS || now === "closed") { reject(new TypeError("Network request failed")); return; }
+  if (origin !== ADDRESS || now === "closed" || cut(method)) { reject(new TypeError("Network request failed")); return; }
   const req = http.request({ host: "127.0.0.1", port, method, path: pathname + search, agent: false, signal, headers: { ...headers, Host: `${NAME}:9443`, ...(body !== undefined && { "Content-Length": String(Buffer.byteLength(body)) }) } }, (res) => {
     let raw = "";
     res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => {
@@ -50,7 +51,7 @@ async function pair() {
 const quiet = () => vi.waitFor(() => { expect(state()).toMatchObject({ sending: false, looking: false }); });
 
 beforeEach(async () => {
-  said = []; asked = []; way = "open";
+  said = []; asked = []; way = "open"; cut = () => false;
   for (const name of ["log", "warn", "error"] as const) vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); });
   folder = await mkdtemp(path.join(os.tmpdir(), "solum-phone-"));
   await mkdir(path.join(folder, "workspace"));
@@ -78,13 +79,13 @@ describe("the app on the phone with the real solumd", () => {
     expect(await handset.phone.pair("https://example.com", "Phone")).toBe("no_code");
     const code = await newCode();
     expect(await handset.phone.pair(code, "Phone")).toBeNull();
-    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today"] }]);
+    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat"] }]);
     // Closed while the person walks to the computer.
     await handset.start();
     await app("POST", `devices/waiting/${state().asked!.id}`);
     expect(await handset.phone.asks()).toBe("allowed");
     await quiet();
-    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today"] } });
+    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat"] } });
     expect(await handset.phone.pair(code, "Phone")).toBe("used");
     const [token] = handset.kept.values();
     expect([handset.kept.size, token]).toEqual([1, expect.stringMatching(/^solum_device_/)]);
@@ -180,7 +181,7 @@ describe("the app on the phone with the real solumd", () => {
     const { id } = state().computer!;
     for (const right of ["note", "today"]) await app("PATCH", `devices/${id}`, { right, allowed: false });
     handset.phone.write("Waits"); await quiet(); await handset.phone.look();
-    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: [] }, due: undefined, notes: [{ text: "Waits" }] });
+    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead", "files", "chat"] }, due: undefined, notes: [{ text: "Waits" }] });
     expect(state().notes[0]!.sentAs).toBeUndefined();
     // The person has just said no.
     expect(await handset.phone.askFor("note")).toBe("lately");
@@ -188,6 +189,111 @@ describe("the app on the phone with the real solumd", () => {
     expect(await handset.phone.askFor("note")).toBe("allowed");
     await quiet();
     expect([state().notes.length, notes().map(({ title }) => title)]).toEqual([0, ["Waits"]]);
+  });
+
+  it("checks a task off without a connection, once, and what the user has decided since on the computer counts", async () => {
+    const late = ctx.db.createRecord({ type: "task", title: "Late", dueAt: "2020-01-01", status: "in_progress", provenance: "user_direct" }), other = ctx.db.createRecord({ type: "task", title: "Other", dueAt: "2020-01-01", provenance: "user_direct" });
+    const status = (id: string) => ctx.db.getRecord(id)!.status;
+    await pair();
+    way = "closed";
+    handset.phone.check(late.id, true); handset.phone.check(other.id, true); handset.phone.check(other.id, false);
+    await quiet(); await handset.start();
+    await handset.phone.open();
+    expect(state()).toMatchObject({ checked: { [late.id]: { done: true, waits: true } }, checkTrouble: "unreachable" });
+    expect(Object.keys(state().checked)).toEqual([late.id]);
+    // The computer does it, and the phone does not hear of it. Then the user opens the task again there.
+    way = "lost"; await handset.phone.send();
+    expect(status(late.id)).toBe("done");
+    ctx.db.updateRecord(late.id, { status: "todo" });
+    way = "open"; await handset.phone.send();
+    expect([status(late.id), status(other.id)]).toEqual(["todo", other.status]);
+    expect(state().checked).toEqual({ [late.id]: { done: false, waits: false } });
+    handset.phone.check(late.id, true); await quiet();
+    expect([status(late.id), state().checked[late.id]]).toEqual(["done", { done: true, waits: false }]);
+    await handset.phone.look();
+    expect([state().checked, state().due!.items.map(({ title }) => title)]).toEqual([{}, ["Other"]]);
+  });
+
+  it("shows the next two weeks only with their right, and sends a check also while notes are switched off", async () => {
+    const day = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString("sv-SE");
+    ctx.db.createRecord({ type: "event", title: "Trip", startAt: day(3), endAt: day(4), provenance: "user_direct" });
+    const { id } = ctx.db.createRecord({ type: "task", title: "Due", dueAt: day(0), provenance: "user_direct" });
+    await pair();
+    expect(daysAhead(state().ahead!, Intl.DateTimeFormat().resolvedOptions().timeZone, Date.now())).toMatchObject([{ day: day(3), items: [{ title: "Trip" }] }]);
+    const device = state().computer!.id;
+    for (const right of ["note", "ahead"]) await app("PATCH", `devices/${device}`, { right, allowed: false });
+    handset.phone.write("Waits"); handset.phone.check(id, true); await quiet();
+    expect(state()).toMatchObject({ trouble: "not_allowed", checkTrouble: undefined, notes: [{ text: "Waits" }], ahead: undefined, checked: { [id]: { done: true, waits: false } } });
+    asked = []; await handset.phone.look();
+    expect(asked).toEqual(["GET /v1/today"]);
+  });
+
+  it("knows when to tell what is due without a connection, and takes that back when it was done on the computer", async () => {
+    const later = new Date(Date.now() + 5 * 3_600_000), day = new Date(Date.now() + 3 * 86_400_000), of = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+    const call = ctx.db.createRecord({ type: "task", title: "Call the bank", dueAt: later.toISOString(), provenance: "user_direct" }), tax = ctx.db.createRecord({ type: "task", title: "Tax", dueAt: of(day), provenance: "user_direct" });
+    await pair();
+    const told = () => remindersOf(state(), Date.now()).map(({ title, at }) => [title, at]);
+    expect(told()).toEqual([]);
+    handset.phone.setRemind(true);
+    await handset.start(); way = "closed";
+    expect(told()).toEqual([["Call the bank", later.getTime()], ["Tax", new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9).getTime()]]);
+    ctx.db.updateRecord(call.id, { status: "done" }, "user");
+    way = "open"; await handset.phone.open(); await quiet();
+    expect([told().map(([title]) => title), isOver(call.id, state()), isOver(tax.id, state())]).toEqual([["Tax"], true, false]);
+  });
+
+  it("sends the photos of a note in parts, goes on after a break, and makes one note of them", async () => {
+    await pair();
+    const big = new Uint8Array(5_000_000).map((_, index) => index % 251), small = new Uint8Array([1, 2, 3]);
+    handset.stored.set("a.bin", big); handset.stored.set("b.bin", small);
+    way = "closed";
+    handset.phone.write("The harbor #trip", [{ name: "harbor.bin", place: "a.bin", size: big.length }, { name: "b.bin", place: "b.bin", size: 3 }]);
+    await quiet();
+    expect(state()).toMatchObject({ trouble: "unreachable", notes: [{ text: "The harbor #trip", files: [{ name: "harbor.bin" }, { name: "b.bin" }] }] });
+    await handset.start();
+    // The line breaks after the first part of the first one.
+    let parts = 0; cut = (method) => method === "PUT" && ++parts === 2;
+    way = "open"; await handset.phone.open(); await quiet();
+    expect(state().trouble).toBe("unreachable"); expect(handset.stored.size).toBe(2);
+    cut = () => false;
+    await handset.phone.open(); await quiet();
+    expect([state().notes, handset.stored.size, parts]).toEqual([[], 0, 2]);
+    const [note, ...more] = notes();
+    expect([more, note!.title, note!.tags]).toEqual([[], "The harbor", ["trip"]]);
+    const kept = await Promise.all((await readdir(path.join(folder, "workspace"), { recursive: true, withFileTypes: true })).filter((file) => file.isFile() && !/^solum\.db/.test(file.name)).map((file) => readFile(path.join(file.parentPath, file.name))));
+    for (const bytes of [big, small]) expect(kept.filter((one) => one.equals(Buffer.from(bytes)))).toHaveLength(1);
+    // Three parts, and none of them twice.
+    expect(asked.filter((one) => one.startsWith("PUT")).length).toBeLessThanOrEqual(5);
+  });
+
+  it("asks before a film goes with its place, and sends the note alone when the person says no", async () => {
+    await pair();
+    const film = new Uint8Array([0, 0, 0, 24, ...Buffer.from("ftypisom"), 0, 0, 2, 0, ...Buffer.from("isommp42"), ...new Uint8Array(100)]);
+    for (const place of ["one", "two", "three"]) handset.stored.set(place, film);
+    handset.phone.write("At the lake", [{ name: "lake.mp4", place: "one", size: film.length }]); await quiet();
+    expect(state()).toMatchObject({ trouble: undefined, notes: [{ files: [{ name: "lake.mp4", why: "place" }] }] });
+    // Nothing of it is on the computer, so it can still be changed, and other notes go past it.
+    expect(state().notes[0]!.sentAs).toBeUndefined();
+    handset.phone.write("Another"); await quiet();
+    expect(notes().map(({ title }) => title)).toEqual(["Another"]);
+    handset.phone.decideFile(state().notes[0]!.files[0]!.key, false); await quiet();
+    expect([notes().map(({ title }) => title).sort(), state().notes, handset.stored.has("one")]).toEqual([["Another", "At the lake"], [], false]);
+    handset.phone.write("", [{ name: "pond.mp4", place: "two", size: film.length }]); await quiet();
+    handset.phone.decideFile(state().notes[0]!.files[0]!.key, true); await quiet();
+    expect([notes().length, state().notes]).toEqual([3, []]);
+    // Deleted here, its photo goes too.
+    way = "closed"; handset.phone.write("", [{ name: "sea.mp4", place: "three", size: film.length }]); await quiet();
+    handset.phone.drop(state().notes[0]!.key);
+    expect([state().notes, handset.stored.size]).toEqual([[], 0]);
+  });
+
+  it("goes on with the notes while photos are not allowed", async () => {
+    await pair();
+    await app("PATCH", `devices/${state().computer!.id}`, { right: "files", allowed: false });
+    handset.stored.set("p", new Uint8Array([1]));
+    handset.phone.write("With a photo", [{ name: "p.bin", place: "p", size: 1 }]); handset.phone.write("Without"); await quiet();
+    expect(state()).toMatchObject({ trouble: undefined, fileTrouble: "not_allowed", notes: [{ text: "With a photo" }] });
+    expect(notes().map(({ title }) => title)).toEqual(["Without"]);
   });
 
   it("goes on with the others when the computer does not take one", async () => {

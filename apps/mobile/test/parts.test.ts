@@ -4,9 +4,42 @@ import { describe, expect, it, vi } from "vitest";
 import { resolveLocale } from "../../desktop/src/i18n";
 import { en } from "../../desktop/src/i18n/locales/en";
 import { readCode } from "../src/phone/code";
-import { dayIn, dueListOf, isOfToday, timeOf, type DueList } from "../src/phone/due";
+import { aheadListOf, dayIn, daysAhead, dueListOf, isOfToday, timeOf, type AheadItem, type DueItem, type DueList } from "../src/phone/due";
+import { isOver, remindersOf } from "../src/phone/reminders";
 import { ask, Unreachable, type Fetch } from "../src/phone/requests";
 import { noteOf } from "../src/phone/shared";
+
+describe("the reminders of this phone", () => {
+  const now = Date.parse("2030-01-02T10:00:00Z"), at = now - 60_000;
+  const item = (id: string, tell?: string, more = {}) => ({ id, type: "task" as const, title: id, allDay: false, done: false, dueAt: "2030-01-02T15:00:00Z", ...(tell && { tell }), ...more });
+  const ahead = (...items: ReturnType<typeof item>[]) => ({ until: "2030-01-16T00:00:00Z", items, more: false, at });
+  const told = (state: Partial<Parameters<typeof remindersOf>[0]>) => remindersOf({ remind: true, checked: {}, ...state }, now).map(({ id }) => id);
+  it("are what the computer says is told later, the next one first, and nothing while they are off", () => {
+    const list = ahead(item("late", "2030-01-02T15:00:00.000Z"), item("soon", "2030-01-02T11:00:00.000Z"), item("past", "2030-01-02T09:00:00.000Z"), item("quiet"), item("done", "2030-01-02T12:00:00.000Z", { done: true }), item("strange", "tomorrow"));
+    expect(told({ ahead: list })).toEqual(["soon", "late"]);
+    expect(told({ ahead: list, remind: false })).toEqual([]);
+    expect(told({})).toEqual([]);
+    // Done here a moment ago, or opened again.
+    expect(told({ ahead: list, checked: { soon: { done: true, waits: true }, done: { done: false, waits: false } } })).toEqual(["done", "late"]);
+  });
+  it("have a time on the clock for a whole day, wherever the phone is", () => {
+    const [one] = remindersOf({ remind: true, checked: {}, ahead: ahead(item("tax", "2030-01-05T09:00", { allDay: true, dueAt: "2030-01-05" })) }, now);
+    expect(one).toEqual({ id: "tax", type: "task", title: "tax", at: new Date(2030, 0, 5, 9).getTime(), begins: "2030-01-05", known: at, clock: { year: 2030, month: 1, day: 5, hour: 9, minute: 0 } });
+  });
+  it("go by the newer of the two lists, and are as many as a phone keeps", () => {
+    const due = (when: number, ...items: object[]) => ({ day: "2030-01-02", timeZone: "UTC", items: items as DueItem[], more: false, at: when });
+    const [moved, before] = [item("a", "2030-01-02T18:00:00.000Z"), item("a", "2030-01-02T11:00:00.000Z")];
+    const when = (when: number) => remindersOf({ remind: true, checked: {}, ahead: ahead(before), due: due(when, moved) }, now)[0]!.at;
+    expect([when(at + 1), when(at - 1)]).toEqual([Date.parse(moved.tell!), Date.parse(before.tell!)]);
+    const many = Array.from({ length: 80 }, (_, index) => item(`${index}`, new Date(now + (80 - index) * 60_000).toISOString()));
+    expect(told({ ahead: ahead(...many) })).toEqual(many.map(({ id }) => id).reverse().slice(0, 60));
+  });
+  it("can go from the screen when it was done, or when no list has it", () => {
+    const list = ahead(item("open"), item("done", undefined, { done: true }));
+    expect(["open", "done", "gone"].map((id) => isOver(id, { ahead: list, checked: {} }))).toEqual([false, true, true]);
+    expect(isOver("open", { ahead: list, checked: { open: { done: true, waits: true } } })).toBe(true);
+  });
+});
 
 describe("the code of the computer", () => {
   const code = (address: string, more = "") => `solum://pair?v=1&address=${encodeURIComponent(address)}&secret=solum_pair_abcdefghijklmnop${more}`;
@@ -38,6 +71,23 @@ describe("what is due", () => {
   it("takes only what it knows, and says that there is more", () => {
     expect(dueListOf({ day: "2030-01-02", timeZone: "UTC", items: [{ id: "1", type: "task", title: "a", overdue: true }, { id: "2", type: "of later", title: "b" }, null], more: false }, 5)).toMatchObject({ items: [{ id: "1" }], more: true, at: 5 });
     expect([dueListOf({}, 1), dueListOf({ day: "today", timeZone: "UTC", items: [] }, 1)]).toEqual([null, null]);
+  });
+});
+
+describe("the next two weeks", () => {
+  const item = (id: string, more: Partial<AheadItem>): AheadItem => ({ id, type: "event", title: id, allDay: false, done: false, ...more });
+  const shown = (items: AheadItem[], zone = "Asia/Seoul", now = "2030-01-02T12:00:00+09:00") => daysAhead({ until: "2030-01-15T15:00:00Z", items, more: false, at: 0 }, zone, Date.parse(now)).map(({ day, items }) => [day, items.map(({ id, at }) => (at ? `${id} ${at}` : id))]);
+  it("stand under their day, a whole day everywhere under the same one and a moment in the zone of the phone", () => {
+    const items = [item("today", { startAt: "2030-01-02T20:00:00+09:00" }), item("done", { type: "task", dueAt: "2030-01-04", allDay: true, done: true }), item("task", { type: "task", dueAt: "2030-01-05", allDay: true }), item("early", { startAt: "2030-01-05T00:30:00+09:00" })];
+    expect(shown(items)).toEqual([["2030-01-05", ["task", "early 2030-01-05T00:30:00+09:00"]]]);
+    expect(shown(items, "Europe/London")).toEqual([["2030-01-04", ["early 2030-01-05T00:30:00+09:00"]], ["2030-01-05", ["task"]]]);
+  });
+  it("have under tomorrow what has begun before and goes on, and not what ends at midnight", () => {
+    expect(shown([item("trip", { allDay: true, startAt: "2030-01-01", endAt: "2030-01-04" }), item("over", { allDay: true, startAt: "2030-01-01", endAt: "2030-01-02" }), item("party", { startAt: "2030-01-02T20:00:00+09:00", endAt: "2030-01-03T02:00:00+09:00" }), item("late", { startAt: "2030-01-02T20:00:00+09:00", endAt: "2030-01-03T00:00:00+09:00" })])).toEqual([["2030-01-03", ["trip", "party"]]]);
+  });
+  it("take only what is known", () => {
+    expect(aheadListOf({ until: "2030-01-15T15:00:00Z", items: [item("a", { startAt: "2030-01-05" }), item("without", {}), { id: 1 }], more: false }, 3)).toMatchObject({ items: [{ id: "a" }], more: true, at: 3 });
+    expect([aheadListOf({}, 1), aheadListOf({ until: "soon", items: [] }, 1)]).toEqual([null, null]);
   });
 });
 

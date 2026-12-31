@@ -13,6 +13,15 @@ export interface WaitingNote {
   refused?: boolean;
 }
 
+/** A task that was checked off here, or taken back, and that the computer has not answered yet. */
+export interface WaitingCheck { key: string; id: string; done: boolean; at: number; sentAs?: string }
+
+/** A photo or a file of a note that waits. It lies in the storage of the app at `place`. */
+export interface WaitingFile { key: string; note: string; name: string; place: string; size: number; /** The person wants to send it with the place where it was taken. */ keepPlace?: boolean; /** Why the computer does not take it as it is. The person decides. */ why?: string }
+
+/** A question for the chat that is not on the computer yet, as far as this phone knows. `to` is who was shown as the one who answers. */
+export interface Unasked { key: string; text: string; at: number; to?: string; sentAs?: string }
+
 /**
  * All that the app keeps, except the token. Each change is on the disk before anything goes out, so that closing the app, an empty
  * battery or a restart lose no note.
@@ -21,18 +30,55 @@ export class Keep {
   constructor(private readonly sql: Sql) {
     sql.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, text TEXT NOT NULL, written_at INTEGER NOT NULL, sent_as TEXT, refused INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS checks (key TEXT PRIMARY KEY, id TEXT NOT NULL, done INTEGER NOT NULL, at INTEGER NOT NULL, sent_as TEXT);
+CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, note TEXT NOT NULL, name TEXT NOT NULL, place TEXT NOT NULL, size INTEGER NOT NULL, keep_place INTEGER NOT NULL DEFAULT 0, why TEXT);
+CREATE TABLE IF NOT EXISTS questions (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, whom TEXT, sent_as TEXT);
 CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   }
 
   notes(): WaitingNote[] {
     return this.sql.all("SELECT * FROM notes ORDER BY written_at, rowid").map(({ key, text, written_at, sent_as, refused }) => ({ key: key as string, text: text as string, writtenAt: written_at as number, ...(sent_as != null && { sentAs: sent_as as string }), ...(refused ? { refused: true } : {}) }));
   }
-  add(note: WaitingNote) { this.sql.run("INSERT INTO notes (key, text, written_at) VALUES (?, ?, ?)", note.key, note.text, note.writtenAt); }
+  /** With its files, all or nothing. */
+  add(note: WaitingNote, files: readonly WaitingFile[] = []) {
+    if (!files.length) { this.addNote(note); return; }
+    this.sql.exec("BEGIN");
+    try {
+      this.addNote(note);
+      for (const { key, name, place, size } of files) this.sql.run("INSERT INTO files (key, note, name, place, size) VALUES (?, ?, ?, ?, ?)", key, note.key, name, place, size);
+      this.sql.exec("COMMIT");
+    } catch (error) { this.sql.exec("ROLLBACK"); throw error; }
+  }
+  private addNote(note: WaitingNote) { this.sql.run("INSERT INTO notes (key, text, written_at) VALUES (?, ?, ?)", note.key, note.text, note.writtenAt); }
   /** Only as long as it was never sent. Another text would be another note there. */
   rewrite(key: string, text: string) { this.sql.run("UPDATE notes SET text = ?, refused = 0 WHERE key = ? AND sent_as IS NULL", text, key); }
   sentAs(key: string, device: string | null) { this.sql.run("UPDATE notes SET sent_as = ? WHERE key = ?", device, key); }
   refuse(key: string) { this.sql.run("UPDATE notes SET refused = 1 WHERE key = ?", key); }
   drop(key: string) { this.sql.run("DELETE FROM notes WHERE key = ?", key); }
+
+  files(): WaitingFile[] {
+    return this.sql.all("SELECT * FROM files ORDER BY rowid").map(({ key, note, name, place, size, keep_place, why }) => ({ key: key as string, note: note as string, name: name as string, place: place as string, size: size as number, ...(keep_place ? { keepPlace: true } : {}), ...(why != null && { why: why as string }) }));
+  }
+  fileWhy(key: string, why: string | null) { this.sql.run("UPDATE files SET why = ? WHERE key = ?", why, key); }
+  fileWithPlace(key: string) { this.sql.run("UPDATE files SET why = NULL, keep_place = 1 WHERE key = ?", key); }
+  dropFile(key: string) { this.sql.run("DELETE FROM files WHERE key = ?", key); }
+
+  /** In the order in which they were made, because the last one counts. */
+  checks(): WaitingCheck[] {
+    return this.sql.all("SELECT * FROM checks ORDER BY rowid").map(({ key, id, done, at, sent_as }) => ({ key: key as string, id: id as string, done: !!done, at: at as number, ...(sent_as != null && { sentAs: sent_as as string }) }));
+  }
+  addCheck({ key, id, done, at }: WaitingCheck) { this.sql.run("INSERT INTO checks (key, id, done, at) VALUES (?, ?, ?, ?)", key, id, done ? 1 : 0, at); }
+  checkSentAs(key: string, device: string) { this.sql.run("UPDATE checks SET sent_as = ? WHERE key = ?", device, key); }
+  dropCheck(key: string) { this.sql.run("DELETE FROM checks WHERE key = ?", key); }
+
+  questions(): Unasked[] {
+    return this.sql.all("SELECT * FROM questions ORDER BY rowid").map(({ key, text, at, whom, sent_as }) => ({ key: key as string, text: text as string, at: at as number, ...(whom != null && { to: whom as string }), ...(sent_as != null && { sentAs: sent_as as string }) }));
+  }
+  addQuestion({ key, text, at, to }: Unasked) { this.sql.run("INSERT INTO questions (key, text, at, whom) VALUES (?, ?, ?, ?)", key, text, at, to ?? null); }
+  questionSentAs(key: string, device: string | null) { this.sql.run("UPDATE questions SET sent_as = ? WHERE key = ?", device, key); }
+  /** The person wants it all the same, as if it were written now. */
+  renewQuestion(key: string, at: number, to?: string) { this.sql.run("UPDATE questions SET at = ?, whom = ?, sent_as = NULL WHERE key = ?", at, to ?? null, key); }
+  dropQuestion(key: string) { this.sql.run("DELETE FROM questions WHERE key = ?", key); }
 
   get<T>(name: string): T | undefined {
     const [row] = this.sql.all("SELECT value FROM things WHERE name = ?", name);
