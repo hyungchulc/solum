@@ -4916,3 +4916,4 @@ export const de: LoadedTexts = {
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "Läuft bei jeder Nachricht ohne Rückfrage, aber an niemanden außer {to}, wenn es zu dem passt, was du gerade geschrieben hast. Bei allen anderen fragt es wieder.",
   "Whether a call fits the message": "Ob ein Aufruf zur Nachricht passt",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum hat nicht rechtzeitig geantwortet. Vielleicht ist es trotzdem geschehen, also sieh nach, bevor du es noch einmal versuchst.",
+}

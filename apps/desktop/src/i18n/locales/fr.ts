@@ -4916,3 +4916,4 @@ export const fr: LoadedTexts = {
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "Passe sans demander pour chaque message, mais seulement à {to}, si cela correspond à ce que vous venez d’écrire. Pour toute autre personne, votre accord est à nouveau demandé.",
   "Whether a call fits the message": "Vérifier si un appel correspond au message",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum n’a pas répondu à temps. L’action a peut-être quand même eu lieu : vérifiez avant de réessayer.",
+}

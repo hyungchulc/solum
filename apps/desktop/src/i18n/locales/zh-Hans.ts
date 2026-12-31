@@ -4916,3 +4916,4 @@ export const zhHans: LoadedTexts = {
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "只要符合你刚写的内容，仅发给 {to} 的调用在每条消息中都会直接运行，不再询问。发给其他人时会再次询问。",
   "Whether a call fits the message": "检查调用是否符合消息",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum 没有及时回应。操作可能仍已完成，请先查看，再重试。",
+}

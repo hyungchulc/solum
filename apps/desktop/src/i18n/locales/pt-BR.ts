@@ -4916,3 +4916,4 @@ export const ptBR: LoadedTexts = {
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "Roda sem perguntar em cada mensagem, mas para ninguém além de {to}, quando combina com o que você acabou de escrever. Para qualquer outra pessoa, pergunta de novo.",
   "Whether a call fits the message": "Verificar se uma chamada combina com a mensagem",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "O Solum não respondeu a tempo. Talvez isso tenha sido feito mesmo assim, então confira antes de tentar de novo.",
+}
