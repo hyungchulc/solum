@@ -515,9 +515,11 @@ pub async fn request(connection: Connection, input: ApiRequest) -> Result<Reply,
             .workspace
             .as_deref()
             .is_some_and(|w| !valid_workspace(w))
-        || input.body.as_ref().is_some_and(|b| b.len() > BODY_LIMIT)
     {
         return Err(TransportError::InvalidRequest);
+    }
+    if input.body.as_ref().is_some_and(|b| b.len() > BODY_LIMIT) {
+        return Err(TransportError::TooLarge);
     }
     let mut builder = Request::builder()
         .method(input.method.as_str())

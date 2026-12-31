@@ -5,7 +5,7 @@ import {render,cleanup} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {apiOf,showWorkspace,WorkspaceGone} from './api'
 import {refreshManagedDaemon,resetManagedDaemon} from './daemonConnection'
-import {saveFile,linkIntent,openLinksOutside} from './desktopFiles'
+import {saveFile,linkIntent,openLinksOutside,openSettingsPane,settingsPane} from './desktopFiles'
 const invoke=vi.hoisted(()=>vi.fn())
 vi.mock('@tauri-apps/api/core',()=>({invoke}))
 const stop:(()=>void)[]=[]
@@ -103,4 +103,21 @@ it('looks at links in the main window, in Quick Ask and in the timeline, but not
     cleanup();document.body.innerHTML=''
   }
   history.replaceState(null,'','/')
+})
+it('opens only the pages of System Settings that Solum names, and through the app, because the web view follows no such address',async()=>{
+  await ready();const failure=vi.fn();stop.push(openLinksOutside(failure))
+  const {readDevicePermissions}=await import('./devicePermissions'),{SPEECH_SETTINGS}=await import('./speechPermission')
+  vi.spyOn(navigator,'platform','get').mockReturnValue('MacIntel')
+  const pages=(await readDevicePermissions()).map(({settingsUrl})=>settingsUrl)
+  expect(pages.map(settingsPane)).toEqual(['screen','microphone','speech','accessibility']);expect(settingsPane(SPEECH_SETTINGS)).toBe('speech')
+  for(const other of ['x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles','x-apple.systempreferences:com.apple.preference.security?toString','https://example.invalid/?Privacy_Microphone','',null])expect(settingsPane(other)).toBeUndefined()
+  // Every page has its line in quick_write.rs.
+  const native=readFileSync(join(process.cwd(),'src-tauri/src/quick_write.rs'),'utf8')
+  for(const page of pages)expect(native).toContain(`"${settingsPane(page)}" => c"${page.split('?')[1]}"`)
+  invoke.mockResolvedValueOnce(true);await openSettingsPane('speech');expect(invoke).toHaveBeenLastCalledWith('quick_write_settings',{pane:'speech'})
+  invoke.mockResolvedValueOnce(false);await expect(openSettingsPane('speech')).rejects.toThrow()
+  // The web view must not try to go there itself, and only a press of the user opens it.
+  document.body.innerHTML=`<a href="${pages[2]}">Settings</a><a href="#here">Here</a>`
+  const before=invoke.mock.calls.length,press=(link:Element)=>{const event=new MouseEvent('click',{bubbles:true,cancelable:true});link.dispatchEvent(event);return event.defaultPrevented}
+  expect([...document.querySelectorAll('a')].map(press)).toEqual([true,false]);expect(invoke.mock.calls.length).toBe(before)
 })
