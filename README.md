@@ -80,7 +80,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### Search
 
-- Ranked search over records.
+- Ranked search over records. After a large import it answers at once from what is indexed by then, and says how many new records are still missing.
 - Ask a question about your records and get an answer that names its sources.
 - Bookmarks. Bookmarked captures are never removed by cleanup.
 

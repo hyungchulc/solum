@@ -51,17 +51,6 @@ A budget is five times the measured p95, rounded up, and at least 50 ms. That is
 
 When a new baseline is right, change the table here and `BUDGETS` in the script together. `scripts/measure-responsiveness.test.mjs` compares the two.
 
-## Changed together with this baseline
-
-A search for two common words in the large workspace took 159 ms (p95 185 ms) before and 59 ms (p95 77 ms) after, on the same machine and with the same results. It used to read every record with one of the words, only to put those with the same score in order. Now it reads those that score well enough to be shown.
-
-## Not measured
-
-- Anything in the window: drawing, typing, switching views, the overlay, scrolling and moving through the timeline by hand.
-- A Mac, WKWebView and the packaged app.
-- The first word of a model, a provider's network, and memory search.
-- Processor and memory use, and what several background jobs at once do to all this.
-
 ## After much came in at once
 
 Measured on 2026-12-31 for the large workspace (60,000 records and 5,000 pages), three runs, on the shared virtual Linux machine with 4 cores (Intel Xeon, 2.3 GHz), 16 GB of memory and Node 22.24, with other builds and tests beside it (a load of 7 to 8).
@@ -80,3 +69,14 @@ Measured on 2026-12-31 for the large workspace (60,000 records and 5,000 pages),
 - **Why the list was slow.** Each page was looked at about eight times, once for every folder above it and once more for its time, and the list waited for the last title. With 8 ms to open each file, the first list comes after 0.2 s and all titles after 12 s.
 
 `first search, indexes everything` in the table above is now this first answer. Its budget is as it was.
+
+## Changed together with this baseline
+
+A search for two common words in the large workspace took 159 ms (p95 185 ms) before and 59 ms (p95 77 ms) after, on the same machine and with the same results. It used to read every record with one of the words, only to put those with the same score in order. Now it reads those that score well enough to be shown.
+
+## Not measured
+
+- Anything in the window: drawing, typing, switching views, the overlay, scrolling and moving through the timeline by hand.
+- A Mac, WKWebView and the packaged app.
+- The first word of a model, a provider's network, and memory search.
+- Processor and memory use, and what several background jobs at once do to all this.

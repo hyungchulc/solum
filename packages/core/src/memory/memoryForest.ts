@@ -72,9 +72,6 @@ const damagedState = /^state-damaged-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d\.\d{3}Z
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
-/** When a page was changed last, from what `stampOf` has seen. */
-const changedIn = (stamp: string) => new Date(Math.round(Number(stamp.split(":", 1)[0]) / 1_000_000));
-
 /** Stands for the exact text of a page, or for no page. */
 export function pageHash(content: string | null) {
   return content === null ? "missing" : createHash("sha256").update(content).digest("hex");
@@ -126,6 +123,9 @@ export function headingOf(content: string): string | undefined {
 export function titleOf(path: string, content: string) {
   return headingOf(content) ?? basename(path, ".md");
 }
+
+/** When a page was changed last, from what `stampOf` has seen. */
+const changedIn = (stamp: string) => new Date(Math.round(Number(stamp.split(":", 1)[0]) / 1_000_000));
 
 /** Pages that Solum itself keeps as files. */
 export const MARKDOWN: MemoryAbout = { search: "solum", pages: "edit", links: true, copy: true, keeps: "until-changed", outside: "nothing" };
@@ -930,7 +930,6 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   /** Reads only the pages that have changed since the last time, because a memory can be large. */
   async outlines(began?: (paths: string[]) => void): Promise<MemoryPageOutline[]> {
     const missed = new Set<string>(), paths = await this.pages(missed), known = this.outlined, next: typeof known = new Map();
-    began?.(paths);
     const outline = async (path: string, checked: Set<string>) => {
       try {
         // Before the text, so that a change in between counts as one the next time.
@@ -949,6 +948,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         return undefined;
       }
     };
+    began?.(paths);
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
       const batch = paths.slice(i, i + READ_AT_ONCE), checked = new Set<string>();
       for (const [j, found] of (await Promise.all(batch.map((path) => outline(path, checked)))).entries()) if (found) next.set(batch[j]!, found);
