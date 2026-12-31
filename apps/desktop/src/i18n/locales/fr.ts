@@ -4953,6 +4953,8 @@ export const fr: LoadedTexts = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "La mise à jour téléchargée n’est pas celle qui était annoncée, donc Solum l’a supprimée. Réessayez.",
   "This update is not there any more. Check for updates again.": "Cette mise à jour n’est plus là. Relancez la recherche.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "Cet espace de travail a été utilisé en dernier avec une version plus récente de Solum. Réinstallez cette version pour l’ouvrir.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum parcourt encore de nouvelles fiches ({count} restantes), il peut donc en manquer ici. Relancez la recherche dans un instant.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum lit encore les titres. D’ici là, {count} pages sont affichées avec leur nom de fichier.",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum n’a pas répondu à temps. L’action a peut-être quand même eu lieu : vérifiez avant de réessayer.",
   "Open the page": "Ouvrir la page",
 }

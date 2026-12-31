@@ -4953,6 +4953,8 @@ export const zhHans: LoadedTexts = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "下载的更新与公布的不一致，Solum 已将其删除。请重试。",
   "This update is not there any more. Check for updates again.": "此更新已不存在。请重新检查更新。",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "此工作区上次是用更新版本的 Solum 打开的。请重新安装那个版本后再打开。",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum 仍在处理新记录（还剩 {count} 条），因此这里可能缺少一些。请稍后再搜索。",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum 仍在读取标题。在此之前，{count} 个页面以文件名显示。",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum 没有及时回应。操作可能仍已完成，请先查看，再重试。",
   "Open the page": "打开页面",
 }

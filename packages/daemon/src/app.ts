@@ -3049,9 +3049,9 @@ async function searchRecords({ ctx, body }: RouteCall) {
   const query = reqString(body, "query");
   const filters = searchFilters(body);
   const search = new RecordSearch(ctx.db);
-  const hits = await search.search(query, { ...filters, limit: optCount(body, "limit") });
+  const { hits, indexing } = await search.searchSoon(query, { ...filters, limit: optCount(body, "limit") });
   const kept = optBoolean(body, "save") && search.save(query, filters, hits);
-  return { hits, ...(kept && { search: kept }) };
+  return { hits, ...(indexing && { indexing }), ...(kept && { search: kept }) };
 }
 
 /** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
@@ -4068,7 +4068,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
-  route("GET", "/api/memory/pages", startsPrograms(({ ctx, query }) => listPages(ctx.memoryHub, reqString(query, "instance")))),
+  route("GET", "/api/memory/pages", startsPrograms(({ ctx, query }) => listPages(ctx.memoryHub, reqString(query, "instance"), query.soon === "true"))),
   route("GET", "/api/memory/page", startsPrograms(({ ctx, query }) => readPage(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path")))),
   route("POST", "/api/memory/page", ({ ctx, body }) => savePage(ctx.memoryHub, body)),
   // Only the user puts a page back, deletes it or removes earlier versions. No tool of an agent leads here, see `memory_rollback` in mcp.ts.
