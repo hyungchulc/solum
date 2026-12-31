@@ -5,7 +5,7 @@ import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/sett
 import { api } from './api'
 import App from './App'
 import { mockHome } from './homeTestFixture'
-import { initializeI18n, translate } from './i18n'
+import { initializeI18n, LOCALES, SUPPORTED_LOCALES, translate } from './i18n'
 import { initializeTheme } from './theme'
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import * as daemonConnection from './daemonConnection'
@@ -48,10 +48,21 @@ describe('tray labels', () => {
       note: '메모나 할 일 쓰기',
       pause: '캡처 일시 정지',
       resume: '캡처 재개',
+      incognito: '시크릿',
+      enterIncognito: '시크릿 시작',
+      leaveIncognito: '시크릿 끝내기',
       quit: 'Solum 종료',
     })
     expect(trayLabels(key => translate('ja', key)).open).toBe('Solum を開く')
     expect(trayLabels(key => translate('en', key)).pause).toBe('Pause capture')
+  })
+
+  // The shell refuses all of them when one is too long, and says so to nobody.
+  it('has no text in any language that the native shell refuses', async () => {
+    for (const language of SUPPORTED_LOCALES) {
+      const { messages, load } = LOCALES[language], texts = messages ?? await load!()
+      for (const text of Object.values(trayLabels(key => texts[key] ?? key))) expect(new TextEncoder().encode(text).length, language + ': ' + text).toBeLessThanOrEqual(80)
+    }
   })
 
   it('does not call the native shell in the browser', async () => {

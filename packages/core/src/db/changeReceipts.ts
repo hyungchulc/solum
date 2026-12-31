@@ -60,7 +60,7 @@ export class ChangeReceipts {
     return this.write(recordId, id, from, NAMES);
   }
 
-  /** Changes a record. Undefined when it is so already, and then nothing is written. `scope` is the one of `OneDb.updateRecord`. */
+  /** Changes a record. Undefined when it is so already, and then nothing is written. `scope` is whom a change of a task that repeats is for, as in `OneDb.updateRecord`. */
   edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope?: RepeatScope): string | undefined {
     return this.db.transaction(() => {
       const last = this.last(recordId)?.id ?? 0;
