@@ -6345,5 +6345,7 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum is still reading the titles. Until then, {count} pages are listed by their file names.",
 } as const
 export type MessageKey = keyof typeof en

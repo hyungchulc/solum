@@ -6347,4 +6347,6 @@ export const ko = {
   "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum이 새 기록을 아직 살펴보고 있어서({count}개 남음) 여기에 빠진 기록이 있을 수 있습니다. 잠시 뒤에 다시 검색하십시오.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum이 제목을 아직 읽고 있습니다. 그때까지 페이지 {count}개는 파일 이름으로 표시됩니다.",
 } satisfies Record<MessageKey, string>

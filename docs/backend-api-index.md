@@ -221,7 +221,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/views/:id` | — | write | — | — | Deletes a saved view |
 | GET | `/api/storage` | — | read | — | — | Capture storage audit |
 | POST | `/api/storage/clean` | — | write | — | — | Removes old captures per the plan |
-| POST | `/api/search` | — | read | — | — | Ranked search over records (with filters); `save: true` also stores the search in history (write) |
+| POST | `/api/search` | — | read | — | — | Ranked search over records (with filters); `save: true` also stores the search in history (write). `indexing` in the answer is the number of records that came in just now and are missing |
 | POST | `/api/search/session` | yes | read | — | #385 | Creates a local search session (`workspaceKey`, `query`, filters, optional memory) |
 | GET | `/api/search/session/:id` | yes | read | — | #385 | Reads the next slice of a local search session (`?workspace=`) |
 | POST | `/api/search/session/:id/remember` | yes | write | — | #385 | Remembers a search session's results into history |
@@ -360,7 +360,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/memory/propose` | — | write | — | — | Proposes a memory change |
 | POST | `/api/memory/commit` | — | write | — | — | Commits a pending memory proposal |
 | POST | `/api/memory/reject` | — | write | — | — | Rejects a pending memory proposal |
-| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`) |
+| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`). With `soon=true` it does not wait for the titles: `reading` says how many pages go by their file names, and asking again gives more |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
 | POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
 | GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |

@@ -11,7 +11,7 @@ import type {
   ExecutionGateDecision, MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag, ReviewedChange,
 } from "../types.js";
-import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
+import { outlinedLinks, withoutCode, type MemoryPageListing, type MemoryPageOutline } from "./links.js";
 import { forestProposalReviewDigest } from "./forestReview.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
@@ -19,7 +19,7 @@ import { byTime, decidedAt, pageKey, settledTexts, versionAuthor, type DeletedPa
 import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
 
-const READ_AT_ONCE = 32;
+const READ_AT_ONCE = 16;
 const LOOK_AT_ONCE = 128;
 /** How much text of one memory stays here between two searches, and for how long. What is over it is read each time. */
 const KEPT = { characters: 64_000_000, ms: 30 * 60_000 };
@@ -71,6 +71,9 @@ const DAY_MS = 86_400_000;
 const damagedState = /^state-damaged-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d\.\d{3}Z)\.json$/;
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
+
+/** When a page was changed last, from what `stampOf` has seen. */
+const changedIn = (stamp: string) => new Date(Math.round(Number(stamp.split(":", 1)[0]) / 1_000_000));
 
 /** Stands for the exact text of a page, or for no page. */
 export function pageHash(content: string | null) {
@@ -925,8 +928,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();
 
   /** Reads only the pages that have changed since the last time, because a memory can be large. */
-  async outlines(): Promise<MemoryPageOutline[]> {
+  async outlines(began?: (paths: string[]) => void): Promise<MemoryPageOutline[]> {
     const missed = new Set<string>(), paths = await this.pages(missed), known = this.outlined, next: typeof known = new Map();
+    began?.(paths);
     const outline = async (path: string, checked: Set<string>) => {
       try {
         // Before the text, so that a change in between counts as one the next time.
@@ -934,8 +938,11 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (stamp !== undefined && old?.stamp === stamp) return old;
         const content = await this.loadListed(path, missed, checked);
         if (content === null) return undefined;
-        return { stamp, outline: { path, title: titleOf(path, content), layer: this.checkPage(path),
-          updatedAt: (await this.changedAt(path)).toISOString(), links: outlinedLinks(content) } };
+        const found = { stamp, outline: { path, title: titleOf(path, content), layer: this.checkPage(path),
+          updatedAt: (stamp === undefined ? await this.changedAt(path) : changedIn(stamp)).toISOString(), links: outlinedLinks(content) } };
+        // At once and not at the end, for `outlinesSoon` and for another list that is asked for meanwhile.
+        known.set(path, found);
+        return found;
       } catch (error) {
         if (unreadable(error)) missed.add(path);
         else if (!missing(error)) throw error;
@@ -949,6 +956,41 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     this.outlined = next;
     this.missedLast = [...missed].sort();
     return [...next.values()].map((found) => found.outline);
+  }
+
+  private outlining: { all: Promise<MemoryPageOutline[]>; paths: Promise<string[]> } | undefined;
+
+  /**
+   * The list for somebody who looks at the screen. The first time, each page has to be read for its title, which takes seconds in a
+   * large memory or on a slow disk. Then a page that was not read yet goes by the name of its file, and `reading` says how many do.
+   * The reading goes on, so whoever asks again gets more, and in the end the same as from `outlines`.
+   */
+  async outlinesSoon(patienceMs = 150): Promise<MemoryPageListing> {
+    const underWay = this.outlining, waited = new AbortController();
+    const { all, paths } = underWay ?? (this.outlining = this.startOutlining());
+    try {
+      const pages = await Promise.race([all, sleep(patienceMs, undefined, { signal: waited.signal })]);
+      if (pages && !underWay) return { pages };
+    } catch (error) {
+      if (!underWay) throw error;
+    } finally { waited.abort(); }
+    // Another one began to read before this question. Once it is through, there is only a look at each page left.
+    if (!this.outlining && underWay) return { pages: await this.outlines() };
+    // The same list that is being read, because to go through the folders once more would have to wait behind all of that.
+    const left = new Set(this.missedLast), listed = (await paths).filter((path) => !left.has(path));
+    const reading = listed.filter((path) => !this.outlined.has(path)).length;
+    if (!reading) return { pages: underWay ? await all.then(() => this.outlines(), () => this.outlines()) : await all };
+    return { reading, pages: listed.map((path) => this.outlined.get(path)?.outline ?? { path, title: basename(path, ".md"), layer: this.checkPage(path) }) };
+  }
+
+  private startOutlining() {
+    let all!: Promise<MemoryPageOutline[]>;
+    const paths = new Promise<string[]>((resolve, reject) => {
+      all = this.outlines(resolve).finally(() => { this.outlining = undefined; });
+      all.catch(reject);
+    });
+    paths.catch(() => {});
+    return { all, paths };
   }
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */

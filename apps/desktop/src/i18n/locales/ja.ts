@@ -6347,4 +6347,6 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solumが新しいレコードをまだ調べているため（残り{count}件）、ここに出ていないものがあるかもしれません。少し後でもう一度検索してください。",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solumがタイトルをまだ読んでいます。それまで{count}ページはファイル名で表示されます。",
 } satisfies Record<MessageKey, string>
