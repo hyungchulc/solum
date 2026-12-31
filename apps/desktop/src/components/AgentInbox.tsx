@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Check, Cloud, ExternalLink, Inbox } from 'lucide-react'
+import { Check, ExternalLink, Inbox, Paperclip } from 'lucide-react'
 import { AGENT_CHECK_IN_MS, inboxSight, inboxStage, type InboxStage } from '../../../../packages/core/src/adapters/agentServices'
 import type { InboxKind, InboxState, InboxTask, TunnelCheck } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { INBOX_SECRET, setupText, TEST_TASK, tunnelCommands } from '../../../../packages/core/src/adapters/agentInboxSetup'
+import { TOKEN_DAYS, TOKEN_ENDS_SOON_MS } from '../../../../packages/core/src/adapters/agentIcons'
+import { AgentIcon, AgentIconPicker } from './AgentIcon'
 import { DirectiveWarning } from './DirectiveWarning'
+import { formatBytes } from './StoragePanel'
 import { CopyText, Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction, type StatusTone } from './ui'
 
 type Agent = InboxState['agents'][number]
@@ -65,6 +68,21 @@ function Written({text,flag}:{text:string;flag:boolean}) {
   return <>{flag && <DirectiveWarning text={text}/>}<LongText text={text}/></>
 }
 
+const FILE_KINDS: [string,MessageKey][] = [['image/','Picture'],['audio/','Sound recording'],['application/pdf','PDF file'],['application/zip','ZIP or Office file'],['text/','Text']]
+/** Only their names. Nothing is shown of them or opened, and they become files only when the user saves one. */
+function AnswerFiles({files,name,shown}:{files:NonNullable<InboxTask['answer']>['files'];name:string;shown:Shown}) {
+  const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
+  if (!files?.length) return null
+  return <div className="space-y-2">
+    <p className="muted">{t('Files from {name}. Nobody has checked them, and Solum does not open them. They are kept with this task until you save one or delete the task.',{name})}</p>
+    <ul className="space-y-1">{files.map(file=>{ const kind = FILE_KINDS.find(([start])=>file.type.startsWith(start)); return <li key={file.id} className="flex items-center gap-2 flex-wrap"><Paperclip className="shrink-0"/><span className="min-w-0 break-all" dir="auto">{file.name}</span>
+      <span className="muted">{[kind && t(kind[1]),formatBytes(locale,file.size)].filter(Boolean).join(', ')}</span>
+      {file.savedAs ? <span className="muted ml-auto">{t('Saved in One DB')}</span>
+        : <button className="btn ml-auto" disabled={!!busy} aria-label={t('Save into One DB: {file}',{file:file.name})} onClick={()=>void run('save',async()=>shown(await api.saveInboxFile(file.id)))}>{t('Save into One DB')}</button>}</li> })}</ul>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
 function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;shown:Shown}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [sure,setSure] = useState(false)
@@ -86,9 +104,9 @@ function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;sh
     {!!notes.length && <Disclosure title={t('How it goes: {count}',{count:formatNumber(locale,noteCount)})} defaultOpen={state==='claimed'||state==='silent'}>
       {noteCount>notes.length && <p className="muted">{t('Only the newest ones are shown.')}</p>}
       <ul className="space-y-2">{notes.map((note,index)=><li key={note.at+index}><time className="muted" dateTime={note.at}>{stamp(note.at,locale)}</time><Written text={note.text} flag={flag}/></li>)}</ul></Disclosure>}
-    {answer && <div className="border-t pt-2 space-y-1"><p className="muted">{t('Answer of {name}, {time}',{name,time:stamp(answer.at,locale)})}</p><Written text={answer.text} flag={flag}/></div>}
+    {answer && <div className="border-t pt-2 space-y-1"><p className="muted">{t('Answer of {name}, {time}',{name,time:stamp(answer.at,locale)})}</p><Written text={answer.text} flag={flag}/><AnswerFiles files={answer.files} name={name} shown={shown}/></div>}
     {late.map((one,index)=><div key={one.at+index} className="warning rounded-lg p-2 space-y-1"><p>{t(state==='cancelled'?'This came after the task was cancelled, {time}:':'This came from an earlier try, {time}. The work can have been done twice:',{time:stamp(one.at,locale)})}</p>
-      <div className="text-[color:var(--label-primary)]"><Written text={one.text} flag={flag}/></div></div>)}
+      <div className="text-[color:var(--label-primary)]"><Written text={one.text} flag={flag}/><AnswerFiles files={one.files} name={name} shown={shown}/></div></div>)}
     {error && <p role="alert">{error}</p>}
   </li>
 }
@@ -148,6 +166,12 @@ function Tasks({agent,flag,shown}:{agent:Agent;flag:boolean;shown:Shown}) {
   </div>
 }
 
+const ENDS: Record<typeof TOKEN_DAYS[number],MessageKey> = { 0:'No end', 30:'30 days', 90:'90 days', 365:'1 year' }
+function TokenEnd({days,choose,busy}:{days:number;choose:(days:number)=>void;busy:boolean}) {
+  const {t} = useI18n()
+  return <label className="block space-y-1"><span>{t('How long the token is good')}</span><select className="field" value={days} disabled={busy} onChange={e=>choose(Number(e.target.value))}>{TOKEN_DAYS.map(one=><option key={one} value={one}>{t(ENDS[one])}</option>)}</select></label>
+}
+
 /** The one time that the token is there to see. */
 function NewToken({agent,token,forget}:{agent:Agent;token:string;forget:()=>void}) {
   const {t} = useI18n(), box = useRef<HTMLDivElement>(null)
@@ -162,7 +186,7 @@ function NewToken({agent,token,forget}:{agent:Agent;token:string;forget:()=>void
 
 function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:Door;token?:string;flag:boolean;shown:Shown;made:(answer:InboxState&{id:string;token:string})=>void;forget:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
-  const [asking,setAsking] = useState<'renew'|'revoke'|'remove'>()
+  const [asking,setAsking] = useState<'renew'|'revoke'|'remove'>(), [days,setDays] = useState(agent.tokenDays??0), [drawing,setDrawing] = useState(false)
   const {name,kind} = agent, {next} = ROUTES[kind], active = agent.token==='active'
   const now=Date.now(), observed=Date.parse(agent.lastSeenAt??''), tokenAt=Date.parse(agent.tokenMadeAt)
   const lastSeenAt=Number.isFinite(observed)&&observed>=tokenAt&&observed<=now?agent.lastSeenAt:undefined
@@ -171,23 +195,29 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
   const {stage,quiet}=inboxStage(agent,now), known=stage==='no-token'?undefined:STAGES[stage], proven=stage==='answered'?agent.lastDoneAt:agent.lastClaimAt
   const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : status==='inbox-closed' ? {label:'Cannot come in now',tone:'neutral'} : status==='seen-before' ? {label:'No check-in lately',tone:'warning'} : status==='seen-recently' ? {label:'Checks in',tone:'success'} : {label:'No check-in yet',tone:'neutral'}
   const change = {
-    renew: { ask:'The token of now stops working at once. {name} gets nothing until you have put the new one there. Open tasks stay.', yes:'Make a new token', go:async()=>made(await api.renewInboxToken(agent.id)) },
+    renew: { ask:'The token of now stops working at once. {name} gets nothing until you have put the new one there. Open tasks stay.', yes:'Make a new token', go:async()=>made(await api.renewInboxToken(agent.id,days)) },
     revoke: { ask:'{name} gets nothing more from its next request on. Its open tasks are cancelled. What it has begun already, it can still finish on its own.', yes:'Revoke', go:async()=>{ forget();shown(await api.revokeInboxToken(agent.id)) } },
     remove: { ask:'Solum forgets {name}, its tasks and all answers. The token stops working at once. The scheduled task or connector in the other app stays there until you delete it.', yes:'Remove', go:async()=>{ forget();shown(await api.removeInboxAgent(agent.id)) } },
   } as const
-  const wanted = asking && change[asking]
+  const wanted = asking && change[asking], endsSoon = active && !!agent.tokenEndsAt && Date.parse(agent.tokenEndsAt)-now<=TOKEN_ENDS_SOON_MS
+  // For as long as the one before, so that one press is enough.
+  const again = () => void run('change',async()=>made(await api.renewInboxToken(agent.id)))
   return <article className="card space-y-3" aria-label={name}>
-    <div className="flex items-center gap-2 flex-wrap"><Cloud className="text-accent"/><h3>{name}</h3><span className="ml-auto"><StatusPill tone={pill.tone}>{t(pill.label)}</StatusPill></span></div>
+    <div className="flex items-center gap-2 flex-wrap"><button className="icon text-accent" aria-expanded={drawing} aria-label={t('Change the icon of {name}',{name})} title={t('Change the icon of {name}',{name})} onClick={()=>setDrawing(!drawing)}><AgentIcon icon={agent.icon}/></button><h3>{name}</h3><span className="ml-auto"><StatusPill tone={pill.tone}>{t(pill.label)}</StatusPill></span></div>
+    {drawing && <AgentIconPicker icon={agent.icon} busy={!!busy} choose={icon=>void run('icon',async()=>shown(await api.iconOfInboxAgent(agent.id,icon)))}/>}
     <dl className="space-y-1">
       <div><dt className="inline muted">{t('Way in:')} </dt><dd className="inline">{t(lastRoute ? USED[lastRoute] : ROUTES[kind].first)}{!lastRoute && ' '+t('(not used yet)')}</dd></div>
       {next && lastRoute!=='http' && <div><dt className="inline muted">{t('If that does not work:')} </dt><dd className="inline">{t(next)}</dd></div>}
       <div><dt className="inline muted">{t('Last check-in:')} </dt><dd className="inline">{lastSeenAt ? stamp(lastSeenAt,locale) : t('Never')}</dd></div>
+      {active && agent.tokenEndsAt && <div><dt className="inline muted">{t('Token good until:')} </dt><dd className="inline">{stamp(agent.tokenEndsAt,locale)}</dd></div>}
       {known && <div><dt className="inline muted">{t('Known so far:')} </dt><dd className="inline">{t(known.known,{time:proven?stamp(proven,locale):''})}</dd></div>}
     </dl>
     {/* While nobody can come in, that is what to do first, and it is said below. */}
     {known && door.open && !door.agentsOff && (quiet
       ? <p>{t('It has not come for more than {count} minutes. See whether its schedule still runs in its own app, and whether the address above reaches this computer.',{count:formatNumber(locale,AGENT_CHECK_IN_MS/60_000)})}</p>
       : known.next && <p>{t(known.next,{name})}</p>)}
+    {(endsSoon || agent.token==='expired') && <div className="warning rounded-lg p-2 space-y-2"><p>{t(endsSoon?'The token of {name} ends {time}. After that it gets nothing until you have put a new one there.':'The token of {name} ended {time}, so it gets nothing. Open tasks stay.',{name,time:stamp(agent.tokenEndsAt!,locale)})}</p>
+      {agent.token==='expired' && <button className="btn" disabled={!!busy} onClick={again}>{t('Make a new token')}</button>}</div>}
     {agent.token==='revoked' && <p className="muted">{t('Its token was revoked, so {name} gets nothing. A new token lets it in again. Tasks that were cancelled stay cancelled.',{name})}</p>}
     {agent.token==='restored' && <p className="warning rounded-lg p-2">{t('A backup was restored, so the token from before is no longer good. Make a new one.')}</p>}
     {active && !door.open && <p className="warning rounded-lg p-2">{t('The inbox is closed, so {name} cannot come in. Open it above.',{name})}</p>}
@@ -208,10 +238,11 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
       <p>{t('Not possible: to give it files, or to stop it when it has begun a task.')}</p></div></Disclosure>}
     <Tasks agent={agent} flag={flag} shown={shown}/>
     {wanted ? <div role="group" aria-label={t(wanted.yes)} className="border-t pt-3 space-y-2"><p>{t(wanted.ask,{name})}</p>
+      {asking==='renew' && <TokenEnd days={days} choose={setDays} busy={!!busy}/>}
       <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(undefined)}>{t('Cancel')}</button>
         <button className={asking==='renew'?'btn':'btn danger'} disabled={!!busy} onClick={()=>void run('change',async()=>{ await wanted.go();setAsking(undefined) })}>{t(wanted.yes)}</button></div></div>
       : <div className="actions border-t pt-3">
-        <button className="btn" disabled={!!busy} onClick={()=>active?setAsking('renew'):void run('change',change.renew.go)}>{t('New token')}</button>
+        <button className="btn" disabled={!!busy} onClick={()=>{ if (active) { setDays(agent.tokenDays??0);setAsking('renew') } else again() }}>{t('New token')}</button>
         {active && <button className="btn" disabled={!!busy} onClick={()=>setAsking('revoke')}>{t('Revoke')}</button>}
         <button className="btn" disabled={!!busy} aria-label={t('Remove {item}',{item:name})} onClick={()=>setAsking('remove')}>{t('Remove')}</button></div>}
     {error && <p role="alert">{error}</p>}
@@ -391,26 +422,29 @@ function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
 }
 
 function Connect({kind,shown}:{kind:'pickle'|'muse';shown:(answer:InboxState&{id:string;token:string})=>void}) {
-  const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), {name,about} = APPS[kind]
+  const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), {name,about} = APPS[kind], [days,setDays] = useState(0)
   return <article className="card space-y-3" aria-label={name}>
-    <div className="flex items-center gap-2 flex-wrap"><Cloud className="text-accent"/><h3>{name}</h3><span className="ml-auto"><StatusPill>{t('Disconnected')}</StatusPill></span></div>
+    <div className="flex items-center gap-2 flex-wrap"><span className="text-accent"><AgentIcon/></span><h3>{name}</h3><span className="ml-auto"><StatusPill>{t('Disconnected')}</StatusPill></span></div>
     <p>{t(about)}</p>
     <p className="muted">{t('Way in:')} {t(ROUTES[kind].first)}</p>
-    <div><button className="btn" disabled={!!busy} aria-label={t('Connect {name}',{name})} onClick={()=>void run('add',async()=>shown(await api.addInboxAgent(kind,name)))}>{t('Connect')}</button></div>
+    <TokenEnd days={days} choose={setDays} busy={!!busy}/>
+    <div><button className="btn" disabled={!!busy} aria-label={t('Connect {name}',{name})} onClick={()=>void run('add',async()=>shown(await api.addInboxAgent(kind,name,{days})))}>{t('Connect')}</button></div>
     {error && <p role="alert">{error}</p>}
   </article>
 }
 
 function AddAgent({shown}:{shown:(answer:InboxState&{id:string;token:string})=>void}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction()
-  const [open,setOpen] = useState(false), [kind,setKind] = useState<InboxKind>('other'), [name,setName] = useState('')
-  if (!open) return <div><button className="btn" onClick={()=>{setKind('other');setName('');setOpen(true)}}>{t('Connect another agent')}</button></div>
-  return <form className="card space-y-3" aria-label={t('Connect another agent')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{ shown(await api.addInboxAgent(kind,name.trim()));setOpen(false);setName('') }) }}>
+  const [open,setOpen] = useState(false), [kind,setKind] = useState<InboxKind>('other'), [name,setName] = useState(''), [days,setDays] = useState(0), [icon,setIcon] = useState('')
+  if (!open) return <div><button className="btn" onClick={()=>{setKind('other');setName('');setDays(0);setIcon('');setOpen(true)}}>{t('Connect another agent')}</button></div>
+  return <form className="card space-y-3" aria-label={t('Connect another agent')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{ shown(await api.addInboxAgent(kind,name.trim(),{days,...(icon && {icon})}));setOpen(false);setName('') }) }}>
     <h3>{t('Connect another agent')}</h3>
     <p className="muted">{t('For a second Pickle or Muse, or your own agent that can use HTTPS or MCP. Creating a token registers the agent, but does not make a connection or send any task.')}</p>
     <label className="block space-y-1"><span>{t('App')}</span><select className="field" value={kind} disabled={!!busy} onChange={e=>setKind(e.target.value as InboxKind)}>
       <option value="other">{t('Another one')}</option><option value="pickle">{APPS.pickle.name}</option><option value="muse">{APPS.muse.name}</option></select></label>
     <label className="block space-y-1"><span>{t('Name')}</span><input className="field" autoFocus required maxLength={60} value={name} disabled={!!busy} onChange={e=>setName(e.target.value)}/></label>
+    <TokenEnd days={days} choose={setDays} busy={!!busy}/>
+    <Disclosure title={t('Icon of the agent')}><AgentIconPicker icon={icon} choose={setIcon} busy={!!busy}/></Disclosure>
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setOpen(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!name.trim()}>{t('Create agent token')}</button></div>
     {error && <p role="alert">{error}</p>}
   </form>

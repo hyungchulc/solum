@@ -3,6 +3,8 @@ export * from "./channels.js";
 export * from "./channelRuntime.js";
 export * from "./agentServices.js";
 export * from "./agentInbox.js";
+export * from "./agentIcons.js";
+export { AGENT_FILE_LIMITS, type GivenFile } from "./agentFiles.js";
 export * from "./funnel.js";
 export * from "./portKeeper.js";
 export * from "./devices.js";

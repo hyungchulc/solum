@@ -897,6 +897,7 @@ export const ERROR_TEXTS = [
   "Write the task first.",
   "A task can have at most {count} characters. This one has {length}.",
   "This agent has no token, so it cannot come for a task. Make a new token first.",
+  "This picture cannot be used as an icon. Choose another one.",
   "{count} tasks are open for this agent already. Wait for an answer, or cancel one.",
   "Give the whole address that your tunnel shows. It starts with https://.",
   "Give only the address, without a password, a question mark or a # in it.",

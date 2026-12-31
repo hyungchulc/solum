@@ -5,6 +5,8 @@ import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
+import { isIconPicture, takeFiles, type GivenFile, type TakenFile } from "./agentFiles.js";
+import { AGENT_ICONS, TOKEN_DAYS } from "./agentIcons.js";
 import type { KeptPort } from "./portKeeper.js";
 
 /**
@@ -17,7 +19,8 @@ import type { KeptPort } from "./portKeeper.js";
  * An agent that says nothing for `INBOX_LIMITS.leaseMs` can have stopped, or can be slow and still at work. Solum cannot tell which, and
  * a task that is given out again by itself is then done twice. So the task stays with that agent, its next word counts, and the user decides.
  *
- * What an agent writes is untrusted (`agent_service`). It is kept as text for the user and starts nothing.
+ * What an agent writes is untrusted (`agent_service`). It is kept as text for the user and starts nothing. Files that come with an answer
+ * stay in the database, where nothing opens them, until the user saves one into One DB.
  */
 const TABLES = `
 CREATE TABLE IF NOT EXISTS inbox_agents (
@@ -40,7 +43,12 @@ CREATE TABLE IF NOT EXISTS inbox_agents (
   hello TEXT,
   hello_at INTEGER,
   -- What the user wrote down about it for themselves. No agent gets it.
-  note TEXT
+  note TEXT,
+  -- The name of one of Solum's own pictures, or a small picture as a data address. NULL for the usual one.
+  icon TEXT,
+  -- When the token of now ends by itself, and for how many days it was made. NULL for one without an end.
+  token_ends_at INTEGER,
+  token_days INTEGER
 );
 CREATE TABLE IF NOT EXISTS inbox_tasks (
   number INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,7 +95,23 @@ CREATE TABLE IF NOT EXISTS inbox_notes (
   text TEXT NOT NULL,
   UNIQUE (claim_id, note_key)
 );
-CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);`;
+CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);
+CREATE TABLE IF NOT EXISTS inbox_files (
+  number INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  task_id TEXT NOT NULL,
+  -- The claim with whose answer it came.
+  claim_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  -- By its content.
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  content BLOB NOT NULL,
+  -- The record that the user has made of it.
+  record_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_files_claim ON inbox_files(claim_id);`;
 
 /** Whether agents can come in from outside. It is no setting, so that nothing that changes settings can switch it. */
 const DOOR_KEY = "agentInbox.door", KEPT_KEY = "agentInbox.keptPorts";
@@ -120,7 +144,9 @@ export type InboxTaskState = "waiting" | "claimed" | "silent" | "done" | "failed
 export type InboxReason = "agent" | "leases" | "not_picked_up" | "user" | "revoked" | "restored";
 
 export interface InboxNote { at: string; text: string }
-export interface InboxAnswer { at: string; text: string; status: "done" | "failed" }
+/** `savedAs` is the record that the user has made of it. The content is given out only for that. */
+export interface InboxFile { id: string; name: string; type: string; size: number; savedAs?: string }
+export interface InboxAnswer { at: string; text: string; status: "done" | "failed"; files?: InboxFile[] }
 export interface InboxTask {
   /** For the next page. */
   number: number;
@@ -150,8 +176,13 @@ export interface InboxAgent {
   kind: InboxKind;
   name: string;
   createdAt: string;
-  token: "active" | "revoked" | "restored";
+  token: "active" | "expired" | "revoked" | "restored";
   tokenMadeAt: string;
+  /** Of a token that ends by itself, and for how many days it was made. */
+  tokenEndsAt?: string;
+  tokenDays?: number;
+  /** One of `AGENT_ICONS`, or a small picture as a data address. */
+  icon?: string;
   /** Any request with its token, and the way that it took. */
   lastSeenAt?: string;
   lastRoute?: InboxRoute;
@@ -195,7 +226,7 @@ export class AgentInbox {
 
   constructor(private readonly db: OneDb, private readonly now: () => number = Date.now) {
     db.sqlite.exec(TABLES);
-    for (const [column, type] of [["last_claim_at", "INTEGER"], ["last_done_at", "INTEGER"], ["hello", "TEXT"], ["hello_at", "INTEGER"], ["note", "TEXT"]] as const) addColumn(db, "inbox_agents", column, type);
+    for (const [column, type] of [["last_claim_at", "INTEGER"], ["last_done_at", "INTEGER"], ["hello", "TEXT"], ["hello_at", "INTEGER"], ["note", "TEXT"], ["icon", "TEXT"], ["token_ends_at", "INTEGER"], ["token_days", "INTEGER"]] as const) addColumn(db, "inbox_agents", column, type);
     // For agents from before these columns, from the tasks that are still there.
     for (const [column, at, only] of [["last_claim_at", "at", ""], ["last_done_at", "answered_at", "AND answer_status = 'done' AND late = 0"]] as const) {
       db.sqlite.exec(`UPDATE inbox_agents SET ${column} = (SELECT MAX(${at}) FROM inbox_claims c WHERE c.agent_id = inbox_agents.id AND c.${at} >= token_made_at ${only}) WHERE ${column} IS NULL`);
@@ -223,28 +254,33 @@ export class AgentInbox {
   agents(): InboxAgent[] {
     this.settleNow();
     return this.db.sqlite.prepare(`SELECT a.*, (SELECT COUNT(*) FROM inbox_tasks t WHERE t.agent_id = a.id AND t.state = 'waiting') AS waiting,
-      (SELECT COUNT(*) FROM inbox_tasks t WHERE t.agent_id = a.id AND t.state = 'claimed') AS claimed FROM inbox_agents a ORDER BY a.created_at, a.rowid`).all().map(toAgent);
+      (SELECT COUNT(*) FROM inbox_tasks t WHERE t.agent_id = a.id AND t.state = 'claimed') AS claimed FROM inbox_agents a ORDER BY a.created_at, a.rowid`).all().map((row) => toAgent(row, this.now()));
   }
 
   agent(id: string): InboxAgent | null { return this.agents().find((agent) => agent.id === id) ?? null; }
 
   /** The token is in this one answer and nowhere else. */
-  add(kind: InboxKind, name: string): { agent: InboxAgent; token: string } {
+  add(kind: InboxKind, name: string, { days = 0, icon = "" }: { days?: number; icon?: string } = {}): { agent: InboxAgent; token: string } {
     const title = clean(name).replace(/\s+/g, " ").trim(), id = randomUUID(), token = newToken();
     if (!title || title.length > INBOX_LIMITS.name) throw told(TypeError, "Give the agent a name of at most {count} characters.", { count: INBOX_LIMITS.name });
+    checkDays(days);
+    checkIcon(icon);
     this.db.transaction(() => {
       const names = this.db.sqlite.prepare("SELECT name FROM inbox_agents").all().map((row) => (row.name as string).toLowerCase());
       if (names.includes(title.toLowerCase())) throw told(TypeError, "There is an agent with this name already. Choose another name.");
       if (names.length >= INBOX_LIMITS.agents) throw told(TypeError, "These are {count} agents already. Remove one first.", { count: INBOX_LIMITS.agents });
-      this.db.sqlite.prepare("INSERT INTO inbox_agents (id, kind, name, created_at, token_hash, token_made_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, kind, title, this.now(), hash(token), this.now());
+      this.db.sqlite.prepare("INSERT INTO inbox_agents (id, kind, name, created_at, token_hash, token_made_at, token_ends_at, token_days, icon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(id, kind, title, this.now(), hash(token), this.now(), this.end(days), days || null, icon || null);
     });
     return { agent: this.agent(id)!, token };
   }
 
-  /** The one before is no longer good from the next request on. Open tasks stay. What was seen of the agent was with the token before, so it proves nothing any more. */
-  renew(id: string): { agent: InboxAgent; token: string } | null {
+  private end(days: number) { return days ? this.now() + days * DAY : null; }
+
+  /** The one before is no longer good from the next request on, and the new one is good for as long as that was made for, unless the user says otherwise. Open tasks stay. What was seen of the agent was with the token before, so it proves nothing any more. */
+  renew(id: string, days = this.agent(id)?.tokenDays ?? 0): { agent: InboxAgent; token: string } | null {
+    checkDays(days);
     const token = newToken();
-    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL, last_claim_at = NULL, last_done_at = NULL, hello = NULL, hello_at = NULL WHERE id = ?").run(hash(token), this.now(), id);
+    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ends_at = ?, token_days = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL, last_claim_at = NULL, last_done_at = NULL, hello = NULL, hello_at = NULL WHERE id = ?").run(hash(token), this.now(), this.end(days), days || null, id);
     return changes ? { agent: this.agent(id)!, token } : null;
   }
 
@@ -267,10 +303,39 @@ export class AgentInbox {
     return this.agent(id);
   }
 
+  /** One of Solum's own, or a picture that the app has made small. Empty for the usual one. */
+  setIcon(id: string, icon: string): InboxAgent | null {
+    checkIcon(icon);
+    this.db.sqlite.prepare("UPDATE inbox_agents SET icon = ? WHERE id = ?").run(icon || null, id);
+    return this.agent(id);
+  }
+
+  /**
+   * Makes a record of a file that an agent has sent, which is the user's own press. The same press again finds the record that is there. The
+   * record says whose it is, so it counts as somebody else's words like everything of an agent.
+   */
+  saveFile(id: string): { record: string } | null {
+    const { sqlite } = this.db, row = sqlite.prepare("SELECT f.*, a.name AS agent FROM inbox_files f JOIN inbox_tasks t ON t.id = f.task_id JOIN inbox_agents a ON a.id = t.agent_id WHERE f.id = ?").get(id);
+    if (!row) return null;
+    if (row.record_id !== null && this.db.getRecord(row.record_id as string)) return { record: row.record_id as string };
+    const name = row.name as string, record = randomUUID(), file = this.db.storeFile({ name, mimeType: row.type as string, bytes: row.content as Uint8Array });
+    try {
+      this.db.transaction(() => {
+        this.db.createRecord({ id: record, type: "artifact", title: name, properties: { agent: row.agent as string }, provenance: "agent_service" });
+        this.db.listFile(file, record);
+        sqlite.prepare("UPDATE inbox_files SET record_id = ? WHERE id = ?").run(record, id);
+      });
+    } catch (error) {
+      this.db.dropFile(file);
+      throw error;
+    }
+    return { record };
+  }
+
   /** With its tasks and their answers. What was sent stays in the list of what left this computer. */
   remove(id: string): boolean {
     return this.db.transaction(() => {
-      for (const table of ["inbox_notes", "inbox_claims"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id IN (SELECT id FROM inbox_tasks WHERE agent_id = ?)`).run(id);
+      for (const table of ["inbox_notes", "inbox_claims", "inbox_files"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id IN (SELECT id FROM inbox_tasks WHERE agent_id = ?)`).run(id);
       this.db.sqlite.prepare("DELETE FROM inbox_tasks WHERE agent_id = ?").run(id);
       const removed = this.db.sqlite.prepare("DELETE FROM inbox_agents WHERE id = ?").run(id).changes > 0;
       // An agent that is gone keeps no Memory Forest permission either (#524).
@@ -287,14 +352,14 @@ export class AgentInbox {
     if (!key || key.length > INBOX_LIMITS.key) throw new TypeError("key must have 1 to 200 characters.");
     const id = this.act(() => {
       const { sqlite } = this.db;
-      const agent = sqlite.prepare("SELECT token_hash FROM inbox_agents WHERE id = ?").get(agentId);
+      const agent = sqlite.prepare("SELECT token_hash, token_ends_at FROM inbox_agents WHERE id = ?").get(agentId);
       if (!agent) return null;
       const before = sqlite.prepare("SELECT id, text FROM inbox_tasks WHERE agent_id = ? AND post_key = ?").get(agentId, key);
       if (before) {
         if (before.text !== text) throw new TypeError("This key belongs to another task.");
         return before.id as string;
       }
-      if (agent.token_hash === null) throw told(TypeError, "This agent has no token, so it cannot come for a task. Make a new token first.");
+      if (agent.token_hash === null || isOver(agent, this.now())) throw told(TypeError, "This agent has no token, so it cannot come for a task. Make a new token first.");
       if (this.open(agentId) >= INBOX_LIMITS.openTasks) throw told(TypeError, "{count} tasks are open for this agent already. Wait for an answer, or cancel one.", { count: INBOX_LIMITS.openTasks });
       const task = randomUUID();
       sqlite.prepare("INSERT INTO inbox_tasks (id, agent_id, post_key, text, created_at, state) VALUES (?, ?, ?, ?, ?, 'waiting')").run(task, agentId, key, text, this.now());
@@ -319,7 +384,7 @@ export class AgentInbox {
   forget(id: string): boolean {
     return this.act(() => {
       if (!this.db.sqlite.prepare(`DELETE FROM inbox_tasks WHERE id = ? AND state NOT IN (${OPEN})`).run(id).changes) return false;
-      for (const table of ["inbox_notes", "inbox_claims"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
+      for (const table of ["inbox_notes", "inbox_claims", "inbox_files"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
       return true;
     });
   }
@@ -347,10 +412,16 @@ export class AgentInbox {
 
   /** The agent that this token is good for at this moment. */
   whose(token: string): string | null {
+    const found = this.standing(token);
+    return found && !found.expired ? found.id : null;
+  }
+
+  /** The same, also for a token that has come to its end. Who has that one had the right one, so it may be told. */
+  standing(token: string): { id: string; expired: boolean } | null {
     const given = hash(token);
-    let found: string | null = null;
+    let found: { id: string; expired: boolean } | null = null;
     // Looks at all of them, so that the time says nothing about which one was close.
-    for (const row of this.db.sqlite.prepare("SELECT id, token_hash FROM inbox_agents WHERE token_hash IS NOT NULL").all()) if (same(given, row.token_hash as string)) found = row.id as string;
+    for (const row of this.db.sqlite.prepare("SELECT id, token_hash, token_ends_at FROM inbox_agents WHERE token_hash IS NOT NULL").all()) if (same(given, row.token_hash as string)) found = { id: row.id as string, expired: isOver(row, this.now()) };
     return found;
   }
 
@@ -424,20 +495,24 @@ export class AgentInbox {
   /**
    * The answer of the last claim counts however late it is, as long as nobody has got the task again, because the work is
    * done. Any other late one is refused, but kept for the user: the agent may have done something twice, or after a cancel.
-   * The claim stands for the one answer. The same again is the same request, and another one never replaces it.
+   * The claim stands for the one answer. The same again is the same request, and another one never replaces it. Files come with it or not at
+   * all: when one of them is not taken, the answer is not either, and the agent can send it again without that one.
    */
-  reply(agentId: string, { claim, text: given, status }: { claim: string; text: string; status: "done" | "failed" }): { task: string; state: InboxTaskState; replayed: boolean } {
-    const text = checkText(given, INBOX_LIMITS.answer);
+  reply(agentId: string, { claim, text: given, status, files: sent = [] }: { claim: string; text: string; status: "done" | "failed"; files?: GivenFile[] }): { task: string; state: InboxTaskState; replayed: boolean } {
+    const text = checkText(given, INBOX_LIMITS.answer), files = takeFiles(sent);
+    if (!Array.isArray(files)) throw new InboxRefusal(files.code, files.why);
     return this.act(() => {
       const { sqlite } = this.db, found = this.claimRow(agentId, claim);
       if (!found) return unknownClaim();
       const task = this.taskRow(found.task_id);
       if (found.answered_at !== null) {
-        if (text !== found.answer || status !== found.answer_status) return new InboxRefusal("conflict", "This claim has another answer already. Nothing was changed.");
+        if (text !== found.answer || status !== found.answer_status || !this.hasFiles(claim, files)) return new InboxRefusal("conflict", "This claim has another answer already. Nothing was changed.");
         return found.late ? over(task, KEPT) : { task: task.id as string, state: task.state as InboxTaskState, replayed: true };
       }
       const counts = task.claim_id === claim && (["waiting", "claimed", "silent"].includes(task.state as string) || task.state === "failed" && (task.reason === "leases" || task.reason === "not_picked_up"));
       sqlite.prepare("UPDATE inbox_claims SET answer = ?, answer_status = ?, answered_at = ?, late = ? WHERE id = ?").run(text, status, this.now(), Number(!counts), claim);
+      const keep = sqlite.prepare("INSERT INTO inbox_files (id, task_id, claim_id, name, type, size, sha256, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      for (const { name, type, bytes, sha256 } of files) keep.run(randomUUID(), task.id as string, claim, name, type, bytes.length, sha256, bytes);
       this.sent.end(found.sent_id as string, "ok");
       if (!counts) return over(task, KEPT);
       sqlite.prepare("UPDATE inbox_tasks SET state = ?, reason = ?, finished_at = ?, lease_until = NULL WHERE id = ?").run(status, status === "failed" ? "agent" : null, this.now(), task.id as string);
@@ -447,12 +522,13 @@ export class AgentInbox {
   }
 
   /** How it stands with one of the agent's own tasks. Without the text of the task, which only a claim gives out. */
-  result(agentId: string, taskId: string): { task: string; state: InboxTaskState; reason?: InboxReason; attempts: number; answer?: InboxAnswer } {
+  result(agentId: string, taskId: string): { task: string; state: InboxTaskState; reason?: InboxReason; attempts: number; answer?: Omit<InboxAnswer, "files"> & { files?: { name: string; size: number }[] } } {
     return this.act(() => {
       const row = this.db.sqlite.prepare("SELECT * FROM inbox_tasks WHERE id = ? AND agent_id = ?").get(taskId, agentId);
       if (!row) return new InboxRefusal("not_found", "There is no such task for you.");
       const { id, state, reason, claims, answer } = this.toTask(row);
-      return { task: id, state, ...(reason && { reason }), attempts: claims, ...(answer && { answer }) };
+      // What the user has done with a file is none of the agent's business.
+      return { task: id, state, ...(reason && { reason }), attempts: claims, ...(answer && { answer: { ...answer, ...(answer.files && { files: answer.files.map(({ name, size }) => ({ name, size })) }) } }) };
     });
   }
 
@@ -479,6 +555,11 @@ export class AgentInbox {
     sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'not_picked_up', finished_at = ?, lease_until = NULL WHERE state = 'waiting' AND COALESCE(lease_until, created_at) <= ?").run(now, long);
   }
 
+  private hasFiles(claim: string, files: TakenFile[]): boolean {
+    const kept = this.db.sqlite.prepare("SELECT name, sha256 FROM inbox_files WHERE claim_id = ? ORDER BY number").all(claim);
+    return kept.length === files.length && kept.every((row, i) => row.name === files[i]!.name && row.sha256 === files[i]!.sha256);
+  }
+
   private open(agentId: string) {
     return this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM inbox_tasks WHERE agent_id = ? AND state IN (${OPEN})`).get(agentId)!.n as number;
   }
@@ -495,7 +576,11 @@ export class AgentInbox {
   private toTask(row: Row): InboxTask {
     const id = row.id as string, { sqlite } = this.db;
     const answers = sqlite.prepare("SELECT * FROM inbox_claims WHERE task_id = ? AND answered_at IS NOT NULL ORDER BY answered_at, rowid").all(id);
-    const toAnswer = (claim: Row): InboxAnswer => ({ at: iso(claim.answered_at), text: claim.answer as string, status: claim.answer_status as InboxAnswer["status"] });
+    const filesOf = sqlite.prepare("SELECT id, name, type, size, (SELECT r.id FROM records r WHERE r.id = f.record_id) AS saved FROM inbox_files f WHERE claim_id = ? ORDER BY number");
+    const toAnswer = (claim: Row): InboxAnswer => {
+      const files = filesOf.all(claim.id as string).map(({ id, name, type, size, saved }): InboxFile => ({ id: id as string, name: name as string, type: type as string, size: size as number, ...(saved !== null && { savedAs: saved as string }) }));
+      return { at: iso(claim.answered_at), text: claim.answer as string, status: claim.answer_status as InboxAnswer["status"], ...(files.length && { files }) };
+    };
     const answer = answers.find(({ late }) => late === 0);
     return {
       number: row.number as number, id, text: row.text as string, createdAt: iso(row.created_at), state: row.state as InboxTaskState,
@@ -558,12 +643,18 @@ function checkText(given: string, most: number, what = "text"): string {
 
 const toClaimed = (task: Row, claim: unknown): ClaimedTask => ({ id: task.id as string, claim: claim as string, text: task.text as string, attempt: task.claims as number, leaseUntil: iso(task.lease_until) });
 
-const toAgent = (row: Row): InboxAgent => ({
+const isOver = (agent: Row, now: number) => agent.token_ends_at !== null && (agent.token_ends_at as number) <= now;
+
+function checkDays(days: number) { if (!(TOKEN_DAYS as readonly number[]).includes(days)) throw new TypeError(`days must be one of ${TOKEN_DAYS.join(", ")}.`); }
+function checkIcon(icon: string) { if (icon && !AGENT_ICONS.includes(icon) && !isIconPicture(icon)) throw told(TypeError, "This picture cannot be used as an icon. Choose another one."); }
+
+const toAgent = (row: Row, now: number): InboxAgent => ({
   id: row.id as string, kind: row.kind as InboxKind, name: row.name as string, createdAt: iso(row.created_at),
-  token: row.token_hash !== null ? "active" : row.token_ended === "restored" ? "restored" : "revoked", tokenMadeAt: iso(row.token_made_at),
+  token: row.token_hash !== null ? (isOver(row, now) ? "expired" : "active") : row.token_ended === "restored" ? "restored" : "revoked", tokenMadeAt: iso(row.token_made_at),
+  ...(row.token_hash !== null && row.token_ends_at !== null && { tokenEndsAt: iso(row.token_ends_at) }), ...(row.token_days !== null && { tokenDays: row.token_days as number }), ...(row.icon !== null && { icon: row.icon as string }),
   ...(row.last_seen_at !== null && { lastSeenAt: iso(row.last_seen_at), lastRoute: row.last_route as InboxRoute }),
   ...(row.last_claim_at !== null && { lastClaimAt: iso(row.last_claim_at) }), ...(row.last_done_at !== null && { lastDoneAt: iso(row.last_done_at) }),
-  ...(row.token_hash !== null && row.hello !== null && { hello: { at: iso(row.hello_at), ...JSON.parse(row.hello as string) as { about: string; can: string[] } } }),
+  ...(row.token_hash !== null && !isOver(row, now) && row.hello !== null && { hello: { at: iso(row.hello_at), ...JSON.parse(row.hello as string) as { about: string; can: string[] } } }),
   ...(row.note !== null && { note: row.note as string }),
   waiting: row.waiting as number, claimed: row.claimed as number,
 });

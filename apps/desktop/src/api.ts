@@ -932,10 +932,16 @@ export const api = {
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
-  addInboxAgent: (kind:InboxKind,name:string) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name}),
+  /** `days` is for how long the token is good, 0 for one without an end. */
+  addInboxAgent: (kind:InboxKind,name:string,more:{days:number;icon?:string}) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name,...more}),
   /** The user's own note about the agent. Empty takes it away. */
   noteInboxAgent: (agent:string,note:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{note}),
-  renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
+  /** One of Solum's own, a small picture as a data address, or empty for the usual one. */
+  iconOfInboxAgent: (agent:string,icon:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{icon}),
+  /** Without `days`, the new token is good for as long as the one before was made for. */
+  renewInboxToken: (agent:string,days?:number) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token',{days}),
+  /** Makes a record of a file that an agent has sent. */
+  saveInboxFile: (file:string) => post<InboxState&{record:string}>('inbox/files/'+id(file)+'/save',{}),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
   finishedActivity: (before?:string) => request<import('../../../packages/core/src/activity/finishedWork').FinishedPage>('activity/finished'+(before?'?before='+encodeURIComponent(before):'')),

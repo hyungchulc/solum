@@ -167,11 +167,13 @@ export const EXPORTED: Record<string, Kept> = {
   app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note terms" },
   app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
-  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note", not: "token_hash" },
+  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note icon token_ends_at token_days", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
   // Versions from another device that the user has not decided about yet.
   sync_conflicts: { file: "sync-conflicts", plain: "id kind item_id device found_at", json: "content", not: "version" },
+  // Files that an agent has sent are somebody else's, so they stay data here too, and no file that a press could open.
+  inbox_files: { file: "inbox-files", plain: "number id task_id claim_id name type size sha256 record_id", as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] } },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
   // The phones and other devices of the user, never the hash of a token.
   devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may rights", not: "token_hash" },
