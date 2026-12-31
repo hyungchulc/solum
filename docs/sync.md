@@ -1,6 +1,8 @@
 # Sync between your own devices
 
-**Prototype only.** Device sync is disabled in the grouped product; the API rejects all sync mutations and the daemon does not start a sync timer. Existing local and shared files are left intact, including after backup restoration. The design below describes the retained prototype, not a shipping capability.
+**Built, and switched off in this build.** `DEVICE_SYNC` in `packages/daemon/src/sync.ts` is `false`: the API refuses everything that changes sync, no timer runs, and the settings say that it is not available. [#189](https://github.com/hyungchulc/solum/issues/189) asks for an independent look at the security and a try in the packaged app before it goes on. With the constant at `true`, sync is still off for everybody until they have looked and said yes. What follows describes that.
+
+What was tested: two made-up workspaces, each with a real solumd over HTTP with the credential of the packaged app, and one temporary folder on the same computer. What was not: two real devices, the packaged app, iCloud Drive, Dropbox, Syncthing or a network drive, a workspace of many thousands of records, and a look by somebody else at the security.
 
 Settings, Advanced, Sync between your devices. It is off until you turn it on. Solum has no server and needs no account for it: your devices meet in a folder that something else brings to each of them, such as iCloud Drive, Dropbox, Syncthing or a network drive.
 
@@ -10,20 +12,40 @@ Settings, Advanced, Sync between your devices. It is off until you turn it on. S
 | --- | --- |
 | Records: title, text, type, status, dates, tags, other details, and where they are from | Attached files and recordings. A record comes without them, and does not say so on the other device |
 | Links between records, bookmarks, and what is in the trash | The history of a record. Each device keeps its own, also of what came in |
-| Chats: name, pin, messages, answers, their sources and the tools that were used | The model that you picked for a chat, the choice for a forest, and messages that wait to be sent. Files in a message come as names |
+| Older chats: name, pin, messages, answers, the web pages of an answer, and which tools were used | The conversation on Home with its draft. Each computer has its own |
+| | What a tool was asked and what it said, and the lines of records, captures and memory that went along with a question |
+| | The model that you picked for a chat, the choice for a forest, and messages that wait to be sent. Files in a message come as names |
 | | Messages that you kept on this computer (a private turn), the receipts of a note saved here of a Task planned here or of a job or a widget proposed here, and a chat that has only private messages |
 | | Captures of the screen, and samples that you have not changed |
-| | Settings, rules, dashboards and widgets, saved views, profiles, memory, jobs, imports |
+| | Settings, rules, dashboards and widgets, saved views, profiles, memory, the list of extensions, jobs, imports |
 | | Passwords, connections, everything that you have allowed, and all logs |
 
 `packages/core/src/sync/contents.ts` has a decision about every table, and about every column of those that are synced. A test fails for a new one that nobody has decided about.
+
+Some of what is chosen stays all the same, as a whole and with a count in the settings: a record or chat with an app or a word that you exclude, and one with what looks like a password or a key. It is asked about again with each sync, so it goes once that is not so any more. This finds the secrets that Solum knows the look of. An earlier version that has gone already stays where it is.
 
 A message that you kept on this computer never leaves it. Only the shared messages of a chat are sent, and the receipts of a note that was saved in a chat (`savedNote`), of a record that was changed from one (`change`), of a Task that was planned in one (`taskProposal`) and of a job that was proposed in one (`jobProposal`) stay out of the tool steps that are sent. Sync never takes such a message away either: a newer version or a deletion from another device changes only what was shared, so a private message stays here, and so does a turn that shows a receipt with Undo. A chat with no shared message stays here as well. When a chat was named after a private first message, that name does not go: the other device names it after the first shared message, until you name the chat yourself.
 
 ## Turning it on
 
-1. On the first device, enter a folder that your sync service or network has, and choose a passphrase of at least 12 characters. Solum makes the folder `solum-sync` in it.
-2. When the service has brought it to the second device, enter the same folder there, and the passphrase.
+1. Choose what may leave this computer: records, older chats or both. Nothing is chosen beforehand. Enter a folder that your sync service or network has.
+2. "See what would leave" shows the folder as it really is, how much of each kind would go, and what stays here. Nothing is written for it.
+3. Choose a passphrase of at least 12 characters and say yes. Only then Solum makes the folder `solum-sync` there.
+4. When the service has brought it to the second device, do the same there with the same folder and passphrase. What may not leave a device does not come to it either.
+
+## What the yes is for
+
+It is for exactly what was shown: this folder and its key, this device, this workspace and these kinds, also for what you add to those kinds later. Solum asks for it again before each step, and right before a file gets its name.
+
+| Then | |
+| --- | --- |
+| Fewer kinds | No new yes. It counts at once, also in the middle of a sync. What this device had written of the rest leaves its files with the next sync |
+| More kinds, another folder | Another look and another yes |
+| The same path leads to another place | Nothing is read or written there. It goes on only when the path leads to the first place again |
+| The folder is away for a while, or offline | The same yes. What has changed waits |
+| A backup was restored, or the workspace was moved or copied | Sync is off, this is a new device, and it needs the passphrase and a new yes |
+| Incognito | Sync waits |
+| A workspace with a team | No sync at all |
 
 **Nobody can recover the passphrase, and Solum does not keep it.** Without it no other device can join. Devices that have joined go on. A wrong passphrase changes nothing.
 
@@ -82,11 +104,11 @@ SQLite triggers note the id of what has changed. So changes by another program o
 
 A number is counted in the database before its file is written. After a crash in between, the number is missing in the folder, and the device writes its files anew.
 
-**A restored or copied workspace is another device.** After a restore, the workspace has a new generation (`workspace.generation`), and in another folder another key. Sync is then off, and the device gets a new id. When you join again, everything newer in the folder still counts as newer, so nothing old goes over it. Only what the backup had changed and never sent can be a conflict. When the same workspace is in use on two computers at once, such as after moving to a new one, the second to sync finds a file with its own id that it did not write, turns itself off and becomes a new device too.
+**A restored or copied workspace is another device.** After a restore, the workspace has a new generation (`workspace.generation`), and in another folder another key. A copy at the same path, as on another computer, is told by the number of its folder on the disk. Sync is then off, and the device gets a new id. When you join again, everything newer in the folder still counts as newer, so nothing old goes over it. Only what the backup had changed and never sent can be a conflict. When all of that is the same on two computers, such as after a clone of the whole disk, the second to sync finds a file with its own id that it did not write, turns itself off and becomes a new device too.
 
 ## Turning it off
 
-"Turn off" leaves everything on this device, and its files in the folder. "Turn off and remove the files of this device" takes those away as well. The other devices then write what only these files had into their own, so a new device still finds everything. What none of them had read is gone from the folder.
+"Turn off" counts at once: a file that is on its way does not get its name any more. It leaves everything on this device, and its files in the folder. The settings then say how many files that are and how large, and how to remove them. Solum never removes them unasked. "Turn off and remove the files of this device" takes those away as well. The other devices then write what only these files had into their own, so a new device still finds everything. What none of them had read is gone from the folder.
 
 "Remove its files" does this for another device that is lost or no longer used. A lost device still has the key, and there is no way to take it back: to keep it out, turn sync off everywhere and begin in another folder with another passphrase.
 
@@ -96,4 +118,6 @@ A number is counted in the database before its file is written. After a crash in
 - That the newest file of a device has not arrived shows only when a later one is there.
 - A file that is damaged without a change of its size holds up what comes after it until its device writes anew. "Remove its files" is not possible before that. Turning sync off and on with "remove the files" on that device helps.
 - The same notes or chats, imported on two devices, are there twice.
+- The list of kinds is only for this device. Another one that has joined can choose more, and what it has read stays there.
+- "Remove its files" for a device that had more kinds than are chosen here takes what only that one had of them out of the folder.
 - iCloud Drive, Dropbox and the others have not been tried with it yet. The tests use folders in which files arrive late, in any order, cut off and twice.

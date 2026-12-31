@@ -20,6 +20,7 @@ import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
 import { ModelError, type CallOptions } from "./providers.js";
 import { runRouted, type Routing } from "./routing.js";
 import { SentLog, type SentPlace } from "./sentLog.js";
+import { covers, fitsMessage, fromTools, recipientsOf } from "./toolFit.js";
 
 /** A call that waits for the user, exactly as it would be made. */
 export interface ToolCall {
@@ -32,11 +33,23 @@ export interface ToolCall {
   /** The server says itself that it reaches outside or can destroy something. */
   outside?: true;
   input: Record<string, unknown>;
+  /** Who gets it, when the tool acts and its input says so. The user can then allow it for good for exactly these. */
+  to?: string[];
+  /**
+   * The user has allowed it for good, and is asked all the same: it does not fit what they have just written, nobody could find out
+   * whether it does, or exactly this was done already in this answer.
+   */
+  doubt?: ToolDoubt;
   /** What private mode would take out of it for a model. The tool gets it as it is, so it asks for this even when it may be used freely. */
   personal?: OutboundKind[];
   /** It asks where the user is (#490), so the window looks that up and shows what would go, and to whom. `exact` is what the user has chosen. */
   position?: { model: string; place: SentPlace; /** It can use it in a search of the web as well. */ web: boolean; exact: boolean };
 }
+
+export type ToolDoubt = "other" | "unknown" | "again";
+/** What the user has said yes to for good: calls that go to nobody but the recipients of this one, or any call of the tool. */
+export const TOOL_YES = ["recipients", "any"] as const;
+export type ToolYes = (typeof TOOL_YES)[number];
 
 /** Of one tool, for the record of permissions. */
 export const toolPermission = (server: string, tool: string) => `mcp:${server}:${tool}`;
@@ -144,11 +157,13 @@ type Offered = { name: string; server: McpServerInfo; tool: McpToolChoice };
 /**
  * Lets a model use the tools that the user has switched on, one call at a time. It gets only what the user wrote in this chat, the
  * tools and what they answered. Records, memory, files, the rules of the user and earlier answers stay out, because whatever it knows
- * could end up in a call. A call happens without a question only when the user allowed that for the tool and nothing from another
- * server has come in before, so one server cannot make it hand over what another one said. A tool that acts does so only before any
- * tool has said something, and never in a meeting: the wish could be of whoever wrote what a tool has read, or of anybody there.
- * A tool that acts is allowed without a question only for the exact call the user saw, under the very message that was current when
- * they allowed it: another input, or any other message, asks again.
+ * could end up in a call. A tool that only reads is called without a question only when the user allowed that and nothing from another
+ * server has come in before, so one server cannot make it hand over what another one said.
+ * A tool that acts and that the user has allowed for good is called in every later message, also after a tool has answered. What the
+ * user says now is worth more than that yes, and the wish could be of whoever wrote what a tool has read. So right before each such
+ * call a request of its own looks at whether the message asks for it (`fitsMessage`), and without a clear yes the user is asked. In a
+ * meeting the user is always asked, because anybody there can have said it. A yes from before this covers only the exact call that the
+ * user saw, under the very message that was current then, and before any tool has said something.
  * A tool gets the real values, because it could find nobody by "[PERSON_1]". So in private mode a call that has any asks first, and shows them.
  * What was said in a meeting is no wish of the user, so there only tools take part whose server says that they change nothing.
  */
@@ -163,6 +178,8 @@ export class ToolRun {
   private shown: unknown[] = [];
   /** The call that is under way, and what ends it. */
   private running: { offered: Offered; stop: AbortController } | undefined;
+  /** Why the last call has to be asked about although the user has allowed the tool for good. */
+  private doubt: ToolDoubt | undefined;
   private readonly unwatch: () => void = () => {};
   private live?: CallOptions["live"];
 
@@ -188,15 +205,19 @@ export class ToolRun {
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
   }
 
-  /** From now on, this exact call of the tool that waits needs no question, under the message that is current now. Not when it was switched off meanwhile: that wins. */
-  allowAlways(id: string, warned: boolean): void {
+  /**
+   * From now on the tool that waits needs no question, as far as `yes` goes. Without it, as from a window that does not know it yet, only
+   * for this exact call under this message. Not when it was switched off meanwhile: that wins.
+   */
+  allowAlways(id: string, warned: boolean, yes?: ToolYes): void {
     const { call, offered } = this.waiting ?? {};
     if (!call || call.id !== id || !offered) return;
     this.checkPolicy?.();
     const now = this.now(offered);
     if (!now) return;
     const acting = acts({ ...now, ...(offered.tool.outside && { outside: offered.tool.outside }) });
-    this.servers.allow(offered.server.id, offered.tool, "free", warned, acting ? this.callTarget(offered.tool, call.input) : undefined);
+    if (yes === "recipients" && !call.to) throw new TypeError("Solum does not know who gets this call, so it can only be allowed for any.");
+    this.servers.allow(offered.server.id, offered.tool, "free", warned, !acting ? undefined : yes ? { reach: yes === "any" ? yes : call.to! } : this.callTarget(offered.tool, call.input));
   }
 
   /** What the user takes back ends at once: a call that is under way, and a program that waits for the next one. */
@@ -239,7 +260,8 @@ export class ToolRun {
       if (!plan) break;
       const { offered, input } = plan, { server, tool } = offered;
       if (await this.call(offered, input, false, options.signal)) continue;
-      const personal = this.personalIn(input), call = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), input, ...(personal.length && { personal }) };
+      const personal = this.personalIn(input), to = acts(tool) ? recipientsOf(input) : [], doubt = covers(this.now(offered)?.reach, input) ? this.doubt : undefined;
+      const call: ToolCall = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), input, ...(to.length && { to }), ...(doubt && { doubt }), ...(personal.length && { personal }) };
       this.waiting = { call, offered };
       return call;
     }
@@ -292,10 +314,15 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     }));
   }
 
+  /** What the user wrote before in this chat. Nothing that somebody else has written. */
+  private earlier(): string[] {
+    return (this.question.said ? [] : this.question.history ?? []).filter(({ from, imported }) => from === "user" && !imported).slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
+  }
+
   private async plan(options: CallOptions): Promise<{ offered: Offered; input: Record<string, unknown> } | undefined> {
     this.checkPolicy?.();
     const { question } = this, { modelId } = question, system = question.said ? SPOKEN_RULES : RULES;
-    const earlier = (question.said ? [] : question.history ?? []).filter(({ from, imported }) => from === "user" && !imported).slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
+    const earlier = this.earlier();
     const usable = this.offered.filter((offered) => this.now(offered));
     if (!usable.length) return undefined;
     const done = this.told(), along = this.steps.filter(({ withheld }) => !withheld).map(({ input, text }) => [input, text]);
@@ -342,6 +369,28 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     return now.targets?.includes(key) ? key : undefined;
   }
 
+  /**
+   * Why a call that the user has allowed for good has to be asked about, or nothing when it is what they want now. Whatever goes wrong
+   * here, such as a limit, a private mode or no answer in time, is a question for the user and never a yes.
+   */
+  private async doubts({ server, tool }: Offered, input: Record<string, unknown>, signal: AbortSignal | undefined): Promise<ToolDoubt | undefined> {
+    const { question } = this;
+    if (question.said) return "unknown";
+    const did = this.steps.filter(({ outcome }) => outcome === "answered" || outcome === "failed"), exact = this.callTarget(tool, input);
+    // After a no in this answer, no look at the words can make a yes of it.
+    if (this.steps.some((step) => step.outcome === "declined" && step.server === server.name && step.tool === tool.name)) return "other";
+    // The message has got that already. A second one is what a loop makes, or something that a tool has said.
+    if (did.some((step) => step.server === server.name && step.tool === tool.name && this.callTarget(tool, step.input) === exact)) return "again";
+    const earlier = this.earlier(), { modelId, message } = question;
+    try {
+      const fits = await fitsMessage(this.db, { modelId, message, earlier, tool: { server: server.name, name: tool.name, description: tool.description ?? "" }, input, fromTools: fromTools(input, did.map(({ text }) => text), [message, ...earlier]) },
+        { signal, check: this.checkPolicy });
+      return fits ? undefined : fits === false ? "other" : "unknown";
+    } catch {
+      return "unknown";
+    }
+  }
+
   /** False when it needs the yes of the user first. Then nothing was called. */
   private async call(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal, approvedId?: string): Promise<boolean> {
     const stop = new AbortController(), { id } = offered.server;
@@ -362,7 +411,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   /** The tool as the user allows it at this moment, when it is still the one that was offered. Off and on again is no new yes for this run. */
   private connected(server:McpServerInfo):boolean { return server.check.ok && (!server.account || server.account.state==="in"); }
 
-  private now({ server, tool }: Offered): Pick<McpToolChoice, "mode" | "readOnly" | "outside" | "warned" | "targets"> | undefined {
+  private now({ server, tool }: Offered): Pick<McpToolChoice, "mode" | "readOnly" | "outside" | "warned" | "targets" | "reach"> | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
     if (!now?.enabled || this.checkPolicy && !this.connected(now) || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
     return choice;
@@ -381,7 +430,11 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     const gone = () => told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
     // Whether a tool has said something before this call. The call itself is added to `heard` early, and the check before sending must not count it.
     const heardBefore = this.heard.size > 0;
-    const allowed = () => {
+    // Of this very input. It is found out once, and what the user allows is read again after it like after everything that takes time.
+    let looked = false;
+    this.doubt = undefined;
+    /** Undefined when only the look at whether it fits the message is missing. */
+    const allowed = (): boolean | undefined => {
       if (isIncognito(this.db)) throw told(IncognitoError, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
       this.checkPolicy?.();
       this.question.said?.check(this.shown);
@@ -391,11 +444,18 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       if (approved) return true;
       if (now.mode !== "free" || this.personalIn(input).length) return false;
       if (acts({ ...now, ...(tool.outside && { outside: tool.outside }) })) {
-        // Only the exact call the user saw, under this same message: another input or any new message asks again.
-        return !this.question.said && !!now.warned && !heardBefore && !!this.exactCall(now, tool, input);
+        if (this.question.said || !now.warned) return false;
+        // The exact call the user saw, under this same message.
+        if (!heardBefore && this.exactCall(now, tool, input)) return true;
+        return covers(now.reach, input) && (looked ? !this.doubt : undefined);
       }
       return [...this.heard].every((id) => id === server.id);
     };
+    if (allowed() === undefined) {
+      this.doubt = await this.doubts(offered, input, during);
+      signal?.throwIfAborted();
+      looked = true;
+    }
     if (!allowed()) return false;
     let session = this.sessions.get(server.id);
     if (!session) {

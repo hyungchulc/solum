@@ -117,7 +117,7 @@ export const EXPORTED: Record<string, Kept> = {
   scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
   scheduler_run_steps: {
     // `pages` holds what a pass of a Memory Forest would change, with the lines as they are (kept-out words and secrets masked).
-    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics pages", scrubbed: "summary problem log",
+    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics pages waits_for", scrubbed: "summary problem log",
   },
   model_usage: {
     // `why` holds the reasons of Auto and Quota as texts with keys, in every language; `mode` says which of them picked the model.
