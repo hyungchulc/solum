@@ -979,6 +979,8 @@ export const zhHant: LoadedTexts = {
   "{spent} of {limit} reported so far.": "目前回報 {spent}，上限 {limit}。",
   "Show new notices as they come": "有新通知時立即顯示",
   "The bell at the top counts them either way.": "不論是否開啟，上方的鈴鐺都會計數。",
+  "Number on the app icon": "在應用程式圖示上顯示數字",
+  "How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.": "還沒看過的通知數量，與上方的鈴鐺相同。不顯示內容。",
   "Tell me when an evaluation scores below (%)": "評測分數低於此值時通知我（%）",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "檢索以第 1 筆命中率計算，回答以有佐證的比例計算。0 代表關閉。",
   "Score history": "分數歷史紀錄",

@@ -979,6 +979,8 @@ export const zhHans: LoadedTexts = {
   "{spent} of {limit} reported so far.": "目前已报告 {spent} / {limit}。",
   "Show new notices as they come": "有新提醒时立即显示",
   "The bell at the top counts them either way.": "无论是否打开，顶部的铃铛都会计数。",
+  "Number on the app icon": "在应用图标上显示数字",
+  "How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.": "还没看过的提醒的数量，与顶部的铃铛相同。不显示内容。",
   "Tell me when an evaluation scores below (%)": "评测得分低于此值时提醒我（%）",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "检索评测看首条命中率，回答评测看有依据的回答比例。0 表示关闭。",
   "Score history": "得分历史",

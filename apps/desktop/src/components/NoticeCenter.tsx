@@ -37,8 +37,8 @@ const DUE = {
 } as const satisfies Record<Due['when'],{task:MessageKey;event:MessageKey;day?:MessageKey;many:MessageKey}>
 const dueTime = (due:string,locale:SupportedLocale) => due.length===10?shortDate(due,locale):formatMoment(locale,due)
 
-/** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
-async function showWindow() {
+/** Bring the Solum window forward, such as after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
+export async function showWindow() {
   if (typeof window==='undefined' || !('__TAURI_INTERNALS__' in window)) return
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window')

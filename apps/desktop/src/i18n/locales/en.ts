@@ -1048,6 +1048,8 @@ export const en = {
   "{spent} of {limit} reported so far.": "{spent} of {limit} reported so far.",
   "Show new notices as they come": "Show new notices as they come",
   "The bell at the top counts them either way.": "The bell at the top counts them either way.",
+  "Number on the app icon": "Number on the app icon",
+  "How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.": "How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.",
   "Tell me when an evaluation scores below (%)": "Tell me when an evaluation scores below (%)",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "By top 1 for retrieval and grounded answers for answers. 0 turns it off.",
   "Score history": "Score history",

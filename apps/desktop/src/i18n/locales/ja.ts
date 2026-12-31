@@ -1016,6 +1016,8 @@ export const ja = {
   "{spent} of {limit} reported so far.": "{limit} のうち、これまでに {spent} の費用が報告されています。",
   "Show new notices as they come": "新しいお知らせをその場で表示",
   "The bell at the top counts them either way.": "オフでも、上のベルに件数は表示されます。",
+  "Number on the app icon": "アプリのアイコンに件数を表示",
+  "How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.": "まだ見ていないお知らせの件数で、上のベルと同じ数です。内容は表示されません。",
   "Tell me when an evaluation scores below (%)": "評価のスコアがこれを下回ったら知らせる(%)",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "検索は 1 位の的中率、回答は根拠のある回答の割合で判断します。0 にするとオフになります。",
   "Score history": "スコアの履歴",

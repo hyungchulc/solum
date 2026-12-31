@@ -979,6 +979,8 @@ export const es: LoadedTexts = {
   "{spent} of {limit} reported so far.": "{spent} de {limit} notificados hasta ahora.",
   "Show new notices as they come": "Mostrar los avisos nuevos cuando lleguen",
   "The bell at the top counts them either way.": "La campana de arriba los cuenta en cualquier caso.",
+  "Number on the app icon": "Número en el icono de la app",
+  "How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.": "Cuántos avisos no has visto todavía, igual que en la campana. No se muestra nada más de ellos.",
   "Tell me when an evaluation scores below (%)": "Avisarme cuando una evaluación baje de (%)",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "Se mide por el primer resultado en la búsqueda y por las respuestas fundamentadas en las respuestas. 0 lo desactiva.",
   "Score history": "Historial de puntuaciones",
