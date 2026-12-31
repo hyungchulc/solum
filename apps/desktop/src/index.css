@@ -339,6 +339,9 @@
   .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--fill-subtle); color: var(--label-secondary); padding: 3px 8px; font: 500 calc(11.5px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); border-radius: 6px; white-space: nowrap; }
   .chip svg { width: 13px; height: 13px; }
   button.chip:enabled:hover { background: var(--fill-active); }
+  .example-badge { padding: 1px 6px; font-size: calc(10px * var(--text-scale)); line-height: calc(14px * var(--text-scale)); align-self: center; }
+  .example-notice { flex-wrap: wrap; }
+  .example-notice > [role="alert"] { flex: 1 1 100%; }
   .good { color: var(--success-text); background: color-mix(in srgb, var(--success) 11%, transparent); }
   .warning { color: var(--warning-text); background: color-mix(in srgb, var(--warning) 11%, transparent); }
   .blocked { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 11%, transparent); }

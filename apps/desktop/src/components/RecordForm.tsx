@@ -28,6 +28,7 @@ import { begins, daysBetween, endIn, endsAt, endsBefore, endsOn, later, spanOf, 
 import { usualEnd } from '../../../../packages/core/src/calendar/eventEnd'
 import { dialogPart } from './Part'
 import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
+import { ExampleBadge, isExample } from './Examples'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 
@@ -255,7 +256,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     </div>}
     <form className="space-y-4" hidden={deleting||!!heard} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
-      {record&&<RecordOriginLine record={record} records={records} open={changed?undefined:open}/>}
+      {record&&<div className="flex flex-wrap items-center gap-2"><RecordOriginLine record={record} records={records} open={changed?undefined:open}/>{isExample(record)&&<ExampleBadge/>}</div>}
       {record?.type==='task'&&typeof record.properties.taskAdmissionId==='string'&&<TaskOfRecord runId={record.properties.taskAdmissionId} record={record}/>}
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
       <div className="grid grid-cols-2 gap-4">

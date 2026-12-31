@@ -372,6 +372,8 @@ export interface Bootstrap {
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
   recordsRevision?:string
+  /** The examples of a new workspace that nobody has changed yet. Missing from older daemons. */
+  examples?: {count:number;ask:boolean}
   captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
@@ -1132,6 +1134,13 @@ export const api = {
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
+  /** Puts the examples of a new workspace in, only when it has no record at all. */
+  seedExamples: () => post<{seeded:boolean;count:number;ask:boolean}>('examples',{}),
+  /** Removes every untouched example together, for good, and answers the token that undoes it. */
+  removeExamples: () => post<{removed:number;undo:string|null;count:number;ask:boolean}>('examples/remove',{}),
+  undoExamples: (token:string) => post<{restored:number;count:number;ask:boolean}>('examples/undo',{token}),
+  /** Keeps the examples; the question about them is not asked again. */
+  keepExamples: () => post<{count:number;ask:boolean}>('examples/keep',{}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput,scope?:RepeatScope) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen}),...(scope&&{scope})}),
   /** Leaves this one time of a task out. `next` is the one after it, when there is one. */

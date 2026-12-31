@@ -6,6 +6,7 @@ import { createThumbnails } from '../thumbnails'
 import { useApi } from '../workspace'
 import { DueText } from './Repeats'
 import { colors, recordTypes, statuses } from './ui'
+import { ExampleBadge, isExample } from './Examples'
 import type { useUploads } from './uploads'
 
 const icons={task:CheckSquare,event:CalendarDays,project:Folder,note:FileText,artifact:Package,capture:Image,dashboard:LayoutDashboard} satisfies Record<RecordType,unknown>
@@ -50,7 +51,7 @@ export function RecordGallery({records,edit,drop}:{records:OneDbRecord[];edit:(r
   const [thumbnail]=useState(()=>createThumbnails(api))
   return <>
     <ul className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]" aria-label={t('Gallery')}>{records.slice(0,shown).map(r=><li key={r.id} className="card !p-0 overflow-hidden" {...drop(r.id)}>
-      <button className="block w-full text-left hover:text-accent" onClick={()=>edit(r)}><Cover record={r} thumbnail={thumbnail}/><span className="block font-medium break-words px-3 pt-3">{r.title}</span></button>
+      <button className="block w-full text-left hover:text-accent" onClick={()=>edit(r)}><Cover record={r} thumbnail={thumbnail}/><span className="block font-medium break-words px-3 pt-3">{r.title}{isExample(r)&&<ExampleBadge/>}</span></button>
       <div className="flex flex-wrap gap-1.5 items-center p-3 pt-2">
         <span className="chip"><span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</span>
         <span className="muted">{t(recordTypes[r.type])}{(r.dueAt||r.startAt)&&<> · <DueText record={r}/></>}</span>
