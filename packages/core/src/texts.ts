@@ -635,7 +635,7 @@ export const ERROR_TEXTS = [
   "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.",
   "Solum or your other apps already use this shortcut. Choose another one.",
   "This is the shortcut of the timeline. Choose another one.",
-  "This is the shortcut of quick capture. Choose another one.",
+  "This is the shortcut of Quick note. Choose another one.",
   "This is the shortcut of recording a meeting. Choose another one.",
   "This is the shortcut of the captions. Choose another one.",
   "Solum Local cannot translate. Choose another model.",

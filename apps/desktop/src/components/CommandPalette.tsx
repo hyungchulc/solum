@@ -188,7 +188,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     })
     const command = (item: Omit<Item, 'group'>) => items.push({ ...item, group: 'actions' })
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
-    command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: 'quickCapture', run: actions.quickCapture })
+    command({ id: 'action:quick-capture', title: t('Quick note'), keywords: ['quick note', 'note', 'task', '빠른 메모', '메모'], icon: <SquarePen />, shortcut: 'quickCapture', run: actions.quickCapture })
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: 'timeline', run: actions.timeline })
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })
