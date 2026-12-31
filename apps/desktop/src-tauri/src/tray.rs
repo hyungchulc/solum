@@ -56,6 +56,24 @@ pub enum LiveState {
     Agents,
 }
 
+/// What the mole in the menu bar does. While agents work it is under the ground and looks for something. Its eyes are closed while capture is paused or the service does not answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Idle,
+    Recording,
+    Agents,
+    Asleep,
+}
+
+pub fn face(snapshot: &Snapshot) -> Face {
+    match snapshot.live {
+        LiveState::Recording => Face::Recording,
+        LiveState::Agents => Face::Agents,
+        LiveState::Idle if snapshot.reachable && snapshot.capture_enabled => Face::Idle,
+        LiveState::Idle => Face::Asleep,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub live: LiveState,
@@ -80,7 +98,7 @@ pub struct TrayHost {
     stop: AtomicBool,
     labels: Mutex<TrayLabels>,
     snapshot: Mutex<Snapshot>,
-    shown_live: Mutex<Option<LiveState>>,
+    shown_face: Mutex<Option<Face>>,
 }
 
 impl Default for TrayHost {
@@ -90,13 +108,13 @@ impl Default for TrayHost {
             stop: AtomicBool::new(false),
             labels: Mutex::new(TrayLabels::fallback(&system_locale())),
             snapshot: Mutex::new(Snapshot::unknown()),
-            shown_live: Mutex::new(None),
+            shown_face: Mutex::new(None),
         }
     }
 }
 
-/// The menu bar icon is decoded and replaced only when the live state changes.
-pub fn icon_changed(shown: Option<LiveState>, next: LiveState) -> bool {
+/// The menu bar icon is decoded and replaced only when the face changes.
+pub fn icon_changed(shown: Option<Face>, next: Face) -> bool {
     shown != Some(next)
 }
 
@@ -547,29 +565,30 @@ fn read_snapshot(app: &tauri::AppHandle) -> Snapshot {
         .unwrap_or_else(Snapshot::unknown)
 }
 
-fn icon_bytes(live: LiveState) -> &'static [u8] {
+fn icon_bytes(face: Face) -> &'static [u8] {
+    // A Mac colors a template itself. Elsewhere the bar can be light or dark, so there the mole brings its own ground.
     #[cfg(target_os = "macos")]
     {
-        match live {
-            LiveState::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
-            LiveState::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
-            LiveState::Idle => include_bytes!("../icons/tray-template@2x.png"),
+        match face {
+            Face::Idle => include_bytes!("../icons/tray-template@2x.png"),
+            Face::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
+            Face::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
+            Face::Asleep => include_bytes!("../icons/tray-template-paused@2x.png"),
         }
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "macos"))]
     {
-        let _ = live;
-        include_bytes!("../icons/tray-windows.png")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        let _ = live;
-        include_bytes!("../icons/32x32.png")
+        match face {
+            Face::Idle => include_bytes!("../icons/tray-color.png"),
+            Face::Recording => include_bytes!("../icons/tray-color-recording.png"),
+            Face::Agents => include_bytes!("../icons/tray-color-agents.png"),
+            Face::Asleep => include_bytes!("../icons/tray-color-paused.png"),
+        }
     }
 }
 
-fn load_icon(live: LiveState) -> Result<Image<'static>, String> {
-    Image::from_bytes(icon_bytes(live)).map_err(|error| error.to_string())
+fn load_icon(face: Face) -> Result<Image<'static>, String> {
+    Image::from_bytes(icon_bytes(face)).map_err(|error| error.to_string())
 }
 
 struct TrayMenu {
@@ -694,15 +713,16 @@ fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_tooltip(Some(format!("Solum — {}", labels.status_text(&snapshot))));
         let mut shown = host
-            .shown_live
+            .shown_face
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if icon_changed(*shown, snapshot.live) {
-            if let Ok(icon) = load_icon(snapshot.live) {
+        let next = face(&snapshot);
+        if icon_changed(*shown, next) {
+            if let Ok(icon) = load_icon(next) {
                 let _ = tray.set_icon(Some(icon));
                 #[cfg(target_os = "macos")]
                 let _ = tray.set_icon_as_template(true);
-                *shown = Some(snapshot.live);
+                *shown = Some(next);
             }
         }
     }
@@ -824,7 +844,8 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .clone();
     let snapshot = Snapshot::unknown();
     let (menu, items) = build_menu(&handle, &labels, &snapshot)?;
-    let icon = load_icon(LiveState::Idle)?;
+    let shown = face(&snapshot);
+    let icon = load_icon(shown)?;
     let builder = TrayIconBuilder::with_id(TRAY)
         .menu(&menu)
         .tooltip("Solum")
@@ -837,9 +858,9 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .autosave_name("dev.solum.app.tray");
     builder.build(app)?;
     *host
-        .shown_live
+        .shown_face
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(LiveState::Idle);
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(shown);
     host.active.store(true, Ordering::SeqCst);
     app.manage(host);
     app.manage(Mutex::new(items));
@@ -1042,43 +1063,50 @@ mod tests {
     }
 
     #[test]
-    fn template_icons_are_png_with_visible_marks() {
-        for bytes in [
-            include_bytes!("../icons/tray-template.png").as_slice(),
-            include_bytes!("../icons/tray-template-recording.png").as_slice(),
-            include_bytes!("../icons/tray-template-agents.png").as_slice(),
-            include_bytes!("../icons/tray-windows.png").as_slice(),
-            include_bytes!("../icons/32x32.png").as_slice(),
-        ] {
-            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-            assert!(bytes.len() > 80);
-        }
+    fn icon_is_replaced_only_when_the_face_changes() {
+        assert!(icon_changed(None, Face::Idle));
+        assert!(!icon_changed(Some(Face::Idle), Face::Idle));
+        assert!(icon_changed(Some(Face::Idle), Face::Recording));
+        assert!(icon_changed(Some(Face::Idle), Face::Asleep));
+        assert!(!icon_changed(Some(Face::Agents), Face::Agents));
     }
 
     #[test]
-    fn icon_is_replaced_only_when_live_state_changes() {
-        assert!(icon_changed(None, LiveState::Idle));
-        assert!(!icon_changed(Some(LiveState::Idle), LiveState::Idle));
-        assert!(icon_changed(Some(LiveState::Idle), LiveState::Recording));
-        assert!(icon_changed(Some(LiveState::Recording), LiveState::Agents));
-        assert!(!icon_changed(Some(LiveState::Agents), LiveState::Agents));
+    fn the_mole_sleeps_only_when_nothing_runs_and_nothing_is_seen() {
+        let at = |live, capture_enabled, reachable| {
+            face(&Snapshot {
+                live,
+                capture_enabled,
+                reachable,
+                workspace: None,
+            })
+        };
+        assert_eq!(at(LiveState::Idle, true, true), Face::Idle);
+        assert_eq!(at(LiveState::Idle, false, true), Face::Asleep);
+        assert_eq!(face(&Snapshot::unknown()), Face::Asleep);
+        // A recording goes on while capture of the screen is paused.
+        assert_eq!(at(LiveState::Recording, false, true), Face::Recording);
+        assert_eq!(at(LiveState::Agents, false, true), Face::Agents);
     }
 
     #[test]
-    fn tray_icon_bytes_follow_the_platform() {
-        let idle = icon_bytes(LiveState::Idle);
-        assert!(idle.starts_with(b"\x89PNG\r\n\x1a\n"));
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            idle,
-            include_bytes!("../icons/tray-template@2x.png").as_slice()
-        );
-        #[cfg(target_os = "windows")]
-        assert_eq!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            assert_eq!(idle, include_bytes!("../icons/32x32.png").as_slice());
-            assert_ne!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
+    fn every_face_has_a_picture_of_its_own() {
+        let faces = [Face::Idle, Face::Recording, Face::Agents, Face::Asleep];
+        for (index, face) in faces.iter().enumerate() {
+            let icon = load_icon(*face).unwrap();
+            let size = if cfg!(target_os = "macos") { 44 } else { 32 };
+            assert_eq!((icon.width(), icon.height()), (size, size));
+            // The eyes of a template are holes: something in the middle of the head is see-through.
+            if cfg!(target_os = "macos") {
+                let head: Vec<u8> = (16..28)
+                    .flat_map(|y| (14..31).map(move |x| (y * 44 + x) * 4 + 3))
+                    .map(|at| icon.rgba()[at])
+                    .collect();
+                assert!(head.contains(&0) && head.contains(&255));
+            }
+            for other in &faces[index + 1..] {
+                assert_ne!(icon_bytes(*face), icon_bytes(*other));
+            }
         }
     }
 }
