@@ -85,7 +85,8 @@ export class PluginProcess {
       mkdirSync(dirname(join(code, path)), { recursive: true, mode: 0o700 });
       writeFileSync(join(code, path), content, { mode: 0o400, flag: "wx" });
     }
-    const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT };
+    // Node adds those of the user when they are not given here, with their name and the folders of their programs.
+    const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT, HOMEDRIVE: data.slice(0, 2), HOMEPATH: data.slice(2), LOGONSERVER: "", PATH: "", USERDOMAIN: "", USERNAME: "" };
     // Nothing of what solumd was started with, such as keys of other services or NODE_OPTIONS.
     this.child = spawn(process.execPath, pluginArguments(code, data, this.plugin.manifest.entry, this.plugin.manifest.apiVersion), {
       cwd: data, env: { ...windows, HOME: data, USERPROFILE: data, TMPDIR: data, TEMP: data, TMP: data }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
@@ -231,18 +232,19 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
  * Ends what a solumd has left that was killed: a plugin that keeps the processor busy does not see that nobody is there any more. Only
  * a process that was started just when its note was written, and whose parent is not the solumd of the note, is one of these: a number
  * is given out again. What a solumd that runs has started stays. On Windows nothing says when a process has begun, so none is ended there.
+ * Node ends them there together with solumd, and only the folder is left.
  */
 export async function endLeftPlugins(): Promise<void> {
   const uid = process.getuid?.(), place = realpathSync(tmpdir());
-  if (uid === undefined) return;
   for (const name of readdirSync(place)) {
     const home = join(place, name);
     try {
       // Another user can put something with this name into a folder that all share.
-      if (!name.startsWith("solum-plugin-") || lstatSync(home).uid !== uid || !lstatSync(home).isDirectory()) continue;
+      if (!name.startsWith("solum-plugin-") || (uid !== undefined && lstatSync(home).uid !== uid) || !lstatSync(home).isDirectory()) continue;
       const owner = join(home, OWNER_FILE), { solumd, plugin } = JSON.parse(readFileSync(owner, "utf8")) as { solumd: number; plugin: number };
       if (!Number.isSafeInteger(solumd) || !Number.isSafeInteger(plugin) || plugin <= 1) continue;
       if (alive(plugin)) {
+        if (uid === undefined) continue;
         const { stdout } = await run("ps", ["-o", "ppid=,lstart=", "-p", String(plugin)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C", ...(process.env.TZ && { TZ: process.env.TZ }) } });
         const [, parent, began] = /^\s*(\d+)\s+(.+?)\s*$/.exec(stdout) ?? [];
         if (Number(parent) === solumd || !began) continue;

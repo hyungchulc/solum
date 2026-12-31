@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { countPages, excerptAround, plain, queryTerms, rankPages, type Place, type SearchablePage } from "./ranking.js";
@@ -18,6 +18,7 @@ import { isDay, Newest } from "./newest.js";
 import { byTime, decidedAt, pageKey, settledTexts, versionAuthor, type DeletedPage, type ForgetPlan, type Forgotten, type MemoryVersions, type PageVersion, type PageVersionList, type PageVersionText, type Revision } from "./versions.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
+import { replaceFile } from "../replaceFile.js";
 
 const READ_AT_ONCE = 32;
 const LOOK_AT_ONCE = 128;
@@ -198,7 +199,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       current = join(current, part);
       let look = checked?.get(current);
       if (!look) {
-        look = lstat(current).then((found) => { if (found.isSymbolicLink()) throw new Error("Memory path contains a symlink"); });
+        // Windows counts letters and not bytes, and only says of such a name that it is not there.
+        const long = process.platform === "win32" && part.length > 255;
+        look = (long ? Promise.reject(Object.assign(new Error("The name is too long."), { code: "ENAMETOOLONG" })) : lstat(current)).then((found) => { if (found.isSymbolicLink()) throw new Error("Memory path contains a symlink"); });
         checked?.set(current, look);
       }
       try {
@@ -260,7 +263,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         const { uid, gid } = await stat(tmp), sameGroup = gid === before.gid || await chown(tmp, uid, before.gid).then(() => true, () => false);
         await chmod(tmp, before.mode & (sameGroup ? 0o777 : 0o707)).catch(() => { /* A drive without rights. */ });
       }
-      await rename(tmp, target);
+      await replaceFile(tmp, target);
     } finally {
       await rm(tmp, { force: true });
     }
@@ -362,7 +365,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private async setAside() {
     const name = `state-damaged-${new Date().toISOString().replaceAll(":", "-")}.json`;
-    await rename(await this.local(stateFile), await this.local(`${meta}/${name}`)).catch((error: unknown) => { if (!missing(error)) throw error; });
+    await replaceFile(await this.local(stateFile), await this.local(`${meta}/${name}`)).catch((error: unknown) => { if (!missing(error)) throw error; });
   }
 
   /** What waited for the user's yes in one of these is in no list any more. */
@@ -613,6 +616,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       await this.onChange([path], action);
       await this.keep(state);
     } catch (error) {
+      // Nothing has come to the page, such as when another program has it open. Writing it again would fail in the same way.
+      if (await this.load(path).then((now) => now === before, () => false)) throw error;
       try {
         await write(before);
       } catch {

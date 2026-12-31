@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import { beginIncognito } from "../incognito/session.js";
 import { MemoryHub } from "../memory/memoryHub.js";
@@ -24,7 +25,7 @@ beforeEach(async () => {
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   await open();
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const step = (kind: StepKind, more: Partial<PipelineStep> = {}): PipelineStep => ({ id: kind, kind, enabled: true, onFailure: "stop", ...more });
 const words = (name: string, modelId = "claude", onDevice = false) => step("prompt", { id: name, prompt: { name, prompt: `Say ${name}.`, modelId, onDevice } });
@@ -207,7 +208,7 @@ describe("work that is out of date", () => {
 });
 
 describe("another model for a prompt of the night", () => {
-  const program = (name: string, script: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(bin, "asked"))}, ${JSON.stringify(name)} + "\\n");\n${script}`); chmodSync(join(bin, name), 0o755); };
+  const program = (name: string, script: string) => runnable(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(bin, "asked"))}, ${JSON.stringify(name)} + "\\n");\n${script}`);
   const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n") : []);
   const limit = `console.log(JSON.stringify({ type: "result", is_error: true, result: "You've hit your session limit" })); process.exit(1);`;
   const codex = `require("node:fs").readFileSync(0); console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Good morning" } })); console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }));`;

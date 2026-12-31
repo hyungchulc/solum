@@ -1,14 +1,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { AUDIO, beginIncognito, endIncognito, findPlaces, OneDb, Recordings, updateSettings, wavHeader, workspaceKey } from "@solum/core";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it as test, vi } from "vitest";
 import { createSolumContext, createSolumServer } from "./app.js";
 import { DaemonSpeechOwner, NativeSpeechService } from "./nativeSpeechOwner.js";
 import { clearSpeechCopies } from "./speechCopies.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 /** Such as the words of a message. No test has a real helper, a microphone or a voice. */
 const WORDS = "invented words of a message";
@@ -20,6 +21,9 @@ const left = (root = workspace) => readdirSync(root).filter((name) => name.start
 const owner = (of = db, timeout = 8000) => new DaemonSpeechOwner(of, { path: helper, current: () => existsSync(helper) }, () => true, undefined, timeout);
 const never = new AbortController().signal;
 const gone = (pid: number) => expect(() => process.kill(pid, 0)).toThrow();
+
+// Only the app on a Mac has this helper, and its files are private by modes that Windows does not have.
+const it = test.skipIf(process.platform === "win32");
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-spoken-"))); workspace = join(dir, "workspace");
@@ -41,13 +45,13 @@ else if (command === "empty") answer({ status: "failed", code: "emptyTranscript"
 else if (command === "second fails" && count > 1) answer({ status: "failed", code: "recognitionFailed" });
 else answer({ status: "transcribed", text: ${JSON.stringify(WORDS)} + (count > 1 ? " " + count : "") });
 `);
-  chmodSync(helper, 0o700); say("words");
+  runnable(helper); say("words");
   db = new OneDb({ workspaceDir: workspace });
   // Made with the first look at it.
   workspaceKey(db);
   service = new NativeSpeechService(db, owner());
 });
-afterEach(async () => { await service.close(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await service.close(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("gives the helper a private file with the sound, and leaves neither that nor anything else", async () => {
   const before = readdirSync(workspace).sort(), rows = () => db.sqlite.prepare("SELECT (SELECT COUNT(*) FROM records) records, (SELECT COUNT(*) FROM attachments) attachments, (SELECT COUNT(*) FROM recordings) recordings, (SELECT COUNT(*) FROM settings) settings").get();
