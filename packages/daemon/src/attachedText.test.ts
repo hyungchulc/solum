@@ -42,5 +42,8 @@ it("gives the model on Home all of a contract, and tells it which file it cannot
     expect((await (await desk.ask("이 계약서에 위약금이 얼마야?", { attachmentIds })).reply).status).toBe(200);
     const got = desk.runs().at(-1)!.input;
     for (const words of ["제81조 위약금은 십만 원이다.", "도면.pdf", "Solum cannot read what is in this file"]) expect(got).toContain(words);
+    // The next question is about the same file, which went along only once. The model knows that there was one.
+    await (await desk.ask("그건 몇 조에 있어?")).reply;
+    expect(desk.runs().at(-1)!.input).toMatch(/Attached to this message then: .*계약서\.txt.*도면\.pdf.*ask the user to attach it again/);
   } finally { await desk.close(); vi.unstubAllEnvs(); }
 });
