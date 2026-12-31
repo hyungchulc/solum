@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NODE_RELEASE } from './stage-node.mjs';
-import { captureStageConfig, stageCapture, signCaptureCopy } from './capture-signed-stage.mjs';
+import { captureStageConfig, signCaptureCopy, stageCaptureVerifier, verifyMachO } from './capture-signed-stage.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -28,12 +28,12 @@ export function nodeArchiveUrl(target) {
   return `https://nodejs.org/dist/v${NODE_RELEASE.version}/node-v${NODE_RELEASE.version}-${target}.tar.gz`;
 }
 export function bundleOverlayConfig(stagedRelDir) {
-  return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon', [`${stagedRelDir}/speech`]: 'speech' } } };
+  return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon', [`${stagedRelDir}/speech`]: 'speech', [`${stagedRelDir}/capture`]: 'capture' } } };
 }
 /**
- * Pure preflight for the explicitly signed, dormant capture bundle. It deliberately does
- * not search Keychain, sign, build, stage or launch anything. Rust checks the
- * certificate requirements independently; this plan cannot grant capture.
+ * Pure preflight for the build with a team signature. It does not search the
+ * Keychain, sign, build, stage or launch anything. Without a team the screen
+ * helper is in the app all the same; with one it also checks the signatures.
  * No identity display name or runtime-selected path is accepted.
  */
 export function captureSigningPlan(env = process.env) {
@@ -46,16 +46,13 @@ export function captureSigningPlan(env = process.env) {
     throw new Error('Select exactly one valid compile-time capture signing profile.');
   return {
     profile: release !== undefined ? 'developer-id' : 'local-development',
-    helperProduct: 'solum-native-capture',
-    packageSource: 'native/macos-capture',
     // Nested binaries before the enclosing app; not resource-only copying.
     code: [
       { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
-      { path: 'Contents/Helpers/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
-      { path: 'Contents/Frameworks/solum-capture-attestation.node', identifier: 'dev.solum.app.capture-attestation' },
+      { path: 'Contents/Resources/capture/bin/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+      { path: 'Contents/Resources/speech/bin/solum-local-speech-file', identifier: 'dev.solum.app.local-speech' },
       { path: '.', identifier: 'dev.solum.app' },
     ],
-    state: 'package-only-capture-dormant',
   };
 }
 export function resolveTauriCommand({ localBin, hasCargoTauri = false } = {}) {
@@ -102,45 +99,43 @@ async function regularHash(path, withIdentity = false) {
     return { sha256: hash.digest('hex'), size: Number(opened.size), executable: (opened.mode & 0o111n) !== 0n, ...(withIdentity && { identity: opened }) };
   } finally { await file.close(); }
 }
-const speechProduct = 'solum-local-speech-file';
-const speechMaxBytes = 64 * 1024 * 1024;
+// The two small Swift programs of the Mac app, which solumd starts itself.
+const helpers = {
+  speech: { product: 'solum-local-speech-file', source: 'native/macos-speech' },
+  capture: { product: 'solum-native-capture', source: 'native/macos-capture' },
+};
+const helperMaxBytes = 64 * 1024 * 1024;
 
 // SwiftPM's dependency-free helper is built inside the owned staging root.
 // A thin 64-bit executable for the selected architecture is required; no
 // ambient executable lookup, prebuilt download or alternate architecture.
-export function verifySpeechMachO(bytes, arch) {
-  const cpu = { arm64: 0x0100000c, x64: 0x01000007 }[arch];
-  if (!cpu || bytes.length < 32 || bytes.readUInt32LE(0) !== 0xfeedfacf ||
-      bytes.readUInt32LE(4) !== cpu || bytes.readUInt32LE(12) !== 2)
-    throw new Error('Speech helper is not a thin Mach-O executable for the selected architecture.');
-}
-async function stageSpeech({ repoDir, stagedDir, arch, run }) {
-  const scratch = join(stagedDir, 'speech-build');
+async function stageHelper(name, { repoDir, stagedDir, arch, run, env }) {
+  const { product, source: folder } = helpers[name], scratch = join(stagedDir, `${name}-build`);
   await mkdir(scratch, { mode: 0o700 });
-  const args = ['build', '--package-path', join(repoDir, 'native/macos-speech'),
+  const args = ['build', '--package-path', join(repoDir, folder),
     '--scratch-path', scratch, '--configuration', 'release', '--triple',
     arch === 'arm64' ? 'arm64-apple-macosx14.0' : 'x86_64-apple-macosx14.0',
-    '--jobs', '1', '--disable-automatic-resolution', '--product', speechProduct];
-  run('swift', args, { cwd: repoDir, stdio: 'inherit' });
-  const outputDir = String(run('swift', [...args, '--show-bin-path'], { cwd: repoDir, encoding: 'utf8' })).trim();
+    '--jobs', '1', '--disable-automatic-resolution', '--product', product];
+  run('swift', args, { cwd: repoDir, env, stdio: 'inherit' });
+  const outputDir = String(run('swift', [...args, '--show-bin-path'], { cwd: repoDir, env, encoding: 'utf8' })).trim();
   if (!isAbsolute(outputDir) || /[\r\n]/.test(outputDir)) throw new Error('Invalid SwiftPM output directory.');
   const canonical = await realpath(outputDir), rel = relative(await realpath(scratch), canonical);
   if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new Error('SwiftPM output escaped private staging.');
-  const source = join(canonical, speechProduct);
+  const source = join(canonical, product);
   const before = await infoOf(source);
-  if (!before?.isFile() || before.size < 32n || before.size > BigInt(speechMaxBytes) ||
-      !(before.mode & 0o111n) || await realpath(source) !== source) throw new Error('Build did not produce a canonical executable speech helper.');
+  if (!before?.isFile() || before.size < 32n || before.size > BigInt(helperMaxBytes) ||
+      !(before.mode & 0o111n) || await realpath(source) !== source) throw new Error(`Build did not produce a canonical executable ${name} helper.`);
   const fd = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
   let bytes;
   try {
-    if (!unchanged(before, await fd.stat({ bigint: true }))) throw new Error('Speech helper changed before staging.');
+    if (!unchanged(before, await fd.stat({ bigint: true }))) throw new Error(`The ${name} helper changed before staging.`);
     bytes = await fd.readFile();
-    if (!unchanged(before, await fd.stat({ bigint: true })) || !unchanged(before, await infoOf(source))) throw new Error('Speech helper changed during staging.');
+    if (!unchanged(before, await fd.stat({ bigint: true })) || !unchanged(before, await infoOf(source))) throw new Error(`The ${name} helper changed during staging.`);
   } finally { await fd.close(); }
-  verifySpeechMachO(bytes, arch);
-  const dest = join(stagedDir, 'speech', 'bin');
+  verifyMachO(bytes, arch);
+  const dest = join(stagedDir, name, 'bin');
   await mkdir(dest, { recursive: true, mode: 0o755 });
-  await writeFile(join(dest, speechProduct), bytes, { flag: 'wx', mode: 0o755 });
+  await writeFile(join(dest, product), bytes, { flag: 'wx', mode: 0o755 });
 }
 
 /** Compare every staged file and directory, not only two sentinel filenames. */
@@ -155,9 +150,12 @@ async function resourceManifest(root) {
       else entries.set(childName, await regularHash(child));
     }
   }
-  for (const name of ['runtime', 'daemon', 'speech']) await walk(join(root, name), name);
-  const executable = entries.get('runtime/bin/node'), speech = entries.get(`speech/bin/${speechProduct}`);
-  if (!speech?.size || !speech.executable) throw new Error('Required staged speech helper is missing or invalid.');
+  for (const name of ['runtime', 'daemon', ...Object.keys(helpers)]) await walk(join(root, name), name);
+  const executable = entries.get('runtime/bin/node');
+  for (const [name, { product }] of Object.entries(helpers)) {
+    const helper = entries.get(`${name}/bin/${product}`);
+    if (!helper?.size || !helper.executable) throw new Error(`Required staged ${name} helper is missing or invalid.`);
+  }
   if (!executable?.size || !executable.executable || !entries.get('runtime/LICENSE')?.size || !entries.get('runtime/runtime.json')?.size || !entries.get('daemon/daemon/dist/server.js')?.size) throw new Error('Required staged runtime or daemon resources are missing or invalid.');
   return entries;
 }
@@ -217,10 +215,10 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     ], { cwd: repoDir, stdio: 'inherit' });
     stagedDir = await mkdtemp(join(tauriDir, '.solum-local-stage-')); stagedId = await infoOf(stagedDir);
     const stageNode = join(repoDir, 'scripts', 'stage-node.mjs'), stageDaemon = join(repoDir, 'scripts', 'stage-daemon.mjs');
-    run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime'), ...(capture?['--capture-headers']:[])], { cwd: repoDir, stdio: 'inherit' });
+    run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime')], { cwd: repoDir, stdio: 'inherit' });
     run(process.execPath, [stageDaemon, join(stagedDir, 'daemon')], { cwd: repoDir, stdio: 'inherit' });
-    await stageSpeech({ repoDir, stagedDir, arch, run });
-    const captureStage = capture ? await stageCapture({repoDir:await realpath(repoDir),stagedDir,arch,run,plan:capture,env:buildEnv}) : null;
+    for (const name of Object.keys(helpers)) await stageHelper(name, { repoDir, stagedDir, arch, run, env: buildEnv });
+    const captureStage = capture ? await stageCaptureVerifier({repoDir:await realpath(repoDir),stagedDir,arch,run,env:buildEnv}) : null;
     const expected = await resourceManifest(stagedDir);
     overlayPath = `${stagedDir}.json`;
     const overlayFile = await open(overlayPath, 'wx', 0o600);
@@ -246,10 +244,10 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     assertManifest(expected, await resourceManifest(join(stagedApp, 'Contents', 'Resources')));
     if(capture) {
       await signCaptureCopy({app:stagedApp,stage:captureStage,plan:capture,run});
-      // Signing intentionally changes exactly Node and the speech executable;
+      // Signing intentionally changes exactly Node and the two helpers;
       // all other resource bytes must survive the signing operation untouched.
       const signed = await resourceManifest(join(stagedApp,'Contents','Resources'));
-      for(const key of ['runtime/bin/node',`speech/bin/${speechProduct}`]) expected.set(key,signed.get(key));
+      for(const key of ['runtime/bin/node',...Object.entries(helpers).map(([name,{product}])=>`${name}/bin/${product}`)]) expected.set(key,signed.get(key));
       assertManifest(expected,signed);
     }
     await symlink('/Applications', join(dmgStageDir, 'Applications'));
@@ -277,7 +275,7 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     if (!same(tempInfo, await infoOf(dmgPath))) throw new Error('Published image identity changed.');
     const parentHandle = await open(parent, constants.O_RDONLY);
     try { await parentHandle.sync(); } finally { await parentHandle.close(); }
-    return { appPath, ...(capture&&{appPathIsUnsignedBuild:true,capturePackage:'signed-dormant'}), dmgPath, sizeBytes: verified.size, sha256: verified.sha256 };
+    return { appPath, ...(capture&&{appPathIsUnsignedBuild:true,capturePackage:'team-signed'}), dmgPath, sizeBytes: verified.size, sha256: verified.sha256 };
   } finally {
     // Attempt each owned cleanup even if another removal fails. The lock is
     // released last, after the private build resources have been handled.
