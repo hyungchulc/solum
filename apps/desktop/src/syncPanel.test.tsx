@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { apiOf, showWorkspace, type SyncConflict, type SyncStatus } from './api'
+import { apiOf, showWorkspace, type SyncConflict, type SyncLook, type SyncStatus } from './api'
 import { SyncPanel } from './components/SyncPanel'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const PASSPHRASE = 'correct horse battery staple', at = '2026-12-28T10:00:00Z'
-const off: SyncStatus = { on: false, dir: '', name: '', suggestedName: 'My laptop', running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false }
-const on: SyncStatus = { ...off, on: true, dir: '/cloud', name: 'My laptop', since: at, lastAt: at, filesThere: true }
+const off: SyncStatus = { on: false, dir: '', name: '', suggestedName: 'My laptop', running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false, kinds: [], held: { excluded: 0, secret: 0 }, files: 0, bytes: 0 }
+const on: SyncStatus = { ...off, on: true, dir: '/cloud', name: 'My laptop', since: at, lastAt: at, filesThere: true, kinds: ['record', 'chat'], agreedAt: at, files: 2, bytes: 2048 }
+const look = (more: Partial<SyncLook> = {}): SyncLook => ({ dir: '/real/cloud', there: 'new', kinds: ['record'], devices: 0, seen: 'exactly-this',
+  goes: { records: { note: 12, task: 3 }, trashed: 1, chats: 0, messages: 0, bytes: 4096 }, stays: { home: 9, privateMessages: 2, drafts: 0, captures: 5, files: 4, excluded: 1, secret: 1 }, ...more })
 const conflict = (more: Partial<SyncConflict> = {}): SyncConflict => ({ id: 7, kind: 'record', title: 'Plan', device: 'Desktop', foundAt: at, mineAt: at, theirsAt: at, seen: 'both-of-them',
   differences: [{ field: 'body', mine: 'from here', theirs: 'from there' }, { field: 'due_at', mine: null, theirs: '2026-05-01' }], ...more })
 
@@ -37,7 +39,7 @@ const show = async (sync: SyncStatus) => {
   await screen.findByText(/Solum encrypts everything there/, undefined, FIND)
   // The folder and name fields are filled from the loaded status by an effect one commit after the text
   // shows. Waiting for the text alone can resolve before that effect runs, and what is typed before it is
-  // cleared back to the status' own (empty for `off`), which leaves `Go on` disabled. The name field
+  // cleared back to the status' own (empty for `off`), which leaves the button disabled. The name field
   // holds the seeded name until it is edited, so it proves the effect has run even when `sync.dir` is ''.
   if (!sync.on) await waitFor(() => {
     expect((screen.getByLabelText('Sync folder') as HTMLInputElement).value).toBe(sync.dir)
@@ -45,47 +47,86 @@ const show = async (sync: SyncStatus) => {
   }, FIND)
 }
 
-it('says what does not come along, and asks for a passphrase twice before it begins a folder', async () => {
+const choose = (name: RegExp) => fireEvent.click(screen.getByRole('checkbox', { name }))
+const RECORDS = /^Records, with their links/, CHATS = /^Older chats/
+
+it('has nothing chosen beforehand, says what never leaves, and shows what would go before it asks for a yes', async () => {
   await show(off)
-  expect(screen.getByText(/^Not synced: attached files and recordings/)).toBeTruthy()
+  expect(screen.getAllByRole<HTMLInputElement>('checkbox').map(({ checked }) => checked)).toEqual([false, false])
+  expect(screen.getByText(/^Never leaves: passwords and keys.*the conversation on Home, private and incognito messages, drafts/)).toBeTruthy()
+  expect(screen.getByText(/^Not possible yet, so it stays here: settings, memory, and the list of extensions/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
-  answers['POST sync/look'] = () => [200, { there: 'new' }]
+  answers['POST sync/look'] = () => [200, { look: look() }]
   type('Sync folder', ' /cloud ')
-  fireEvent.click(button('Go on'))
+  expect(button('See what would leave').disabled).toBe(true)
+  choose(RECORDS)
+  fireEvent.click(button('See what would leave'))
   const form = await screen.findByRole('group', { name: 'Begin a sync folder' }, FIND)
-  expect(form.textContent).toContain('Nobody can recover this passphrase')
+  for (const words of ['/real/cloud', 'Records: 15 (Note 12, Task 3) Of these in the trash: 1.', 'Messages on Home: 9', 'Private messages: 2', 'With what looks like a password or a key: 1', 'Nothing has been written yet', 'Nobody can recover this passphrase']) expect(form.textContent).toContain(words)
+  // What was not chosen, and what is not there, is not in the list.
+  expect(form.textContent).not.toMatch(/Chats:|Drafts and messages/)
   type('Passphrase', 'short'); type('The same passphrase again', 'short')
-  expect(button('Turn sync on').disabled).toBe(true)
+  expect(button('Yes, sync exactly this').disabled).toBe(true)
   type('Passphrase', PASSPHRASE); type('The same passphrase again', PASSPHRASE + '!')
-  expect([button('Turn sync on').disabled, within(form).getByRole('status').textContent]).toEqual([true, 'The two are not the same.'])
+  expect([button('Yes, sync exactly this').disabled, within(form).getByRole('status').textContent]).toEqual([true, 'The two are not the same.'])
   type('The same passphrase again', PASSPHRASE)
   answers['POST sync'] = status(on)
-  fireEvent.click(button('Turn sync on'))
+  fireEvent.click(button('Yes, sync exactly this'))
   expect(await screen.findByText(/^Last sync:/, undefined, FIND)).toBeTruthy()
   expect(asked.slice(1)).toEqual([
-    { what: 'POST sync/look', body: { dir: '/cloud' }, header: '1' },
-    { what: 'POST sync', body: { dir: '/cloud', passphrase: PASSPHRASE, name: 'My laptop', expects: 'new' }, header: '1' },
+    { what: 'POST sync/look', body: { kinds: ['record'], dir: '/cloud' }, header: '1' },
+    { what: 'POST sync', body: { dir: '/real/cloud', passphrase: PASSPHRASE, name: 'My laptop', kinds: ['record'], seen: 'exactly-this' }, header: '1' },
   ])
   expect(document.body.innerHTML).not.toContain(PASSPHRASE)
 }, 15_000)
 
+it('lets less leave at once, and more only after another look', async () => {
+  await show(on)
+  expect(screen.getByText(/^May leave this computer: Records.*Older chats/)).toBeTruthy()
+  fireEvent.click(button('Change what may leave…'))
+  expect(button('Only this from now on').disabled).toBe(true)
+  choose(CHATS)
+  answers['PATCH sync'] = status({ ...on, kinds: ['record'] })
+  fireEvent.click(button('Only this from now on'))
+  await waitFor(() => expect(asked.at(-1)).toEqual({ what: 'PATCH sync', body: { kinds: ['record'] }, header: '1' }))
+  await waitFor(() => expect(button('Change what may leave…').disabled).toBe(false))
+  fireEvent.click(button('Change what may leave…')); choose(CHATS)
+  answers['POST sync/look'] = () => [200, { look: look({ there: 'on', kinds: ['record', 'chat'], seen: 'more' }) }]
+  answers['PATCH sync'] = status(on)
+  fireEvent.click(button('See what would leave'))
+  const card = await screen.findByRole('group', { name: 'Let more leave' }, FIND)
+  expect(card.textContent).toContain('Chats: 0, with 0 messages')
+  expect(asked.at(-1)).toEqual({ what: 'POST sync/look', body: { kinds: ['record', 'chat'] }, header: '1' })
+  fireEvent.click(button('Yes, sync exactly this'))
+  await waitFor(() => expect(asked.at(-1)).toEqual({ what: 'PATCH sync', body: { kinds: ['record', 'chat'], seen: 'more' }, header: '1' }))
+}, 15_000)
+
+it('says what is left in the folder once it is off, and how to take it away', async () => {
+  await show({ ...on, on: false, kinds: [] })
+  expect(screen.getByText(/^Sync is off, and nothing goes out. Encrypted files of this device that are still in the folder: 2, 2 kB/).textContent).toContain('solum-sync')
+  expect(asked.map(({ what }) => what)).toEqual(['GET sync'])
+  expect(button('Remove the files of this device…')).toBeTruthy()
+})
+
 it('joins with the passphrase from the other device, and says when it is wrong or when the key is not there yet', async () => {
   await show({ ...off, dir: '/cloud', stopped: 'restored' })
   expect(screen.getByText(/A backup was restored in this workspace/)).toBeTruthy()
-  answers['POST sync/look'] = () => [200, { there: 'wait' }]
+  answers['POST sync/look'] = () => [200, { look: look({ there: 'wait' }) }]
+  expect(screen.getByText(/Nothing goes out before you have looked and said yes again/)).toBeTruthy()
+  choose(RECORDS)
   // The folder field is filled from the loaded status one effect later; a click while it is still empty does nothing.
-  await waitFor(() => expect(button('Go on').disabled).toBe(false))
-  fireEvent.click(button('Go on'))
+  await waitFor(() => expect(button('See what would leave').disabled).toBe(false))
+  fireEvent.click(button('See what would leave'))
   expect(await screen.findByText(/its key file has not arrived yet/, undefined, FIND)).toBeTruthy()
   fireEvent.click(button('Back'))
-  answers['POST sync/look'] = () => [200, { there: 'join' }]
-  fireEvent.click(button('Go on'))
+  answers['POST sync/look'] = () => [200, { look: look({ there: 'join', devices: 1 }) }]
+  fireEvent.click(button('See what would leave'))
   await screen.findByRole('group', { name: 'Join the sync folder' }, FIND)
   expect(screen.queryByLabelText('The same passphrase again')).toBeNull()
   const key = 'This passphrase does not open the sync folder, or its key file is not whole yet. Nothing was changed.'
   answers['POST sync'] = () => [400, { error: key, text: { key } }]
   type('Passphrase', 'wrong')
-  fireEvent.click(button('Turn sync on'))
+  fireEvent.click(button('Yes, sync exactly this'))
   expect((await screen.findByRole('alert', undefined, FIND)).textContent).toBe(key)
   expect(changed).not.toHaveBeenCalled()
 }, 15_000)
@@ -100,6 +141,7 @@ it('shows both versions side by side, and sends the choice for exactly those', a
   expect((await screen.findByRole('alert', undefined, FIND)).textContent).toContain('Stale choice')
   // What it is now was read again.
   await waitFor(() => expect(asked.at(-1)!.what).toBe('GET sync'))
+  expect(asked.find(({ what }) => what === 'POST sync/conflicts/7')!.header).toBe('1')
   answers['POST sync/conflicts/7'] = status(on)
   await waitFor(() => expect(within(item).getByRole<HTMLButtonElement>('button', { name: 'Keep both' }).disabled).toBe(false))
   fireEvent.click(within(item).getByRole('button', { name: 'Keep both' }))
@@ -119,8 +161,8 @@ it('calls a deletion a deletion, and shows how a chat went on', async () => {
 })
 
 it('says what waits and why, and turns off or removes files only after a yes', async () => {
-  await show({ ...on, toSend: 3, excluded: 1, others: 2, devices: [{ id: 'd1', name: 'Old Mac', at }], problem: { error: 'The disk is full.' }, waiting: [{ device: 'Desktop', file: 5, reason: 'missing' }, { device: 'Mini', file: 2, reason: 'here', problem: { error: 'It is being recorded.' } }] })
-  for (const words of [/Changes that still go into the folder: 3/, /The disk is full/, /File 5 of Desktop has not arrived yet/, /File 2 of Mini could not be taken over yet: It is being recorded/, /by your exclusion rules: 1/, /not from Solum.*: 2/]) expect(screen.getByText(words)).toBeTruthy()
+  await show({ ...on, toSend: 3, excluded: 1, held: { excluded: 4, secret: 5 }, others: 2, devices: [{ id: 'd1', name: 'Old Mac', at }], problem: { error: 'The disk is full.' }, waiting: [{ device: 'Desktop', file: 5, reason: 'missing' }, { device: 'Mini', file: 2, reason: 'here', problem: { error: 'It is being recorded.' } }] })
+  for (const words of [/Changes that still go into the folder: 3/, /The disk is full/, /File 5 of Desktop has not arrived yet/, /File 2 of Mini could not be taken over yet: It is being recorded/, /by your exclusion rules: 1/, /not from Solum.*: 2/, /that you exclude: 4\. .*a key: 5/]) expect(screen.getByText(words)).toBeTruthy()
   answers['DELETE sync/devices/d1'] = answers['DELETE sync'] = status({ ...on, devices: [] })
   fireEvent.click(button('Remove the files of Old Mac…'))
   expect(screen.getByRole('group', { name: 'Remove the files of Old Mac?' }).textContent).toContain('could read the folder')

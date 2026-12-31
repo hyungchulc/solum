@@ -7,6 +7,7 @@ import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {HOME_CHANGE_TEXTS} from '../../../../packages/core/src/models/homeChanges'
+import {HOME_WIDGET_TEXTS} from '../../../../packages/core/src/models/homeWidgets'
 import {MODE_NAMES,modelName as nameOfModel} from '../modelChoice'
 import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
@@ -20,6 +21,7 @@ import {ProjectReceipts} from './ProjectReceipt'
 import {TaskReceiptList} from './TaskReceipt'
 import {TaskAnswerReceipts} from './TaskAnswerReceipt'
 import {JobProposals} from './OwnJobs'
+import {WidgetProposals} from './WidgetProposal'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
@@ -32,6 +34,8 @@ export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelU
 
 /** What Home says itself. "Added" and "Changed" stand only next to a receipt, whatever a model has written. */
 const homeText=({reply,tools}:Pick<ConversationTurn,'reply'|'tools'>)=>{
+  if(tools?.some(step=>step.widgetProposal)) return HOME_WIDGET_TEXTS.proposed
+  if(tools?.some(step=>step.tool==='plan_widget')||reply===HOME_WIDGET_TEXTS.unclear) return Object.values(HOME_WIDGET_TEXTS).slice(1).find(text=>text===reply)
   const change=tools?.find(step=>step.change)?.change
   return change?HOME_CHANGE_TEXTS[change.made==='create'?'created':'edited']:tools?.some(step=>step.tool==='change_record')||reply===HOME_CHANGE_TEXTS.notHere?Object.values(HOME_CHANGE_TEXTS).slice(2).find(text=>text===reply):undefined
 }
@@ -64,13 +68,15 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookP
 }
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
-export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
+export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
   /** Puts the question back into the box, and sends nothing. */
   onAskAgain?:()=>void
   /** Only for an answer that is saved. */
-  rating?:ReactNode}) {
+  rating?:ReactNode
+  /** The turn goes to no AI elsewhere. */
+  stays?:boolean}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const text=answerText(answer,t,locale)
   // An account can stand behind a model, and such a pair has no row of its own.
@@ -89,7 +95,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.project)
+  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
@@ -97,12 +103,14 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {text&&<Markdown text={answer.unfinished?closeMarkdown(text):text} citations={citationActions}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
+    {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
     <TaskAnswerReceipts steps={answer.tools} onOpenRecord={onOpenRecord}/>
     <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
+    <WidgetProposals steps={answer.tools} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>
     <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}

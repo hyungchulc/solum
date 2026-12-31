@@ -32,6 +32,7 @@ import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { AssistantAvatar } from './components/AssistantIdentity'
 import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
+import { triedModel } from './triedModel'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
@@ -59,6 +60,7 @@ import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
 import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
 import { sidebarTarget, type SidebarCommand } from './sidebarItems'
+import { widgetsForChat } from './widgets'
 import { setSidebarSectionCollapsed, type SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
@@ -817,6 +819,7 @@ export default function App() {
           </div>
           <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+            writeNote={openCapture} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
           </div>
           <Pages page={page}>
@@ -844,7 +847,7 @@ export default function App() {
     </div>
 
     <Dialogs>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} tryModel={data.incognito?.session?undefined:id=>{ setSettingsTab(undefined);focusComposer();void Promise.resolve(refresh()).finally(()=>triedModel.set(id)) }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}

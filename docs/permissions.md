@@ -125,9 +125,42 @@ What looks like a key in a command is not written into the log. The rule itself 
 match exactly. `granted`, `revoked`, `began` and `found` stay for good, because they say since when something is as it is. Of `used`
 and `denied`, the last 1,000 of each subject kind stay, and beyond that the last one of each subject and actor.
 
+## A tool that is always allowed
+
+What **Always allow this tool…** means for a tool of an MCP server that changes something or reaches outside (#844). It is kept with the
+tool in `mcp_servers.tools`: `mode: "free"`, `warned`, and `reach`.
+
+- **The yes counts in every later message**, with any input, also after another tool has answered and after a restart. It ends when the
+  user takes it back or chooses "Ask before each call", when the server describes the tool in another way, and with a restore.
+- **How far it goes is chosen with it.** `reach` is `"any"`, or the list of those who get the call. The question carries `to` when its
+  input says who that is, and then offers **Always to {to}** first and **Always, to anybody** beside it. Without `to` there is only
+  **Allow it always**, and the warning says that Solum cannot tell who gets it. A second yes adds to the first one.
+- **Who gets a call** (`recipientsOf` in `packages/core/src/models/toolFit.ts`) is what stands in a field for that (`to`, `cc`, `bcc`, `recipients`,
+  `attendees`, `channel`, `chat_id` and the like), and every mail address or number that stands alone in any other field. A call that has
+  anybody else, or nobody, is not covered by a yes for Mia. That is compared and never asked of a model. A field that Solum does not know,
+  with a name instead of an address, is not recognized. The look below still sees it.
+- **What the user says now is worth more than a yes from before.** Right before each such call, the model of the chat gets one short
+  request (`fitsMessage`): the message, up to three earlier ones of the user, the tool, the input, and which parts of the input only a tool has
+  said. It does not get what the tools have answered, so a page cannot talk to it. It says whether the message asks for this call. There is
+  no list of words.
+- **Everything but a clear yes is a question**, with `doubt` saying why: `other`, it does not fit; `unknown`, nobody could find out (a limit,
+  no answer in 60 seconds, an answer that cannot be read, a model that may not be asked); `again`, exactly this call was made already
+  in this answer. After a no of the user, the same tool is asked about for the rest of the answer. Neither of these two needs a
+  request. A question with a `doubt` offers **Allow once** and **Do not allow**, because the yes for good is there already.
+- **What it costs.** One request with low effort for each call that would otherwise have been a question. It is counted in Usage like any
+  other, and is in the list of what was sent as "Whether a call fits the message". There is none for a tool that only reads, in a meeting, for
+  a call that is not covered, and for one that is asked about each time. When no tool has answered yet, the message and the model are the only source
+  of a call, but the look is made all the same: only its words can say "do not send anything".
+- **It is no proof.** A model can be wrong in both directions. An address that a tool has said for somebody whom the user has named can pass
+  when it looks right. Whoever wants more allows single recipients, or asks before each call.
+- **A yes from before this** has no `reach`, only `targets`. It stays what it was: the exact input under the exact message, before any
+  tool has answered. The next question offers the new one.
+- **For another window or device that shows the question:** `POST …/calls/:id` with `{ approved: true, always: true, warned: true, covers }`, where `covers`
+  is `"recipients"` or `"any"`. Without `covers`, as from a version that does not know it, the yes stays the narrow one of before.
+
 ## Changes of agents over MCP
 
-`db_create_record`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
+`db_create_record`, `db_change_event`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
 (`packages/daemon/src/agentChanges.ts`, `packages/core/src/security/agentAsks.ts`). Until now they went through without a
 question in the standard setting, so an agent that writes today waits too. Connections says so. A memory proposal has its own
 approval and is not asked about here. What was refused before, such as any other setting, or everything with the strict gate, is
@@ -138,6 +171,8 @@ refused as before, and nobody is asked.
 - **The user** sees it in Connections, in Security and as a notice: the way that the agent came, what it calls itself, and the
   whole record, the job with its name and description, or each setting with its old and new value. The answers are Allow once and Do
   not allow. The steps of a job are not listed there.
+- **An event** (`db_change_event`, #143) is shown with each field as it is and as it would be, and for how much of a row, when it repeats. The change is then made as one of the user in the app: with a receipt in the
+  history, with Undo in the same list, and into its calendar where the user lets Solum write there. An event with guests cannot be asked for, because its server may send them a message.
 - **There is no yes for good.** Solum cannot tell one agent from another. A name is only what the agent calls itself: `clientInfo.name`
   of its connection (over HTTP, of the request, which only 2026-07-28 has), or else the argument `agent`. Any program can say any
   name, so it is shown and written down, and allows nothing. No rule can have the capability `change_solum`, and one that a
@@ -320,9 +355,7 @@ Memory Forest grants and prompts, and `clearRestoredForestProposals` the proposa
   answer. No such call exists yet. Tools of MCP servers in the chat ask with a question of their own, which shows the
   exact input and offers Allow once, Always allow this tool and Do not allow. That yes covers the tool, as its server
   describes it now (its digest). For a tool that only reads and says that it does not reach outside, it covers any input.
-  **For a tool that changes something or reaches outside, it covers only the exact call that was shown — its input and the
-  tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
-  says not to send) asks again. The number of exact calls a tool may run is shown as `exact`. The call then goes through
+  For a tool that changes something or reaches outside, see [below](#a-tool-that-is-always-allowed). The call goes through
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
 - Reading asks nothing for what is not Memory Forest: an agent over MCP reads records, the timeline, meetings and
   settings as long as the switch for agents is on. Memory Forest pages and memory resources need the per-agent grant
@@ -471,6 +504,30 @@ behind the same local boundary as every `/api/...` route — own origin, matchin
 workspace waits for a recovery choice — and it needs no `X-Solum-Request` header because it changes nothing, starts
 nothing and is not audited.
 
+## Widgets of the user's own (#768, #770)
+
+A widget is a [description](widgets.md) in One DB (`dashboards`, with a `version`; `packages/core/src/widgets/`). It holds
+no permission: it can read only what its fixed list of queries can say, and do only what the user presses.
+
+- **What a model may do.** In a direct message on Home it can say that the message is about a widget (`consider_widget`).
+  Then a second request gets only that message, the day and, for a change, the description that is there: no record, no
+  value of the widget, no history, no older wish (`packages/daemon/src/homeWidgets.ts`). Its answer is checked by
+  `readWidget`, and what is wrong goes back to it, three rounds at most. The result is a proposal in the turn of the chat
+  and no widget. What left the computer is in the list under Usage, as the message and “The widget to change”.
+- **What counts as the yes.** Only the button in the app: `POST /api/widgets` and `PUT /api/widgets/:id`
+  (`packages/daemon/src/widgetRoutes.ts`). A change names the version that was seen (`seen`), and is refused with 409 when
+  that is not the present one, or when the new description shows or does more than the old one (`widgetAdds`: other
+  records, more lines, another part, a check box, a button) and the request does not say that this was on the screen
+  (`agreed`). No agent over MCP, no messenger, no plugin and no paired device can add, change or see a widget.
+- **What leaves a widget.** `widgetValues` reads of a record only its id, title, kind, status, priority and times, and gives out
+  the id, the title, one time and whether it can be checked off. A test holds that no text, tag or place of a record is
+  in it. Captures are no kind that a widget can ask for. A proposal from a message that stays on this computer is
+  neither gone on with nor changed by a model elsewhere.
+- **What a press does.** A check box is the edit `status: done` of an open task, as the user (`desktop_ui`), with a receipt
+  for Undo in the history of the record. **Write a note** opens the quick note. A question goes into the field of the chat,
+  and only the user sends it.
+- **Incognito** adds or changes nothing that comes from a chat. What is done by hand on the first screen is kept.
+
 ## Workspace layout presets, reset, export and import (#518 sidebar, #519 dashboard)
 
 The workspace sidebar and landing dashboard layouts stay on this computer in `workspace_layouts` (not synced)
@@ -480,8 +537,10 @@ routes in `app.ts`): `GET` returns the stored layout restored safely with `usedD
 protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card — hiding either is kept
 and accepted; `DELETE` removes the stored row so the default applies again. The desktop app arranges the sidebar in
 Settings → Appearance and the dashboard under **Arrange the first screen**, both with `PUT`. It never removes a
-dashboard card, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
-(`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). Slice 3 adds:
+dashboard card of Solum's own, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
+(`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). A card of the kind `widget` names a widget of the
+user's own by `widgetId`. Whether that widget is there is said only by `dashboards` (below): the app leaves out a card of
+one that is gone and puts one without a card at the end (`withWidgetCards`), so a reset hides or loses no widget. Slice 3 adds:
 
 - `GET /api/layouts/presets` (`packages/core/src/settings/layoutPresets.ts`): read-only. Every built-in preset of
   both kinds — `default`, `minimal` (sidebar: only Home, Connections and Security; dashboard: the live-activity card

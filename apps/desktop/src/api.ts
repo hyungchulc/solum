@@ -36,6 +36,10 @@ import type {
   Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport, RepriseSize,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
+import type { WidgetSpec } from '../../../packages/core/src/types'
+import type { WidgetValues } from '../../../packages/core/src/widgets/values'
+import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
+import type { MadeWidget } from '../../../packages/core/src/widgets/store'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
 import type { RecordWork, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
 export type { RecordWork, StartPlan }
@@ -45,6 +49,7 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
+import type { TodoDetails } from '../../../packages/core/src/meetings/meetingTasks'
 import type { QuickWriteApp, QuickWriteAsk, QuickWriteEntry, QuickWriteKind, QuickWriteState, QuickWritten } from '../../../packages/core/src/capture/quickWrite'
 import type { CaptionContext } from '../../../packages/core/src/captions/captions'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
@@ -80,8 +85,10 @@ import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, Open
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
+import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
-import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
+import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
@@ -102,7 +109,7 @@ import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, Keeper
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { AppleLocationStatus } from '../../../packages/core/src/connectors/appleLocation'
 import type { Nowhere, Position } from '../../../packages/core/src/connectors/position'
-import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { ToolCall, ToolStep, ToolYes } from '../../../packages/core/src/models/chatTools'
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
@@ -141,8 +148,9 @@ import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNo
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
 import type { AddedList } from '../../../packages/core/src/removal/added'
-import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
-export type { SyncChoice, SyncConflict, SyncStatus }
+import type { SyncChoice, SyncConflict, SyncLook, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+import type { SyncKind } from '../../../packages/core/src/sync/contents'
+export type { SyncChoice, SyncConflict, SyncKind, SyncLook, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -163,7 +171,7 @@ export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
 import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
 import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
 import type { CliPresetOffer } from '../../../packages/core/src/models/cliStart'
-import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+import type { CliBypassAuditEntry, CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
 export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string; offers?:Record<'auto'|'bypass',CliPresetOffer> }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
@@ -224,12 +232,17 @@ export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVers
 export type { Brief, BriefItem }
 export type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string; changed?: true }
 /** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
 export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:ExpiredAsk[]; moreExpired?:number; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { TaskPlace }
+export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
+export interface CalendarGuests {guests:Guest[];digest:string}
+export type { MadeWidget, WidgetAddition, WidgetSpec, WidgetValues }
+export type SavedWidget = MadeWidget & { values?: WidgetValues }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput, RepeatScope, TaskRepeat }
 export type { ModelSwitch }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
@@ -247,6 +260,8 @@ export interface ModelSuggestionsAnswer {
   /** True when this call recorded the snapshot, so the same models are not announced again. */
   stored: boolean
   mutedProviders: string[]
+  /** Companies of the user's API keys that did not answer now. What they listed last counts. */
+  unanswered?: string[]
 }
 /** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
 export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
@@ -400,6 +415,8 @@ interface Reply {
 }
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
+/** A yes for good. `covers` is missing for a tool that only reads. */
+export interface AlwaysAllow { warned:boolean; covers?:ToolYes }
 interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
 /** The service was not reached, and the message waits, as the user has chosen in Settings. */
 interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
@@ -607,6 +624,15 @@ export const api = {
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
+  /** Those that are hidden come without what they show. */
+  widgets: async(hidden:string[]=[]) => (await request<{widgets:SavedWidget[]}>('widgets'+(hidden.length?'?hidden='+hidden.map(id).join(','):''))).widgets,
+  /** Saves nothing. With `before`, it also says in what the first goes beyond that. */
+  lookAtWidget: (widget:WidgetSpec,before?:WidgetSpec) => post<{values:WidgetValues;adds?:WidgetAddition[]}>('widgets/look',{widget,...(before&&{before})}),
+  addWidget: (made:{widget:WidgetSpec;id?:string;wish?:string;createdAt?:string;chat?:boolean}) => post<SavedWidget>('widgets',made),
+  /** `seen` is when it was changed last. `agreed`: the user has seen what it shows or does more. */
+  changeWidget: (made:string,change:{widget:WidgetSpec;wish?:string;seen:string;agreed?:boolean;chat?:boolean}) => request<SavedWidget>('widgets/'+id(made),'PUT',change),
+  removeWidget: async(made:string,seen:string) => (await request<{removed:MadeWidget}>('widgets/'+id(made),'DELETE',{seen})).removed,
+  checkOffInWidget: async(task:string) => (await post<{change:{recordId:string;receiptId:string;title:string}}>('widgets/check',{id:task})).change,
   /** Does what the preview with this receipt showed, or nothing. */
   historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
   lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
@@ -617,10 +643,11 @@ export const api = {
   stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
   goOnWithHistories: async(receipt:string,maker:{modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
   takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
-  importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** `views` are those of the preview that the user wants. */
+  importNotes: ({workspace,source,options}:NotesToImport,receipt:string,views:string[]) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt,views}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
   notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
-  readNotion: async(workspace:string,token:string) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token})).reading,
+  readNotion: async(workspace:string,token:string,everyComment:boolean) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token,everyComment})).reading,
   /** Stops it, or throws away what it has read. */
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
@@ -654,13 +681,16 @@ export const api = {
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
   sync: () => request<{sync:SyncStatus}>('sync'),
-  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  /** What a yes would mean, without writing anything. Without a folder it is about other kinds in the one where sync is on. */
+  lookAtSync: (kinds:SyncKind[],dir?:string) => request<{look:SyncLook}>('sync/look','POST',{kinds,...(dir!==undefined&&{dir})},undefined,ASKED),
   startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  /** More than before needs `seen` of what was shown. */
+  changeSync: (kinds:SyncKind[],seen?:string) => request<{sync:SyncStatus}>('sync','PATCH',{kinds,...(seen&&{seen})},undefined,ASKED),
   syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
   stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
   forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
   /** Only for the two versions that were shown. */
-  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => request<{sync:SyncStatus}>('sync/conflicts/'+conflict,'POST',{keep,seen},undefined,ASKED),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
@@ -681,6 +711,9 @@ export const api = {
   saveGoogleAccountClient:(accountId:string,clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/client','PUT',{clientId,...(clientSecret&&{clientSecret})},signal),
   connectGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['read']},signal),
   disableGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},signal),
+  /** That Solum itself may change events or tasks there. Google asks for it by itself, and no agent gets it. */
+  askGoogleForChanges:(accountId:string,serviceId:'calendar'|'tasks',signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['write']},signal),
+  endGoogleChanges:(accountId:string,serviceId:'calendar'|'tasks',signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'write',enabled:false},signal),
   disconnectGoogleAccount:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;revoked:boolean}>(googleAccountPath(accountId)+'/disconnect','POST',{},signal),
   googleAccountGrants:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','GET',undefined,signal),
   grantGoogleAccountRead:(accountId:string,input:GoogleAccountGrantInput,signal?:AbortSignal)=>googleAccountRequest<{grant:GoogleAccountGrantDto;grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','POST',{connectorId:'google',capabilities:['read'],agentId:input.agentId,serviceId:input.serviceId,scopes:input.scopes,ttlMs:input.ttlMs},signal),
@@ -715,6 +748,8 @@ export const api = {
   disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
   cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
   probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
+  /** Each run with Bypass permissions, newest first. Only its beginning, its end and how it ended. */
+  cliBypassRuns: (cli:CliPermissionCli,before?:number) => request<{entries:CliBypassAuditEntry[];nextBefore?:number}>('cli-permissions/audit?limit=10&cli='+cli+(before===undefined?'':'&before='+before)),
   cliPermissions: (signal?:AbortSignal) => request<{clis:{cli:CliPermissionCli;preset:CliPermissionPreset}[]}>('cli-permissions','GET',undefined,signal),
   setCliPreset: (cli:CliPermissionCli,preset:'manual'|'auto') => request<{preset:CliPermissionPreset}>('cli-permissions/'+cli+'/preset','PUT',{preset},undefined,ASKED),
   /** With exactly what the warning has shown. */
@@ -744,11 +779,13 @@ export const api = {
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
   /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
-  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal,ASKED),
   /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
   modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
   /** Ignore this model: never ask about the same provider, model and version/capability again. */
   /** Puts the model where `change` says, which is what the user has seen. Refused when something else stands there by now. */
+  /** Makes it one that Home may ask, and changes no setting. */
+  tryModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{modelId:string}>('models/suggestions/try','POST',modelDecision(suggestion),undefined,ASKED),
   useModelSuggestion: (suggestion: ModelSuggestionDecision, change: ModelSwitch) => request<{settings:SolumSettings}>('models/suggestions/use','POST',{...modelDecision(suggestion),...change},undefined,ASKED),
   ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
   /** Dismiss this notice; the same version/capability stays quiet. */
@@ -819,7 +856,7 @@ export const api = {
   homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
-  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
   /** All three are refused with 409 once the message has gone out. */
   changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
   takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),
@@ -838,7 +875,7 @@ export const api = {
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   /** `where` belongs to a question about where the user is. */
-  decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean},where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
+  decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
   /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
   homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
@@ -852,9 +889,9 @@ export const api = {
       : post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
   /** A "Use once" for a model whose terms say that what is sent to it may learn: the next request to it may go out without a stored yes. Kept in memory of solumd only. */
   allowLearnOnce: (modelId:string) => post<{allowed:boolean}>('models/learn-once',{modelId}),
-  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
-  decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
-  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
+  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts, and `covers` what they chose there. */
+  decideCall: (call:string,approved:boolean,always?:AlwaysAllow) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:AlwaysAllow) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
   permissions: () => request<PermissionList>('permissions'),
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
@@ -891,8 +928,17 @@ export const api = {
   checkSkill: (key:string) => request<{skill:string|null}>('skills/'+id(key)+'/check','POST',{},undefined,ASKED),
   takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
-  calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
-  addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
+  /** Of an event in a calendar: what there is to know before it is changed. Null for every other record. */
+  calendarEvent: (key:string) => request<{event:CalendarEventFacts|null}>('records/'+id(key)+'/calendar'),
+  /** Who may get a message about a change. The calendar is asked at this moment, and a yes sends back `digest`. */
+  calendarEventGuests: (key:string) => request<CalendarGuests>('records/'+id(key)+'/calendar/guests','POST',{},undefined,ASKED),
+  /** Changes or deletes it here and in its calendar. It answers once the calendar has, or after a while without that. */
+  changeCalendarEvent: (key:string,change:{op:'edit'|'delete';scope:RowScope;changes?:UpdateRecordInput;seen?:UpdateRecordInput;guests?:string}) => request<{record:OneDbRecord|null;change:CalendarChangeInfo|null}>('records/'+id(key)+'/calendar','POST',change,undefined,ASKED),
+  calendarChangeGuests: (key:string) => request<CalendarGuests>('calendar-changes/'+id(key)+'/guests','POST',{},undefined,ASKED),
+  undoCalendarChange: (key:string,guests?:string) => request<{undone:boolean;change:CalendarChangeInfo|null}>('calendar-changes/'+id(key)+'/undo','POST',{...(guests&&{guests})},undefined,ASKED),
+  /** `places` are the projects and saved views whose new tasks can have a list of their own. */
+  calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[]}>('calendars'),
+  addCalendar: (account:NewCalendarAccount|{kind:'google';accountId:string}) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
   changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
@@ -971,10 +1017,16 @@ export const api = {
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
-  addInboxAgent: (kind:InboxKind,name:string) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name}),
+  /** `days` is for how long the token is good, 0 for one without an end. */
+  addInboxAgent: (kind:InboxKind,name:string,more:{days:number;icon?:string}) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name,...more}),
   /** The user's own note about the agent. Empty takes it away. */
   noteInboxAgent: (agent:string,note:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{note}),
-  renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
+  /** One of Solum's own, a small picture as a data address, or empty for the usual one. */
+  iconOfInboxAgent: (agent:string,icon:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{icon}),
+  /** Without `days`, the new token is good for as long as the one before was made for. */
+  renewInboxToken: (agent:string,days?:number) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token',{days}),
+  /** Makes a record of a file that an agent has sent. */
+  saveInboxFile: (file:string) => post<InboxState&{record:string}>('inbox/files/'+id(file)+'/save',{}),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
   finishedActivity: (before?:string) => request<import('../../../packages/core/src/activity/finishedWork').FinishedPage>('activity/finished'+(before?'?before='+encodeURIComponent(before):'')),
@@ -1051,7 +1103,7 @@ export const api = {
   quickWrites: ()=>request<{entries:QuickWriteEntry[]}>('quick-write/history','GET',undefined,undefined,ASKED),
   forgetQuickWrites: ()=>request<{removed:number}>('quick-write/history','DELETE',undefined,undefined,ASKED),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
-  makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
+  makeMeetingTasks: (key:string,todos:string[],details?:TodoDetails[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos,...(details&&{details})}),
   undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),

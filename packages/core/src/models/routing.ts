@@ -12,14 +12,14 @@ import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } 
 import { LimitChecks } from "./limitChecks.js";
 import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
-import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
+import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
-import { hasLearnConsent } from "./openCodeTerms.js";
+import { hasLearnConsent, isLearnModel } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
 import { ApiKeys } from "./apiKeys.js";
-import { apiChoice } from "./apiVendors.js";
+import { API_BILLING_TERMS, apiChoice } from "./apiVendors.js";
 import { CliStart } from "./cliStart.js";
 import { liveThrough } from "./liveAnswer.js";
 
@@ -49,7 +49,7 @@ export interface Routing {
   why?: SolumText[];
   mode?: ModelRoutingMode;
   /** Models that were passed over or could not answer, in the order considered. */
-  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit }[];
+  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit; /** It was asked and failed. Without it, it was passed over. */ asked?: true }[];
 }
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
@@ -382,6 +382,12 @@ export async function runRouted(
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
     let why = [...because, ...(account && account.account !== OWN_LOGIN ? [{ key: "Account: {name}." as const, params: { name: accountLabel(modelId) } }] : []), ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
+    // Looked up right after the check that let it through, so it is this yes and not a later one.
+    const { learnsConsent } = getSettings(db).models, key = apiChoice(modelId) && new ApiKeys(db).list().find(({ slot }) => slot === apiChoice(modelId)!.slot);
+    const yes: SentYes[] = [{ yes: mode === "manual" ? "model" : "list" },
+      ...(!isLearnModel(modelId) ? [] : [hasLearnConsent(learnsConsent, modelId) ? { yes: "terms" as const, version: learnsConsent[modelId]! } : { yes: "terms_once" as const }]),
+      ...(key ? [{ yes: "billing" as const, version: API_BILLING_TERMS, at: key.savedAt! }] : [])];
+    const levels = providerOfChoice(modelId) === "opencode" ? [] : key ? key.models.find(({ id }) => `${key.slot}/${id}` === modelId)?.efforts ?? [] : models.find(({ id }) => id === modelId)?.efforts ?? effortsOf(modelId);
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
@@ -405,7 +411,8 @@ export async function runRouted(
       const live = shown && cover ? liveThrough(shown, (text) => cover.showPart(text)) : shown;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
       const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, { ...options.turn, covered: !!Object.keys(cover?.counts ?? {}).length }) : undefined;
-      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
+      const level = namedChoice(modelId) ? effort : request.effort;
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, effort: level, ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -418,7 +425,7 @@ export async function runRouted(
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {
@@ -501,8 +508,8 @@ export async function runRouted(
   const reasons: SolumText[] = [];
   // The message may go out again only when none of those that were asked can have it.
   let offline = false, unsent = true;
-  const skip = (model: string, reason: string | SolumText, limit?: HitLimit) => {
-    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
+  const skip = (model: string, reason: string | SolumText, limit?: HitLimit, asked?: true) => {
+    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }), ...(asked && { asked }) });
     reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
   };
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
@@ -540,11 +547,11 @@ export async function runRouted(
       if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";
       unsent &&= error.unsent === true;
-      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);
+      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined, true);
     }
   }
   throw reasons.length ? Object.assign(told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })
-    : told(ModelError, "Auto has no models to ask. Add some in Settings.");
+    : Object.assign(told(ModelError, "Auto has no models to ask. Add some in Settings."), { unsent: true as const });
 }
 
 /** Answers a chat message with the chosen model, or with Auto's pick, and records every call. */

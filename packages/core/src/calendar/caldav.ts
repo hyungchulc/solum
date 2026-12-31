@@ -2,7 +2,7 @@ import { resolveSrv } from "node:dns/promises";
 import { isIP } from "node:net";
 import { isHere } from "../adapters/mcpReach.js";
 import { told } from "../texts.js";
-import { ask, CalendarError, nextAddress, problemOf, type CalendarProvider, type Change, type FoundCalendar, type KnownFiles } from "./provider.js";
+import { ask, CalendarError, nextAddress, problemOf, type CalendarServer, type Change, type FoundCalendar, type KnownFiles } from "./provider.js";
 import { escapeXml, readXml, type Xml } from "./xml.js";
 
 const DAV = "DAV:|", CAL = "urn:ietf:params:xml:ns:caldav|";
@@ -47,7 +47,7 @@ function samePath(path: string): string {
 }
 
 /** CalDAV (RFC 4791) with Basic, over https. iCloud, Fastmail and Nextcloud all have it. */
-export class CalDav implements CalendarProvider {
+export class CalDav implements CalendarServer {
   readonly dropsPast = false;
   private readonly headers: Record<string, string>;
 

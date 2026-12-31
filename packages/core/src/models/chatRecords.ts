@@ -3,6 +3,7 @@ import { Outages } from "../connectors/outages.js";
 import { withheldLines } from "../captions/withheld.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { RecordSearchHit } from "../db/recordSearch.js";
+import { summaryPlaces } from "../meetings/notes.js";
 import { transcriptPlaces } from "../meetings/transcript.js";
 import { taskResultsText } from "../scheduler/taskResults.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
@@ -81,7 +82,7 @@ export function recordReceipt(db:OneDb,hit:Pick<RecordSearchHit,"recordId"|"type
   if(!row||row.type!==hit.type||row.title!==hit.title)return;
   const body=row.body.normalize("NFC"),lines=body.split(/\r?\n/),line=hit.line??1;
   if(hit.inText&&hit.excerpt&&!body.includes(hit.excerpt)||line>lines.length||!mayAnswerFrom(db,row))return;
-  const places=row.properties.kind==="meeting"?transcriptPlaces(body):undefined,{startLine,endLine,text}=around(lines,line,hit.excerpt,size);
+  const places=row.properties.kind==="meeting"?new Map([...transcriptPlaces(body),...summaryPlaces(body)]):undefined,{startLine,endLine,text}=around(lines,line,hit.excerpt,size);
   const source=checkedChatRecordContext({sources:[{recordId:row.id,type:row.type,title:row.title,at:hit.at,updatedAt:row.updatedAt,cited:false,...(hit.inText&&{line}),...(hit.inText&&places?.has(line)&&{ms:places.get(line)})}]})?.sources[0];
   if(!source)return;
   // What the workers of a Task returned stays with its run, so the record alone would not say it.

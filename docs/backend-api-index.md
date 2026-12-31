@@ -54,7 +54,7 @@ Two header rules matter for wiring:
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
   `/api/task-runs` routes, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry` and the non-GET
-  `/api/sync*` routes (which are still behind the product gate below). A plain
+  `/api/sync*` routes (which are still behind the product gate below, `DEVICE_SYNC`). A plain
   loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
 
 ### 1.2 Columns
@@ -107,7 +107,7 @@ window.
 | **#521** Connectors / Google Workspace / connection grants | 19 (`/api/connectors/*`, `/api/connection-grants/*`) | `connectors.ts`, `googleStatus.ts`, `drivePicker.ts`, `pickerConfig.ts`, `connectionGrants.ts` | #544, #548, #574, #587, #600 |
 | **#524** Memory Forest grants & proposal queue | 13 (`/api/forest-grants/*`, `/api/forest-proposals/*`) | `forestGrants.ts`, `forestProposals.ts` | #533, #564, #566 |
 | **#525** CLI permission presets | 9 (`/api/cli-permissions/*`) | `cliPermissions.ts` | #547, #562, #576, #606 |
-| **#527** New-model suggestions | 12 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
+| **#527** New-model suggestions | 13 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
 | **#159** Team retrieval policy & team search | 8 (`/api/team/*`) | `teamRbacRoutes.ts` | #594, #599, #605, #610 |
 | **#476** Local model deletion guard | 1 new route (`GET /api/models/local/:id/references`) + guard on existing `/api/local-models*` | `modelRoutes.ts`, `modelDeletionGuard.ts` | #597 |
 
@@ -128,7 +128,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/health` | — | read | — | — | `{ ok: true, workspaceDir, version }`; answers in recovery-only mode too |
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity, what this computer can do …); in recovery-only mode only the recovery status |
-| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work |
+| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work. `awake` while Solum keeps this Mac from falling asleep (#748) |
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
@@ -170,7 +170,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recovery/errors` | yes | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); no workspace needed, and not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
 
-### 3.2 Records, capture, search & timeline (50)
+### 3.2 Records, capture, search & timeline (69)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -180,7 +180,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/records/:id/skip` | — | write | — | — | Leaves this one time of a task that repeats out, and makes the next one |
 | DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
 | POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
-| POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once |
+| POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once. `details` has another title, person (`who`) or day (`due`) for one |
 | POST | `/api/records/:id/todos/undo` | — | write | — | — | Moves such tasks to the trash while they are unchanged |
 | GET | `/api/records/:id/auto-summary` | — | read | — | #385 | Meeting auto-summary status (completion + speech progress) |
 | POST | `/api/records/:id/auto-summary/cancel` | — | write | — | #385 | Cancels a running auto-summary |
@@ -237,6 +237,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
 | POST | `/api/dashboards` | — | write | — | — | Creates a dashboard |
+| GET | `/api/widgets` | — | read | — | #768 | The widgets of the user's own with what they show. Those in `?hidden=id,id` come without it |
+| POST | `/api/widgets/look` | — | read | — | #768 | `{ widget, before? }`: what a description would show, and in what it goes beyond `before`. Saves nothing |
+| POST | `/api/widgets` | — | write | — | #770 | `{ widget, id?, wish?, chat? }`: adds one. An unknown part → 400 with every reason; with `chat`, 409 in incognito |
+| PUT | `/api/widgets/:id` | — | write | — | #770 | `{ widget, seen, agreed?, wish?, chat? }`: changes one. 409 when it has changed since `seen`, or with `adds` when it shows or does more and `agreed` is missing |
+| DELETE | `/api/widgets/:id` | — | write | — | #770 | `{ seen }`: removes one and answers with what it was, for Undo |
+| POST | `/api/widgets/check` | — | write | — | #768 | `{ id }`: marks an open task as done, with a receipt for `/api/records/:id/changes/:receipt/undo` |
 
 ### 3.3 Screen annotations (#520) (4)
 
@@ -277,13 +283,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
-| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
+| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty. The same comes when nobody got it and it waits for a connection (#737) |
 | PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
 | DELETE | `/api/home/next/:id` | yes | write | — | #717 | Takes a message that waits back, and answers with it. 409 when it has gone out |
-| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now. 409 when it has gone out |
+| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now, or tries one that waits for a connection. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
@@ -295,7 +301,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |
 | DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
 | POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
-| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
+| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges the chat and channel queues and what waits on Home) |
 | GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`). `shared` is the id of the one that Home shows |
 | GET | `/api/conversations/:id` | — | read | — | — | One conversation |
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
@@ -311,7 +317,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
 
-### 3.6 Local models (#231, #476) & new-model suggestions (#527) (20)
+### 3.6 Local models (#231, #476) & new-model suggestions (#527) (21)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -329,10 +335,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
 | POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
 | PUT | `/api/model-keys/:vendor/models` | yes | write | no secrets | **#516** | `{ models }`: which of them Solum may ask |
-| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, the model file of Codex, the help of Claude Code, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
+| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, the model file of Codex, the help of Claude Code, Ollama tags, the stored list of each API key — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored. With `X-Solum-Request: 1` it first asks the companies of the user's API keys for their lists (not in Incognito, not while only this computer may be used); `unanswered` names those that did not answer |
 | GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
 | GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |
 | POST | `/api/models/suggestions/use` | **yes** | write | — | **#527** | Puts the model where the body says: `{ provider, modelId, fingerprint, from, to, places }`, as the app has shown it. 409 when the model is not listed so any more or something else stands in these places; changes the default model or these roles and nothing else; audited; returns `settings` |
+| POST | `/api/models/suggestions/try` | **yes** | write | — | **#527** | "Try in this chat" for `{ provider, modelId, fingerprint }`: 409 when it is not listed so any more; makes a model of an API key one that Solum may ask; audited; returns `modelId`, which the app puts into the draft of Home. No setting changes and the suggestion stays |
 | POST | `/api/models/suggestions/ignore` | — | write | — | **#527** · #536 | Never ask about `{ provider, modelId, fingerprint }` again (needs workspace key, 409 on mismatch) |
 | POST | `/api/models/suggestions/dismiss` | — | write | — | **#527** · #536 | Stays quiet for that version/fingerprint |
 | POST | `/api/models/suggestions/dismiss-all` | — | write | — | **#527** · #569 | Dismisses the named `suggestions` list (1–200) in one atomic write |
@@ -417,10 +424,15 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/calendars` | — | read | — | — | Lists calendar accounts (CalDAV / .ics), with their calendars and task lists |
-| POST | `/api/calendars` | yes | write | — | — | Adds a calendar account |
+| POST | `/api/calendars` | yes | write | — | — | Adds a calendar account. `{ kind: "google", accountId }` takes one that is signed in under Google Workspace |
 | PATCH | `/api/calendars/:id` | yes | write | — | — | Changes one thing of a calendar account: `enabled`, `address`, `password`, or a `calendar` or a `taskList` with one of `chosen`, `tells` (whether Solum tells when what is in it is due), `writes`, `takesNew`, `missing` (`trash`/`keep`), or `event` or `task` and `there` (`delete`/`keep`) |
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
+| GET | `/api/records/:id/calendar` | — | read | — | #143 | What to know before an event of a calendar is changed: whether it repeats, how many guests it has, and the last change |
+| POST | `/api/records/:id/calendar` | yes | write | — | #143 | Changes or deletes an event that repeats or has guests, here and in its calendar: `op`, `scope` (`one`, `following`, `all`), `changes`, `seen`, and `guests` for one with guests |
+| POST | `/api/records/:id/calendar/guests` | yes | read | — | #143 | Asks the calendar server who the guests are now. Its `digest` goes back with the yes |
+| POST | `/api/calendar-changes/:id/guests` | yes | read | — | #143 | The same before such a change is taken back |
+| POST | `/api/calendar-changes/:id/undo` | yes | write | — | #143 | Takes such a change back, here and in its calendar |
 | POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar account: its calendars and task lists, both ways where the user has allowed it |
 | GET | `/api/apple-notes` | — | read | — | #491 | What Solum knows of the connection: state, when, chosen folders. Never asks Notes |
 | DELETE | `/api/apple-notes` | yes | write | — | #491 | Ends what is being read and forgets the chosen folders |
@@ -470,7 +482,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (23)
+### 3.10 App plugins, devices & agent inbox (24)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
@@ -493,12 +505,13 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | DELETE | `/api/devices/wishes/:id` | — | write | — | — | Refuses that |
 | PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
-| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "expired" \| "revoked" \| "restored"`, never the token value; `tokenEndsAt`, `tokenDays`, `icon`; files of an answer only by name, type and size; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
 | GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
-| POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
-| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`, empty takes it away); no agent gets it |
-| POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
+| POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent (`days` 0, 30, 90 or 365 until the token ends, `icon`): returns `token` **once** (the only answer that carries it) |
+| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`) or its `icon` (one of Solum's own or a small picture as a data address), empty takes it away; no agent gets it |
+| POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once), good for `days` or as long as the one before was made for |
+| POST | `/api/inbox/files/:id/save` | — | write | — | #487 | Makes a record in One DB of a file that an agent sent with an answer: `record`. The same press again gives the same record. Refused in incognito |
 | POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
 | DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |
 | GET | `/api/inbox/agents/:id/tasks` | — | read | — | — | Lists an agent's inbox tasks (`before`) |
@@ -610,9 +623,9 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
 | DELETE | `/api/sent` | — | write | — | — | Clears the sent log |
 | POST | `/api/notes/preview` | — | read | — | — | Previews a notes import from one of `path`, `files` or `notion` (the id of a finished reading; 409 when it is gone) |
-| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview; a `notion` reading is forgotten after it |
+| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview, and of its views those in `views` (identities; without it those with `ticked`); a `notion` reading is forgotten after it |
 | GET | `/api/notes/notion` | — | read | — | #277 | The last reading of a Notion workspace: `{ id, running, read, known, files, ready?, stopped?, error? }`, or null |
-| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
+| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token, everyComment? }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
 | DELETE | `/api/notes/notion/:id` | — | write | — | #277 | Stops a reading, or throws away what it has read |
 | POST | `/api/notes/export` | — | write | — | — | Exports notes to a folder |
 | GET | `/api/export/plan` | — | read | — | — | What a full data export would include |
@@ -630,11 +643,12 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/backups/restore` | — | write | — | — | Prepares a restore at the next start (`confirm: true` + seen workspace/folder/digest); while in recovery-only mode it needs managed authority + `X-Solum-Request: 1` + exact workspace header |
 | DELETE | `/api/backups/restore/:id` | — | write | — | #385 | Cancels a waiting restore (managed authority + header in recovery-only mode, as above) |
 | GET | `/api/sync` | — | read | — | — | Device sync status |
-| POST | `/api/sync/look` | yes (managed) | read | — | — | Looks at the sync folder — needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
-| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| POST | `/api/sync/look` | yes (managed) | read | — | — | What a yes would mean: `{kinds, dir?}` → `{look}` with counts, what stays, and `seen`. Writes nothing. Needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
+| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync with `{dir, passphrase, name, kinds, seen}` of a look, 409 for any other — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| PATCH | `/api/sync` | yes (managed) | write | — | — | Other kinds: `{kinds, seen?}`. Fewer at once, more only with `seen` of a look. 403 without a yes; product gate 403 in this build |
 | DELETE | `/api/sync` | yes (managed) | write | — | — | Stops sync — needs managed authority; product gate 403 in this build |
-| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority; product gate 403 in this build |
-| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority and a yes that still holds (else 403); product gate 403 in this build |
+| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority and a yes that still holds (else 403); product gate 403 in this build |
 | POST | `/api/sync/conflicts/:id` | yes (managed) | write | — | — | Settles a sync conflict — needs managed authority; product gate 403 in this build |
 | GET | `/api/harness` | — | read | — | — | Standing model rules (harness) |
 | PUT | `/api/harness` | — | write | — | — | Saves the harness |
@@ -726,11 +740,11 @@ revoke and decline).
 12. **`DELETE /api/conversations/:id` is registered twice** (lines 2728, 2732). The first (which runs
     `refuseLegacyHome` before deleting) answers; the second is unreachable. Nothing to call differently — noted
     so a grep of `app.ts` is not read as two behaviours.
-13. **Non-GET `/api/sync*` needs managed authority and is still hard-disabled in this build.** Without the managed
+13. **Non-GET `/api/sync*` needs managed authority and is still switched off in this build by `DEVICE_SYNC`.** Without the managed
     launch credential, `X-Solum-Request: 1` and the exact current `X-Solum-Workspace` the answer is 403
     "Authenticated workspace sync request required." (401 with no launch credential, 409 for a stale workspace).
     With all three the product gate answers 403 "Device sync is not available in this build." `GET /api/sync`
-    still answers status. Do not wire sync controls until the build enables it.
+    still answers status, with `unavailable`. With the gate open, everything that sends still needs a yes (`agreed` in `sync.ts`).
 14. **`/api/task-runs*`, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry`** answer 403 to a
     plain loopback call: they require the managed launch credential **plus** `X-Solum-Request: 1` **plus** the
     exact `X-Solum-Workspace`. They are for the packaged/managed app only.

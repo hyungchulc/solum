@@ -15,6 +15,8 @@ export interface ComputerAbilities {
   smallWindows: boolean;
   /** A key can work while another app is in front. */
   globalKeys: boolean;
+  /** The system itself can be told not to fall asleep for want of somebody at the keys, and still sleeps with a closed lid. */
+  staysAwake: boolean;
 }
 
 /** Wayland lets no app see a key that another app gets, nor choose where its window is. So this wants to see X11 and does not guess it. */
@@ -22,5 +24,5 @@ const onX11 = ({ XDG_SESSION_TYPE: type, WAYLAND_DISPLAY: wayland, DISPLAY: x11 
 
 export function computerAbilities(platform: string, env: Record<string, string | undefined> = {}): ComputerAbilities {
   const mac = platform === "darwin", windows = platform === "win32", linux = platform === "linux", above = mac || windows || linux && onX11(env);
-  return { system: mac ? "mac" : windows ? "windows" : linux ? "linux" : "other", capture: mac, speech: mac, appleApps: mac, smallWindows: above, globalKeys: above };
+  return { system: mac ? "mac" : windows ? "windows" : linux ? "linux" : "other", capture: mac, speech: mac, appleApps: mac, smallWindows: above, globalKeys: above, staysAwake: mac };
 }

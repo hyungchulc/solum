@@ -1,16 +1,13 @@
-import { summaryOf } from "./transcript.js";
+import { summaryItems, type MeetingItem, type SummaryItem } from "./notes.js";
+import type { Language } from "../languages.js";
+import { withinSummary } from "./transcript.js";
 
 // The app imports this file, so nothing here may need Node.
 
-/** What stands above the to-dos in a summary, in each language of the app. */
-export const TODO_HEADINGS = { en: "To do", ko: "할 일", ja: "やること" } as const;
-/** `key` stays the same for the same words, so that one to-do becomes one task. */
-export interface MeetingTodo { key: string; text: string }
+/** `key` stays the same for the same words, so that one to-do becomes one task. Who, when and where are not a part of it. */
+export interface MeetingTodo extends MeetingItem { key: string; /** Of the heading that it stands under. */ language: Language }
 
-const MOST = 50, HEADINGS = new Set(Object.values(TODO_HEADINGS).map((name) => name.toLowerCase()));
-const plain = (text: string) => text.normalize("NFC").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
-/** The words of a line that is a heading of its own: "### To do", "**To do**" or "To do:". Undefined for any other line. */
-const heading = (line: string) => /^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*\s*[:：]?|([^-*+\d\s][^:：]{0,40})[:：])$/.exec(line)?.slice(1).find((part) => part !== undefined)?.replace(/[*:：]/g, "").trim().toLowerCase();
+const MOST = 50;
 
 /** No secret and no proof, only a short name for some words (cyrb53). */
 function keyOf(text: string): string {
@@ -24,14 +21,19 @@ function keyOf(text: string): string {
 /** What the summary of a meeting has under "To do", without what is ticked there already. Each once, in the order of the summary. */
 export function todosOf(body: string): MeetingTodo[] {
   const found = new Map<string, MeetingTodo>();
-  let here = false;
-  for (const line of summaryOf(body).split("\n").map((row) => row.trim())) {
-    const name = heading(line), item = /^(?:[-*+]|\d{1,3}[.)])\s+(?:\[([ xX])\]\s+)?(.+)$/.exec(line);
-    if (name !== undefined) here = HEADINGS.has(name);
-    else if (here && item && !/x/i.test(item[1] ?? "")) {
-      const text = plain(item[2]!), key = keyOf(text);
-      if (text && !found.has(key) && found.size < MOST) found.set(key, { key, text });
-    }
+  for (const { part, line: _, done, ...item } of summaryItems(body)) {
+    const key = keyOf(item.text);
+    if (part === "todos" && !done && !found.has(key) && found.size < MOST) found.set(key, { key, ...item });
   }
   return [...found.values()];
+}
+
+/** To-dos and questions that nobody has dealt with: not ticked, and for a to-do, without a task. `made` has the keys of the tasks. */
+export const leftOpen = (body: string, made: ReadonlySet<unknown>, /** Those that are ticked too. */ ticked = false): SummaryItem[] =>
+  summaryItems(body).filter(({ part, done, text }) => (ticked || !done) && (part === "questions" || part === "todos" && !made.has(keyOf(text))));
+
+/** The text of the record with these items of its summary ticked, or not any more. One without a box gets one. */
+export function tickItems(body: string, lines: readonly number[], done: boolean): string {
+  return withinSummary(body, (summary) => summary.split("\n").map((row, line) => (lines.includes(line)
+    ? row.replace(/^(\s*(?:[-*+]|\d{1,3}[.)])\s+)(?:\[[ xX]\]\s+)?/, `$1[${done ? "x" : " "}] `) : row)).join("\n"));
 }
