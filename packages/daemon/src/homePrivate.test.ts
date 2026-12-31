@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { inPrivatePlace, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { homeConversation } from "./homeConversation.js";
 import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 
 const MAIL = "minsu.kim@example.com", PHONE = "010-1234-5678";
@@ -187,6 +188,12 @@ it("asks before a free tool gets what is private, gives it the real value on a y
   const answer = await call("POST", `/api/home/calls/${data.waiting.id}`, { approved: true });
   expect(got).toEqual([{ q: `from:${MAIL}` }]); expect(answer.data.reply).toBeTruthy();
   const out = sent(); expect(out).toContain("Mail of [EMAIL_1], [PHONE_1]"); expect(out).not.toContain(MAIL); expect(out).not.toContain(PHONE);
+});
+
+it("covers later what was private in a message whose answer was cut off", async () => {
+  const { revision } = await draft(`Call ${PHONE}`, true), { store } = homeConversation(ctx), { id } = store.claim(`Call ${PHONE}`, false, [], revision, "claude", "claude");
+  ctx.db.sqlite.prepare("UPDATE home_conversation SET active_phase = 'interrupted', active_partial = 'I will', active_end = 'stopped' WHERE active_id = ?").run(id);
+  await send("Something else"); expect((await home()).turns[0]).toMatchObject({ message: `Call ${PHONE}`, unfinished: "stopped", privateMode: true }); expect(sent()).not.toContain(PHONE);
 });
 
 it("is a place for nobody else: a request beside it is not covered", async () => {
