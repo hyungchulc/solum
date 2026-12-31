@@ -13,7 +13,7 @@ beforeEach(() => {
   db = new OneDb({ workspaceDir: dir });
   search = new RecordSearch(db);
 });
-afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const MANY = 3_000;
 const cameIn = (many = MANY, into = db, from = 0) => into.transaction(() => {
