@@ -1,16 +1,12 @@
 #![cfg(unix)]
 use sha2::{Digest, Sha256};
 use solum_managed_launch::{
-    start_owned, start_owned_authenticated_cancellable,
-    start_owned_authenticated_with_writer_channel, ReceiptError, ShutdownError, ShutdownOutcome,
-    StartStep, StartupError,
+    start_owned, start_owned_authenticated_cancellable, ReceiptError, ShutdownError,
+    ShutdownOutcome, StartStep, StartupError,
 };
 use std::{
     io::{Read, Write},
-    os::{
-        fd::FromRawFd,
-        unix::{net::UnixStream, process::ExitStatusExt},
-    },
+    os::unix::process::ExitStatusExt,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -75,35 +71,7 @@ fn synthetic_child() {
         println!("\nSOLUM_MANAGED_PROGRESS {{\"version\":1,\"digest\":\"{digest}\",{rest}}}");
         std::io::stdout().flush().unwrap();
     };
-    if mode != "writer" {
-        assert!(std::env::var("SOLUM_MANAGED_WRITER_FD").is_err());
-    }
     match mode.as_str() {
-        "writer" => {
-            let fd: libc::c_int = std::env::var("SOLUM_MANAGED_WRITER_FD")
-                .unwrap()
-                .parse()
-                .unwrap();
-            assert!((64..=4096).contains(&fd));
-            let mut stream = unsafe { UnixStream::from_raw_fd(fd) };
-            stream.set_read_timeout(Some(WAIT)).unwrap();
-            let key = Sha256::digest(
-                [
-                    b"solum-capture-writer-key-v1\0".as_slice(),
-                    &challenge[..64],
-                ]
-                .concat(),
-            );
-            emit(std::process::id());
-            let mut request = [0u8; 16];
-            stream.read_exact(&mut request).unwrap();
-            let proof = Sha256::digest([key.as_slice(), request.as_slice()].concat());
-            stream.write_all(&proof).unwrap();
-            let mut done = [0u8; 1];
-            let _ = stream.read(&mut done);
-            // Parent's revocation may close the stream before SIGTERM.
-            thread::sleep(Duration::from_secs(30));
-        }
         "silent" => thread::sleep(Duration::from_secs(30)),
         "advancing" => {
             for done in 0..25 {
@@ -259,43 +227,6 @@ fn fake(mode: &str) -> Command {
     command
 }
 
-#[test]
-fn explicit_owned_writer_fd_preserves_readiness_and_revokes_extracted_channel() {
-    let cancel = AtomicBool::new(false);
-    let (mut child, _) = start_owned_authenticated_with_writer_channel(
-        fake("writer"),
-        PORT,
-        WAIT,
-        &cancel,
-        &mut |_| (),
-    )
-    .unwrap();
-    let channel = child.take_capture_writer_channel().unwrap();
-    assert!(child.take_capture_writer_channel().is_none());
-    let (mut stream, key, digest, live) = channel.into_parts();
-    assert_eq!(digest.len(), 64);
-    assert!(live.is_live());
-    stream.set_read_timeout(Some(WAIT)).unwrap();
-    let request = [42u8; 16];
-    stream.write_all(&request).unwrap();
-    let mut proof = [0u8; 32];
-    stream.read_exact(&mut proof).unwrap();
-    assert_eq!(
-        proof.as_slice(),
-        Sha256::digest([key.as_bytes().as_slice(), request.as_slice()].concat()).as_slice()
-    );
-    child.terminate().unwrap();
-    assert!(!live.is_live());
-    assert_eq!(stream.read(&mut [0u8; 1]).unwrap(), 0);
-}
-#[test]
-fn normal_start_ignores_ambient_writer_hint_and_returns_no_channel() {
-    let mut command = fake("ready");
-    command.env("SOLUM_MANAGED_WRITER_FD", "777");
-    let mut child = start_owned(&mut command, PORT, WAIT).unwrap();
-    assert!(child.take_capture_writer_channel().is_none());
-    child.terminate().unwrap();
-}
 #[test]
 fn ready_owned_child_can_be_terminated_and_reaped() {
     let mut owned = start_owned(&mut fake("ready"), PORT, WAIT).unwrap();

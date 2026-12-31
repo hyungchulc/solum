@@ -4,7 +4,7 @@ import http from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { applyRestore, createBackup, encryptBackups, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
+import { applyRestore, captureChoice, createBackup, encryptBackups, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
@@ -278,7 +278,7 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(settings.privacy).toMatchObject({ gateStrictness: "strict", homeLocalOnly: true, homeWebSearch: false, skipSecureFields: true, scrubCaptures: true, keepSentText: false, telemetryAsked: false, telemetryShare: false });
     expect(settings.scheduler.enabled).toBe(false);
     expect(settings.advanced).toMatchObject({ dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0 });
-    expect(ctx.repriseCapture.status().enabled).toBe(false);
+    expect(captureChoice(ctx.db).on).toBe(false);
     expect(JSON.parse(await readFile(path.join(workspaceDir, "restore", "state.json"), "utf8"))).toMatchObject({ consentReset: true });
     const [damaged] = await damagedDirs();
     expect(await readFile(path.join(workspaceDir, damaged!, "solum.db"))).toEqual(Buffer.alloc(8192, 0xaa));

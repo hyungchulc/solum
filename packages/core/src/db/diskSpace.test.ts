@@ -131,7 +131,7 @@ describe("free space", () => {
 describe("what waits below the second mark", () => {
   it("is a capture, which goes on afterwards without a new yes", async () => {
     updateSettings(db, { connections: { repriseCaptureEnabled: true } });
-    const space = new DiskSpace(db, read), writer = new NativeCaptureWriter(db, () => true, true);
+    const space = new DiskSpace(db, read), writer = new NativeCaptureWriter(db, () => true);
     const context = { activeApp: { name: "Safari", bundleId: "com.apple.Safari" }, windowTitle: "One", windowIdentity: "1", displayId: 1, visibleApps: [{ name: "Safari", bundleId: "com.apple.Safari" }],
       visibleNotificationApps: [], visibleWindowTitles: ["One"], hasCompleteSourceInventory: true, secureFieldActive: false } as const;
     const take = async (room: number, then = room) => {

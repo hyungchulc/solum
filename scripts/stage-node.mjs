@@ -67,15 +67,13 @@ async function zipMember(archive, name, path, mode) {
 }
 
 /** The CLI only calls this with NODE_RELEASE. An explicit spec enables small deterministic tests. */
-export async function stageNodeRelease(archivePath, output, spec, headers = false) {
+export async function stageNodeRelease(archivePath, output, spec) {
   const {version,target,bytes,sha256} = spec;
   if (!/^\d+\.\d+\.\d+$/.test(version) || !Object.hasOwn(NODE_RELEASE.targets,target) ||
       !Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_ARCHIVE || !/^[a-f0-9]{64}$/.test(sha256)) {
     throw Error('Invalid Node release specification');
   }
   const windows = target === 'win-x64';
-  // They are for the capture of the Mac, and the zip has none.
-  if (windows && headers) throw Error('There are no capture headers for Windows');
   const file = await open(archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   let archive;
   try {
@@ -108,11 +106,6 @@ export async function stageNodeRelease(archivePath, output, spec, headers = fals
     const put = windows ? zipMember : member, program = windows ? 'node.exe' : 'node';
     await put(archive,prefix+(windows ? '/' : '/bin/')+program,join(output,'bin',program),0o755);
     await put(archive,prefix+'/LICENSE',join(output,'LICENSE'),0o644);
-    if (headers) {
-      await mkdir(join(output,'capture-headers'),{mode:0o700});
-      for (const name of ['node_api.h','node_api_types.h','js_native_api.h','js_native_api_types.h'])
-        await member(archive,prefix+'/include/node/'+name,join(output,'capture-headers',name),0o600);
-    }
     const archiveName=prefix+(windows ? '.zip' : '.tar.gz');
     await writeFile(join(output,'runtime.json'),JSON.stringify({
       version,target,archive:archiveName,bytes,sha256,
@@ -131,10 +124,10 @@ export async function stageNodeRelease(archivePath, output, spec, headers = fals
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   try {
     const [target,archive,output,...rest]=process.argv.slice(2);
-    if (!target || !archive || !output || (rest.length && (rest.length!==1 || rest[0]!=='--capture-headers')) || !Object.hasOwn(NODE_RELEASE.targets,target)) {
+    if (!target || !archive || !output || rest.length || !Object.hasOwn(NODE_RELEASE.targets,target)) {
       throw Error('Usage: node scripts/stage-node.mjs <darwin-arm64|darwin-x64|linux-x64|win-x64> <official-archive> <new-output-directory>');
     }
-    await stageNodeRelease(resolve(archive),resolve(output),{version:NODE_RELEASE.version,target,...NODE_RELEASE.targets[target]},rest.length===1);
+    await stageNodeRelease(resolve(archive),resolve(output),{version:NODE_RELEASE.version,target,...NODE_RELEASE.targets[target]});
     console.log('Staged verified Node runtime at '+resolve(output));
   } catch(error) {
     console.error(error instanceof Error ? error.message : String(error));

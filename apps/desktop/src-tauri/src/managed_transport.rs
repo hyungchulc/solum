@@ -465,7 +465,7 @@ async fn health_retry(
 
 pub enum TrayRequest {
     Status,
-    Capture { workspace: String, enabled: bool },
+    Capture { workspace: String, paused: bool },
 }
 /// The native tray needs no arbitrary API authority and never reads full workspace data.
 pub async fn tray_request(
@@ -477,20 +477,20 @@ pub async fn tray_request(
             .method("GET")
             .uri("/api/tray-status")
             .body(Full::new(Bytes::new())),
-        TrayRequest::Capture { workspace, enabled } => {
+        TrayRequest::Capture { workspace, paused } => {
             if !valid_workspace(&workspace) {
                 return Err(TransportError::InvalidRequest);
             }
             Request::builder()
-                .method("POST")
-                .uri("/api/reprise/toggle")
+                .method("PATCH")
+                .uri("/api/capture")
                 .header("X-Solum-Workspace", workspace)
                 .header("X-Solum-Request", "1")
                 .header(CONTENT_TYPE, "application/json")
-                .body(Full::new(Bytes::from(if enabled {
-                    r#"{"enabled":true}"#
+                .body(Full::new(Bytes::from(if paused {
+                    r#"{"paused":true}"#
                 } else {
-                    r#"{"enabled":false}"#
+                    r#"{"paused":false}"#
                 })))
         }
     }
@@ -1055,11 +1055,11 @@ mod tests {
             )
             .unwrap();
             let (next, body) = read_message(&mut reader);
-            assert!(next.starts_with("POST /api/reprise/toggle HTTP/1.1"));
+            assert!(next.starts_with("PATCH /api/capture HTTP/1.1"));
             assert_eq!(header(&next, TOKEN), Some(token.as_str()));
             assert_eq!(header(&next, "x-solum-workspace"), Some("shown-fixture"));
             assert_eq!(header(&next, "x-solum-request"), Some("1"));
-            assert_eq!(body, br#"{"enabled":false}"#);
+            assert_eq!(body, br#"{"paused":true}"#);
             stream.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
             listener.set_nonblocking(true).unwrap();
             thread::sleep(Duration::from_millis(100));
@@ -1069,7 +1069,7 @@ mod tests {
             connection,
             TrayRequest::Capture {
                 workspace: "shown-fixture".into(),
-                enabled: false,
+                paused: true,
             },
         ))
         .unwrap();
