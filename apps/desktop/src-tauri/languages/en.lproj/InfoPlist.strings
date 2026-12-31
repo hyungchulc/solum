@@ -1,9 +1,9 @@
 /* The same as in Info.plist. A test holds the two together. */
 "NSContactsUsageDescription" = "Solum looks up people in your contacts only when you ask it to. It changes nothing there, and keeps and sends nothing of it.";
-"NSCalendarsUsageDescription" = "Solum can prepare a local Calendar connection when you choose. This setup step does not read or send events.";
-"NSCalendarsFullAccessUsageDescription" = "Apple requires full Calendar permission to read events. This setup step does not read, change or send events.";
-"NSRemindersUsageDescription" = "Solum can prepare a local Reminders connection when you choose. This setup step does not read or send reminders.";
-"NSRemindersFullAccessUsageDescription" = "Apple requires full Reminders permission for access. This setup step does not read, change or send reminders.";
+"NSCalendarsUsageDescription" = "Solum reads the calendars that you choose, so that their events are beside your tasks. It changes an event only where you switch that on.";
+"NSCalendarsFullAccessUsageDescription" = "Solum reads the calendars that you choose, so that their events are beside your tasks. It changes an event only where you switch that on. Apple has one permission for both.";
+"NSRemindersUsageDescription" = "Solum reads the lists that you choose, so that your reminders are beside your tasks. It changes a reminder only where you switch that on.";
+"NSRemindersFullAccessUsageDescription" = "Solum reads the lists that you choose, so that your reminders are beside your tasks. It changes a reminder only where you switch that on. Apple has one permission for both.";
 "NSLocationUsageDescription" = "Solum looks up where you are once, when you press the button for it or when a chat with an AI needs it and you have switched that on. It is not kept, and no AI gets it before you say yes to that message.";
 "NSLocationWhenInUseUsageDescription" = "Solum looks up where you are once, when you press the button for it or when a chat with an AI needs it and you have switched that on. It is not kept, and no AI gets it before you say yes to that message.";
 "NSPhotoLibraryUsageDescription" = "Solum can prepare an optional Photos connection when you choose. This setup step does not read, change or send photos.";

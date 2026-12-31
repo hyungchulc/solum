@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fileOf, type ChannelAttachment } from "./channelAttachments.js";
+import { fileOf, shownName, type ChannelAttachment } from "./channelAttachments.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage, type ChannelOther } from "./channels.js";
 import { readLimited } from "./mcpSession.js";
 import { messageParts } from "./telegram.js";
@@ -44,8 +44,10 @@ const LACKING = new Set(["missing_scope", "no_permission"]);
 /** Slack says of these that a part may have been done all the same. */
 const UNSURE = new Set(["internal_error", "fatal_error", "service_unavailable"]);
 
-interface Message { type?: string; subtype?: string; user?: string; text?: string; ts?: string; thread_ts?: string; latest_reply?: string; bot_id?: string; hidden?: boolean; files?: unknown }
+interface Message { type?: string; subtype?: string; user?: string; text?: string; ts?: string; thread_ts?: string; latest_reply?: string; bot_id?: string; hidden?: boolean; files?: unknown; attachments?: unknown }
 interface File { mimetype?: unknown; name?: unknown; mode?: unknown; subtype?: unknown }
+/** Another message that the person has sent on. The preview of an address stands in the same list, without `is_share`. */
+interface Shared { is_share?: unknown; text?: unknown; author_name?: unknown; files?: unknown }
 interface Payload { team_id?: string; api_app_id?: string; authorizations?: unknown; is_ext_shared_channel?: boolean; event?: Message & { channel?: string; channel_type?: string } }
 interface Conversation { id?: string; user?: string; is_im?: boolean; is_user_deleted?: boolean; is_ext_shared?: boolean }
 
@@ -90,6 +92,12 @@ export function plainText(text: string): string {
 /** Slack writes the name of a file like a text, so it is read like one. */
 const attached = ({ mimetype, name, subtype }: File): ChannelAttachment =>
   subtype === "slack_audio" ? { kind: "voice" } : subtype === "slack_video" ? { kind: "video" } : fileOf(mimetype, typeof name === "string" ? plainText(name) : undefined);
+
+/** As a quote, so that it is not taken for the person's own words. */
+function quoted({ text, author_name }: Shared): string {
+  const words = typeof text === "string" ? plainText(text).trim() : "", author = typeof author_name === "string" ? shownName(plainText(author_name)) : undefined;
+  return words && [...(author ? [`${author}:`] : []), ...words.split("\n")].map((line) => `> ${line}`.trimEnd()).join("\n");
+}
 
 /** Parts that Slack takes also once they are escaped. */
 export function slackParts(text: string, max = MAX_TEXT): string[] {
@@ -356,13 +364,14 @@ export class Slack implements ChannelConnector {
   }
 
   /** What a person has typed, and what came with it. Leaves out bots, edits and joins. */
-  private written({ type, subtype, bot_id, hidden, user, text = "", ts, thread_ts, files }: Message, chatId: string): ChannelMessage | undefined {
+  private written({ type, subtype, bot_id, hidden, user, text = "", ts, thread_ts, files, attachments: beside }: Message, chatId: string): ChannelMessage | undefined {
     if (type !== "message" || (subtype && subtype !== "thread_broadcast" && subtype !== "file_share") || bot_id || hidden || typeof user !== "string" || typeof text !== "string" || !isTime(ts)) return undefined;
-    const attachments = list<File>(files).filter(({ mode }) => mode !== "tombstone").map(attached);
+    const shared = list<Shared>(beside).filter(({ is_share }) => is_share === true);
+    const attachments = [files, ...shared.map((one) => one.files)].flatMap((some) => list<File>(some)).filter(({ mode }) => mode !== "tombstone").map(attached);
     // Slack can keep to itself what the file is, because the app may not read files.
     if (subtype === "file_share" && !attachments.length) attachments.push({ kind: "file" });
     return {
-      id: `${chatId}/${ts}`, sender: user, text: plainText(text).trim(), sentAt: Number(ts) * 1000, ...(attachments.length && { attachments }),
+      id: `${chatId}/${ts}`, sender: user, text: [plainText(text).trim(), ...shared.map(quoted)].filter(Boolean).join("\n\n"), sentAt: Number(ts) * 1000, ...(attachments.length && { attachments }),
       ...(isTime(thread_ts) && thread_ts !== ts && { thread: thread_ts }),
     };
   }
