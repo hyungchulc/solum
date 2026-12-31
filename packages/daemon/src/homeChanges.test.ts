@@ -218,3 +218,25 @@ it("gives what an agent added after a yes the same receipt and Undo", async () =
   expect((await undo(made!)).data).toEqual({ state: "trash", title: "From an agent" });
   expect((await tool(wanted)).structuredContent.status).toBe("done"); expect(ctx.db.getRecord(made!.recordId)).toBeNull();
 });
+
+it("reads a phone's wall times in the phone's zone when the computer is in another one", () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    const create = (zone: string | undefined, more: object) => plannedChange(ctx.db, "Dentist", JSON.stringify({ tool: "create_event", title: "Dentist", ...more }), zone);
+    // 15:00 in New York is 20:00 UTC and 21:00 on the computer in Berlin; in summer the clocks there are on daylight saving.
+    expect(create("America/New_York", { when: "2027-01-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-01-05T20:00:00.000Z" } });
+    expect(create("America/New_York", { when: "2027-07-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-07-05T19:00:00.000Z" } });
+    expect(create("Europe/Berlin", { when: "2027-01-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-01-05T14:00:00.000Z" } });
+    // A day without a time stays that day, and without a zone the computer's clock is used as before.
+    expect(create("America/New_York", { when: "2027-01-20" })).toMatchObject({ made: "create", record: { startAt: "2027-01-20" } });
+    expect(create(undefined, { when: "2027-01-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-01-05T14:00:00.000Z" } });
+    expect(create("America/New_York", { when: "2027-02-30T15:00" })).toEqual({ refused: "unclear" });
+    const id = ctx.db.createRecord({ type: "event", title: "Call", startAt: "2027-01-05T14:00:00.000Z", endAt: "2027-01-05T15:00:00.000Z", provenance: "user_direct" }).id;
+    expect(plannedChange(ctx.db, "Call 2027-01-06T16:00", JSON.stringify({ tool: "change_record", title: "Call", when: "2027-01-06T16:00", until: "2027-01-06T17:00" }), "America/New_York"))
+      .toMatchObject({ made: "edit", patch: { startAt: "2027-01-06T21:00:00.000Z", endAt: "2027-01-06T22:00:00.000Z" } });
+    // A time alone keeps the day the event has on the phone's calendar.
+    expect(plannedChange(ctx.db, "Call T16:00", JSON.stringify({ tool: "change_record", title: "Call", when: "T16:00" }), "America/New_York"))
+      .toMatchObject({ made: "edit", patch: { startAt: "2027-01-05T21:00:00.000Z", endAt: "2027-01-05T22:00:00.000Z" } });
+    expect(ctx.db.getRecord(id)!.startAt).toBe("2027-01-05T14:00:00.000Z");
+  } finally { vi.unstubAllEnvs(); }
+});

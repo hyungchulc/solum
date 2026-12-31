@@ -12,6 +12,8 @@ export interface NextHelp {
   privateMode?: true;
   /** It came from a paired device. The yes to let a program do more than Manual was for messages that are sent in the app, so it is not for this one. */
   device?: true;
+  /** The IANA time zone of the paired phone that asked, when it named one. Kept while the question waits, so that "today" stays its day. */
+  timeZone?: string;
 }
 export type Waits = WrittenFor | "here";
 /** A message with all of its own choices, as it was sent. */
