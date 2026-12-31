@@ -215,6 +215,20 @@ describe("the memory", () => {
   });
 });
 
+it("lets nobody change an event that they do not get, or notes of which they have only a part", async () => {
+  add({ id: "part", type: "event", title: "Lunch", body: "Table for two.\nThe zanzibar code\n4711", startAt: at(3) });
+  add({ id: "whole", type: "event", title: "Zanzibar", startAt: at(3) });
+  const change = async (args: object) => { const { isError, structuredContent, content } = await ask("tools/call", { name: "db_change_event", arguments: { agent: AGENT, ...args } }); return isError ? content[0].text as string : structuredContent; };
+  expect(await change({ id: "part", body: "New" })).toContain("Leave body out");
+  expect(await change({ id: "whole", title: "New" })).toBe(await change({ id: "gone", title: "New" }));
+  // It is so already, so the answer has the event.
+  const same = await change({ id: "part", title: "Lunch" });
+  expect(same.record).toMatchObject({ id: "part", body: `Table for two.\n${KEPT_BACK}\n` });
+  ctx.db.updateRecord("part", { body: "Table for two." }, "user");
+  // Then it is the user's to say.
+  expect(await change({ id: "part", body: "New" })).not.toContain("Leave body out");
+});
+
 it("gives a mail with the word to nobody, and of a document only the rest", () => {
   const mail = (id: string, more: object) => ({ id, threadId: "t", from: "a@example.com", subject: "Hello", snippet: "Hi", text: "Hi", labelIds: ["INBOX"], attachments: [], provenance: "mail", ...more });
   const mails = [mail("m1", {}), mail("m2", { subject: "Your zanzibar", text: "It is\n\nhere: 4711" }), mail("m3", { text: "4711\n\nis the zanzibar" }), mail("m4", { attachments: [{ name: "zanzibar.pdf", size: 1 }, { name: "a.pdf", size: 2 }] })];

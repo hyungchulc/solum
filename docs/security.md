@@ -41,7 +41,7 @@ An agent hears that something was kept back, never what. `keptBack` stands in th
 
 **A search does not even say that something was kept back**, and neither do a tag, the subject of a timeline and a search in a connected service. The agent has chosen the words there, so it could try one after the other and learn what is on the lines that it does not get. The descriptions of the tools say so instead.
 
-An agent cannot replace a memory page of which it gets only a part, because the rest would be lost. It can propose to add to it.
+An agent cannot replace a memory page of which it gets only a part, because the rest would be lost. It can propose to add to it. For the same reason it cannot replace the notes of such an event, and an event that is kept back does not exist for it.
 
 What this does not do:
 
