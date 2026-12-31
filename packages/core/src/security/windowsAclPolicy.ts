@@ -1,6 +1,6 @@
 /**
  * Pure Windows file-system DACL policy (#239), not an ACL reader or writer.
- * A future trusted native collector must supply a complete, lossless projection
+ * `windowsAcl.ts` reads what it judges. Whatever does so must supply a complete, lossless projection
  * of the object's security descriptor and the current token's user SID.
  * Do not construct it from localized icacls labels or partial Get-Acl output.
  */

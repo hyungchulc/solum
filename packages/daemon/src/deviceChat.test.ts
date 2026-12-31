@@ -131,12 +131,12 @@ describe("asking from a phone", () => {
       const { id } = (await phone.ask("What is due today?")).data;
       await is(phone, id, "done");
       const run = desk.runs().at(-1)!;
-      expect(run.system).toContain("on the user's computer.");
+      expect(run.system).toContain("On the user's computer:");
       expect(run.system).not.toContain("On the user's phone");
       // The zone the computer is in already is no different zone, so the facts stay as they were.
       const same = (await phone.ask("What is due today?", undefined, { timeZone: "Europe/Berlin" })).data;
       await is(phone, same.id, "done");
-      expect(desk.runs().at(-1)!.system).toContain("on the user's computer.");
+      expect(desk.runs().at(-1)!.system).toContain("On the user's computer:");
       expect(desk.runs().at(-1)!.system).not.toContain("On the user's phone");
     } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
   });

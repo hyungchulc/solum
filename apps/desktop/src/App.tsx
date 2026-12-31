@@ -6,6 +6,7 @@ import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, typ
 import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
 import { IncognitoBar, useHeldWords } from './components/Incognito'
+import { UpdateNotice } from './components/Updates'
 import { OfflineNotice } from './components/OfflineNotice'
 import { RecoveryScreen, RecoveryNotice } from './components/RecoveryScreen'
 import { useTheme } from './theme'
@@ -49,6 +50,7 @@ import { momentOf, Timeline, type Moment } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
 import { useQuickWriteShortcuts } from './nativeQuickWrite'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
+import { MeetingNotice } from './components/MeetingNotice'
 import { MeetingsView } from './components/MeetingsView'
 import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import { Captions } from './components/Captions'
@@ -413,7 +415,8 @@ export default function App() {
     window.addEventListener('solum:tray-refresh',trayRefresh)
     const trayIncognito=(event:Event)=>{if(!firstRunNow.current)void incognitoFromTray.current((event as CustomEvent<boolean>).detail)}
     window.addEventListener('solum:tray-incognito',trayIncognito)
-    return ()=>{window.removeEventListener('solum:tray-incognito',trayIncognito);window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
+    window.addEventListener('solum:tray-end-recording',recorder.stop)
+    return ()=>{window.removeEventListener('solum:tray-end-recording',recorder.stop);window.removeEventListener('solum:tray-incognito',trayIncognito);window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
   // Not during Setup, like the keys. Settings that are open stay as they are.
@@ -665,7 +668,7 @@ export default function App() {
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const openLog = () => { recoveryPlace.wanted = true;setSettingsTab('advanced') }
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
-  const recordMeeting = (name = '') => {
+  const recordMeeting = (name = '', own?: string) => {
     // Before the microphone is asked for. solumd refuses it all the same.
     if (data.incognito?.session) { setCommandError(t('Solum is incognito, so it records nothing. Leave that first.')); return }
     const {workspaceKey} = data
@@ -676,7 +679,7 @@ export default function App() {
       setMeeting(record.id)
       await refresh()
       if (workspace.current===workspaceKey) setKept(record.title)
-    },data.settings.appearance.captionSpoken||SPOKEN[locale])
+    },data.settings.appearance.captionSpoken||SPOKEN[locale],own)
   }
   /** What it opens takes the focus to the exact place itself. Always in this window: the timeline over the other apps cannot be told where to begin. */
   const openSource = async (place: AnswerPlace) => {
@@ -849,6 +852,7 @@ export default function App() {
       <div className="workspace-body">
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
+          <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('general')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
           <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
             if(to==='Import'){setSettingsTab('advanced');return}
@@ -857,6 +861,7 @@ export default function App() {
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{diskText(data.workspaceFilesystem,t)}</span></div>}
           <RecordingProblem/>
+          {can.capture && <MeetingNotice key={'meetings '+data.workspaceKey} begin={(app,own)=>recordMeeting(`${app}, ${new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short'}).format(Date.now())}`,own)}/>}
           <KeptWords workspace={data.workspaceKey} session={data.incognito?.session?.id}/>
           <IncognitoBar state={data.incognito} asking={leaving} ask={setLeaving} note={incognitoNote} seen={()=>setIncognitoNote('')} left={(state,discarded)=>{
             ++latest.current;showIncognito(state)
@@ -891,7 +896,7 @@ export default function App() {
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
-          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={recordMeeting} place={meetingPlace}/>
+          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={name=>recordMeeting(name)} place={meetingPlace}/>
           {page==='Scheduler' ? <SchedulerView {...props} opened={shownRun} closeOpened={()=>setShownRun(undefined)}/> : View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
             <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>

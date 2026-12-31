@@ -24,7 +24,7 @@ beforeEach(async () => {
   await joinForest();
   histories();
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const answers = (change: Partial<ForestAnswers> = {}): ForestAnswers => ({ root, name: "Solum", main: true, conversations: "asked", earlier: false, keeper: "nobody", timezone: "Asia/Seoul", ...change });
 const setUp = async (change?: Partial<ForestAnswers>) => agent.apply(answers(change), (await agent.preview(answers(change))).digest);

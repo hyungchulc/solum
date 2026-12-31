@@ -1,18 +1,28 @@
 import { dict, type Locale } from "./i18n";
 import { OWNER_GITHUB } from "./site.config.mjs";
-import { pageUrl, PAGE_PATHS, type PagePath } from "./sitePages";
+import { DOC_PAGES, docPath, pageUrl, PAGE_PATHS, type PagePath } from "./sitePages";
 
 // A short, factual summary for AI assistants and agents (#176), in the form of https://llmstxt.org.
 // It repeats the site's own sentences. A fact is changed in src/i18n, never here.
 const describe = (locale: Locale, path: PagePath): [title: string, description: string] => {
-  const { about, meta } = dict(locale);
-  return {
-    "/": [about.title, about.pageNote] as [string, string],
-    "/faq/": [meta.faqTitle, meta.faqDescription] as [string, string],
-    "/compare/": [meta.compareTitle, meta.compareDescription] as [string, string],
-    "/privacy/": [meta.privacyTitle, meta.privacyDescription] as [string, string],
-    "/license/": [meta.licenseTitle, meta.licenseDescription] as [string, string],
-  }[path];
+  const t = dict(locale);
+  if (path === "/docs/") return [t.docs.indexTitle, t.docs.indexDescription];
+  if (path === "/changelog/") return [t.changelog.title, t.changelog.description];
+  if (path.startsWith("/docs/")) {
+    const page = DOC_PAGES.find((p) => docPath(p) === path);
+    if (page) {
+      const guide = t.docs.pages[page];
+      return [guide.title, guide.description];
+    }
+  }
+  const pages: Record<string, [string, string]> = {
+    "/": [t.about.title, t.about.pageNote],
+    "/faq/": [t.meta.faqTitle, t.meta.faqDescription],
+    "/compare/": [t.meta.compareTitle, t.meta.compareDescription],
+    "/privacy/": [t.meta.privacyTitle, t.meta.privacyDescription],
+    "/license/": [t.meta.licenseTitle, t.meta.licenseDescription],
+  };
+  return pages[path]!;
 };
 const links = (locale: Locale) =>
   PAGE_PATHS.map((path) => {

@@ -17,7 +17,7 @@ beforeEach(async () => {
 afterEach(async () => {
   server.closeAllConnections(); await new Promise((done) => server.close(done));
   ctx.db.close(); vi.unstubAllEnvs();
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 const call = async (method: string, route: string, body?: unknown) => {
   const reply = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${route}`, { method, ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });

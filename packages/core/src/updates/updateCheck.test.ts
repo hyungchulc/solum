@@ -101,6 +101,11 @@ describe("update check", () => {
     expect(signed(release({ files: [fileFor("plan9-mips")] }))).toThrow(/platform must be one of/);
     expect(signed(release({ files: [fileFor("darwin-arm64"), fileFor("darwin-arm64")] }))).toThrow(/more than once/);
     expect(signed({ ...release(), extra: true })).toThrow(/Unknown update release field/);
+    expect(signed({ ...release(), channel: "nightly" })).toThrow(/channel must be one of/);
+    expect(signed({ ...release(), notesIn: { xx: "?" } })).toThrow(/does not have: xx/);
+    expect(signed({ ...release(), notesIn: { ko: 5 } })).toThrow(/notesIn.ko/);
+    expect(signed({ ...release(), notesIn: "ko" })).toThrow(/must be an object/);
+    expect(verifyUpdateFeed(feedFor(release({ channel: "beta", notesIn: { ko: "더 빠른 검색" } })), publicKeyPem).release).toMatchObject({ channel: "beta", notesIn: { ko: "더 빠른 검색" } });
   });
 
   it("compares versions", () => {
@@ -185,29 +190,30 @@ describe("update check", () => {
   });
 
   it("waits for a recording, a running job and a backup, requiring every blocker to be explicitly true or false", () => {
-    const idle = { recording: false, jobRunning: false, backupRunning: false };
+    const idle = { recording: false, jobRunning: false, taskRunning: false, answering: false, backupRunning: false, incognito: false };
     expect(installBlockers(idle)).toEqual([]);
     expect(canInstallNow(idle)).toBe(true);
-    expect(installBlockers({ backupRunning: true, recording: true, jobRunning: true })).toEqual(["recording", "job", "backup"]);
-    expect(installBlockers({ recording: false, jobRunning: true, backupRunning: false })).toEqual(["job"]);
-    expect(canInstallNow({ recording: true, jobRunning: false, backupRunning: false })).toBe(false);
-    expect(canInstallNow({ recording: false, jobRunning: false, backupRunning: true })).toBe(false);
+    expect(installBlockers({ incognito: true, backupRunning: true, answering: true, taskRunning: true, recording: true, jobRunning: true })).toEqual(["recording", "job", "task", "answer", "backup", "incognito"]);
+    expect(installBlockers({ ...idle, jobRunning: true })).toEqual(["job"]);
+    expect(canInstallNow({ ...idle, recording: true })).toBe(false);
+    expect(canInstallNow({ ...idle, backupRunning: true })).toBe(false);
     // Missing, partial, non-boolean or unknown state is refused rather than read as "not running".
     expect(() => canInstallNow({} as never)).toThrow(/own true or false value for recording/);
     expect(() => installBlockers({ recording: false } as never)).toThrow(/own true or false value for jobRunning/);
-    expect(() => installBlockers({ recording: 0, jobRunning: false, backupRunning: false } as never)).toThrow(/own true or false value for recording/);
-    expect(() => installBlockers({ recording: false, jobRunning: false, backupRunning: false, other: true } as never)).toThrow(/Unknown install state field/);
+    expect(() => installBlockers({ ...idle, recording: 0 } as never)).toThrow(/own true or false value for recording/);
+    expect(() => installBlockers({ ...idle, other: true } as never)).toThrow(/Unknown install state field/);
     expect(() => installBlockers(null as never)).toThrow(/must be an object/);
     // Inherited booleans are not verified state; getters cannot return one value for validation and another for the decision.
-    const inherited = Object.create({ recording: false, jobRunning: false, backupRunning: false });
+    const inherited = Object.create(idle);
     expect(() => installBlockers(inherited)).toThrow(/plain object|own true or false value for recording/);
     let reads = 0;
-    const tricky = { jobRunning: false, backupRunning: false, get recording() { reads += 1; return reads === 1 ? false : true; } };
+    const { recording: _, ...others } = idle;
+    const tricky = { ...others, get recording() { reads += 1; return reads === 1 ? false : true; } };
     expect(() => installBlockers(tricky as never)).toThrow(/own true or false value for recording/);
     expect(reads).toBe(0);
-    class State { recording = false; jobRunning = false; backupRunning = false; }
+    class State { recording = false; jobRunning = false; taskRunning = false; answering = false; backupRunning = false; incognito = false; }
     expect(() => installBlockers(new State())).toThrow(/plain object/);
-    const frozen = Object.freeze({ recording: false, jobRunning: true, backupRunning: false });
+    const frozen = Object.freeze({ ...idle, jobRunning: true });
     expect(installBlockers(frozen)).toEqual(["job"]);
   });
 

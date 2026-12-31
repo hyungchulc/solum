@@ -16,6 +16,7 @@ import type {
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { RepeatInput, RepeatScope, TaskRepeat } from "../calendar/repeat.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { keepOwnProperties, ownPropertiesOf, withoutOwnProperties } from "./ownProperties.js";
 import { followRepeat, repeatFor, repeatPatch } from "./repeats.js";
 import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
@@ -28,6 +29,7 @@ import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
 import { addColumn } from "./addColumn.js";
+import { told } from "../texts.js";
 export { addColumn };
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
@@ -405,6 +407,26 @@ function selectLegacySetting(key: string, candidates: LegacySetting[], now: stri
 }
 
 /**
+ * Which form the database has, as its `user_version`. A new table or column needs no other number, because an older Solum leaves alone
+ * what it does not know. Raise it by one with a change after which an older version would read something wrongly, lose it, or fail. Then
+ * an older one refuses to open the workspace, and going back to it after an update is refused before anything is replaced (#134).
+ */
+export const DATA_FORMAT = 1;
+/** Its name is what the app shows a sentence for when solumd ended with it. */
+export class NewerDataError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NewerDataError";
+  }
+}
+/** 0 for one from before there was such a number. */
+const formatOf = (sqlite: Pick<DatabaseSync, "prepare">) => Number(Object.values(sqlite.prepare("PRAGMA user_version").get()!)[0]);
+/** Asked before anything is written. */
+export function requireKnownFormat(sqlite: Pick<DatabaseSync, "prepare">): void {
+  if (formatOf(sqlite) > DATA_FORMAT) throw told(NewerDataError, "This workspace was last used with a newer version of Solum. Install that version again to open it.");
+}
+
+/**
  * Forward-migrates legacy `settings` table layouts to the current key/value/timestamp table. Original rows remain
  * in a non-colliding backup table. The schema, not just the presence of two columns, decides if migration is needed.
  */
@@ -698,7 +720,8 @@ export class OneDb {
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
-  readonly rights: DatabaseRights = "private";
+  /** Whether other accounts can read the files. On Windows it is unknown at first, and `lookAtRights` asks. */
+  rights: DatabaseRights = "private";
   /** True only for the opener that exclusively created this database. */
   readonly createdDatabase:boolean;
   private readonly persistent: boolean;
@@ -727,12 +750,13 @@ export class OneDb {
     }else this.createdDatabase=true;
     if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
+    // The timeout comes before the first read, because also that needs a lock that another program may hold while it opens or closes this.
+    try { this.sqlite.exec("PRAGMA busy_timeout = 5000"); requireKnownFormat(this.sqlite); } catch (error) { this.sqlite.close(); throw error; }
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.function("has_word", { deterministic: true }, (words, text) => (wordAt([...(words as string)], (text as string).normalize("NFC")) < 0 ? 0 : 1));
     this.sqlite.exec(
-      // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
-      "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+      "PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     // A database that could not be brought up to date is let go, so that it can be looked at, moved or replaced.
     try {
@@ -755,6 +779,11 @@ export class OneDb {
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     nameTheConnection(this);
+    if (formatOf(this.sqlite) < DATA_FORMAT) {
+      this.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT}`);
+      // Into the file itself, because the app reads it there while no solumd runs (`app_update.rs`).
+      this.sqlite.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
+    }
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
     if (this.hasPendingScrub) {
       try {
@@ -996,7 +1025,12 @@ export class OneDb {
       if (!row) return null;
       const was = new Map(columnsOf(seen));
       if (columnsOf(patch).some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
-      if ([...was].some(([name, value]) => row[name] !== value)) throw new StaleRecordError(this.getRecord(id)!);
+      const record = this.getRecord(id)!;
+      // What Solum keeps for itself is not what the person has seen or can change, so it is not compared either.
+      const changed = ([name, value]: [string, SQLInputValue]) => name !== "properties" || !ownPropertiesOf(record).length
+        ? row[name] !== value
+        : JSON.stringify(withoutOwnProperties(record, JSON.parse(value as string) as Record<string, unknown>)) !== JSON.stringify(withoutOwnProperties(record, record.properties));
+      if ([...was].some(changed)) throw new StaleRecordError(record);
       this.editRecord(id, patch, actor, scope);
       return this.getRecord(id);
     });
@@ -1012,24 +1046,47 @@ export class OneDb {
     if (this.inTransaction()) run(); else this.transaction(run);
   }
 
-  /** What a patch says about the series of a task that repeats, and the columns with it. */
-  private setOf(id: string, patch: UpdateRecordInput, scope?: RepeatScope): [string, SQLInputValue][] {
-    const record = patch.repeat !== undefined || scope || patch.type !== undefined ? this.getRecord(id) : null;
-    return columnsOf(record ? repeatPatch(record, patch, scope) : patch);
+  /**
+   * What a patch says about the series of a task that repeats, and the columns with it. A change from outside Solum's own upkeep
+   * keeps Solum's own keys as they were stored (`own` keeps them as the patch has them, for that upkeep).
+   */
+  private setOf(id: string, patch: UpdateRecordInput, scope?: RepeatScope, own = false): [string, SQLInputValue][] {
+    const record = patch.repeat !== undefined || scope || patch.type !== undefined || patch.properties !== undefined ? this.getRecord(id) : null;
+    const next = record ? repeatPatch(record, patch, scope) : patch;
+    return columnsOf(record && !own && next.properties !== undefined ? { ...next, properties: keepOwnProperties(record, next.properties) } : next);
   }
 
-  /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
+  /**
+   * With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on,
+   * names none. What Solum keeps for itself (`OWN_PROPERTIES`) stays as it was stored: a form, a phone or an older app can neither
+   * change nor remove it. Only `updateOwnRecord` changes it.
+   */
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
     if (actor === undefined) this.write(id, this.setOf(id, patch, scope), "solum");
     else this.transaction(() => this.editRecord(id, patch, actor, scope));
     return this.getRecord(id);
   }
 
+  /**
+   * Solum's own upkeep, which may also set or remove the keys that it keeps for finding the record again or for knowing where it
+   * came from. Nothing that a save from outside Solum can do.
+   */
+  updateOwnRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
+    if (actor === undefined) this.write(id, this.setOf(id, patch, scope, true), "solum");
+    else this.transaction(() => this.editRecord(id, patch, actor, scope, true));
+    return this.getRecord(id);
+  }
+
   /** The same for a caller that holds the transaction. */
-  editRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope): void {
-    const set = this.setOf(id, patch, scope);
+  editRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope, own = false): void {
+    const set = this.setOf(id, patch, scope, own);
     noteEdit(this.sqlite, id, actor, set);
     this.write(id, set, actor);
+  }
+
+  /** The same for Solum's own upkeep, which may also change the keys that it keeps for itself. */
+  editOwnRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope): void {
+    this.editRecord(id, patch, actor, scope, true);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */

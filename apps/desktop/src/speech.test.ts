@@ -64,7 +64,7 @@ describe('the one that listens', () => {
     const voice = createSpeech(engine, owner, 'voice'), seen: string[][] = []
     voice.watch(() => { if (voice.get().step === 'listening') seen.push([...voice.get().lines.map(({ text }) => text), voice.get().interim]) })
     voice.start('key', 'ko-KR', false); newest().onstart!(); newest().say(['세 시', false])
-    expect(owner.hold).toHaveBeenCalledWith('voice', true, expect.any(Function))
+    expect(owner.hold).toHaveBeenCalledWith('voice', true, expect.any(Function), expect.any(Function))
     const over = vi.fn(); void voice.finish().then(over); await pass(0)
     expect([newest().stop.mock.calls.length, newest().abort.mock.calls.length, released.mock.calls.length, over.mock.calls.length]).toEqual([1, 0, 1, 0])
     // The microphone that was closed is no fault of the engine any more.

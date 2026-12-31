@@ -58,11 +58,11 @@ describe("the places of Solum", () => {
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
     for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-devices/k", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
-      "restore.lock", "locks/solum.db-1", "agents/solum-mcp", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
+      "restore.lock", "locks/solum.db-1", "agents/solum-mcp", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", "telemetry/install.json", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
       database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-devices", "credentials-mcp", "credentials-sync"],
-      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "agents", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
+      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "agents", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies", "telemetry"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
   });
@@ -241,6 +241,23 @@ describe("the places of Solum", () => {
     expect((await of("app_data")).map(({ path, bytes }) => [normalize(path), bytes])).toEqual([
       [join(home, "Library/WebKit/dev.solum.app"), 5], [join(home, "Library/Preferences/dev.solum.app.plist"), 1], [join(home, "Library/Caches/solum-desktop"), 1],
     ]);
+  });
+
+  it("have what an update of the app has left beside it on a Mac, and the downloads in the workspace", async () => {
+    const apps = join(base, "Applications");
+    put(join(apps, ".Solum-before/Contents/Info.plist"));
+    put(join(workspace, "updates/state.json"), "{}");
+    computer = { ...computer, program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
+    expect(await of("app_before")).toMatchObject([{ path: join(apps, ".Solum-before"), owner: "solum", items: [{ path: join(apps, ".Solum-before"), folder: true }] }]);
+    expect((await of("workspace"))[0]!.parts!.find(({ kind }) => kind === "upkeep")!.names).toContain("updates");
+    // With the separators of Windows too, where these tests run as well.
+    computer = { ...computer, program: `${apps}\\Solum.app\\Contents\\Resources\\daemon\\daemon\\dist\\server.js` };
+    expect((await of("app_before")).map(({ path }) => path)).toEqual([join(apps, ".Solum-before")]);
+    // Neither beside a program that is in no app, nor on another system.
+    computer = { ...computer, program: join(apps, "solum/daemon/dist/server.js") };
+    expect(await of("app_before")).toEqual([]);
+    computer = { ...computer, platform: "linux", program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
+    expect(await of("app_before")).toEqual([]);
   });
 
   it("leave everything that is the user's, and name what Solum has written there", async () => {
@@ -507,9 +524,14 @@ describe("what this list goes by", () => {
       // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      // The download of an update, in the folder `updates` of the workspace, and what is known of updates there (#134).
+      "packages/core/src/updates/updateFetch.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // Puts the model for speech into the folder speech-models of the workspace after a yes, and takes it away again (#828).
+      "packages/daemon/src/localSpeech.ts",
       // Only tests use this stand-in for the helper that records the screen. It writes into the folder of the test.
       "packages/daemon/src/nativeCapture.testPrograms.ts",
+      "packages/daemon/src/nativeMeeting.testPrograms.ts",
       // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
@@ -518,6 +540,7 @@ describe("what this list goes by", () => {
       "packages/daemon/src/speechCopies.ts",
       // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
       "packages/daemon/src/spokenNotes.ts",
+      "packages/daemon/src/updates.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -532,9 +555,9 @@ describe("what this list goes by", () => {
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
-    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/programs.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
+    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/programs.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/localSpeech.ts", "packages/daemon/src/server.ts"]);
     // cliPermissionProbe.ts runs only each CLI's own --version / --help with fixed constant arguments (shell: false, 3 s timeout), reads what it prints and writes no file (#525).
-    expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
+    expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)) || /\b(?:startProgram|askInstalled)\(/.test(read(path)))).toEqual([
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", // portKeeper.ts holds the port of the inbox while an address of the user may lead there, also after solumd. docs/removing-solum.md says how it goes.
@@ -543,7 +566,9 @@ describe("what this list goes by", () => {
       "packages/core/src/appPlugins/enforcement.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts",
       // Runs macOS's osascript with one of three fixed scripts that read Notes, Contacts and Mail, or open a draft in Mail, after a press of the user. It writes no file (#491, #490, #489).
       "packages/core/src/connectors/automation.ts",
-      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
+      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts",
+      // The program of the Mac app that asks Apple's model. It writes nothing (#515).
+      "packages/core/src/models/appleModel.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421). On Windows windowsSignature.ts looks at it (#760).
       "packages/core/src/onboarding/install.ts",
       // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
@@ -556,8 +581,12 @@ describe("what this list goes by", () => {
       "packages/core/src/scheduler/windowsZone.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts",
+      // Asks Windows' own PowerShell with a fixed script who may open a file, and changes nothing (#239).
+      "packages/core/src/security/windowsAcl.ts",
       // Asks Windows' own PowerShell with a fixed script who has signed a program, and writes nothing (#760).
-      "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/security/windowsSignature.ts",
+      // The one way to start what the user has installed. It only reads what a script of npm starts on Windows (#758).
+      "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
       // netstat and arp of macOS, route and arp of Windows, to see which network this is. They write nothing (#774).
@@ -567,10 +596,15 @@ describe("what this list goes by", () => {
       "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
+      "packages/daemon/src/nativeMeeting.testPrograms.ts",
+      // Starts the same helper in its other role, which sees who uses the microphone and hears a call app. It writes no file.
+      "packages/daemon/src/nativeMeetingOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // afconvert of macOS, which writes the sound of a spoken note for that helper into the folder incoming of the workspace, from where it goes at once (#771).
       "packages/daemon/src/spokenNotes.ts",
+      // Asks a whisper.cpp that somebody has installed for its help, and has it write the words of one sound into the private folder of its copy (#828).
+      "packages/daemon/src/whisper.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts and its texts in other languages only have a text key called provider.codex.
@@ -610,7 +644,15 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["apple_calendar.rs", [
+    })).toEqual([["app_update.rs", [
+      // An update of the app on a Mac: `.Solum-new` and `.Solum-before` beside the app, which findPlaces lists, and `updates/install.json` in the workspace. It reads the head of the database, and the list of the new app.
+      "fs,", "fs::{DirBuilderExt, OpenOptionsExt}", "fs::read_to_string", "fs::symlink_metadata", "fs::DirBuilder", "fs::read_dir", "fs::OpenOptions", "fs::symlink_metadata", "fs::remove_dir_all", "fs::remove_file", "fs::rename", "fs::OpenOptions", "fs::OpenOptions", "fs::rename", "fs::remove_file", "fs::File",
+      // Test fixtures, an app and a workspace of their own in the temporary folder.
+      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all", "fs::write", "fs::read_dir", "fs::write", "fs::create_dir_all", "fs::write", "fs::write", "fs::write", "fs::write", "fs::symlink", "fs::symlink", "fs::rename", "fs::remove_dir_all", "fs::create_dir_all",
+      // What another program could do to the new app while it waits.
+      "fs::read_to_string", "fs::write", "fs::write", "fs::rename", "fs::symlink", "fs::remove_dir_all", "fs::read",
+      "fs::write", "fs::remove_dir_all", "fs::write",
+    ]], ["apple_calendar.rs", [
       // Only a test: a made-up bundle in the temp folder, for who gets an answer. Production resolves two paths and asks whether one is a file.
       "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all",
     ]], ["autostart.rs", [
@@ -661,6 +703,10 @@ describe("what this list goes by", () => {
     const quickSource = readFileSync(quick,"utf8");
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
+    // An update of the app takes the new one out of its archive with a tool of macOS, and opens the app again. Only a Mac has that part.
+    const update = readFileSync(native.find((path) => basename(path) === "app_update.rs")!, "utf8").split("#[cfg(test)]\nmod tests")[0]!;
+    expect([...update.matchAll(/Command::new\("([^"]+)"\)/g)].map((match) => match[1])).toEqual(["/usr/bin/ditto", "/usr/bin/open"]);
+    expect([...update.matchAll(/Command::new/g)]).toHaveLength(2);
     // The language of the Mac: one fixed program that only reads a setting.
     const language = native.find((path) => basename(path) === "mac_language.rs")!;
     const languageSource = readFileSync(language, "utf8");
@@ -672,6 +718,7 @@ describe("what this list goes by", () => {
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
+      "app_update.rs",
       // For Calendar and Reminders of a Mac: solumd is told in its environment which program it can ask. A stand-in command in the test, and the number of the process in its folder.
       "apple_calendar.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);

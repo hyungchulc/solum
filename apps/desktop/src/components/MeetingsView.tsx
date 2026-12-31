@@ -47,9 +47,9 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <input className="field flex-1 min-w-52" aria-label={t('Name of the meeting')} placeholder={t('Name of the meeting')} maxLength={200} value={title} onChange={event => setTitle(event.target.value)}/>
         <button className="btn primary" disabled={step !== 'off' || !!elsewhere?.alive}><Mic/>{t('Record a meeting')}</button>
       </div>
-      <p className="muted">{t('Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
+      <p className="muted">{t(here.capture?'The microphone is recorded, and the sound of the call app only if you have switched that on. Both stay on this computer. Tell the others that you are recording them.':'Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
       {here.speech&&data.settings.privacy.meetingAutoSummary==='solum-local'&&<p className="muted">{t('After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}</p>}
-      <p className="muted"><strong>{t('Automatic meeting recording')}: {t('Unavailable in this build')}</strong><br/>{t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}</p>
+      {here.capture&&<p className="muted">{t('Solum can notice calls and offer to record them. You switch that on in Settings, under Privacy & Security.')}</p>}
       {elsewhere && <div className="flex flex-wrap items-center gap-2" role="status">
         <span>{t(elsewhere.alive ? 'Another window is recording “{title}”.' : 'The recording of “{title}” was interrupted. What was recorded until then is kept.', { title: elsewhere.title })} {clockOf(elsewhere.ms)}</span>
         <button type="button" className="btn" disabled={!!busy} onClick={() => void run('end', async () => { const { record } = await api.endRecording({ recordId: elsewhere.recordId }); if (record) open(record.id) })}>{t(elsewhere.alive ? 'End it here' : 'Finish it')}</button>

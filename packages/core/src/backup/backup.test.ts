@@ -10,12 +10,15 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
 import { APPLE_CONTACTS_KEY, AppleContacts } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
+import { chooseMeetings, MEETING_WATCH_KEY, meetingChoice } from "../meetings/meetingWatch.js";
 import { CAPTURE_CONSENT_KEY, captureChoice, chooseCapture } from "../capture/captureConsent.js";
+import { chooseTelemetry, TELEMETRY_CONSENT_KEY, TELEMETRY_TERMS_VERSION, telemetryGate } from "../telemetry/index.js";
 import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.js";
 import { homeLooks, setHomeLook } from "../connectors/homeLooks.js";
+import { chooseSpeechProgram, SPEECH_PROGRAM_KEY, speechProgramChoice } from "../models/speechProgram.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
-import { OneDb } from "../db/oneDb.js";
+import { DATA_FORMAT, OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
@@ -23,7 +26,7 @@ import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { DueReminders } from "../reminders/due.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
-import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
+import { CONNECTED_DIRS_KEY, createBackup, isBackingUp, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
 import { encryptBackups } from "./encryption.js";
 import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -50,6 +53,24 @@ const prepared = () => join(workspace, "restore", JSON.parse(readFileSync(join(w
 const restart = async () => { db.close(); const result = await applyRestore(workspace); db = new OneDb({ workspaceDir: workspace }); return result; };
 
 describe("a backup", () => {
+  it("says while it is made that it is, and not after it, also when it fails", async () => {
+    const made = createBackup(db, folder);
+    expect(isBackingUp(db)).toBe(true);
+    await made;
+    expect(isBackingUp(db)).toBe(false);
+    await expect(createBackup(db, "")).rejects.toThrow("Choose a folder");
+    expect(isBackingUp(db)).toBe(false);
+  });
+
+  it("whose database a newer Solum has made is refused, before anything is set aside", async () => {
+    db.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT + 1}`);
+    const { name } = await createBackup(db, folder);
+    db.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT}`);
+    await expect(verifyBackup(db, folder, name)).rejects.toThrow("from a newer version of Solum");
+    await expect(prepareRestore(db, folder, name)).rejects.toThrow("from a newer version of Solum");
+    expect(restoreStatus(workspace)).toBeNull();
+  });
+
   it("has the database, the files that it lists, and the memory, but no passwords", async () => {
     note("a");
     const file = attach("a", "hello");
@@ -684,6 +705,9 @@ describe("a restore", () => {
     db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
     chooseCapture(db, true);
+    chooseTelemetry(db, { share: true, crash: true, termsVersion: TELEMETRY_TERMS_VERSION }, new Date("2030-01-01T00:00:00.000Z"));
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); chooseMeetings(db, { others: true });
+    chooseSpeechProgram(db, { path: "/made/up/whisper-cli", digest: "0".repeat(64), quiet: true, noGpu: true }); expect(speechProgramChoice(db)).toBeDefined();
     setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
@@ -701,6 +725,12 @@ describe("a restore", () => {
     expect(new AppleLocation(db, "darwin").status()).toEqual({ supported: true, on: false, exact: false });
     // Nor is the screen recorded, although it was on in the backup and before the restore.
     expect([getSettings(db).connections.repriseCaptureEnabled, captureChoice(db).on, db.getSetting(CAPTURE_CONSENT_KEY)]).toEqual([true, false, null]);
+    // And no whisper.cpp is started that was allowed in the backup and before the restore.
+    expect([speechProgramChoice(db), db.getSetting(SPEECH_PROGRAM_KEY)]).toEqual([undefined, null]);
+    // A telemetry yes of the backup is no yes here: the consent record and the local telemetry files were removed (#170).
+    expect([db.getSetting(TELEMETRY_CONSENT_KEY) ?? null, telemetryGate(db).allowed, existsSync(join(workspace, "telemetry"))]).toEqual([null, false, false]);
+    // And no call is noticed, recorded or heard.
+    expect([meetingChoice(db), db.getSetting(MEETING_WATCH_KEY)]).toEqual([{ notice: false, own: [], others: false }, null]);
     expect(new AppleContacts(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, running: false });
     expect(new AppleMail(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, chosen: [], running: false });
     expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });

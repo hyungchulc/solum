@@ -22,6 +22,7 @@ const kinds: Record<PlaceKind,MessageKey> = {
   keychain:'Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.',
   extension_file:'A file or folder of another program that Solum has added an extension to. Your own settings in it stay. What Solum has added there is in the list of its own above.',
   sync:'The files of this device in the sync folder. Your other devices read them there. Better turn sync off in Settings first, which can remove them.',
+  app_before:'What an update has left beside the app, such as the version from before. It is only for the way back.',
   program:'The program that runs now. Remove the app, or the folder that you have installed it from, in the way that you have put it there.',
 }
 const parts: Record<NonNullable<Place['parts']>[number]['kind'],MessageKey> = {

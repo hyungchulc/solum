@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentInbox, OneDb, workspaceKey, type StartPlan } from "@solum/core";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -15,7 +16,8 @@ vi.setConfig({ hookTimeout: 30_000, testTimeout: 60_000 });
 
 let dir: string, bin: string, workspace: string, port: number, token: string, key: string, log: string, solumd: ChildProcess | undefined, ollama: http.Server, here: string[], heard: any[], holds: boolean;
 
-async function start() {
+async function start(tries = 3): Promise<void> {
+  port = await freePort();
   const challenge = randomBytes(32).toString("hex");
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   log = "";
@@ -25,7 +27,10 @@ async function start() {
   });
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });
   solumd.stdin!.end(challenge + "\n");
-  await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 20_000, interval: 50 });
+  const taken = await vi.waitFor(() => { if (log.includes("EADDRINUSE")) return true; if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); return false; }, { timeout: 20_000, interval: 50 });
+  // Another test took the port between the look for a free one and the start.
+  if (taken && tries > 1) { await end("SIGKILL"); return start(tries - 1); }
+  if (taken) throw new Error(`solumd is not ready: ${log}`);
 }
 async function end(signal: NodeJS.Signals) {
   const one = solumd;
@@ -92,17 +97,13 @@ setTimeout(() => process.exit(9), 30_000).unref();`);
     });
   }).listen(0, "127.0.0.1");
   await once(ollama, "listening");
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
   key = disk((db) => { db.setSetting("models.providerPriority", ["claude"]); return workspaceKey(db); });
   await start();
 });
 afterEach(async () => {
   await end("SIGKILL");
   ollama.closeAllConnections(); ollama.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("shows who gets exactly what before anything starts, starts it once at the yes, and leaves the result on the task that the user has", async () => {
@@ -117,7 +118,7 @@ it("shows who gets exactly what before anything starts, starts it once at the ye
   expect((await plan(id)).proposal!.runId).toBe(run);
   expect([asked(), (await ok("GET", "/api/records?type=task")).records.length, (await ok("GET", "/api/activity")).items.length]).toEqual([[], 1, 0]);
   const go = await yes(run), both = [go(), go()];
-  await vi.waitFor(() => expect(asked()).toHaveLength(1));
+  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 });
   expect((await work(id)).run).toMatchObject({ runId: run, state: "running" });
   expect(await refused(id)).toContain("being worked on already");
   // Going on writing in the own task takes nothing back from what was approved.

@@ -182,7 +182,7 @@ describe("SQLite migration", () => {
     const onMemoryIndex = vi.fn(async () => {});
     expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex })).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
     const record = db.listRecords()[0]!;
-    db.updateRecord(record.id, { title: "Display Bearer syntheticLegacy123456789", properties: { ...record.properties, memoryIndexed: false } });
+    db.updateOwnRecord(record.id, { title: "Display Bearer syntheticLegacy123456789", properties: { ...record.properties, memoryIndexed: false } });
     const retry = vi.fn(async () => {});
     expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex: retry })).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
     expect(retry.mock.calls[0]).toEqual([expect.objectContaining({ title: "Display Bearer [redacted]", content: "Ship docs" })]);

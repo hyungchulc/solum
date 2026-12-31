@@ -1,6 +1,8 @@
 import type { EarlierMessage } from "../db/conversations.js";
 import { codexWindow, namedChoice } from "./namedChoices.js";
 import { sameModel } from "./modelName.js";
+import { appleState } from "./appleModel.js";
+import { APPLE_MODEL } from "./modelsHere.js";
 import { OLLAMA_PREFIX, ollamaUrl } from "./providers.js";
 
 /** How many tokens a request and its answer may take together. */
@@ -45,6 +47,7 @@ async function ollamaWindow(model: string): Promise<ModelWindow> {
  */
 export async function modelWindow(modelId: string, name?: string | null): Promise<ModelWindow | undefined> {
   if (modelId.startsWith(OLLAMA_PREFIX)) return ollamaWindow(modelId.slice(OLLAMA_PREFIX.length));
+  if (modelId === APPLE_MODEL) return (await appleState())?.window ?? LOCAL_WINDOW;
   const choice = namedChoice(modelId);
   if (choice?.provider === "codex" || modelId === "codex" && name) return codexWindow(choice?.model ?? name!);
   return undefined;

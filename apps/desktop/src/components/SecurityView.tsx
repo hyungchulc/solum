@@ -171,7 +171,8 @@ export function SecurityView({data,refresh}:ViewProps) {
         <MetricWidget label={t('Blocked attempts')} value={data.audit.filter(entry=>!entry.allowed).length} hint={t('Recorded gate decisions')}/>
         <MetricWidget label={t('Excluded apps')} value={data.exclusionRules.excludeApps.length} hint={t('Filtered before storage')}/>
       </div>
-      {data.databaseRights==='shared' && <p role="alert">{t('Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.')}</p>}
+      {data.databaseRights==='shared' && <p role="alert">{data.computer?.system==='windows' ? t('Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.')
+        : t('Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.')}</p>}
       {data.databaseRights==='unknown' && <p role="status">{t('Unverified: Solum could not check whether other accounts on this computer can read your database.')}</p>}
       <AgentAsks data={data} refresh={refresh}/>
       <PermissionCenter data={data} refresh={refresh}/>

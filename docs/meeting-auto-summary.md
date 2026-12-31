@@ -47,6 +47,7 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   crash, the next start of solumd removes a copy whose note is free, whose helper has ended, and whose folder and files are
   exactly the noted ones. If the helper still runs, solumd looks again after a bit more than two minutes. Everything else
   stays, and "Check setup" says so without a name or path. The recording is never touched.
+- On Windows and Linux, and on a Mac without the helper of the app, whisper.cpp does the same work ([below](#windows-and-linux-with-whispercpp-828)).
 - Status/cancel endpoints expose no claim, digest or source path. They do not
   publish transcripts. The Meetings screen shows how far the transcription is,
   with **Stop**, and for each reason of a failure one sentence and what helps:
@@ -64,6 +65,50 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   are not reannounced.
 - Export includes completion state and timestamps only; internal claims,
   source fingerprint/digest and notification bookkeeping stay behind.
+
+## Windows and Linux, with whisper.cpp (#828)
+
+Solum brings neither the program nor a model. `localSpeech.ts` looks for both, and `DaemonSpeechOwner` does everything else as with the
+helper of the Mac: the private copy, its note, pieces of at most a minute, the claim, Stop, incognito, and the end of `solumd`.
+
+- **The program** is a `whisper-cli` on the PATH or in the usual places, or in the folder that the window names. Solum looks for it by its
+  files alone. Before the yes it starts nothing: not when `solumd` starts, not when the settings or a meeting are opened, and not for a recording. The older
+  name `main` counts only when the file itself has the words of whisper.cpp in it.
+- **The yes.** The window shows the whole path, and only **Use this program** beside it starts the program, first with `-h`. When that does
+  not name every option that Solum uses, there is no yes and the window says so. Otherwise the path, the SHA-256 of the file and what it can
+  do are kept (`speech.program`), so a later start of `solumd` does not ask it again. Another file at that place, also a newer version, or
+  the same one at another place needs a new yes, and one that comes earlier on the PATH changes nothing. The yes names the workspace and its
+  folder on this disk. A restore brings it back nowhere, and no export and no sync has it. **Stop using this program**, or **Take back** in Security
+  → What you have allowed, ends it, also for a recording that is being transcribed.
+- **Who else could change it.** Solum refuses a program when somebody else could change the file or a folder on its way, and says which one,
+  also after the yes. On macOS and Linux all of them have to belong to the user or the system, and only the user may write there. Two groups
+  do not count as somebody else: the user's own one on Linux with nobody else in it, and the administrators of a Mac, who can change every
+  file anyway and to whom Homebrew gives its folders. Further up, a shared folder like `/tmp` is fine, where nobody can replace what is not
+  theirs, but not when the program is right in it. Windows does not tell Solum who may write where. By default only the user and
+  administrators can in the folder of the user and in `Program Files`, so a program is used there, and refused everywhere else. Rights that
+  somebody has changed there by hand are not seen, and neither are extra access lists of macOS.
+- **What the yes does not cover.** The libraries beside the program (`libwhisper.so`, `ggml.dll` and such) are not part of the SHA-256. In a
+  folder that only the user can write to, only the user's own programs can change them.
+- **The model** is one of two: `large-v3-turbo` packed (574 MB) or `small` packed (190 MB). Solum gets it from
+  `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/`, after a press on the button with its size. That site sends on to its own
+  stores; every step has to be https at `huggingface.co` or `hf.co`. The size and the SHA-256 are in the code (`speechModels.ts`), and a file
+  that is another one is thrown away. A model without a checksum is neither offered nor used. A file that somebody puts into
+  `speech-models` by hand counts by the same check. It needs its room first, can be stopped, and goes on where it stopped, also after a
+  restart. Nothing begins by itself or in incognito.
+- **One piece** is `whisper-cli -m ../speech-models/… -f piece.wav -l … -oj -of words -np`, started in the private folder. All names are
+  seen from there and are ASCII, because on Windows whisper.cpp gets its arguments in the old code page of the system. The words come as
+  UTF-8 in `words.json`, which is made and noted before, and goes after each piece. Nothing that the program prints is kept. It gets no
+  proxy, no key and no address. It works on local files only; Solum does not cut it off from the network by force.
+- **Time.** A piece has ten minutes, the claim is renewed meanwhile, and all of it twelve times the length of the recording, but eight hours
+  at most. A piece that fails is tried once more without the graphics card. For a piece of nothing but silence nothing is started.
+- **Language.** The one that somebody chose, for the captions or for this recording. The language of the app is only a guess, so then
+  whisper.cpp finds out by itself, for each piece.
+- **The end.** Stop, incognito, another workspace and the end of `solumd` end the program with all that it has started. When `solumd` itself
+  is killed, the program still ends its piece, and the next start removes the copy after that.
+- Spoken messages and Quick write do not use it: they need an answer at once.
+- It was tried with a made-up `whisper-cli` alone, on Linux. No real whisper.cpp, model, Windows or recording of a voice was used yet.
+
+whisper.cpp and the models are under the MIT licence: [whisper.cpp](third-party/whisper.cpp-MIT.txt), [models](third-party/whisper-models-MIT.txt).
 
 ## What follows from a summary (#493)
 

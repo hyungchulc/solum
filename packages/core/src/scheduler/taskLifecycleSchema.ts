@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { isSafeMode } from "../recovery/recovery.js";
+import { installTaskAdmissionTriggers } from "./taskAdmission.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS task_api_starts (
@@ -53,4 +54,6 @@ export function installTaskLifecycleSchema(db:OneDb):void {
       // Whether the run ended because Solum did, in the middle of it.
       if(!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_api_starts') WHERE name='cut_off'").get())db.sqlite.exec("ALTER TABLE task_api_starts ADD COLUMN cut_off INTEGER NOT NULL DEFAULT 0");
     });
+    // Now that a run has a start row, a change of its Task record can tell a run that is over from one that is not.
+    installTaskAdmissionTriggers(db);
 }

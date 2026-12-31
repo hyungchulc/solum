@@ -179,6 +179,22 @@ it("keeps an end only where it is right", () => {
   expect(plan({ when: "2027-01-07T10:00", until: "2027-01-07T11:00" })).toMatchObject({ made: "edit", seen: { startAt: "2027-01-05", endAt: "2027-01-06" } });
 });
 
+it("gives an event an end: the one that was said, over midnight too, or an hour", () => {
+  const at = (text: string) => new Date(text).toISOString(), made = (more: object, message = "치과 일정 넣어줘") => plannedChange(ctx.db, message, JSON.stringify({ tool: "create_event", title: "치과", ...more }));
+  expect(made({ when: "2027-01-07T15:00", until: "2027-01-07T16:30" }, "내일 3시부터 4시 반까지 치과")).toMatchObject({ record: { startAt: at("2027-01-07T15:00"), endAt: at("2027-01-07T16:30") } });
+  expect(made({ when: "2027-01-07T15:00" })).toMatchObject({ record: { endAt: at("2027-01-07T16:00") } });
+  // A model writes the same day for "from 11 to 1 at night".
+  expect(made({ when: "2027-01-07T23:00", until: "2027-01-07T01:00" })).toMatchObject({ record: { endAt: at("2027-01-08T01:00") } });
+  // Ending twenty-three hours later is a slip, and a day alone has no end.
+  expect(made({ when: "2027-01-07T15:00", until: "2027-01-07T14:00" })).toEqual({ refused: "unclear" });
+  expect((made({ when: "2027-01-07" }) as { record: object }).record).not.toHaveProperty("endAt");
+  // What was a whole day and gets a time ends an hour later. What had a time and no end stays so.
+  const id = add("Picnic", { type: "event", startAt: "2027-01-05" }), move = (when: string) => plannedChange(ctx.db, "Move Picnic", JSON.stringify({ tool: "change_record", title: "Picnic", when }));
+  expect(move("2027-01-05T12:00")).toMatchObject({ seen: { endAt: null }, patch: { startAt: at("2027-01-05T12:00"), endAt: at("2027-01-05T13:00") } });
+  ctx.db.updateRecord(id, { startAt: at("2027-01-05T12:00") });
+  expect((move("2027-01-05T14:00") as { patch: object }).patch).toEqual({ startAt: at("2027-01-05T14:00") });
+});
+
 it("keeps the time of what is moved to another day, and the day of what is moved to another time", () => {
   const at = (text: string) => new Date(text).toISOString(), title = "팀 회의";
   const plan = (more: object, message = "팀 회의 수요일로 옮겨줘") => plannedChange(ctx.db, message, JSON.stringify({ tool: "change_record", title, ...more }));
@@ -196,6 +212,13 @@ it("keeps the time of what is moved to another day, and the day of what is moved
   add("보고서", { dueAt: at("2027-01-05T18:00") }); add("책 반납");
   expect(plannedChange(ctx.db, "보고서 내일로 미뤄줘", JSON.stringify({ tool: "change_record", title: "보고서", when: "2027-01-01" }))).toMatchObject({ patch: { dueAt: at("2027-01-01T18:00") } });
   expect(plannedChange(ctx.db, "책 반납 6시로", JSON.stringify({ tool: "change_record", title: "책 반납", when: "T18:00" }))).toEqual({ refused: "unclear" });
+});
+
+it("moves something to a time over midnight, with a day and without one", () => {
+  const at = (text: string) => new Date(text).toISOString(), plan = (more: object) => plannedChange(ctx.db, "파티 밤 11시부터 1시로 옮겨줘", JSON.stringify({ tool: "change_record", title: "파티", ...more }));
+  add("파티", { type: "event", startAt: at("2027-01-05T19:00"), endAt: at("2027-01-05T21:00") });
+  expect(plan({ when: "T23:00", until: "T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-05T23:00"), endAt: at("2027-01-06T01:00") } });
+  expect(plan({ when: "2027-01-07T23:00", until: "2027-01-07T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-07T23:00"), endAt: at("2027-01-08T01:00") } });
 });
 
 it("takes the title from a message in letters that came apart, as the Finder gives them", () => {

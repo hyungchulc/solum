@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { getSettings, isIncognito, KeepAwake, lookAtRights, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync, useAppleModel } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -15,7 +15,9 @@ import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
+import { NativeMeetingOwner, startMeetingHelper } from "./nativeMeetingOwner.js";
 import { movieFrameReader } from "./movieFrames.js";
+import { LocalSpeech } from "./localSpeech.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
@@ -47,6 +49,7 @@ let stopCalendars = async () => {};
 let stopModelLooks = async () => {};
 let stopIndexing = async () => {};
 let stopSync = async () => {};
+let stopUpdates = async () => {};
 let stopDiskSpace = () => {};
 let stopLimitWatch = async () => {};
 let stopAiInstaller = async () => {};
@@ -89,7 +92,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopUpdates(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeMeetingRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.localSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -129,6 +132,8 @@ try {
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
+  // The same program also asks Apple's model.
+  useAppleModel(speechHelper);
   // The program of the app itself, which can ask macOS for Calendar and Reminders. No other program is started with these words.
   const macProgram = managed && path.isAbsolute(process.env.SOLUM_APPLE_CALENDAR ?? "") ? process.env.SOLUM_APPLE_CALENDAR : undefined;
   delete process.env.SOLUM_APPLE_CALENDAR;
@@ -154,21 +159,31 @@ try {
   }
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress, ...(macProgram && { mac: { program: macProgram } }) });
   if (ctx) ctx.holdsWorkspace = true;
+  if (ctx && !ctx.recoveryOnly) ctx.updates.own();
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
-    if(managed&&!ctx.recoveryOnly){
+    if(!ctx.recoveryOnly){
       const owner=ctx;
       if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
-      owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
+      // Without the helper of the Mac app, whisper.cpp can do it when somebody has installed that and said yes to it. This look only reads files. It is also there when solumd runs from its source.
+      const helper=speechHelper??(owner.localSpeech=new LocalSpeech(owner.db));
+      owner.nativeSpeech=new NativeSpeechService(owner.db,new DaemonSpeechOwner(owner.db,helper,()=>!stopping&&ctx===owner&&(!managed||managedSetupReady(owner.db))));
+      void owner.localSpeech?.look().catch(()=>{});
     }
     if(managed&&!ctx.recoveryOnly&&captureHelper){
       const owner=ctx,start=startCaptureHelper(captureHelper);
       owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized()));
+      const listen=startMeetingHelper(captureHelper);
+      owner.nativeMeetingRuntime?.attach(()=>new NativeMeetingOwner(()=>{if(stopping||ctx!==owner||!managedSetupReady(owner.db))throw new Error("Not now");return listen();}));
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
     if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db,undefined,{chats:()=>ctx?chatsNow(ctx):[]})).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
+    const { db } = ctx;
+    if (process.platform === "win32") void lookAtRights(db).then(() => {
+      if (db.rights === "shared") console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its folder is open to them.`);
+    }, () => {});
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
@@ -194,6 +209,7 @@ try {
         stopCalendars=startCalendars(live.calendars);
         stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
+        stopUpdates=live.updates.start();
         stopIndexing=startIndexing(live.db,()=>{new RecordSearch(live.db);});
         live.keepAwake=new KeepAwake(()=>getSettings(live.db).general.awakeForTasks&&live.taskLifecycle?.works()===true).start();
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);

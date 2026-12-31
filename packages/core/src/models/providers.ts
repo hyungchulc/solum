@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { isIPv6 } from "node:net";
@@ -12,6 +11,7 @@ import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from ".
 import type { SentPlace } from "./sentLog.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
 import { endTree, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
@@ -24,6 +24,8 @@ import {cachedGrok,grokIdentity,probeGrok,type GrokIdentity} from "./grokCompati
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
 import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
+import { APPLE_NAME, appleModels, runApple } from "./appleModel.js";
+import { APPLE_MODEL } from "./modelsHere.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -653,9 +655,9 @@ const withoutOurs = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entrie
 /** How long a stopped program has to end by itself. OpenCode gives its own server three seconds of them. */
 const STOP_MS = 5000;
 /** Programs run in a group of their own, so that what they have started can be ended with them. They would outlive Solum without this. */
-const GROUPS = process.platform !== "win32";
-const running = new Set<() => void>();
-process.on("exit", () => { for (const kill of running) kill(); });
+const GROUPS = inGroup();
+const running = new Set<(atExit: boolean) => void>();
+process.on("exit", () => { for (const kill of running) kill(true); });
 
 interface Run {
   cwd: string;
@@ -668,7 +670,8 @@ interface Run {
 
 /**
  * Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. What has left
- * the process group (a group or session of its own), or runs on Windows, is out of reach and can go on.
+ * the process group (a group or session of its own) is out of reach and can go on. On Windows, so is what a program has left behind that
+ * ended by itself.
  */
 function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -676,21 +679,17 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
     if (signal.aborted) { reject(new Error("It was stopped.")); return; }
     let child;
     // Windows says at once when a file is no program, and the other systems a moment later (`error` below).
-    try { child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
+    try { child = startProgram(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
     let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
     // The group is ours only until the program has ended. After that, the same number can belong to another one.
     let owned = true;
-    const kill = () => {
-      if (!owned) return;
-      try {
-        if (GROUPS && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL");
-      } catch { /* Nothing of it is left. */ }
-    };
+    const kill = (atExit = false) => { if (owned) endTree(child, { atExit }); };
     const stop = (error: Error) => {
       if (failed) return;
       failed = error;
       // First only the program itself, because it ends in good order what it has started.
-      child.kill();
+      // Windows cannot ask, and would find nothing of that once the program is gone. So there all of it ends now.
+      if (GROUPS) child.kill(); else kill();
       // It gets nothing more of the request, also when it goes on reading.
       child.stdin.destroy();
       if (owned) late = setTimeout(sweep, STOP_MS); else sweep();
@@ -718,7 +717,7 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
       // What the program has started in its group goes with it, also after an answer. Node has collected the program right before this, in
       // the same turn of its loop, and the system gives its number to nobody else while one of its group is left. Later that is not
       // certain, so this is the last signal to it.
-      kill();
+      if (GROUPS) kill();
       owned = false;
       running.delete(kill);
       if (failed) sweep();
@@ -997,7 +996,7 @@ export const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
-  runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  modelId === APPLE_MODEL || runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /**
  * Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. What keeps a history is the program, so it
@@ -1050,10 +1049,11 @@ export async function askModel(
     modelId=exact.provider;
   }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const runner = runnerOf(modelId), cli = runner?.cli;
-  if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  const apple = modelId === APPLE_MODEL;
+  if (!cli && !apple && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");
-  const name = cli?.name ?? "Ollama";
+  const name = cli?.name ?? (apple ? APPLE_NAME : "Ollama");
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = AbortSignal.any([timeout, ...(signal ? [signal] : []), ...(start ? [start.signal] : [])]);
   let refused: { error: unknown } | undefined, out = false;
@@ -1065,6 +1065,7 @@ export async function askModel(
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     const answer = runner
       ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, account, live)
+      : apple ? await runApple(request, combined, check, live)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly, live);
     // Who has stopped it gets no answer any more, also not one that was complete by then.
     if (signal?.aborted || start?.signal.aborted) throw Object.assign(new Error("It was stopped."), { usage: answer.usage, limits: answer.limits });
@@ -1092,7 +1093,7 @@ export async function askModel(
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
     if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);
-    return cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
+    return cli || apple ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
   }
 }
 
@@ -1103,6 +1104,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   const cli = runnerOf(modelId)?.cli, api = apiChoice(modelId);
   if (api) return { at: "provider", name: API_VENDORS[api.vendor].name };
   if (cli) return { at: "provider", name: accountPlace(account, cli.name) };
+  if (modelId === APPLE_MODEL) return { at: "here" };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
     const url = ollamaUrl("/api/tags");
@@ -1207,18 +1209,19 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
     executable=evidence.identity.executable;verifiedIdentity=evidence.identity;
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
-    const child = spawn(executable, signInStatus, {
-      cwd: tmpdir(), ...(exactly ? { detached: inGroup() } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+    const child = startProgram(executable, signInStatus, {
+      cwd: tmpdir(), detached: inGroup(),
       stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
     // With all that it has started, and not only asked to end. The answer waits until it is gone.
-    const end = () => endTree(child);
-    if (exactly) { if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true }); }
+    const end = () => { endTree(child); child.stdout?.destroy(); };
+    if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true });
     const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
     child.on("error", () => over({ code: null, stdout: "" }));
-    child.on("close", (code) => over({ code, stdout }));
+    // One that was ended says nothing. Windows gives it the code 1 then, which would be a no.
+    child.on("close", (code) => over({ code: combined.aborted ? null : code, stdout }));
     // Windows throws at once when the file is no program.
   }).catch(() => ({ code: null, stdout: "" }));
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
@@ -1304,6 +1307,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
       note: "Offline workspace tools; no language model." },
     ...(await Promise.all(clis)),
     ...(await openCodeModels()),
-    ...(includeOllama ? await ollamaModels() : []),
+    // Apple's last, because it is the smallest.
+    ...(includeOllama ? [...await ollamaModels(), ...await appleModels()] : []),
   ];
 }

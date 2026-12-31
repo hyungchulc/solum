@@ -17,10 +17,13 @@ export interface TrayLabels {
   note: string
   pause: string
   resume: string
+  endRecording: string
   /** Beside the icon and in the first line of the menu while a session is on. */
   incognito: string
   enterIncognito: string
   leaveIncognito: string
+  /** On a Mac also in the menu of the app at the top of the screen. */
+  updates: string
   quit: string
 }
 
@@ -37,9 +40,11 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
     note: t('Write a note or a task'),
     pause: t('Pause capture'),
     resume: t('Resume capture'),
+    endRecording: t('End the recording'),
     incognito: t('Incognito'),
     enterIncognito: t('Go incognito'),
     leaveIncognito: t('Leave incognito'),
+    updates: t('Check for updates'),
     quit: t('Quit Solum'),
   }
 }

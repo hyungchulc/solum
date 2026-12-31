@@ -67,10 +67,42 @@ describe('terminology consistency', () => {
 
   it('speaks to a person: one way of asking in Korean, and no name of a program behind Solum', () => {
     // What an answer in the chat says, and what a person says with a button, may be less formal.
+    const informal = new Set<MessageKey>([
+      // An answer in the chat
+      'Nothing was saved. A note needs an explicit direct request with the exact words to keep.',
+      'Nothing was saved. This turn cannot create an ordinary searchable note.',
+      'Saved as a note.',
+      'No AI is connected yet. Connect one and I can answer.',
+      'Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.',
+      'None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.',
+      'I can only read text here, not pictures, voice messages or other files. Write to me what it is about.',
+      // What the chat says of a note it saved, next to its Undo button
+      '“{title}” is in the trash.',
+      '“{title}” is not in Solum any more.',
+      // What a person says with a button
+      'It is wrong',
+      'Not from my notes',
+      'Too long',
+      'Yes, all of these are me',
+      'I have allowed it, go on',
+    ])
+    const casual = /(?:어요|아요|여요|해요|예요|에요|돼요)(?=[\s.,!?~…」”’'"()]|$)/
+    expect(Object.entries(ko).filter(([key, value]) => casual.test(value) && !informal.has(key as MessageKey)).map(([key]) => key)).toEqual([])
     expect(Object.entries(ko).filter(([, value]) => /십시오/.test(value)).map(([key]) => key)).toEqual([])
     // Two texts for somebody who runs Solum from its source.
     const developer = new Set(['Check that solumd is running at {endpoint}.', 'To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.'])
     for (const catalog of [en, ko, ja] as Catalog[]) expect(Object.entries(catalog).filter(([key, value]) => /solumd|daemon|데몬|デーモン/i.test(value) && !developer.has(key)).map(([key]) => key)).toEqual([])
+  })
+
+  it('keeps the Korean asking tone in the texts that a view or a browser page holds outside the catalogs', () => {
+    const casual = /십시오|(?:어요|아요|여요|해요|예요|에요|돼요)(?=[\s.,!?~…」”’'"()]|$)/g
+    const folder = join(import.meta.dirname, '../components')
+    const files = [
+      ...readdirSync(folder).filter(name => name.endsWith('.tsx')).map(name => join(folder, name)),
+      join(import.meta.dirname, '../../../../packages/core/src/adapters/mcpCallback.ts'),
+    ]
+    const found = files.flatMap(file => [...readFileSync(file, 'utf8').matchAll(casual)].map(([word]) => `${file.split('/').pop()}: ${word}`))
+    expect(found).toEqual([])
   })
 
   it('sends nobody to a file of the repository or to a variable that the packaged app does not read', () => {
