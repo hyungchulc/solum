@@ -44,7 +44,7 @@ function Main() {
         <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={connected ? <RefreshControl refreshing={state.looking} onRefresh={() => void phone.open()} /> : undefined}>
           <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Button label={t("Settings")} onPress={() => setSettings(true)} />}</View>
           {shared !== "" && <Box><Words look="head">{t("Save in Solum")}</Words><Editor key={shared} start={shared} label={t("Save in Solum")} texts={texts} onCancel={done} onSave={(text) => { phone.write(text); done(); }} /></Box>}
-          {connected && settings && <Settings computer={computer} texts={texts} onClose={() => setSettings(false)} />}
+          {connected && settings && <Settings computer={computer} remind={state.remind} texts={texts} onClose={() => setSettings(false)} />}
           {(!connected || state.asked || link) && <Connect asked={state.asked} computer={computer} link={link} onLink={setLink} texts={texts} />}
           {shared === "" && <NewNote state={state} texts={texts} />}
           <Waiting state={state} texts={texts} />

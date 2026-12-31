@@ -1,4 +1,4 @@
-export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean; lastRead?: string }
+export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean; lastRead?: string; /** When the phone is to tell it: a moment, or for a whole day a time on the clock. */ tell?: string }
 /** The last list of the computer, and when this phone asked for it. */
 export interface DueList { day: string; timeZone: string; items: DueItem[]; more: boolean; at: number; etag?: string }
 
@@ -32,7 +32,7 @@ export function timeOf({ dueAt, startAt }: DueItem, list: DueList): { at?: strin
   return { at: new Date(moment).toISOString(), ...(day !== list.day && { another: day }) };
 }
 
-export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; done: boolean; lastRead?: string }
+export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; done: boolean; lastRead?: string; tell?: string }
 /** The next two weeks. Nothing is said about what begins at `until` or later. */
 export interface AheadList { until: string; items: AheadItem[]; more: boolean; at: number; etag?: string }
 

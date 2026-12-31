@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "../../../packages/daemon/src/app";
 import { daysAhead, isOfToday } from "../src/phone/due";
 import { NOTE_LIMIT, type PhoneState } from "../src/phone/phone";
+import { isOver, remindersOf } from "../src/phone/reminders";
 import type { Fetch } from "../src/phone/requests";
 import { Handset, sqlOf } from "./world";
 
@@ -225,6 +226,20 @@ describe("the app on the phone with the real solumd", () => {
     expect(state()).toMatchObject({ trouble: "not_allowed", checkTrouble: undefined, notes: [{ text: "Waits" }], ahead: undefined, checked: { [id]: { done: true, waits: false } } });
     asked = []; await handset.phone.look();
     expect(asked).toEqual(["GET /v1/today"]);
+  });
+
+  it("knows when to tell what is due without a connection, and takes that back when it was done on the computer", async () => {
+    const later = new Date(Date.now() + 5 * 3_600_000), day = new Date(Date.now() + 3 * 86_400_000), of = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+    const call = ctx.db.createRecord({ type: "task", title: "Call the bank", dueAt: later.toISOString(), provenance: "user_direct" }), tax = ctx.db.createRecord({ type: "task", title: "Tax", dueAt: of(day), provenance: "user_direct" });
+    await pair();
+    const told = () => remindersOf(state(), Date.now()).map(({ title, at }) => [title, at]);
+    expect(told()).toEqual([]);
+    handset.phone.setRemind(true);
+    await handset.start(); way = "closed";
+    expect(told()).toEqual([["Call the bank", later.getTime()], ["Tax", new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9).getTime()]]);
+    ctx.db.updateRecord(call.id, { status: "done" }, "user");
+    way = "open"; await handset.phone.open(); await quiet();
+    expect([told().map(([title]) => title), isOver(call.id, state()), isOver(tax.id, state())]).toEqual([["Tax"], true, false]);
   });
 
   it("goes on with the others when the computer does not take one", async () => {

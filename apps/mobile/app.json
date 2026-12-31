@@ -27,7 +27,7 @@
         "foregroundImage": "./assets/icon-front.png",
         "backgroundColor": "#FAF9F6"
       },
-      "permissions": ["android.permission.CAMERA"],
+      "permissions": ["android.permission.CAMERA", "android.permission.USE_EXACT_ALARM"],
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.VIBRATE", "android.permission.WRITE_EXTERNAL_STORAGE"]
     },
     "plugins": [
@@ -74,7 +74,13 @@
       ],
       "expo-sqlite",
       "expo-localization",
-      "expo-background-task"
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ]
     ]
   }
 }

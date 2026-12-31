@@ -55,6 +55,8 @@ export interface PhoneState {
   checked: Record<string, { done: boolean; waits: boolean }>;
   /** Why the checks wait. */
   checkTrouble?: Trouble;
+  /** Whether this phone tells by itself what is due. */
+  remind: boolean;
   looking: boolean;
 }
 
@@ -76,7 +78,7 @@ export class Phone {
   private begun?: Promise<void>;
 
   constructor(private readonly world: World) {
-    this.state = { notes: [], checked: {}, sending: false, looking: false };
+    this.state = { notes: [], checked: {}, remind: false, sending: false, looking: false };
     this.refresh();
   }
 
@@ -97,7 +99,7 @@ export class Phone {
     const { keep } = this.world, computer = keep.get<Computer>("computer");
     const notes = keep.notes().map((note) => ({ ...note, ...(note.sentAs && computer && note.sentAs !== computer.id && { unsure: true }) }));
     const checked = { ...Object.fromEntries(Object.entries(this.settled).map(([id, done]) => [id, { done, waits: false }])), ...Object.fromEntries(keep.checks().map(({ id, done }) => [id, { done, waits: true }])) };
-    this.show({ computer, asked: keep.get<Asked>("asked"), notes, due: keep.get<DueList>("due"), ahead: keep.get<AheadList>("ahead"), checked, ...change });
+    this.show({ computer, asked: keep.get<Asked>("asked"), notes, due: keep.get<DueList>("due"), ahead: keep.get<AheadList>("ahead"), checked, remind: !!keep.get("remind"), ...change });
   }
 
   // Pairing
@@ -211,6 +213,9 @@ export class Phone {
     this.refresh();
     void this.send();
   }
+
+  /** What is told by this phone goes by the lists, see `remindersOf`. */
+  setRemind(on: boolean): void { this.world.keep.set("remind", on || undefined); this.refresh(); }
 
   /** Everything that the app does when it is opened. */
   async open(): Promise<void> { await Promise.all([this.send(), this.look()]); }
