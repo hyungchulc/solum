@@ -3179,6 +3179,7 @@ export const ko = {
   "It is there already.": "이미 있습니다.",
   "It is there already, and not from Solum.": "이미 있습니다. Solum이 넣은 것은 아닙니다.",
   "It is there already, and not from Solum's catalog.": "이미 있습니다. 확장 목록에서 넣은 것은 아닙니다.",
+  "Summary of older turns on Home": "홈의 이전 대화 요약",
   "{cli} has another server with this name. Solum does not write over it, so choose another name.": "{cli}에 이름이 같은 다른 서버가 있습니다. 덮어쓰지 않으니 다른 이름을 고르세요.",
   "It is there already as {name}, and not from Solum.": "{name}(이)라는 이름으로 이미 있습니다. Solum이 넣은 것은 아닙니다.",
   "Somebody else has changed it there. That change would be lost.": "다른 곳에서 바꾼 항목입니다. 그 변경 내용은 사라집니다.",
