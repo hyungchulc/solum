@@ -20,6 +20,9 @@ fn synthetic_service() {
         // As solumd, which has a handler of its own. Linux ends a stopped process that has none at once.
         // SAFETY: the handler does nothing, and this process has nothing else.
         unsafe { libc::signal(libc::SIGTERM, heard as *const () as libc::sighandler_t) };
+        if let Some(path) = std::env::var_os("SOLUM_TEST_READY") {
+            fs::write(path, b"fixture").unwrap();
+        }
         thread::sleep(Duration::from_secs(30));
     }
 }
@@ -87,18 +90,27 @@ fn iso(time: SystemTime) -> String {
 struct Orphan(i32);
 impl Orphan {
     fn new() -> Self {
+        let scratch = Scratch::new();
+        let ready = scratch.0.join("ready");
         let output = Command::new("/bin/sh")
             .args(["-c", "\"$0\" \"$@\" >/dev/null 2>&1 & echo $!"])
             .arg(std::env::current_exe().unwrap())
             .args([SCRIPT, "--ignored", "--exact", "--test-threads=1"])
             .env("SOLUM_TEST_SERVICE", "1")
+            .env("SOLUM_TEST_READY", &ready)
             .stdin(Stdio::null())
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         let orphan = Self(text.trim().parse().unwrap());
-        // The shell is a moment before its program.
-        thread::sleep(Duration::from_millis(300));
+        // The shell is a moment before its program, and macOS looks at a program that was just built before it lets it run.
+        // One that is stopped in the middle of that keeps a lock of the system, and then everybody who asks for its
+        // arguments waits for ever: this test, `ps`, and with it the whole computer in CI.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !ready.exists() {
+            assert!(Instant::now() < deadline, "the stand-in did not start");
+            thread::sleep(Duration::from_millis(5));
+        }
         orphan
     }
     fn signal(&self, signal: i32) {
