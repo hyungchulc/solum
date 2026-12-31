@@ -4882,6 +4882,8 @@ export const sv: LoadedTexts = {
   "A saved chat cannot become incognito. Start a new one.": "En sparad chatt kan inte bli inkognito. Starta en ny.",
   "This chat is saved nowhere, and ends when you end it or when Solum stops.": "Chatten sparas ingenstans och tar slut när du avslutar den eller när Solum stoppas.",
   "Use my memory and records": "Använd mitt minne och mina poster",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum går fortfarande igenom nya poster ({count} kvar), så en del kan saknas här. Sök igen om en stund.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum läser fortfarande titlarna. Tills dess visas {count} sidor med sina filnamn.",
   "This chat is saved, so it cannot go on in incognito. Start a new one.": "Chatten är sparad och kan därför inte fortsätta inkognito. Starta en ny.",
   "This chat is only in the memory of solumd until you leave incognito.": "Chatten finns bara i solumds minne tills du lämnar inkognitoläget.",
   "This chat is only in the memory of solumd, until you end it or Solum stops. The rest of Solum goes on as always, also the capture of other windows.": "Chatten finns bara i solumds minne tills du avslutar den eller Solum stoppas. Resten av Solum fortsätter som vanligt, även inspelningen av andra fönster.",

@@ -43,6 +43,7 @@ import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
 import { answerDevice, captionsDevice, useDeviceShortcut } from './captionsOverlay'
 import { publishTrayLabels, trayLabels } from './nativeTray'
+import { onAppMenu } from './nativeMenu'
 import { Timeline } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
 import { useQuickWriteShortcuts } from './nativeQuickWrite'
@@ -366,8 +367,10 @@ export default function App() {
         else openPalette(paletteMode)
         return
       }
-      if(hit('settings') && !event.repeat) {
-        event.preventDefault();const settings=document.querySelector('dialog.settings-window[open]');if(settings)settings.dispatchEvent(new Event('solum:settings-close-request'));else setSettingsTab('general');return
+      if(hit('settings')) {
+        // Also a key that is held down: what the page leaves goes to the menu of the Mac app, which would open it again.
+        event.preventDefault();if(event.repeat)return
+        const settings=document.querySelector('dialog.settings-window[open]');if(settings)settings.dispatchEvent(new Event('solum:settings-close-request'));else setSettingsTab('general');return
       }
       if (hit('help') && !document.activeElement?.closest('input,textarea,select,[contenteditable]')) {
         event.preventDefault()
@@ -406,6 +409,13 @@ export default function App() {
     window.addEventListener('solum:tray-incognito',trayIncognito)
     return ()=>{window.removeEventListener('solum:tray-incognito',trayIncognito);window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
+
+  // Not during Setup, like the keys. Settings that are open stay as they are.
+  useEffect(()=>onAppMenu({
+    settings:()=>{if(!firstRunNow.current)setSettingsTab(tab=>tab??'general')},
+    help:()=>{if(!firstRunNow.current)openHelp('basics:models')},
+    shortcuts:()=>{if(!firstRunNow.current)openHelp('shortcuts')},
+  }),[])
 
   const shownKey=data?.workspaceKey
   useEffect(()=>{
@@ -562,7 +572,7 @@ export default function App() {
     setRefreshing(false)
     setData(previous=>previous ? {...previous, settings, activeMemorySystem:settings.memory.activeSystem,
       exclusionRules:{excludeApps:settings.privacy.excludeApps,excludeNotifications:{apps:settings.privacy.excludeNotificationApps,keywords:settings.privacy.excludeNotificationKeywords}},
-      repriseStatus:{...previous.repriseStatus,enabled:settings.connections.repriseCaptureEnabled,config:{...previous.repriseStatus.config,enabled:settings.connections.repriseCaptureEnabled,intervalSeconds:settings.connections.captureIntervalSec}},
+      capture:settings.connections.repriseCaptureEnabled?previous.capture:{...previous.capture,state:'off'},
     } : previous)
   }
   function saveAppearance(patch: Partial<SolumSettings['appearance']>) {

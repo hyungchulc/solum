@@ -183,7 +183,7 @@ import type { ModelReferenceSummary } from '../../../packages/core/src/models/mo
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
-import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
+import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
@@ -386,7 +386,8 @@ export interface Bootstrap {
   grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
-  repriseStatus: RepriseCaptureStatus
+  /** Of the screen. */
+  capture: CaptureStatus
   incognito: IncognitoState
   /** What this computer can do. Missing from older daemons, and then nothing is hidden. */
   computer?: ComputerAbilities
@@ -554,7 +555,9 @@ export interface MemoryPageList {
   instance:string; readOnly:boolean
   /** False when the memory does not give out its list. */
   listed:boolean
-  pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  pages:(Pick<MemoryPageOutline,'path'|'title'|'layer'>&{updatedAt?:string})[]
+  /** So many pages were not read yet, and go by the name of their file. Whoever asks again gets more titles. */
+  reading?:number
   /** Pages and folders that are left out, because they cannot be read at the moment. */
   unreadable?:string[]
   dailyNotes:{date:string;path:string;title:string}[]
@@ -871,7 +874,7 @@ export const api = {
   sendHomeNext: (next:string) => request<unknown>('home/next/'+id(next)+'/send','POST',{},undefined,ASKED),
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
-  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed'|'project_limits';/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'same_task_running'|'policy_changed'|'project_limits';/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
   /** Starts nothing: a plan waits for its own yes. */
   planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
@@ -1170,7 +1173,7 @@ export const api = {
   localSearchSession: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<LocalSearchSnapshot>('search/session/'+id(sessionId)+'?'+new URLSearchParams({workspace:workspaceKey}),'GET',undefined,signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
-    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
+    request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
   ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
     request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
@@ -1235,7 +1238,8 @@ export const api = {
   recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   /** The pages of one connection of a memory. It can start the program of a connected memory. */
-  memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  /** With `soon` it does not wait until each page of a large memory was read for its title, see `reading`. */
+  memoryPages: (instance:string,soon=false) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance,...(soon&&{soon:'true'})}),'GET',undefined,undefined,ASKED),
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
   /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
@@ -1294,7 +1298,10 @@ export const api = {
   async testGate(input:Omit<ExecutionGateRequest,'actor'|'summary'>) {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
-  capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
+  capture:async() => (await request<{capture:CaptureStatus}>('capture')).capture,
+  changeCapture:async(change:{on:boolean}|{paused:boolean}) => (await request<{capture:CaptureStatus}>('capture','PATCH',change,undefined,ASKED)).capture,
+  /** What macOS allows now. With `ask` it asks the user first, if it has not done that yet. */
+  capturePermission:async(ask:boolean) => (await request<{capture:CaptureStatus}>('capture/permission','POST',{ask},undefined,ASKED)).capture,
   importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
   /** The one that solumd is doing, or the last one since it has started. */
   repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,

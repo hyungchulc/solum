@@ -102,7 +102,7 @@ it('exports all of it, and deletes only after a yes', async () => {
 it('is opened from Settings, where the words are not kept unless the user says so', async () => {
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS), openSent = vi.fn()
   const patch = vi.spyOn(api, 'updateSettings').mockImplementation(async () => ({ settings: { ...settings, privacy: { ...settings.privacy, keepSentText: true } } }))
-  render(<SettingsModal data={{ settings, models, memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openSent={openSent}/>)
+  render(<SettingsModal data={{ settings, models, memoryStatuses: [], jobs: [], capture: { supported: false, state: "off", permission: "unknown" } } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openSent={openSent}/>)
   const keep = screen.getByRole('switch', { name: 'Keep the exact words, too' }); expect(keep.getAttribute('aria-checked')).toBe('false')
   fireEvent.click(keep); await waitFor(() => expect(patch).toHaveBeenCalledWith({ privacy: { keepSentText: true } }))
   fireEvent.click(screen.getByRole('button', { name: 'Open the list' })); expect(openSent).toHaveBeenCalled()
@@ -124,7 +124,7 @@ it('shows a sent annotation crop by its numbers only, where it went and what it 
 it('shows in the settings what private mode would send, without switching anything on', async () => {
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS), patch = vi.spyOn(api, 'updateSettings').mockImplementation(async change => ({ settings: { ...settings, privacy: { ...settings.privacy, ...change.privacy } } }))
   const tried = vi.spyOn(api, 'tryPrivateMode').mockResolvedValue({ text: 'Ask [PERSON_1]', counts: { person: 1 } })
-  render(<SettingsModal data={{ settings, models, memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()}/>)
+  render(<SettingsModal data={{ settings, models, memoryStatuses: [], jobs: [], capture: { supported: false, state: "off", permission: "unknown" } } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()}/>)
   expect(screen.getByRole('switch', { name: 'Private mode' }).getAttribute('aria-checked')).toBe('false'); screen.getByText(/Other names, street addresses and dates of birth it takes out where the words around them make it sure, .* It misses some, and does not recognize health or money matters\./)
   const box = screen.getByRole('textbox', { name: 'A text to try' }), show = screen.getByRole<HTMLButtonElement>('button', { name: 'Show what would be sent' }); expect(show.disabled).toBe(true)
   fireEvent.change(box, { target: { value: 'Ask Kim' } }); fireEvent.click(show); await screen.findByText('Ask [PERSON_1]'); expect(tried).toHaveBeenCalledExactlyOnceWith('Ask Kim'); expect(document.body.textContent).toContain('Taken out: names 1'); expect(patch).not.toHaveBeenCalled()

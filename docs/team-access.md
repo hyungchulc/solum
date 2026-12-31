@@ -146,12 +146,32 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
   person), the simulated person id, the stored policy id and revision and the exact ids that were returned — never an
   id, title, path or text of what was kept back. **This is the local workspace
   owner's search-as preview**, behind the managed owner transport and the exact workspace proof only: `personId` comes from the
-  body, so it is not a member-facing authenticated API and must not be put on a shared transport until a server binds
-  the request's verified principal (channel → identity → person) itself; the log row names the simulated target as its
-  person and the preview with its agent. A personal workspace (no team) is 409, an unknown `personId` is 404 and a
+  body, so this preview path must not be put on a shared transport as a member API (a member's own search uses the
+  server-bound session path below); the log row names the simulated target as its person and the preview with its agent. A personal workspace (no team) is 409, an unknown `personId` is 404 and a
   malformed body or limit is 400. A switched-off person, one with no linked identity and, under an active policy, one
   with no role or group key reads as nobody and gets 0 hits (fail-closed); a stored policy that cannot be read back
   keeps everything back as everywhere else. With no policy in effect `policyId` and `policyRevision` are null.
+
+**Server-bound member identity (#607).** A verified channel sender can be exchanged for an opaque, server-side member
+session token (`MemberSessionStore` in `packages/core/src/team/memberSession.ts`): the person is resolved from the
+verified channel identity (`resolveVerifiedChannelPerson`, read-only probes, no DDL) and the session binds that active
+person. Only a SHA-256 hash of the token is kept, in the daemon's memory; sessions expire (12 h by default, 7 d at most)
+and can be revoked per token, per session id or per person. Every resolution re-reads the workspace and fails closed on
+an expired, revoked or unknown token, a switched-off person, an unknown, duplicated, missing or re-linked identity, a
+workspace without a team, or another workspace's database — with a fixed reason that echoes no token, person, channel
+id or name. The store is reachable only from server code: there is no HTTP sign-in route, and real SSO or a shared
+transport is still out of scope.
+
+`POST /api/team/search` with the header `X-Solum-Member-Session: <token>` is a **member's own search**: the server
+resolves the session to its bound active person and opens `team.ask` as that person's verified channel identity (log
+agent `team_search_member`). A body `personId` naming anyone else is refused with 403 before any lookup, question, log
+or audit entry (cross-member impersonation); a body `personId` equal to the bound person is ignored. An invalid,
+unknown, expired or revoked session is 401; a switched-off, ambiguous or unbound identity is 403; a personal workspace
+is 409. One `security_audit` row is written with action `team_search_member`, actor `team_member`, the session id, the
+bound person, the stored policy id and revision and only the exact returned ids — never the token and never what was
+kept back. A member session is never an owner: presenting the header on any `/api/team/rbac*` admin route is 403 even
+with the managed owner proof, so a member cannot read or change the policy, the memberships or the dry run. Without the
+member session header, `POST /api/team/search` is the managed owner's preview exactly as before.
 
 ## Memory from an answer
 
@@ -187,7 +207,7 @@ An unknown caller has a row without a person. A page id has its path, which can 
 ## What it does not do yet
 
 - No sign-in, Slack, Teams, company directory, admin screen, roles or quotas. `Team` itself trusts its caller: who may change lists is not checked, and such changes are not in a log.
-- **Only this entrance filters.** Chat, the MCP server, jobs, exports and the other routes of solumd still read everything; only `team.ask` and `POST /api/team/search` filter. A server for a team must not offer them. The team routes require the managed owner proof, but the search-as preview still trusts `personId` from the request body: there is no member sign-in or server-bound member identity yet, so a real shared server must bind the verified member server-side and refuse cross-member impersonation before it exposes this.
+- **Only this entrance filters.** Chat, the MCP server, jobs, exports and the other routes of solumd still read everything; only `team.ask` and `POST /api/team/search` filter. A server for a team must not offer them. The team admin routes require the managed owner proof and refuse a member session, and `POST /api/team/search` binds a member's verified session token server-side (above). There is still no real member sign-in, SSO or shared transport: no HTTP route issues a member session, and the preview path (`personId` in the body) remains the local owner's. A real shared server must add the verified front end that issues sessions and must not expose the other, unscoped routes.
 - The front end has to verify who writes, and must show an answer only to the asker. Everybody in a shared channel would read it, and that is not checked here.
 - No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
 - `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.

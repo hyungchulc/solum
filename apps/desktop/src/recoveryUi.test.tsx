@@ -114,7 +114,7 @@ it('closes a previously open workspace when recovery begins, then shows recovery
     records:[],captures:{total:0,listed:0},savedViews:[],dashboards:[],evaluatedDashboards:[],
     activeMemorySystem:'llm-wiki',memoryStatuses:[],memoryProposals:[],jobs:[],runs:[],nextRuns:{},schedulerTimeZone:'UTC',overlaps:[],
     channels:[],agentServices:[],grokBotBridge:{command:''},grokBotMcpConfig:{mcpServers:{}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},
-    repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:false,nativeBackendAvailable:false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:false,captureAudio:false,intervalSeconds:10}},audit:[]
+    capture: { supported: false, state: 'off', permission: 'unknown' },audit:[]
   } as unknown as Bootstrap
   mockHome('normal')
   vi.spyOn(api,'activity').mockResolvedValue(emptyLiveActivity())
