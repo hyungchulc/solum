@@ -539,7 +539,7 @@ describe("what this list goes by", () => {
       "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts",
       // The program of the Mac app that asks Apple's model. It writes nothing (#515).
       "packages/core/src/models/appleModel.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
-      // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
+      // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421). On Windows windowsSignature.ts looks at it (#760).
       "packages/core/src/onboarding/install.ts",
       // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
       "packages/core/src/onboarding/windowsPath.ts",
@@ -550,7 +550,9 @@ describe("what this list goes by", () => {
       // Asks Windows' own reg.exe for the time zone, and writes nothing (#830).
       "packages/core/src/scheduler/windowsZone.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
-      "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/security/passwordGate.ts",
+      // Asks Windows' own PowerShell with a fixed script who has signed a program, and writes nothing (#760).
+      "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.

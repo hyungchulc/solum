@@ -9,6 +9,8 @@ import { assertNoTraces, builderMarks, nodeArchiveUrl, nodeProgram, withoutBuild
 import { NODE_RELEASE } from './stage-node.mjs';
 
 const noDpkg = { skip: existsSync('/usr/bin/dpkg-deb') ? false : 'needs dpkg-deb' };
+/** HOME and the folders below it are POSIX paths; the build only runs on Linux (and a Mac for the shared parts). */
+const onUnix = { skip: process.platform === 'win32' && 'Only Linux makes the package' };
 
 /** Stands in for Tauri: it puts what the overlay says into a real .deb, and into two stand-ins that can be opened as the others are. */
 function fixture(t, fault = '') {
@@ -118,13 +120,13 @@ test('the names of Node for each system', () => {
   assert.match(nodeArchiveUrl('linux-x64'), /-linux-x64\.tar\.gz$/); assert.match(nodeArchiveUrl('win-x64'), /-win-x64\.zip$/);
   assert.equal(nodeProgram('win-x64'), 'runtime/bin/node.exe'); assert.equal(nodeProgram('linux-x64'), 'runtime/bin/node');
 });
-test('flags for Rust that were there stay, and the narrower folder wins', () => {
+test('flags for Rust that were there stay, and the narrower folder wins', onUnix, () => {
   const flags = env => withoutBuilderPaths(env, '/home/me/solum').CARGO_ENCODED_RUSTFLAGS.split('\x1f');
   assert.deepEqual(flags({ HOME: '/home/me', RUSTFLAGS: '-C  debuginfo=0' }), ['-C', 'debuginfo=0', '--remap-path-prefix=/home/me=/build', '--remap-path-prefix=/home/me/solum=/solum', '--remap-path-prefix=/home/me/.cargo=/cargo', '--remap-path-prefix=/home/me/.rustup=/rustup']);
   assert.equal(flags({ HOME: '/home/me', CARGO_ENCODED_RUSTFLAGS: '-Ctarget-cpu=x86-64', RUSTFLAGS: 'ignored' })[0], '-Ctarget-cpu=x86-64');
   assert.equal(withoutBuilderPaths({ RUSTFLAGS: '-x' }, '/r').RUSTFLAGS, undefined);
 });
-test('finds the computer that built it everywhere, and other home folders and keys in our own files', async t => {
+test('finds the computer that built it everywhere, and other home folders and keys in our own files', onUnix, async t => {
   const root = mkdtempSync(join(tmpdir(), 'solum-traces-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const marks = builderMarks({ HOME: '/home/홍길동', RUNNER_TEMP: '/work/_temp' }, '/srv/solum', 'fv-az123-4');
