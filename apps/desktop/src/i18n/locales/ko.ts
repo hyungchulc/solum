@@ -5463,6 +5463,7 @@ export const ko = {
   "You deleted “{title}” here. It is still in this calendar.": "여기에서 “{title}”을(를) 삭제했지만 이 캘린더에는 아직 있습니다.",
   "Leave it in the calendar": "캘린더에 남겨 두기",
   "Delete it in the calendar too": "캘린더에서도 삭제",
+  "Rings in the calendar: {times}": "캘린더 알림: {times}",
   "Solum does not understand all of this event, so what you change here stays in Solum.": "Solum이 이 일정을 전부 이해하지는 못해서, 여기에서 바꾼 내용은 Solum에만 남습니다.",
   "Solum does not understand this event in full, so it changes nothing about it in the calendar.": "Solum이 이 일정을 전부 이해하지는 못해서, 캘린더에 있는 일정은 바꾸지 않습니다.",
   "This event has guests, and the server may send them a message. Look at who that is before you change it.": "참석자가 있는 일정이라 서버가 그 사람들에게 메시지를 보낼 수 있습니다. 바꾸기 전에 누구인지 확인해 주세요.",

@@ -5463,6 +5463,7 @@ export const ja = {
   "You deleted “{title}” here. It is still in this calendar.": "ここで「{title}」を削除しましたが、このカレンダーにはまだあります。",
   "Leave it in the calendar": "カレンダーに残す",
   "Delete it in the calendar too": "カレンダーからも削除",
+  "Rings in the calendar: {times}": "カレンダーの通知: {times}",
   "Solum does not understand all of this event, so what you change here stays in Solum.": "Solum がこの予定をすべては理解できないため、ここでの変更は Solum にだけ残ります。",
   "Solum does not understand this event in full, so it changes nothing about it in the calendar.": "Solum がこの予定をすべては理解できないため、カレンダーの予定は変更しません。",
   "This event has guests, and the server may send them a message. Look at who that is before you change it.": "参加者がいる予定なので、サーバーがその人たちにメッセージを送ることがあります。変更する前に、誰なのか確認してください。",

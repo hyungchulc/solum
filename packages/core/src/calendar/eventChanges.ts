@@ -112,7 +112,10 @@ export class EventChanges {
     const { sqlite } = db, first = !sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_event_facts'").get();
     sqlite.exec(EVENT_CHANGE_TABLES);
     // Guests and alarms of what was read before were not looked at then. All of it is read once more.
-    if (first) sqlite.prepare("UPDATE calendar_files SET again_at = ?").run(new Date(0).toISOString());
+    if (first) {
+      sqlite.prepare("UPDATE calendar_files SET again_at = ?").run(new Date(0).toISOString());
+      sqlite.exec("UPDATE calendar_task_lists SET mark = NULL");
+    }
     this.receipts = new ChangeReceipts(db);
   }
 

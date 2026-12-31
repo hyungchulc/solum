@@ -453,3 +453,18 @@ it("repeats a task itself once the list is not read any more", async () => {
   change("Odd", { status: "done" });
   expect(tasks().map(({ title, status, dueAt }) => [title, status, dueAt]).sort()).toEqual([["Odd", "done", "2030-01-31"], ["Rent", "done", "2030-01-31"], ["Rent", "todo", "2030-02-28"]]);
 });
+
+it("shows the alarm of a task, follows it there, and keeps it when the task goes back with another date", async () => {
+  const alarm = ["BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER;VALUE=DATE-TIME:20300110T074500Z", "X-WR-ALARMUID:k", "END:VALARM"], due = ["DTSTART:20300110T080000Z", "DUE:20300110T080000Z"];
+  fake.put("a", todo("a", "Milk", ...due, ...alarm)); fake.put("b", todo("b", "Bins", "DUE;VALUE=DATE:20300110", "BEGIN:VALARM", "ACTION:AUDIO", "TRIGGER;RELATED=END:-PT4H", "END:VALARM"));
+  await connect(READ, WRITE);
+  expect([named("Milk").properties.alarms, named("Bins").properties.alarms, fake.writes]).toEqual(["15", "240", []]);
+  change("Milk", { dueAt: "2030-01-12T10:00:00.000Z" });
+  await sync(); await sync();
+  expect(lines("a").filter((line) => /^(DUE|DTSTART|TRIGGER|X-WR)/.test(line))).toEqual(["DTSTART:20300112T100000Z", "DUE:20300112T100000Z", "TRIGGER;VALUE=DATE-TIME:20300112T094500Z", "X-WR-ALARMUID:k"]);
+  expect([named("Milk").properties.alarms, fake.writes.length]).toEqual(["15", 1]);
+  // Only the alarm is another one, and then none.
+  fake.put("a", fake.text("a")!.replace("T094500Z", "T090000Z")); fake.put("b", todo("b", "Bins", "DUE;VALUE=DATE:20300110"));
+  await sync();
+  expect([named("Milk").properties.alarms, "alarms" in named("Bins").properties, fake.writes.length]).toEqual(["60", false, 1]);
+});

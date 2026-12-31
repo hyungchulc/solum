@@ -1,5 +1,6 @@
 import { told } from "../texts.js";
 import type { ReminderDraft, ReminderFields, ReminderItem, ReminderList, ReminderPriority, ReminderProvider } from "../reminders/reminders.js";
+import { alarmText, moveAlarms } from "./alarms.js";
 import type { CalDav } from "./caldav.js";
 import { parseIcs, type IcsTodo } from "./ics.js";
 import { atOf, clean, deadline, edit, escapeText, pathFor, utc, writtenLike, zoneOf } from "./icsText.js";
@@ -19,6 +20,8 @@ export interface TaskFile {
   completed: boolean; cancelled: boolean; started: boolean;
   /** When it was changed last there. Missing when the server does not say. */
   changedAt?: string; completedAt?: string;
+  /** In minutes before it is due, see `alarmText`. */
+  alarms?: string;
 }
 
 const PRIORITIES = (value = 0): ReminderPriority => (!value ? "none" : value < 5 ? "high" : value === 5 ? "medium" : "low");
@@ -34,6 +37,9 @@ export function readTask({ href, etag, text = "" }: { href: string; etag?: strin
   if (todo.due && !zone) return undefined;
   const dueAt = todo.due && deadline(todo.due.kind === "date" ? todo.due.value : new Date(momentOf(atOf(todo.due), zone!)).toISOString());
   if (todo.due && !dueAt) return undefined;
+  /** The moment of a date. A day begins when it does on this computer. */
+  const moment = (date: NonNullable<IcsTodo["due"]>, own = zoneOf(date, here)) => (own === undefined ? NaN : date.kind === "date" ? momentOf(atOf(date), here) : momentOf(atOf(date), own));
+  const due = todo.due && moment(todo.due), start = todo.start ? moment(todo.start) : due, alarms = due === undefined || start === undefined || Number.isNaN(start) ? null : alarmText(todo.alarms, { date: due, start, end: due });
   const title = cleanTitle(todo.summary), notes = cleanNotes(todo.description ?? ""), cancelled = status === "CANCELLED";
   // Without a status, the day on which it was done says the same.
   const completed = cancelled || status === "COMPLETED" || (!status && !!todo.completed);
@@ -41,7 +47,7 @@ export function readTask({ href, etag, text = "" }: { href: string; etag?: strin
     file: {
       href, etag, text, todo, completed, cancelled, started: status === "IN-PROCESS",
       onlyRead: !etag || todos.length > 1 || !!todo.recurrence || !!todo.duration || /^BEGIN:VTODO\s*$(?:(?!^END:VTODO)[^])*?^RDATE[;:]/im.test(text) || todo.summary.length >= MOST.title || (todo.description?.length ?? 0) >= MOST.notes,
-      ...(todo.modified && { changedAt: new Date(atOf(todo.modified)).toISOString() }), ...(todo.completed && { completedAt: new Date(atOf(todo.completed)).toISOString() }),
+      ...(alarms && { alarms }), ...(todo.modified && { changedAt: new Date(atOf(todo.modified)).toISOString() }), ...(todo.completed && { completedAt: new Date(atOf(todo.completed)).toISOString() }),
     },
     fields: {
       title, ...(notes && { notes }), priority: PRIORITIES(todo.priority), completed,
@@ -121,7 +127,8 @@ export class CalDavTasks implements ReminderProvider {
   async updateItem(listId: string, uid: string, draft: ReminderDraft, { ifRevision, signal }: { ifRevision?: string; signal: AbortSignal }): Promise<ReminderItem> {
     const file = this.files.get(uid), before = file && readTask(file, this.here)?.fields;
     if (!before || file.onlyRead || ifRevision === undefined || ifRevision !== file.etag) throw cannot();
-    return this.send(listId, uid, file.href, draft, edit(file.text, "VTODO", linesOf(draft, before, file.todo, this.now().getTime(), this.here)), ifRevision, signal);
+    const at = (due: string) => (due.includes("T") ? Date.parse(due) : momentOf(Date.parse(due), this.here)), text = before.dueAt && draft.dueAt && before.dueAt !== draft.dueAt ? moveAlarms(file.text, "VTODO", at(before.dueAt), at(draft.dueAt) - at(before.dueAt)) : file.text;
+    return this.send(listId, uid, file.href, draft, edit(text, "VTODO", linesOf(draft, before, file.todo, this.now().getTime(), this.here)), ifRevision, signal);
   }
 
   async deleteItem(listId: string, uid: string, { ifRevision, signal }: { ifRevision?: string; signal: AbortSignal }): Promise<void> {

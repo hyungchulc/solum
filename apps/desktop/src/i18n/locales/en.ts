@@ -5461,6 +5461,7 @@ export const en = {
   "You deleted “{title}” here. It is still in this calendar.": "You deleted “{title}” here. It is still in this calendar.",
   "Leave it in the calendar": "Leave it in the calendar",
   "Delete it in the calendar too": "Delete it in the calendar too",
+  "Rings in the calendar: {times}": "Rings in the calendar: {times}",
   "Solum does not understand all of this event, so what you change here stays in Solum.": "Solum does not understand all of this event, so what you change here stays in Solum.",
   "Solum does not understand this event in full, so it changes nothing about it in the calendar.": "Solum does not understand this event in full, so it changes nothing about it in the calendar.",
   "This event has guests, and the server may send them a message. Look at who that is before you change it.": "This event has guests, and the server may send them a message. Look at who that is before you change it.",

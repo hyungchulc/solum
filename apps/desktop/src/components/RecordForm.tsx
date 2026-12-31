@@ -13,6 +13,7 @@ import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
+import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
 import { atOfDue, movedSeries, planOf, ruleOf } from '../../../../packages/core/src/calendar/repeat'
 import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
 import { CalendarAsk, CalendarResult, useChangeText, UndoChange } from './CalendarChange'
@@ -20,7 +21,7 @@ import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
 import { dialogPart } from './Part'
-import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
+import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, stamp, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 
@@ -171,6 +172,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   const [day,setDay]=useState(initialDay)
+  /** What rings in the calendar or list that it came from. Only shown, so it is no property to write in. */
+  const alarms=initial&&record?alarmsIn(record.properties.alarms):[]
+  const hidden=[...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length?['alarms']:[])]
   const initialTime=timeOf(initial)
   const [time,setTime]=useState(initialTime)
   /** The date in the form. One that had a time keeps it on another day. */
@@ -251,6 +255,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
         <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
       </div>
+      {!!alarms.length&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:alarms.map(before=>stamp(new Date(dateOf(initial!).getTime()-before*60_000).toISOString(),locale)).join(' · ')})}</p>}
       {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
       {facts?.change&&<div className="space-y-2"><p className="muted break-words">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}
       {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{setRepeats(next);change()}} busy={!!busy} blocked={changed}
@@ -264,7 +269,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
       {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
       {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
-      <RecordProperties values={type==='task'?Object.fromEntries(Object.entries(properties).filter(([key])=>key!=='taskExecutionTarget')):properties} change={values=>{setProperties(type==='task'&&Object.hasOwn(properties,'taskExecutionTarget')?{...values,taskExecutionTarget:properties.taskExecutionTarget}:values);change()}} records={records} fixed={record?.type==='capture'} reserved={type==='task'?['taskExecutionTarget']:[]}/>
+      <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
       {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>

@@ -40,6 +40,9 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
 - **Telling.** Each calendar, subscription and task list has a switch for whether Solum tells before its events begin or when its tasks are due. It is off at
   first, because most calendars ring by themselves. An event that the user has declined has the property `answer` with `declined` and is never told. Solum
   knows that only when the name at the server is the mail address of the guest, and never for a subscription. See blueprint.md, 3.5.1.1.
+- **Alarms** (`VALARM`) of an event or a task are shown in its record, as the property `alarms`: minutes before the date, the last one first. Counted are those that ring or show something
+  between four weeks before and a day after. A mail, an alarm of a place and one that was switched off are not. Where Solum tells of that calendar or list, the alarm goes before the lead of the
+  settings, and it is told once: of several alarms, at the last one. Solum never sets or takes away an alarm. One at a fixed moment goes along when Solum moves the date.
 - **Not understood**: another rule, `THISANDFUTURE`, an unknown zone, a damaged event. Nothing is guessed. Of such a row only the
   first date comes in, what was here stays, and the panel says how many there are and names up to five of them, by title and day. A title that the exclusion
   rules keep out is not shown.
@@ -47,7 +50,7 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
   stays out. When it is only in the notes, the event comes in without them, because many invitations to a call have a "passcode".
 - It is data. No job, model or agent starts because of an event.
 
-**Guests, alarms and other properties** are not stored, only how many guests there are. They stay at the server, because Solum changes only the lines that it knows.
+**Guests and other properties** are not stored, only how many guests there are. They stay at the server, because Solum changes only the lines that it knows.
 
 ## Changes and deletions
 
@@ -147,7 +150,7 @@ keeps which task is which record and carries the plan out.
 | status done, and archived for a cancelled one | `STATUS`, with `COMPLETED` and `PERCENT-COMPLETE` |
 
 - **What is not in this table stays at the server.** Solum changes only these lines in the text that it has just read, so alarms, tags, subtasks
-  and what only another app knows are as they were. Alarms are not shown in Solum. `DTSTART` moves along when it would not come before
+  and what only another app knows are as they were. `DTSTART` moves along when it would not come before
   `DUE` any more, or when it is the same time, as Reminders of Apple writes it.
 - **Both sides have changed.** This is decided for each field. One that has changed on one side is taken from there. One that has changed on both is the
   newer one, by `LAST-MODIFIED` and the time of the record, and the other one is in the history of the record. Without
@@ -256,10 +259,10 @@ account. It is strict, because such a file may be written back:
 
 ## What is not here yet
 
-- Alarms cannot be set, and those in an event are not read: Solum tells by its own settings. Which view of One DB goes with which calendar cannot be chosen.
+- Alarms cannot be set or changed in Solum. Which view of One DB goes with which calendar cannot be chosen.
 - Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
   are upgraded on an iPhone, so use a list of Fastmail, Nextcloud or another server. Which view of One DB goes with which list cannot be chosen, and
-  alarms, subtasks and tags stay at the server.
+  subtasks and tags stay at the server.
 - No real server has been tried. The tests have a stand-in on this computer that answers as the RFCs say.

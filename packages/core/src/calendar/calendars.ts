@@ -9,6 +9,7 @@ import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { ChangeSource } from "../db/changeReceipts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
+import { alarmText } from "./alarms.js";
 import { CalDav, type Lookup } from "./caldav.js";
 import { freeEvent } from "./events.js";
 import { EventChanges, type CalendarChangeInfo, type CalendarEventFacts, type WantedChange } from "./eventChanges.js";
@@ -16,7 +17,7 @@ import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type 
 import { IcsFeed, type Feed } from "./feed.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
 import { CalendarError, digest, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
-import { occurrencesOf, type Occurrence } from "./recurrence.js";
+import { momentOf, occurrencesOf, type Occurrence } from "./recurrence.js";
 import { guestsIn, openFile, type Guest } from "./rows.js";
 import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
 
@@ -162,7 +163,7 @@ export class Calendars {
       on: (calendar) => this.writing.on(calendar), allowed: (event, calendar) => this.wordsOf(event, calendar)?.body !== undefined, take: (calendar, change) => this.take({ dropsPast: false }, calendar, change, this.unconnected()),
       fieldsAt: (events, day, calendar) => {
         const around = day ? { from: Date.parse(day) - 40 * DAY, to: Date.parse(day) + 40 * DAY } : ALWAYS, one = occurrencesOf(events, around, this.zone()).found.find((each) => each.day === day), words = one && this.wordsOf(one.event, calendar);
-        return one && words ? { fields: fieldsOf(words, one.event.uid ?? "", one), event: one.event } : undefined;
+        return one && words ? { fields: fieldsOf(words, one.event.uid ?? "", one, this.zone()), event: one.event } : undefined;
       },
     }, about);
   }
@@ -564,7 +565,7 @@ export class Calendars {
           withheld += Number(!words || words.body === undefined);
         }
         if (!words) continue;
-        const { day } = occurrence, fields = fieldsOf(words, uid, occurrence), back = single && this.writing.mine(calendar, uid, single);
+        const { day } = occurrence, fields = fieldsOf(words, uid, occurrence, here), back = single && this.writing.mine(calendar, uid, single);
         const made = this.put({ calendar: id, uid, day, href: change.href, starts: occurrence.starts }, fields, kept, room > 0);
         back?.();
         if (made === "new") room--; else if (made === "full") { unreadOne(); break; }
@@ -584,7 +585,7 @@ export class Calendars {
   private writtenIn(file: IcsCalendar, text: string, etag: string | null | undefined, calendar: CalendarPlace, own = false): Written {
     const event = etag ? freeEvent(file, text) : undefined, occurrence = event && occurrencesOf([event], ALWAYS, this.zone()).found[0], words = occurrence && this.wordsOf(event, calendar, own);
     if (!event || !occurrence) return { held: 1 };
-    return words && words.body !== undefined ? { event, fields: fieldsOf(words, event.uid!, occurrence), starts: occurrence.starts } : { held: 2 };
+    return words && words.body !== undefined ? { event, fields: fieldsOf(words, event.uid!, occurrence, this.zone()), starts: occurrence.starts } : { held: 2 };
   }
 
   private written(text: string, etag: string | null | undefined, calendar: CalendarPlace, own?: boolean): Written {
@@ -652,7 +653,12 @@ export class Calendars {
   }
 }
 
-const fieldsOf = (words: Fields, uid: string, { day, startAt, endAt, zone }: Occurrence): Fields => ({ ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim() });
+function fieldsOf(words: Fields, uid: string, { event, day, startAt, endAt, starts, meant, zone }: Occurrence, here: string): Fields {
+  // A day begins when it does on this computer. An alarm at a moment is about the first one of a row, and says nothing of the others.
+  const start = event.allDay ? momentOf(starts, here) : starts, end = endAt === undefined ? start + (event.allDay ? DAY : 0) : event.allDay ? momentOf(Date.parse(endAt) + DAY, here) : Date.parse(endAt);
+  const alarms = alarmText(meant !== undefined && !event.recurrenceId ? event.alarms?.filter((one) => !("at" in one)) : event.alarms, { date: start, start, end });
+  return { ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim(), alarms };
+}
 
 /** Looks each minute which calendar is due. */
 export function startCalendars(calendars: Calendars, { intervalMs = 60_000 }: { intervalMs?: number } = {}): () => Promise<void> {

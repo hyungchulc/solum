@@ -77,3 +77,13 @@ it('lists what did not get to a calendar and takes one back only after its guest
   await press('Take it back and let them know')
   expect([undo.mock.calls,again.mock.calls.length]).toEqual([[['c','d']],1])
 })
+
+it('shows when the calendar rings, and not as something to write in',async()=>{
+  vi.spyOn(api,'calendarEvent').mockResolvedValue({event:null})
+  const local=vi.spyOn(api,'update').mockResolvedValue({record}), ringing={...record,startAt:new Date('2030-01-07T09:00').toISOString(),properties:{...record.properties,alarms:'15, 1440'}}
+  await act(async()=>{ render(<RecordForm record={ringing} flagDirectives={false} records={[ringing]} open={()=>{}} close={close} refresh={refresh}/>) })
+  expect(screen.getByText(/^Rings in the calendar/).textContent?.replace(/\s/g,' ')).toBe('Rings in the calendar: Jan 7, 8:45 AM · Jan 6, 9:00 AM')
+  expect(screen.queryByText('alarms')).toBeNull()
+  fireEvent.change(screen.getByLabelText('location'),{target:{value:'Room 2'}});await press('Save changes')
+  expect(local.mock.calls[0]![1]).toEqual({properties:{...ringing.properties,location:'Room 2'}})
+})

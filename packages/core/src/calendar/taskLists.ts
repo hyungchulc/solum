@@ -327,7 +327,7 @@ export class TaskLists {
       if (action.kind === "import-local") { const { externalId: uid } = action; steps.push(() => { this.take(id, name, uid, remotes.get(uid)!); return undefined; }); continue; }
       if (action.kind === "delete-remote") { steps.push((may) => this.deleted(links.get(action.externalId)!, tasks.files.get(action.externalId)!, remotes.get(action.externalId)!.held, may)); continue; }
       const both = pairs.get(action.taskId!)!, uid = "externalId" in action ? action.externalId! : action.kind === "create-remote" ? action.clientToken : "";
-      if (action.kind === "noop" && both.link && !both.link.wish && !both.link.sent && both.link.etag === (both.file?.etag ?? null) && both.link.record_at === both.record.updatedAt && Number(both.link.held) === both.held && this.repeatFrom(both.record, both.file) === undefined) continue;
+      if (action.kind === "noop" && both.link && !both.link.wish && !both.link.sent && both.link.etag === (both.file?.etag ?? null) && both.link.record_at === both.record.updatedAt && Number(both.link.held) === both.held && this.repeatFrom(both.record, both.file) === undefined && !newAlarms(both.record, both.file)) continue;
       steps.push((may) => this.settle(id, uid, both, may));
     }
     return { steps };
@@ -360,7 +360,7 @@ export class TaskLists {
     const link = file.todo.url, url = link && /^https?:\/\//i.test(link) && URL.canParse(link) ? link : undefined;
     const repeat = this.repeatFrom({}, file, fields), record = this.db.createRecord({
       ...(repeat && { repeat }), type: "task", provenance: "web", title: fields.title, body: fields.notes ?? "", status: statusOf(file), priority: fields.priority === "none" ? "medium" : fields.priority, ...(fields.dueAt && { dueAt: fields.dueAt }),
-      properties: { calendar: name, calendarTask: uid, ...(url && { link: url }) },
+      properties: { calendar: name, calendarTask: uid, ...(url && { link: url }), ...(file.alarms && { alarms: file.alarms }) },
     });
     this.note(list, uid, { href: file.href, etag: file.etag, record: record.id, seen: digests(fields), at: record.updatedAt, held });
   }
@@ -384,7 +384,7 @@ export class TaskLists {
     const { next, lost } = merge(local, remote, seen, mine && Date.parse(record.updatedAt) > Date.parse(changedAt)), repeat = this.repeatFrom(record, file, remote);
     // Done here, and the list has gone on to the next date. So this is the next one, and not the one that was done.
     if (file.todo.recurrence && !remote.completed && digests(remote).dueAt !== seen.dueAt) next.completed = false;
-    const brought = this.bring(record, local, next, file), changed = repeat === undefined ? brought : this.db.updateRecord(record.id, { repeat }, this.options.actor)!, open = differ(next, remote);
+    const brought = this.bring(record, local, next, file), properties = newAlarms(brought, file), changed = repeat === undefined && !properties ? brought : this.db.updateRecord(record.id, { ...(repeat !== undefined && { repeat }), ...(properties && { properties }) }, this.options.actor)!, open = differ(next, remote);
     // The server has refused exactly this already.
     const refused = mine && open.length > 0 && Number(link?.held) === 3 && link!.etag === file.etag && link!.record_at === record.updatedAt;
     this.note(list, uid, { href: file.href, etag: file.etag, record: record.id, seen: digests(remote), at: open.length && !refused ? null : changed.updatedAt, held: refused ? 3 : held });
@@ -455,6 +455,13 @@ export class TaskLists {
     });
     return true;
   }
+}
+
+/** The properties of a task whose alarms are others in the list. They are only shown here, so the list always counts. */
+function newAlarms({ properties }: OneDbRecord, file: TaskFile | undefined): Record<string, unknown> | undefined {
+  if (!file || (properties.alarms ?? undefined) === file.alarms) return undefined;
+  const { alarms: _, ...others } = properties;
+  return { ...others, ...(file.alarms && { alarms: file.alarms }) };
 }
 
 const statusOf = ({ completed, cancelled, started }: TaskFile): OneDbRecord["status"] => (cancelled ? "archived" : completed ? "done" : started ? "in_progress" : "todo");

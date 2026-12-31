@@ -218,3 +218,14 @@ it("changes an event with guests only for whoever has seen who they are, and not
   calendars.undoEvent(made.id, "desktop_ui", (await calendars.changeGuests(made.id, signal)).digest); await calendars.heard(account);
   expect([lines("g"), db.getRecord(id)]).toMatchObject([["UID:g", "SUMMARY:Review", `DTSTART:${basic(monday)}T090000Z`, "SEQUENCE:5"], { title: "Review", body: "only here" }]);
 });
+
+it("shows the alarms of an event, and keeps them where a row is changed or split", async () => {
+  const alarm = ["BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15M", "END:VALARM"];
+  fake.put("a", text("a", "Standup", ...ROW, ...alarm)); fake.put("d", text("d", "Fair", `DTSTART;VALUE=DATE:${basic(day(0, 2))}`, "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15H", "END:VALARM"));
+  await connect();
+  expect(events().map(({ title, properties }) => `${title} ${properties.alarms as string}`)).toEqual(["Standup 15", "Fair 900", "Standup 15", "Standup 15", "Standup 15", "Standup 15"]);
+  await change(day(2), { op: "edit", scope: "one", patch: { startAt: `${day(2)}T15:00:00.000Z`, endAt: `${day(2)}T16:00:00.000Z` } });
+  expect([fake.text("a")!.match(/TRIGGER:-PT15M/g)!.length, on(day(2)).properties.alarms]).toEqual([2, "15"]);
+  await change(day(3), { op: "edit", scope: "following", patch: { title: "New" } });
+  expect([...fake.files.values()].map(({ text }) => text.match(/TRIGGER:-PT15M/g)?.length)).toEqual([2, undefined, 1]);
+});
