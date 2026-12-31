@@ -3,6 +3,7 @@ import type {
   ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestion, ModelSuggestionDecision,
   ModelSuggestionStateView, ModelSuggestionsAnswer, ModelSuggestionSummaryAnswer, ModelSwitch, SolumSettings,
 } from '../api'
+import { vendorOf } from '../../../../packages/core/src/models/apiVendors'
 import { modelSwitches } from '../../../../packages/core/src/models/modelSwitch'
 import { formatMoment, formatNumber, useI18n, type SupportedLocale } from '../i18n'
 import { ROLES } from '../modelChoice'
@@ -18,8 +19,8 @@ import { errorMessage, StatusPill } from './ui'
  * `GET /api/models/suggestions`, which runs one check and records the snapshot of this workspace; each card shows
  * only the verified facts, what changed since the previously seen version (`changedFields`) and the comparison with
  * the current default model (`comparison`). Ignore, Snooze, Dismiss and Dismiss all store the user's decision
- * through the daemon; already-decided models can be shown again. No token or provider secret is shown. Only "Use it"
- * changes which model is asked: exactly the places that stand beside it, and the daemon refuses when they have changed.
+ * through the daemon; already-decided models can be shown again. No token or provider secret is shown. "Try in this
+ * chat" picks the model for the shared Home draft, and nothing else changes. Only "Use it" changes which model is asked: exactly the places that stand beside it, and the daemon refuses when they have changed.
  *
  * The daemon keeps undecided suggestions durably and returns only candidates verified by its current eligible
  * catalog. Treat each list as authoritative: unavailable/policy-excluded models must not survive in the UI.
@@ -56,6 +57,10 @@ export interface ModelSuggestionsText {
   dismissAll: string
   use: string
   useLabel: string
+  tryIt: string
+  tryLabel: string
+  ownKey: string
+  unanswered: string
   useInstead: string
   useDefault: string
   useNowhere: string
@@ -146,6 +151,10 @@ export const MODEL_SUGGESTION_TEXT = {
   actionError: 'That action did not finish.',
   dismissAll: 'Dismiss all',
   use: 'Use it',
+  tryIt: 'Try in this chat',
+  tryLabel: 'Try {model} in this chat',
+  ownKey: 'Uses your own API key. The company bills you for each use, apart from any subscription. It receives your message and matching notes.',
+  unanswered: 'Did not answer now: {providers}. What they listed last is shown.',
   useLabel: 'Use {model}: {change}',
   useInstead: 'Use instead of {model}',
   useDefault: 'Use as default model',
@@ -218,7 +227,7 @@ export interface ModelSuggestionsProps {
   /** Called after a decision was stored, so the caller can refresh anything that shows models. */
   onChanged?: () => void
   /** What "Use it" needs. Without it there is no such button. `pick` asks first when the terms of the model need a yes. */
-  use?: { settings: SolumSettings['models']; nameOf: (id: string) => string; pick: (id: string, apply: () => void) => void; used: (settings: SolumSettings) => void }
+  use?: { settings: SolumSettings['models']; nameOf: (id: string) => string; pick: (id: string, apply: () => void) => void; used: (settings: SolumSettings) => void; /** Leads to Home with this model picked for what is written there next. */ tryIt?: (id: string) => void }
   /** Text overrides, so each locale catalog can translate the section without editing this file. */
   labels?: Partial<ModelSuggestionsText>
 }
@@ -458,6 +467,22 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     }
   }
 
+  async function tryIt(item: ModelSuggestion) {
+    if (busyRef.current || listLoading || listProblem || actionProblem || !use?.tryIt) return
+    const mine = ++actionRound.current; busyRef.current = true
+    const current = () => live.current && boundApi.current === api && mine === actionRound.current
+    setActionProblem(''); setSaid('')
+    setBusy('try:' + item.id)
+    try {
+      const { modelId } = await api.tryModelSuggestion(decisionOf(item))
+      if (current()) use.tryIt(modelId)
+    } catch (error) {
+      if (current()) setActionProblem(errorMessage(error))
+    } finally {
+      if (current()) { busyRef.current = false; setBusy('') }
+    }
+  }
+
   const toggle = () => {
     if (busyRef.current) return
     setActionProblem(''); setSaid('')
@@ -594,6 +619,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
           <button type="button" className="btn" disabled={listLoading} onClick={() => void loadList()}>{text.retry}</button></p>}
         {actionProblem && <p role="alert">{text.actionError}{' '}{actionProblem}</p>}
         {said && <p role="status">{said}</p>}
+        {!!list?.unanswered?.length && <p className="muted">{fill(text.unanswered, { providers: list.unanswered.join(', ') })}</p>}
         {list && list.enabled === false && <p className="muted">{text.detectionOff}</p>}
         {list && list.enabled !== false && list.suggestions.length === 0 && <p className="muted">{list.baseline ? text.baseline : text.empty}</p>}
         {list && list.suggestions.length > 0 && <ul className="local-models" aria-label={text.title}>
@@ -624,13 +650,16 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
                 </div>
                 : <p className="muted">{unavailableReason(item.comparison, text)}</p>}
               {item.requiresConsent && <p>{text.consentNote}</p>}
+              {vendorOf(item.provider) && <p>{text.ownKey}</p>}
               {switches.map(change => <p key={change.from} className="break-words">{changeOf(item, change)}</p>)}
               {use && !switches.length && <p className="muted">{already ? text.useAlready : text.useNowhere}</p>}
               <div className="local-model-actions">
                 {switches.map((change, index) => <button key={change.from} type="button" className={index ? 'btn' : 'btn primary'} disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.useLabel, { model: item.modelId, change: changeOf(item, change) })} onClick={() => use!.pick(change.to, () => void useIt(item, change))}>
                   {other ? text.useDefault : switches.length > 1 ? fill(text.useInstead, { model: use!.nameOf(change.from) }) : text.use}</button>)}
-                <button type="button" className={switches.length ? 'btn' : 'btn primary'} disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
+                {use?.tryIt && !already && <button type="button" className={switches.length ? 'btn' : 'btn primary'} disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
+                  aria-label={fill(text.tryLabel, { model: item.modelId })} onClick={() => use.pick(item.modelId, () => void tryIt(item))}>{text.tryIt}</button>}
+                <button type="button" className={switches.length || use?.tryIt && !already ? 'btn' : 'btn primary'} disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.ignoreLabel, { model: item.modelId })} onClick={() => void decide('ignore', item)}>{text.ignore}</button>
                 <button type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.snoozeLabel, { model: item.modelId })} onClick={() => void decide('snooze', item)}>{text.snooze}</button>
