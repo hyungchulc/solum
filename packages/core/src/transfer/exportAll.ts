@@ -14,6 +14,7 @@ import type { ChatWeb } from "../models/chatSources.js";
 import type { ToolStep } from "../models/chatTools.js";
 import { SentLog } from "../models/sentLog.js";
 import { within } from "../paths.js";
+import { placeOfSource } from "../pluginSource.js";
 import { getSettings } from "../settings/settings.js";
 import { told, type SolumText } from "../texts.js";
 import type { MemoryExportEntry, OneDbRecord } from "../types.js";
@@ -154,7 +155,7 @@ async function placeFor(db: OneDb, folder: string): Promise<string> {
   if (!isAbsolute(folder)) throw told(TransferError, "Give the whole path, from the top of the drive.");
   const real = await realpath(folder).catch(() => undefined);
   if (!real || !(await stat(real)).isDirectory()) throw told(TransferError, "There is no folder at {path}.", { path: folder });
-  const plugins = Object.values(setting<Record<string, string>>(db.sqlite, PLUGIN_DIRS_KEY) ?? {});
+  const plugins = Object.values(setting<Record<string, string>>(db.sqlite, PLUGIN_DIRS_KEY) ?? {}).map(placeOfSource);
   for (const dir of [db.workspaceDir, ...elsewhereOf(db.sqlite).map(({ dir }) => dir), ...plugins]) {
     if (within(await realpath(dir).catch(() => dir), real)) throw told(TransferError, "The export cannot go into the workspace or into a folder of a memory. Choose another folder.");
   }

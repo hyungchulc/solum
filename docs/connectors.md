@@ -628,12 +628,13 @@ the registry, the grant store and the broker. Recordings and transcripts sit in 
 | Apple Mail | sender, subject, time, mailbox | the text of one mail, names of attachments |
 | Apple Notes | title, folder, time | the text of one note |
 | Apple Contacts | name, organization; an address or a number only when asked for | — |
+| A connector of an [app plugin](plugins.md#in-home) | title, facts, time, first words; words and days | the text of one |
 
 - **The model chooses.** The planner of Home (`homeReadTools.ts`) gets `search_connected` and `read_connected` and the list of sources that are allowed now. No list of words decides it. Several accounts of Google are several sources, told apart by the masked address. What is connected and not allowed is not in the list; the model knows only that such sources can exist and where they are allowed.
 - **Labels.** What comes back is `[C1]`, `[C2]`, … and an answer that names one leads to its card: what it is, where, when, and for Google a link. The link of an event is that of its day, because the address of an event has the one of its calendar in it.
 - **Steps.** Each look is a step of the answer with the name of the service, what was searched for, how much was found, and what was not looked at.
 - **Limits, privacy and what is kept:** [security.md](security.md#home-and-connected-services).
-- **Tried** only with a made-up Google server and a made-up `osascript`.
+- **Tried** only with a made-up Google server, a made-up `osascript`, and plugins that fetch from a made-up server.
 
 ## Shared-connection broker (core, slice 2)
 
