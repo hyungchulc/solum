@@ -6358,7 +6358,7 @@ export const en = {
   "A window that has not changed is not kept again.": "A window that has not changed is not kept again.",
   "Pictures and text of the window in front, while recording is on.": "Pictures and text of the window in front, while recording is on.",
   "Nothing more is recorded. What is there stays until you delete it.": "Nothing more is recorded. What is there stays until you delete it.",
-  "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Most apps and browsers do.": "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Most apps and browsers do.",
   "Solum keeps pictures and text of the window in front, unless you pause it.": "Solum keeps pictures and text of the window in front, unless you pause it.",
+  "The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.": "The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.",
 } as const
 export type MessageKey = keyof typeof en

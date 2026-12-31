@@ -69,6 +69,15 @@ describe("the pipe to the helper", () => {
     await nothingStored();
   });
 
+  it("goes by the user's switch for password fields", async () => {
+    helper.put({ window: { ...WINDOW, secureFieldActive: true } });
+    updateSettings(db, { privacy: { skipSecureFields: false } });
+    await start();
+    expect(await owner!.capture()).toBe("stored");
+    updateSettings(db, { privacy: { skipSecureFields: true } });
+    expect([await owner!.capture(), db.listRecords().length]).toEqual(["skipped", 1]);
+  });
+
   it.each(["ungranted", "lost", "other-window", "dead", "noise", "secure-later"] as const)("believes no helper that is %s", async (fault) => {
     helper.put({ fault });
     expect(await start()).toBe(true);

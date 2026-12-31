@@ -6360,6 +6360,6 @@ export const ja = {
   "A window that has not changed is not kept again.": "変わっていないウインドウは、もう一度残しません。",
   "Pictures and text of the window in front, while recording is on.": "画面のキャプチャがオンの間の、一番手前のウインドウの画像と文字です。",
   "Nothing more is recorded. What is there stays until you delete it.": "これ以上はキャプチャしません。すでにある内容は、削除するまで残ります。",
-  "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Most apps and browsers do.": "その時のキャプチャをまるごと除き、何回あったかだけを数えます。アプリがシステムにパスワード欄だと知らせる場合だけ働きます。ほとんどのアプリとブラウザは知らせます。",
   "Solum keeps pictures and text of the window in front, unless you pause it.": "一時停止しない限り、一番手前のウインドウの画像と文字を残します。",
+  "The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.": "その時のキャプチャをまるごと除き、何回あったかだけを数えます。ほとんどのアプリとブラウザのように、システムにパスワード欄だと知らせるアプリで働きます。「セキュアキーボード入力」をオンにしたターミナルのように、いつもそう知らせるアプリは、まったくキャプチャしません。",
 } satisfies Record<MessageKey, string>

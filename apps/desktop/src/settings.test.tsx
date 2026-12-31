@@ -564,7 +564,7 @@ describe('Settings window integration',()=>{
     const scrub=screen.getByRole('switch',{name:'Remove keys and passwords from captured text'}),skip=screen.getByRole('switch',{name:'Skip capture while a password field is active'})
     expect([scrub,skip].map(item=>item.getAttribute('aria-checked'))).toEqual(['true','true'])
     expect(screen.getByText(/a password without a label stays, and so does one in a picture/)).toBeTruthy()
-    expect(screen.getByText(/only works where an app tells the system that it is a password field/)).toBeTruthy()
+    expect(screen.getByText(/works where an app tells the system that it is a password field/)).toBeTruthy()
     fireEvent.click(scrub);await saved()
     expect(stored.privacy).toEqual({...DEFAULT_SOLUM_SETTINGS.privacy,scrubCaptures:false})
     expect(api.updateSettings).toHaveBeenLastCalledWith({privacy:{scrubCaptures:false}})

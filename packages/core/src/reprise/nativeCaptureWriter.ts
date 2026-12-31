@@ -125,7 +125,7 @@ export class NativeCaptureWriter {
   private armed = false;
   private pending: PendingCapture | null = null;
 
-  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean, private readonly requireSecureClear = false) {
+  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean) {
     // Install before a ticket can be issued. A second DB connection can pause/resume or change/revert the rules
     // without us polling; the settings triggers invalidate outstanding tickets atomically.
     db.transaction(() => db.sqlite.exec(SCHEMA));
@@ -137,7 +137,7 @@ export class NativeCaptureWriter {
 
   /** Before anything else is looked at, so that a capture of a password field leaves only a number. */
   private meetsSecureField(context: NativeCaptureContext, settings: SolumSettings): boolean {
-    const { allowed } = checkSecureField(context.secureFieldActive, this.requireSecureClear || settings.privacy.skipSecureFields);
+    const { allowed } = checkSecureField(context.secureFieldActive, settings.privacy.skipSecureFields);
     if (!allowed) this.db.setSetting(SECURE_SKIPS_KEY, Number(this.db.getSetting(SECURE_SKIPS_KEY) ?? 0) + 1);
     return !allowed;
   }

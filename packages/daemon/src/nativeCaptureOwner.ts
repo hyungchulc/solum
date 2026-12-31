@@ -13,7 +13,8 @@ const rulesOf = (db: OneDb) => {
   const { connections, privacy } = getSettings(db);
   return {
     enabled: connections.repriseCaptureEnabled, excludedApps: privacy.excludeApps, excludedTitles: privacy.excludeApps,
-    excludedNotificationApps: privacy.excludeNotificationApps, excludedNotificationKeywords: privacy.excludeNotificationKeywords, skipSecureFields: true,
+    excludedNotificationApps: privacy.excludeNotificationApps, excludedNotificationKeywords: privacy.excludeNotificationKeywords,
+    skipSecureFields: privacy.skipSecureFields,
   };
 };
 
@@ -51,7 +52,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private inputBytes = 0;
 
   constructor(private readonly db: OneDb, private readonly launch: () => CaptureChild, private readonly stillAuthorized: () => boolean) {
-    this.writer = new NativeCaptureWriter(db, () => this.authorized() && this.permitted === true && this.alive, true);
+    this.writer = new NativeCaptureWriter(db, () => this.authorized() && this.permitted === true && this.alive);
   }
 
   private authorized(): boolean { try { return this.stillAuthorized() === true; } catch { return false; } }

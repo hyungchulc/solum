@@ -90,7 +90,7 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         guard policy.enabled, ready(), let context=try? await source.currentContext(), ready(),
               policy.privacy.preflight(context) else { reader=ScreenOCRSession();return nil }
         let secure=secureState().secureOrUnknown
-        if secure { reader=ScreenOCRSession() } else { prepared=context }
+        if secure && policy.skipSecureFields { reader=ScreenOCRSession() } else { prepared=context }
         // A password field is told, because solumd keeps a number of how often that happened, and nothing else.
         return NativeWireContext(context, secure:secure)
     }
@@ -101,7 +101,7 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         var secureEver=false
         func secureAllowed() -> Bool {
             secureEver = secureState().secureOrUnknown || secureEver
-            return !secureEver && self.currentAuthority()
+            return (!secureEver || !policy.skipSecureFields) && self.currentAuthority()
         }
         var kept=false
         defer { if !kept { reader=ScreenOCRSession() } }

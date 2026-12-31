@@ -6360,6 +6360,6 @@ export const ko = {
   "A window that has not changed is not kept again.": "바뀌지 않은 창은 다시 남기지 않습니다.",
   "Pictures and text of the window in front, while recording is on.": "화면 기록이 켜져 있는 동안 맨 앞 창의 그림과 글자입니다.",
   "Nothing more is recorded. What is there stays until you delete it.": "더는 기록하지 않습니다. 이미 있는 내용은 지울 때까지 남습니다.",
-  "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Most apps and browsers do.": "그 순간의 캡처를 통째로 빼고, 그런 일이 몇 번 있었는지만 셉니다. 앱이 비밀번호 입력란이라고 시스템에 알릴 때만 됩니다. 대부분의 앱과 브라우저는 알립니다.",
   "Solum keeps pictures and text of the window in front, unless you pause it.": "일시 정지하지 않는 동안 맨 앞 창의 그림과 글자를 보관합니다.",
+  "The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.": "그 순간의 캡처를 통째로 빼고, 그런 일이 몇 번 있었는지만 셉니다. 대부분의 앱과 브라우저처럼 비밀번호 입력란이라고 시스템에 알리는 앱에서만 됩니다. 보안 키보드 입력을 켠 터미널처럼 늘 그렇게 알리는 앱은 전혀 캡처하지 않습니다.",
 } satisfies Record<MessageKey, string>

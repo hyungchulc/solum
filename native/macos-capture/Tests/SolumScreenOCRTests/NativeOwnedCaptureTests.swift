@@ -86,9 +86,9 @@ import XCTest
     func testNoPixelsWithoutClearSecureFieldAndDaemonGrant()async throws{
         var state=NativeSecureFieldState.unknown
         let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{state})
-        let unknown=await owner.prepare(policy:policy(skip:false))
+        let unknown=await owner.prepare(policy:policy())
         XCTAssertEqual(unknown?.secureFieldActive,true)
-        let blocked=await owner.capture(policy:policy(skip:false),fresh:false,authorize:{_ in XCTFail("No grant from unknown");return true})
+        let blocked=await owner.capture(policy:policy(),fresh:false,authorize:{_ in XCTFail("No grant from unknown");return true})
         XCTAssertNil(taken(blocked));XCTAssertEqual(source.calls,0)
         state = .clear; _=await owner.prepare(policy:policy())
         let denied=await owner.capture(policy:policy(),fresh:false,authorize:{_ in false})
@@ -97,6 +97,16 @@ import XCTest
         source.afterGrant={state = .secure}
         let changed=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true})
         XCTAssertNil(taken(changed));XCTAssertEqual(source.calls,0)
+    }
+    func testAPasswordFieldCountsOnlyWhileTheUserLeavesTheRuleOn()async throws{
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.secure})
+        let prepared=await owner.prepare(policy:policy(skip:false))
+        XCTAssertEqual(prepared?.secureFieldActive,true)
+        let sample=taken(await owner.capture(policy:policy(skip:false),fresh:false,authorize:{_ in true}))
+        XCTAssertEqual(sample?.context.secureFieldActive,true,"solumd is still told, and decides by the same rule")
+        _=await owner.prepare(policy:policy(skip:false))
+        let changed=await owner.capture(policy:policy(),fresh:false,authorize:{_ in XCTFail("The rule of now counts");return true})
+        XCTAssertNil(taken(changed));XCTAssertEqual(source.calls,1)
     }
     func testSecureChangeImmediatelyAfterPixelsDropsWholeFrameAndReset()async throws{
         var state=NativeSecureFieldState.clear
