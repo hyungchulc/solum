@@ -148,7 +148,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <PairedDevices/>
-      <AppPluginsSection refresh={refresh}/>
+      <AppPluginsSection refresh={refresh} records={data.records} flag={data.settings.privacy.flagSuspiciousDirectives}/>
     </div>
   </>
 }

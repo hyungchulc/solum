@@ -152,7 +152,7 @@ describe("Calendar reading", () => {
       body: { timeZone: "Asia/Seoul", nextPageToken: "evt-page-2", items: [event("evt1"), event("evt2"), { id: "bad id with spaces" }] },
     }));
     const result = await reader.listEvents("primary", {
-      timeMin: "2026-12-30T00:00:00Z", timeMax: "2026-12-31T00:00:00Z", maxResults: 3, pageToken: "evt-page-1",
+      query: "the\n dentist ", timeMin: "2026-12-30T00:00:00Z", timeMax: "2026-12-31T00:00:00Z", maxResults: 3, pageToken: "evt-page-1",
     });
     expect(result.provenance).toBe("calendar");
     expect(result.calendarId).toBe("primary");
@@ -174,6 +174,7 @@ describe("Calendar reading", () => {
     ]);
 
     const call = calendarRequests().find((request) => request.url.pathname === "/calendar/v3/calendars/primary/events")!;
+    expect(call.url.searchParams.get("q")).toBe("the dentist");
     expect(call.url.searchParams.get("timeMin")).toBe("2026-12-30T00:00:00Z");
     expect(call.url.searchParams.get("timeMax")).toBe("2026-12-31T00:00:00Z");
     expect(call.url.searchParams.get("maxResults")).toBe("3");
