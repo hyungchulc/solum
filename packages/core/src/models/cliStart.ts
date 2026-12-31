@@ -128,7 +128,7 @@ export class CliStart {
     const identity = await catalogIdentity(path);
     if (!identity) return undefined;
     // Each time, because a file can stay the same and start another version, such as that of a version manager.
-    const { status, capabilities } = await probeCliCapabilities(cli, { signal, timeoutMs: CLI_PROBE_TIMEOUT_CAP_MS, locate: async () => identity.executable });
+    const { status, capabilities } = await probeCliCapabilities(cli, { signal, timeoutMs: CLI_PROBE_TIMEOUT_CAP_MS, locate: async () => path });
     signal.throwIfAborted();
     if (status !== "ok" || (await catalogIdentity(path))?.key !== identity.key) return undefined;
     const { store } = this, last = store.getProbeSnapshot(cli);

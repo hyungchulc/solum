@@ -10,6 +10,7 @@ import { keepErrors } from "./errorLog.js";
 import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { chatsNow } from "./activity.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
@@ -119,6 +120,10 @@ process.once("SIGTERM", shutdown);
 
 try {
   managed = await readManagedLaunch(appGone, shutdown);
+  // The app proves this server first and then sends its request over the same connection. If one long step comes in between, Node would close the
+  // connection after its usual 5 seconds without reading what has arrived. So it stays for longer than the proof counts and the app waits, a minute.
+  // `headersTimeout` can stay below it, because Node counts that from the first byte of a request.
+  if (managed) server.keepAliveTimeout = 65_000;
   const progress = managed && managedProgress(managed.digest);
   const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
   delete process.env.SOLUM_CANCEL_RESTORE;
@@ -162,7 +167,7 @@ try {
       owner.nativeMeetingRuntime?.attach(()=>new NativeMeetingOwner(()=>{if(stopping||ctx!==owner||!managedSetupReady(owner.db))throw new Error("Not now");return listen();}));
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
-    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
+    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db,undefined,{chats:()=>ctx?chatsNow(ctx):[]})).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.

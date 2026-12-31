@@ -19,7 +19,7 @@ import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type 
 import { IcsFeed, type Feed } from "./feed.js";
 import { GOOGLE_TASK_TABLES, GoogleServer } from "./googleServer.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, digest, isServer, typedAddress, type CalendarProvider, type CalendarServer, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, isServer, MOST_WAIT_MS, typedAddress, type CalendarProvider, type CalendarServer, type Change, type FoundCalendar } from "./provider.js";
 import { occurrencesOf, type Occurrence } from "./recurrence.js";
 import { guestsIn, openFile, type Guest } from "./rows.js";
 import { TaskLists, type CalendarTaskFacts, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
@@ -92,6 +92,7 @@ const ALWAYS = { from: -Infinity, to: Infinity };
 /** How long somebody waits to hear whether their change has reached the calendar. It goes on without them. */
 const HEARD_MS = 20_000;
 const EVERY_MS = 15 * 60_000, FIRST_WAIT_MS = 5 * 60_000, LONGEST_WAIT_MS = 6 * 3_600_000;
+/** Of the events that the window has. Those that are over stay for good, and after years a busy calendar would take nothing new because of them. */
 const MOST_RECORDS = 10_000;
 /** How many of the events that could not be read are named. */
 const NAMED = 5;
@@ -461,9 +462,12 @@ export class Calendars {
     return true;
   }
 
-  /** Those whose time has come. In an incognito session they wait, because Solum takes in nothing by itself then: only what the user reads by hand. */
+  /**
+   * Those whose time has come. One that waits for longer than anything here does got its time from a clock that was wrong. In an incognito
+   * session they wait, because Solum takes in nothing by itself then: only what the user reads by hand.
+   */
   runDue(): Promise<unknown> {
-    const due = this.closed || isIncognito(this.db) ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND next_at <= ?").all(this.now().toISOString()) as Row[];
+    const due = this.closed || isIncognito(this.db) ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND (next_at <= ? OR next_at > ?)").all(this.now().toISOString(), this.later(MOST_WAIT_MS)) as Row[];
     return Promise.all(due.map(({ id }) => this.sync(id as string)));
   }
 
@@ -606,7 +610,7 @@ export class Calendars {
     for (const event of file.events) { const uid = event.uid ?? `solum:${digest(event.start.value + event.summary)}`; groups.set(uid, [...groups.get(uid) ?? [], event]); }
     const names: UnreadName[] = [], name = (one: UnreadName) => { const named = names.length < NAMED && this.nameOf(one, calendar); if (named) names.push(named); };
     file.skipped?.forEach(name);
-    let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
+    let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ? AND starts >= ?").get(id, window.from)!.count);
     const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
     // What it takes to write its event, where the user lets Solum do that.
     const mine = "text" in change && this.writing.on(id) ? change.fixed ? { held: 1 as const } : this.writtenIn(file as IcsCalendar, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;

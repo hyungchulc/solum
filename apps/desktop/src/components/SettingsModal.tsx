@@ -471,11 +471,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'models': return <>
-        <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
+        <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs.')}</p></div></div>
         <Presets {...choice}/>
         <Group title={t('Execution')} hint={t('Auto picks by the kind of message and how hard it is. Quota picks by what is left of your subscriptions. With both, Auto picks how strong a model answers and Quota picks whose. Manual always asks the default provider. You can still pick another model in the chat, and that always counts.')}>
           <RoutingMode {...choice}/>
-          {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}

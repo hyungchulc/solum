@@ -19,6 +19,22 @@ it("reads letters that came apart like whole ones, and keeps the words as whole 
   expect(questionDates("지난주 화요일에 뭐 했지?".normalize("NFD"), now)).toEqual([{ said: "지난주 화요일", since: "2026-12-22", until: "2026-12-22" }]);
 });
 
+it.each([
+  ["다다음 주 화요일에 뭐 있어?", ["2027-01-12"]], ["다다음주 일정", ["2027-01-11..2027-01-17"]], ["다다음 달 여행", ["2027-02-01..2027-02-28"]], ["다다음 주말", ["2027-01-16..2027-01-17"]],
+  ["내일모레 뭐 해?", ["2027-01-02"]], ["내일 모레 일정", ["2027-01-02"]], ["내후년 계획", ["2028-01-01..2028-12-31"]], ["그다음 주에는?", []],
+  ["さ来週の火曜日", ["2027-01-12"]], ["再来年の予定", ["2028-01-01..2028-12-31"]], ["What is on day after tomorrow", ["2027-01-02"]],
+])("does not take %s for the nearer time whose word is in it", (question, days) => {
+  expect(questionDates(question, new Date(2026, 11, 31, 15)).map(({ since, until }) => (since === until ? since : `${since}..${until}`))).toEqual(days);
+});
+
+it("leaves a month to the model that can as well be the one that comes soon, and goes by the word before it", () => {
+  const eve = new Date(2026, 11, 31, 15), all = (question: string, at = eve) => questionDates(question, at).map(({ since }) => since);
+  // On New Year's Eve this was the January that is long over, and the plans for the next month were not found.
+  expect([all("1월에 뭐 있어?"), all("1月の予定は？"), all("What do I have in January?"), all("8월 휴가", new Date(2026, 5, 10))]).toEqual([[], [], [], []]);
+  expect([all("지난 1월에 뭐 했지?"), all("last January"), all("since January"), all("올해 1월"), all("11월에 쓴 돈"), all("12월", new Date(2027, 0, 3))]).toEqual([["2026-01-01"], ["2026-01-01"], ["2026-01-01"], ["2026-01-01"], ["2026-11-01"], ["2026-12-01"]]);
+  expect([all("오는 1월 일정"), all("내년 1월 일정"), all("1월 3일 일정")]).toEqual([["2027-01-01"], ["2027-01-01"], ["2027-01-03"]]);
+});
+
 it("reads two times in the order of the question", () => {
   expect(read("어제와 지난주 월요일을 비교해 줘")).toEqual(["2026-12-29", "2026-12-21"]);
 });

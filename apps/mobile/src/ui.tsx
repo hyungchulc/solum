@@ -13,9 +13,9 @@ export function Box({ children, style }: { children: ReactNode; style?: StylePro
 }
 
 type Look = "title" | "head" | "body" | "small" | "warning" | "bad";
-export function Words({ children, look = "body", style, live }: { children: ReactNode; look?: Look; style?: StyleProp<TextStyle>; /** Read out when it changes. */ live?: boolean }) {
+export function Words({ children, look = "body", style, live, selectable }: { selectable?: boolean; children: ReactNode; look?: Look; style?: StyleProp<TextStyle>; /** Read out when it changes. */ live?: boolean }) {
   const colors = useColors(), color = look === "small" ? colors.second : look === "warning" ? colors.warning : look === "bad" ? colors.bad : colors.label;
-  return <Text accessibilityRole={look === "title" || look === "head" ? "header" : undefined} accessibilityLiveRegion={live ? "polite" : undefined} style={[styles[look], { color }, style]}>{children}</Text>;
+  return <Text selectable={selectable} accessibilityRole={look === "title" || look === "head" ? "header" : undefined} accessibilityLiveRegion={live ? "polite" : undefined} style={[styles[look], { color }, style]}>{children}</Text>;
 }
 
 export function Button({ label, onPress, main, bad, disabled, hint }: { label: string; onPress(): void; main?: boolean; bad?: boolean; disabled?: boolean; /** What it is for, when the label alone does not say it to somebody who listens. */ hint?: string }) {
@@ -24,6 +24,17 @@ export function Button({ label, onPress, main, bad, disabled, hint }: { label: s
     <Pressable accessibilityRole="button" accessibilityLabel={hint ? `${label}: ${hint}` : label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, { backgroundColor: main ? colors.accent : colors.fill, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }]}>
       <Text style={[styles.buttonText, { color: main ? colors.onAccent : bad ? colors.bad : colors.label }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** A box to tick, with its words. All of it can be pressed. */
+export function Check({ label, checked, onPress, children }: { label: string; checked: boolean; onPress(): void; children: ReactNode }) {
+  const colors = useColors();
+  return (
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} onPress={onPress} style={({ pressed }) => [styles.check, { opacity: pressed ? 0.7 : 1 }]}>
+      <View style={[styles.tick, { borderColor: checked ? colors.accent : colors.second, backgroundColor: checked ? colors.accent : "transparent" }]}>{checked && <Text style={[styles.mark, { color: colors.onAccent }]}>✓</Text>}</View>
+      <View style={styles.grow}>{children}</View>
     </Pressable>
   );
 }
@@ -46,6 +57,10 @@ const styles = StyleSheet.create({
   bad: { fontSize: 14, lineHeight: 20 },
   button: { minHeight: 44, minWidth: 44, borderRadius: 7, paddingHorizontal: 16, paddingVertical: 10, alignItems: "center", justifyContent: "center" },
   buttonText: { fontSize: 16, fontWeight: "500", textAlign: "center" },
+  check: { flexDirection: "row", gap: 12, minHeight: 44, alignItems: "flex-start" },
+  tick: { width: 24, height: 24, borderWidth: 2, borderRadius: 7, alignItems: "center", justifyContent: "center" },
+  mark: { fontSize: 15, lineHeight: 19, fontWeight: "700" },
+  grow: { flex: 1, gap: 2 },
   field: { borderWidth: 1, borderRadius: 7, padding: 12, fontSize: 16, minHeight: 44 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });

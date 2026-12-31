@@ -110,7 +110,7 @@ This is the hardest one, and no framework solves it.
 - solumd listens on `127.0.0.1` only. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve.md) leads an https address there that only the person's own network reaches.
 - [Funnel](https://tailscale.com/docs/features/tailscale-funnel.md), which is public, can use only the ports 443, 8443 and 10000. On another port, the address for the phone cannot become public through it by mistake (I).
 - **The price:** iOS and Android allow [one VPN at a time](https://tailscale.com/docs/reference/faq/other-vpns.md). Whoever has one from work must switch. That will be the first complaint (I).
-- In the home network without Tailscale, a phone trusts no certificate of solumd by itself. The code for pairing could carry the fingerprint of one, and the app would accept only that (I). It needs a listener on the network, so it is a step of its own, later and off by default.
+- In the home network without Tailscale, a phone trusts no certificate of solumd by itself. The code for pairing could carry the fingerprint of one, and the app would accept only that (I). It needs a listener on the network, so it is a step of its own, later and off by default. **Built in [#774](https://github.com/hyungchulc/solum/issues/774):** [devices.md](../devices.md#in-the-network-at-home).
 - No relay of Solum's, as decided. It would solve the VPN question and bring a server, costs and one more party to trust.
 
 ### Widgets that an agent makes

@@ -248,8 +248,9 @@ are distinct from actual running workers.
 When the Task is linked to an in-progress One DB project, that explicit
 relation takes precedence. Otherwise the existing longest matching project
 title heuristic applies to the Task title only; worker role words do not
-invent a project relationship. Multiple waiting projects can be shown even
-while only one Task run is approved at a time. The activity view is bounded
+invent a project relationship. Several Task runs can be at work beside each
+other; their workers share the places of the computer and of each program
+(`taskPlaces`), and one without a place says so. The activity view is bounded
 to 128 current/proposal candidates and a separate recent lane; it never
 returns raw worker prompts, outputs, credentials or the original user
 request. The fixed native tray status route adds only the boolean for a
