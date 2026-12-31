@@ -9,7 +9,7 @@ const basics = {
   models: { title: 'Connect a model', text: [
     'Solum Local has offline tools but no language model. Connect a model to chat.',
     'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
-    'OpenCode has free models that need no account. Settings says whether what you send may be used to improve it; Auto asks it only after you add it to “Provider priority”. Do not send private things to one that may learn from it.',
+    'OpenCode has free models that need no account. Settings says whether what you send may be used to improve it; Auto asks it only after you press “Let Auto ask it”. Do not send private things to one that may learn from it.',
     'Pick a model and how long it thinks below the message for one chat, or what holds for all of them in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
