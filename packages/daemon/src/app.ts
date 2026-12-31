@@ -19,7 +19,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -34,6 +34,8 @@ import {
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
+import { homeWidgetOffer, widgetBase } from "./homeWidgets.js";
+import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
 import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
@@ -1522,6 +1524,8 @@ export interface Question {
   direct?:boolean;
   /** A model on this computer answers in place of a service that was not reached. The turn is not one that has to stay here, so nothing of those that do goes into it. */
   standsIn?:boolean;
+  /** The widget that the user has chosen to change with this message, by its id or by the one of its proposal in this chat. */
+  widgetId?:string;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
   /** Asks the user for a yes to where they are. Only for a turn of the Home conversation, and only when that is switched on. */
@@ -1556,7 +1560,7 @@ function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1579,6 +1583,10 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:chosen,onDevice:!!onDevice||home.localOnly},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message);}catch{return false;}
     }):undefined;
+  // A widget is only shown, and saved with a yes in the app. So a message that stays on this computer may ask for one, too.
+  const widgetOffer=home&&asked&&!standsIn&&canonicalToken&&conversationId&&!ctx.recoveryOnly?()=>homeWidgetOffer(ctx.db,{message,conversationId,widgetId,onDevice:!!onDevice||home.localOnly},()=>{
+    try{requireCurrent();return homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message);}catch{return false;}
+  }):undefined;
   // Only an explicitly admitted canonical Home turn uses the shared-assistant
   // tool and continuity protocol. Historical /api/chat and queued compatibility
   // requests remain single legacy answer attempts, without implicit Home reads.
@@ -1600,7 +1608,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||chosen.startsWith("ollama/")?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
@@ -1626,6 +1634,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
   if(run?.change)return {reply:HOME_CHANGE_TEXTS[run.change.made==="create"?"created":"edited"],modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,change:run.change};
   if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.job.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),...run.jobProposal}}]};
+  if(run?.widgetProposal)return {reply:HOME_WIDGET_TEXTS.proposed,modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_widget",input:{title:run.widgetProposal.widget.title},outcome:"answered",text:"",widgetProposal:run.widgetProposal}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -1757,7 +1766,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
@@ -2013,7 +2022,12 @@ async function homeAsk(call:RouteCall) {
   const message=reqString(body,"message"),modelId=optString(body,"modelId"),effort=optEnum(body,"effort",EFFORTS),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
   if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
   const attached=await mayAskHome(ctx,call.home,{modelId,effort,onDevice,files}),chosen=chosenNow(ctx.db,modelId);
-  const help:NextHelp={web:optString(body,"web"),tools:optString(body,"tools"),toolsGrant:optString(body,"toolsGrant"),...((optBoolean(body,"privateMode")||owner.store.wantsPrivate(message))&&{privateMode:true})};
+  const help:NextHelp={web:optString(body,"web"),tools:optString(body,"tools"),toolsGrant:optString(body,"toolsGrant"),widget:optString(body,"widget"),...((optBoolean(body,"privateMode")||owner.store.wantsPrivate(message))&&{privateMode:true})};
+  if(help.widget!==undefined){
+    const base=widgetBase(ctx.db,sharedHomeId(ctx.db),help.widget);
+    if(!base)throw refuse(409,"This widget is not there any more.");
+    if(base.onDevice&&!base.saved&&!onDevice)throw refuse(409,"This widget comes from a message that stays on this computer. Keep this one here too, or change the widget by hand.");
+  }
   const waits=await waitsAs(call,{message,modelId,onDevice,help},call.waiting);
   requireHomePolicy(ctx.db,call.home);assertNotIncognito(ctx.db);
   owner.settle();
@@ -2085,7 +2099,8 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal, check?: QueueCheck) {
   if (question.home) requireHomePolicy(ctx.db,question.home);
-  if (!tools || !question.canonicalToken && isDashboardRequest(question.message))
+  // A change of a widget needs no tool of the user, so none is asked.
+  if (!tools || question.widgetId !== undefined || !question.canonicalToken && isDashboardRequest(question.message))
     return mayAskWhere(ctx, question, [], signal, async (askWhere, signal) => {
       const answer = await answerQuestion(ctx, { ...question, askWhere, direct: !check }, signal, check);
       return finishChat(ctx, question, check ? afterWaiting(answer) : answer);
@@ -3706,6 +3721,8 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/incognito", leaveIncognito),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
+  route("GET", "/api/widgets", listWidgets), route("POST", "/api/widgets/look", lookAtWidget), route("POST", "/api/widgets", addWidget), route("POST", "/api/widgets/check", checkOffInWidget),
+  route("PUT", "/api/widgets/:id", changeWidget), route("DELETE", "/api/widgets/:id", removeWidget),
   route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
   route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
   route("PUT", "/api/home/private-mode", decidesAccess(homePrivateMode)),
@@ -4191,7 +4208,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
 }
 
 /** What the app shows. These only read, so they answer while the database is compacted. SQLite would hold them all up while one that writes waits. */
-const ONLY_READS = /^\/(health|api\/(home\/live|bootstrap|activity|tray-status|settings|records|tasks|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
+const ONLY_READS = /^\/(health|api\/(home\/live|bootstrap|activity|tray-status|settings|records|tasks|attachments|recording|timeline|dashboards|widgets|conversations|memory|usage|scheduler))(\/|$)/;
 
 async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   if (req.method !== "POST") {
