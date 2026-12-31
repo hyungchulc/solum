@@ -9,7 +9,7 @@ import { openedConnection } from './openedConnection'
 import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
-const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',run:'run-'+id,job,summary:'Out of reach'})
+const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',run:'run-'+id,job,summary:'Out of reach',since:at,runs:1})
 const proposal:Notice={id:'p',at,seen:false,kind:'proposal',system:'llm-wiki',title:'02-ltm/a.md',author:'claude'}
 const go=vi.fn()
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
@@ -32,6 +32,27 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
   expect(screen.queryByRole('region')).toBeNull()
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
+})
+
+it('rings once for an outage, whatever is added to it, and says since when, for which jobs and what to do',async()=>{
+  const outage=(runs:number,more={}):Notice=>({id:'run:r1',at,seen:false,kind:'job_failed',run:'r'+runs,job,summary:'Claude: Not logged in',since:at,runs,signIn:['Claude'],...more})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={0} popups memory="llm-wiki" go={go}/>); await settle()
+  const popups:string[]=[]
+  for(let n=1;n<=10;n++){
+    get.mockResolvedValue({notices:[outage(n,n>7?{others:[{id:'backup',type:'backup',name:'Backup'}]}:{})],unchecked:[]})
+    rerender(<NoticeCenter fresh={n} popups memory="llm-wiki" go={go}/>); await settle()
+    popups.push(screen.getByRole('status').textContent!)
+    if(n===1)fireEvent.click(button('Close'))
+  }
+  expect(popups).toEqual([expect.stringMatching(/^Nightly failedSign in to Claude again.*Claude: Not logged in/),...Array(9).fill('')])
+  expect(native.mock.calls.filter(([hasNew])=>hasNew)).toHaveLength(1)
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^2 jobs failed10 failed runs since .*Sign in to Claude again, then it can go on at the next time\. Nightly, .+\. Claude: Not logged in/)
+  // Several jobs are in the list of the Scheduler.
+  fireEvent.click(button('Open Scheduler')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Scheduler')
 })
 
 it('says how a task in the background ended, and leads to its record',async()=>{
@@ -448,4 +469,20 @@ it('tells of new models by name, together when one check has found several, and 
   fireEvent.click(screen.getAllByRole('button',{name:'Look at them'})[0]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Models'); expect(see).toHaveBeenCalledExactlyOnceWith(['new-models:2'])
   expect([openedModels.take(),openedModels.take()]).toEqual([true,false])
+})
+
+it('says how full the disk is and what has stopped, with what Solum uses only once it is looked at',async()=>{
+  const disk=(paused:boolean):Notice=>({id:'disk:'+paused,at,seen:false,kind:'disk_space',paused,freeBytes:paused?1_000_000_000:8_000_000_000})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[disk(false)],unchecked:[]}), see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const use=vi.spyOn(api,'spaceUse').mockResolvedValue({uses:[{kind:'sound',bytes:41_000_000_000},{kind:'database',bytes:900_000_000}],room:{free:8_000_000_000,total:500_000_000_000}})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(use).not.toHaveBeenCalled()
+  get.mockResolvedValue({notices:[disk(true)],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('status').textContent).toMatch(/^The disk is almost full, so Solum has stopped what can wait1 GB are free\. No captures.*Chats and notes go on/)
+  fireEvent.click(button('Notices, 1 new')); await settle()
+  expect(within(screen.getByRole('list',{name:'What Solum uses, by kind'})).getAllByRole('listitem').map(item=>item.textContent)).toEqual(['Sound of meetings41 GB','Texts and the database900 MB'])
+  expect(screen.getByText(/Solum uses 41\.9 GB on this disk\. 8 GB are free\./)).toBeTruthy()
+  fireEvent.click(button('Open the settings for it')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Storage'); expect(see).toHaveBeenCalledExactlyOnceWith(['disk:true'])
 })

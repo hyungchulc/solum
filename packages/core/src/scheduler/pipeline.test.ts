@@ -203,7 +203,7 @@ describe("a run", () => {
     expect(engine.backupsByThemselves().on).toBe(false);
   });
 
-  it("ends at a failure or goes on, as the step says, and rings the bell once", async () => {
+  it("ends at a failure or goes on, as the step says, and is one notice for each cause", async () => {
     const failed = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "job_failed").map(({ id }) => id);
     save([step("old_trash"), step("backup"), step("retrieval_eval")]);
     const stopped = await run();
@@ -215,10 +215,11 @@ describe("a run", () => {
     save([step("backup", { onFailure: "continue" }), mine({ name: "Words" }), step("retrieval_eval")]);
     const wentOn = await run();
     expect(wentOn.status).toBe("error");
-    // Two failures are one failed run, and what went well is still said.
+    // What went well is still said.
     expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude: The claude command was not found on PATH\.\nTop 1 /);
     expect(states(wentOn.id)).toEqual([["backup", "error"], ["prompt", "error"], ["retrieval_eval", "ok"]]);
-    expect(await failed()).toEqual([`run:${wentOn.id}`]);
+    // The missing folder is no news any more, and the missing program is.
+    expect(await failed()).toEqual([`run:${stopped.id}`, `run:${wentOn.id}:${"x".repeat(12)}`].map((id) => expect.stringMatching(new RegExp(`^${id.replace(/x+$/, "[0-9a-f]{12}")}$`))));
     save([step("retrieval_eval")]);
     expect((await run()).status).toBe("ok");
     expect(await failed()).toEqual([]);

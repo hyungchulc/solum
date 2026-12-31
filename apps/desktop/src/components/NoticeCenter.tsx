@@ -11,6 +11,7 @@ import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
 import { lateReason, lateText } from '../runText'
 import { cliNames } from './DoctorPanel'
+import { formatBytes, SpaceUsed } from './StoragePanel'
 import { useOnline } from './OfflineNotice'
 import { workName } from './AfterStop'
 import { openedAsk } from '../openedAsk'
@@ -19,11 +20,11 @@ import { openedConnection } from '../openedConnection'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Stop'|'Log'
-const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Storage'|'Stop'|'Log'|'Dashboard'
+const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
 /** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
@@ -62,9 +63,16 @@ function useWords(memory:MemorySystemKind) {
       case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+      case 'job_failed': {
+        const all=[notice.job,...notice.others??[]].map(({id,type,name})=>jobName(id,type,name,t))
+        // What to do comes first, because long words of a program are cut off.
+        return {title:all.length>1?t('{count} jobs failed',{count:formatNumber(locale,all.length)}):t('{job} failed',{job:all[0]}),
+          detail:[notice.runs>1&&t('{count} failed runs since {time}.',{count:formatNumber(locale,notice.runs),time:formatMoment(locale,notice.since)}),
+            notice.signIn&&t('Sign in to {programs} again, then it can go on at the next time.',{programs:notice.signIn.join(', ')}),all.length>1&&all.join(', ')+'.',notice.summary].filter(Boolean).join(' ')}
+      }
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
-      case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
+      case 'brief': return {title:t('Your brief for today is ready'),detail:t('Things for today: {count}.',{count:formatNumber(locale,notice.count)})}
       case 'jobs_late': {
         const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs
         return others.length?{title:t('{count} jobs did not run on time',{count:formatNumber(locale,notice.jobs.length)}),detail:lateReason(notice,t,locale)+' '+notice.jobs.map(name).join(', ')}
@@ -97,6 +105,11 @@ function useWords(memory:MemorySystemKind) {
         const limit=notice.window?windowName(locale,notice.window):t('limit')
         return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:cliNames[notice.model]??notice.model,limit}),
           detail:[notice.usedPct===undefined?'':t('{percent}% used',{percent:formatNumber(locale,notice.usedPct)}),notice.resetsAt?t('resets {time}',{time:formatMoment(locale,notice.resetsAt)}):''].filter(Boolean).join(' · ')}
+      }
+      case 'disk_space': {
+        const free = notice.freeBytes===undefined ? '' : t('{size} are free.',{size:formatBytes(locale,notice.freeBytes)})+' '
+        return notice.paused ? {title:t('The disk is almost full, so Solum has stopped what can wait'),detail:free+t('No captures, new recordings, scheduled backups or indexes. Chats and notes go on. It starts again by itself once there is room.')}
+          : {title:t('The disk is getting full'),detail:free+t('Make room soon. If it gets much less, Solum stops captures, new recordings and scheduled backups.')}
       }
       case 'new_models': return {title:notice.models.length===1?t('A new model is there: {model}',{model:notice.models[0]!.name}):t('New models are there: {count}',{count:formatNumber(locale,notice.models.length)}),
         detail:(notice.models.length===1?'':notice.models.map(({name})=>name).join(', ')+'. ')+t('Solum has changed nothing. You decide whether one is used.')}
@@ -257,7 +270,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     else if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
     // One run is what the notice is about. Several are in the list of the Scheduler.
     else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
-    else if('run' in notice)go('Scheduler',notice.run,notice.job.id)
+    else if('run' in notice&&!('others' in notice&&notice.others?.length))go('Scheduler',notice.run,notice.job.id)
     else go(pageOf(notice))
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
@@ -281,7 +294,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
         const {title,detail} = words(notice), several = notice.kind==='due'&&notice.records.length!==1&&notice.records
         return <li key={notice.id} data-seen={notice.seen}>
           <strong>{title}</strong>{several?<ul>{several.map(one=><li key={one.id}><button className="text-left hover:text-accent break-words" onClick={()=>follow(notice,one.id)}>{[one.title,dueTime(one.due,locale)].filter(Boolean).join(' · ')}</button></li>)}</ul>
-            :<p className="break-words line-clamp-3">{detail}</p>}
+            :<p className="break-words line-clamp-3">{detail}</p>}{notice.kind==='disk_space'&&<SpaceUsed/>}
           <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
             {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
             {!several && <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button>}</div>

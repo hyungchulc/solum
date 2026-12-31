@@ -11,6 +11,25 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Messages that wait on Home**, because they were sent during an answer, are rows of One DB. After a crash they are all there, held, and go out when you say so. One that had gone out is not sent again.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
 
+## When the disk is full
+
+solumd asks how much is free on the disk of the workspace once a minute, and every 10 seconds while there is little (#750). That is one call to the system (`statfs`) and reads no file. The code is in `packages/core/src/db/diskSpace.ts`.
+
+| Free | What happens |
+| --- | --- |
+| Below 10 GB, or below 5 % of the disk when that is less, but at least 4 GB | One notice, with what Solum uses by kind and a way to Settings → Advanced. It goes away at 1 GB more. |
+| Below 2 GB | Solum stops what can wait: captures, new recordings, scheduled backups, the sync from Reprise, and vectors for search by meaning. Chats, notes, and what the nightly run removes go on. It starts again by itself at 3 GB. |
+| Below 300 MB | A recording that is running ends too. |
+
+- **A recording that is running** goes on below 2 GB, because nobody can say a meeting again and an hour of it takes about 115 MB. The bar of the recording says so. Below 300 MB, solumd ends it while there is still room to make the file whole. What was recorded until then is kept as usual.
+- **Scheduled work** keeps its time open and is caught up once when there is room. The run says that the disk was almost full. A backup that is being made by the schedule is thrown away when it gets that far.
+- **What you start by hand** is refused with both numbers. A backup or restore is refused only when it does not fit itself, so a backup onto another disk works also then.
+- **The Timeline** names the time in which nothing was captured for this reason. The times are in the table `disk_space`. A restore ends a pause of the backup.
+- **Setup health**, `solum doctor` and the setup part of a problem report have a row for it.
+- **A disk that gives no number**, such as some network drives, stops nothing. A question that gets no answer is given up after 3 seconds and not asked again while it hangs.
+- **A write that finds the disk full** leaves no half file, and SQLite takes the whole transaction back.
+- macOS can free some space by itself that `statfs` does not count, so the Finder can show more than Solum.
+
 ## What the app says after a crash
 
 The start after a stop that was not a clean one looks at what the run before had begun and not ended, before anything of that is settled, and tells it **once**:

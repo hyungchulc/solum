@@ -47,7 +47,11 @@ export const RUN_TEXTS = [
   "Kept the sound of {count} that are bookmarked or have no transcript.",
   "Removed {count} records from the trash.",
   "Skipped. The connected memory is maintained outside Solum.",
-  "{pages} memory pages and {proposals} pending proposals.",
+  "Skipped. The disk is almost full, so this waits until there is room.",
+  "Things for today: {count}.",
+  "Nothing is due and nothing waits for you today.",
+  "The model did not write its lines, so this is the list alone.",
+  "Skipped. The day of this brief is over.",
   "No daily notes to compact.",
   "Saved {name} with {records} records and {memory} memory files.",
   "Removed {count} older backups.",
@@ -393,6 +397,7 @@ export const ERROR_TEXTS = [
   "Another model would receive the message. Nothing more was sent.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
+  "The model for the brief was changed meanwhile, so nothing was sent.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",
   "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.",
   "{reason} It may have arrived, so Solum does not send it again by itself.",
@@ -866,7 +871,6 @@ export const ERROR_TEXTS = [
   "This library of Reprise is damaged, or it is not one.",
   "No library of Reprise was found there.",
   "Solum may not read this library. Allow it in the settings of your computer, and try again.",
-  "There is not enough free space to read this library.",
   "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.",
   "Reprise changed this library meanwhile. Quit Reprise and try again.",
   "Stale request: an import from Reprise is running already.",
@@ -1182,6 +1186,12 @@ export const ERROR_TEXTS = [
   "The subject must be one line of at most {count} characters.",
   "The text must have at most {count} characters.",
   "Write a subject or a text.",
+  "This needs {neededBytes}, and {freeBytes} are free.",
+  "The disk is almost full, so this waits until there is room.",
+  "The disk is full, so this could not be done. Make room, and try again.",
+  "The disk was full, so this backup was thrown away. Make room, and try again.",
+  "The disk became almost full while this backup was made, so it was thrown away.",
+  "The disk is almost full, so this recording was ended. What was recorded until then is kept.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
@@ -1197,10 +1207,18 @@ export interface SolumText {
 export const MOMENT = "resetsAt";
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/** Params with these names are numbers of bytes. Whoever shows them says them as a size. */
+export const SIZES: ReadonlySet<string> = new Set(["neededBytes", "freeBytes"]);
+export function sizeText(bytes: number, locale = "en-US"): string {
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+  const step = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(Math.max(1, bytes)) / 3)));
+  return new Intl.NumberFormat(locale, { style: "unit", unit: units[step], unitDisplay: step ? "short" : "long", maximumFractionDigits: step ? 1 : 0 }).format(bytes / 1000 ** step);
+}
+
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();

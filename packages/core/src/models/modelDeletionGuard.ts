@@ -35,7 +35,7 @@ const KINDS: readonly ModelReferenceKind[] = [
 ];
 const CHOOSING = new Set(["auto", "quota", "auto_quota"]);
 const RELEVANT_SETTINGS = new Set([
-  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel",
+  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel", "scheduler.briefModel",
 ]);
 const TASK_LOCATIONS = ["main", "main.fallback", "worker", "worker.fallback"] as const;
 type TaskLocation = typeof TASK_LOCATIONS[number];
@@ -183,6 +183,7 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
     unread.add("settings");
   }
   if (matches(settings.models.defaultProvider, target)) add("settings", "models.defaultProvider");
+  if (settings.scheduler.briefModel && matches(settings.scheduler.briefModel, target)) add("settings", "scheduler.briefModel");
   for (const [role, id] of Object.entries(settings.models.taskOverrides)) {
     if (matches(id, target)) add("settings", `models.taskOverrides.${role}`);
   }

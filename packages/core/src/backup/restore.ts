@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { endRestoredSpace, isDiskFull, requireRoom, roomOn, type ReadRoom } from "../db/diskSpace.js";
 import type { OneDb } from "../db/oneDb.js";
 import { clearRestoredAsks } from "../security/agentAsks.js";
 import { clearRestoredForestGrants } from "../memory/forestGrants.js";
@@ -110,7 +111,7 @@ const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backup
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
   ["privacy.privateMode", true], ["privacy.privateLocalOnly", true], ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
-  ["connections.tailscaleBridgeEnabled", false], ["scheduler.enabled", false], ["memory.autoIndexCaptures", false],
+  ["connections.tailscaleBridgeEnabled", false], ["scheduler.enabled", false], ["scheduler.briefModel", ""], ["memory.autoIndexCaptures", false],
   ["privacy.homeLocalOnly", true], ["privacy.homeWebSearch", false], ["models.autoTaskProposals", false],
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
@@ -238,7 +239,7 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  * is decrypted here, so its passphrase is needed now and never again. With `confirmRecovery`, the state publication that makes
  * the restore ready also records the owner's recovery confirmation (restore id, backup, digest, journal fingerprint).
  */
-export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string; workspaceId: string }; /** For a start that does this by itself. */ progress?: OnStart } = {}): Promise<RestoreStatus> {
+export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string; workspaceId: string }; /** For a start that does this by itself. */ progress?: OnStart; read?: ReadRoom } = {}): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
@@ -258,6 +259,8 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
       if (!passphrase) throw told(BackupError, "This backup is encrypted. Enter the passphrase that was set when it was made.");
       opened = await openBackup(from, shown.digest, passphrase);
     }
+    // Before all of it is read, which takes long. The workspace of before is moved and not copied, so it needs no more room.
+    await requireRoom([{ dir: workspaceDir, bytes: (opened?.contents ?? shown).files.reduce((sum, { bytes }) => sum + bytes, 0) }], { read: options.read ?? roomOn, Kind: BackupError });
     const tell = options.progress && ((progress: object) => options.progress!({ step: "restore", ...progress }));
     const manifest = await verifyFolder(from, { tell });
     if (shown.digest !== manifest.digest) throw stale();
@@ -305,6 +308,7 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
       await rm(keepFor(workspaceDir, copy).file, { force: true });
+      if (isDiskFull(error)) throw told(BackupError, "The disk is full, so this could not be done. Make room, and try again.");
       throw error;
     }
     await removeLeftovers(workspaceDir);
@@ -608,6 +612,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredCliPermissions(sqlite);
     clearRestoredApiKeys(sqlite);
     endRestoredDevices(sqlite);
+    endRestoredSpace(sqlite, state.backup.createdAt);
     switchOffRestoredPlugins(sqlite);
     restoreRights(sqlite, now.rights);
     // Chats go to a forest only after a new yes.

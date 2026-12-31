@@ -152,7 +152,11 @@ export const RESTORED: {
       captureIntervalSec: { pick: (now, backup) => Math.max(now, backup), narrowest: 86_400 },
       tailscaleBridgeEnabled: offWins,
     },
-    scheduler: { enabled: offWins, timeZone: "back", evalAlertPct: "back" },
+    scheduler: {
+      enabled: offWins, timeZone: "back", evalAlertPct: "back",
+      // Each morning it gets what the day has, so only one that both name goes on.
+      briefModel: { pick: (now, backup) => (now === backup ? now : ""), narrowest: "" },
+    },
     privacy: {
       // What leaves this computer for Home, and how much of it. More local, and less web, is less.
       homeLocalOnly: onWins, homeWebSearch: offWins,
@@ -249,7 +253,8 @@ export const RESTORED: {
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
     answer_eval_cases: "narrower",
-    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
+    brief_items: "back",
+    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
