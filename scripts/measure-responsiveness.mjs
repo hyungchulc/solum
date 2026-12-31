@@ -230,7 +230,7 @@ export async function measure(size, { rounds, idleMs }) {
     await processor("processor, with a window open", async () => {
       for (let i = 0; i < idleMs / 1_500; i++) { 
         if (i % 40 === 0) await call(`/api/bootstrap?recordsRevision=${seen}`);
-        await Promise.all([call("/api/activity"), call("/api/home/conversation"), pause(1_500)]);
+        await Promise.all([call("/api/activity"), call("/api/home/conversation?last=50"), pause(1_500)]);
       }
     });
     const remember = (query) => call(`/api/memory/search?limit=20&q=${encodeURIComponent(query)}`);

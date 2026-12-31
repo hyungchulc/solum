@@ -29,7 +29,7 @@ let answer: (body: { description: string; parts: string[] }) => Response | Promi
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', ''), body = init.body ? JSON.parse(init.body as string) : undefined
   if (path === 'bootstrap') return Response.json(bootstrap())
-  if (path === 'home/conversation') return Response.json(homeSnapshot(key))
+  if (path.startsWith('home/conversation')) return Response.json(homeSnapshot(key))
   if (path === 'problem-report') return answer(body)
   if (path === 'settings') { stored = mergeSettings(stored, body as SettingsPatch); return Response.json({ settings: stored }) }
   if (path === 'notices') return Response.json({ notices: [], unchecked: [] })
