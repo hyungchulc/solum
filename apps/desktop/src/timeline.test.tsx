@@ -247,7 +247,7 @@ describe('Timeline', () => {
   it('shows what was said also when nothing was ever captured', async () => {
     all = []
     timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: 'line', at: start, app: '', text: 'We take the train' }] } : { lines: [] })
-    render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
+    render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
     await screen.findByText('We take the train')
     expect(screen.queryByRole('button', { name: 'Back to this capture' })).toBeNull()
   })
