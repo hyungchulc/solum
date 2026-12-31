@@ -80,11 +80,11 @@ function devices({ devices, deviceServer }: SolumContext): Found[] {
 }
 
 function channels({ db, channels }: SolumContext): Found[] {
-  return db.sqlite.prepare("SELECT channel, id, since FROM channel_connections WHERE enabled = 1 ORDER BY channel").all().map((row): Found => {
-    const channel = row.channel as ChannelId, { chat, problem } = channels.status(channel);
+  return db.sqlite.prepare("SELECT channel, id, since FROM channel_connections WHERE enabled = 1 ORDER BY channel, rowid").all().map((row): Found => {
+    const channel = row.channel as ChannelId, chat = channels.status(channel).chats?.find(({ id }) => id === row.id);
     return {
       id: channelPermission(channel, row.id as string), kind: "channel", name: getDefaultChannelAdapters().find(({ id }) => id === channel)?.name ?? channel, level: "on",
-      place: chat?.name, people: chat?.people, ...(problem && { away: true }), since: new Date(row.since as number).toISOString(), tracked: true,
+      place: chat?.name, people: chat?.people, ...(chat?.problem && { away: true }), since: new Date(row.since as number).toISOString(), tracked: true,
     };
   });
 }
@@ -231,7 +231,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   },
   devices: ({ deviceServer }) => deviceServer.change({ enabled: false }),
   device: ({ deviceServer }, { id }) => deviceServer.end(id.slice("device:".length)),
-  channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),
+  channel: ({ channels }, { id }) => { const [, channel, chat] = id.split(":"); return channels.setEnabled(channel as ChannelId, false, chat); },
   folder: leaveMemory,
   plugin: leaveMemory,
   "app-plugin": ({ appPlugins }, { id }) => appPlugins.setEnabled(id.slice("app-plugin:".length), false),
