@@ -761,6 +761,7 @@ export const ERROR_TEXTS = [
   "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.",
   "Solum cannot read how backups are encrypted, so it makes none. Set the passphrase again.",
   "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.",
+  "What was found has changed since. Search again.",
   "The encryption of backups was changed while this one was made, so it was thrown away. Try again.",
   "The copy of the database is not sound, so no backup was made.",
   "A passphrase cannot have line breaks or control characters.",

@@ -60,7 +60,7 @@ const keysOf = (does: string) => [...inHelp().getByRole('rowheader', { name: new
 
 describe('the topics of Help', () => {
   it('are one for every view and every tab of Settings', () => {
-    expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard'])
+    expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard', 'view:Search'])
     expect(helpTopics.filter(({ id }) => id.startsWith('settings:')).map(({ id, title }) => [id, title])).toEqual(settingsTabs.map(({ id, title }) => ['settings:' + id, title]))
   })
   it('are short, in every language, and call what is on the screen as it is called there', async () => {

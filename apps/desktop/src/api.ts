@@ -1170,7 +1170,6 @@ export const api = {
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
   createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
-  localSearchSession: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<LocalSearchSnapshot>('search/session/'+id(sessionId)+'?'+new URLSearchParams({workspace:workspaceKey}),'GET',undefined,signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
     request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number}>('search','POST',{...filters,query,save},signal),

@@ -26,6 +26,17 @@ const ids = async (query: string, options?: Parameters<RecordSearch["search"]>[1
   (await search.search(query, options)).map(({ recordId }) => recordId);
 const stored = (table: string) => db.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n;
 
+/** What the clock, a shop and a calendar put on a screen. */
+const NUMBERS = [
+  "오후 6시 30분", "197,000원", "3개", "2026년 12월 31일", "12월 31일 (목)", "6 시 30 분", "5 개", "10명", "두 개", "세 시 반", "5만 원", "십만 원", "수십 개", "10여 명", "일 월 화 수 목 금 토", "일\n월\n화\n수\n목\n금\n토", "월·수·금", "목 14:00", "금 오후 3시",
+  "약 30분", "총 12개", "12월 말", "(단위: 원)", "금액(원)", "1회 2번 3대 4장", "여러 번", "몇 시", "1 2 3 4", "09:41", "$12.50",
+];
+/** Nouns of which the last syllable looks like a particle. */
+const LIKE_A_PARTICLE = [
+  "시도", "원가", "국가", "회의", "동의", "분만", "일과", "개의", "강의", "종이", "나이", "길이", "높이", "온도", "지도", "속도", "휴가", "평가", "작가", "불만", "대만",
+  "결과", "효과", "사과", "통과", "정의", "주의", "문의", "도로", "피로", "경로", "회로", "기와", "수도", "번호", "월세", "초과", "명의", "시가", "대가", "개도", "원도", "일가", "분과", "년도",
+];
+
 describe("RecordSearch", () => {
   it("ranks a telling word and a title above common words, in Korean with particles too", async () => {
     for (let i = 0; i < 20; i++) add(`noise${i}`, "회의 자료와 the meeting notes");
@@ -37,6 +48,63 @@ describe("RecordSearch", () => {
     expect((await search.search("예산안"))[0]).toMatchObject({ excerpt: "예산안은 다음 주에 확정한다", type: "capture", title: "Window" });
     expect(await ids("?!")).toEqual([]);
     expect(await ids('" OR title:* NEAR(')).toEqual([]);
+  });
+
+  it("finds a Korean word with any particle or none, and nothing that has only the particle in common", async () => {
+    const texts = ["팀 회의에서 정한 것", "회의록 정리", "예산안을 검토한다", "냉장고 수리", "학교에서 온 편지", "서울까지 가는 기차", "집에서 일하기", "방 계약서", "월세는 25일", "이번 주 계획", "Slack 알림"];
+    for (const text of texts) add(text, text);
+    for (const [query, ...found] of [
+      ["회의", "회의록 정리", "팀 회의에서 정한 것"], ["회의에서", "팀 회의에서 정한 것", "회의록 정리"], ["회의에서는", "팀 회의에서 정한 것", "회의록 정리"], ["예산안은", "예산안을 검토한다"],
+      ["냉장고에서", "냉장고 수리"], ["서울에서", "서울까지 가는 기차"], ["월세를", "월세는 25일"], ["자동차에서"], ["여권까지"], ["Slack이", "Slack 알림"], ["Jira에서"],
+      // A word of one syllable has no pair of its own.
+      ["집", "집에서 일하기"], ["집을", "집에서 일하기"], ["방에서", "방 계약서"], ["방".normalize("NFD") + "은", "방 계약서"],
+    ] as const) expect((await ids(query)).sort(), query).toEqual([...found].sort());
+    expect((await search.search("집을"))[0]).toMatchObject({ inText: true, excerpt: "집에서 일하기" });
+    // Neither the beginning of another word nor the end of one that only looks like a particle.
+    add("river", "강남 가는 길"); add("closet", "방향을 바꾼다");
+    for (const query of ["강의", "가을", "나이"]) expect(await ids(query), query).toEqual([]);
+    expect(await ids("방을")).toEqual(["방 계약서"]);
+  });
+
+  it("finds nothing for a noun that is nowhere, whatever times, prices, counts and dates are there", async () => {
+    // Nearly every capture has a clock. Digits are words of their own in the index, so "6시" has the word "시".
+    for (const [i, text] of NUMBERS.entries()) add(`numbers${i}`, text, { title: `오후 ${i + 1}시 30분`, tags: ["3개", "1 회"] });
+    for (const noun of [...LIKE_A_PARTICLE, "마을", "가을", "겨를", "예은", "또는", "혹은", "더는"]) expect(await ids(noun), noun).toEqual([]);
+    // The noun itself may be what counts something, or the short form of a day.
+    for (const query of ["일을", "개는", "시를", "시에서", "원을", "분을", "초를", "명은", "번을", "회를", "월은", "장을", "대를", "말을", "약을", "월을", "화를", "목은", "금을", "토는", "수를", "때를"]) expect(await ids(query), query).toEqual([]);
+  });
+
+  it("finds a noun of one syllable with another particle beside all of those numbers, and no longer noun that begins with it", async () => {
+    for (const [i, text] of NUMBERS.entries()) add(`numbers${i}`, text);
+    for (const noun of LIKE_A_PARTICLE) add(noun, `${noun} 내용`);
+    const texts = { home: "우리 집에서 일하기", book: "책이 두 권 있다", dog: "개가 3개를 물었다", work: "31일까지 할 일이 많다", medicine: "약은 약 30분 뒤에", door: "문", neck: "12월 31일 (목) 목이 아프다", room: "방 3개" };
+    for (const [id, text] of Object.entries(texts)) add(id, text);
+    for (const [query, id] of [["집을", "home"], ["집으로", "home"], ["책은", "book"], ["책에서는", "book"], ["개는", "dog"], ["일은", "work"], ["약을", "medicine"], ["문을", "door"], ["목을", "neck"], ["방을", "room"]] as const) {
+      expect(await ids(query), query).toEqual([id]);
+      expect((await search.search(query))[0], query).toMatchObject({ inText: true });
+    }
+    // "회의", "강의", "시도" and "국가" are no "회", "강", "시" and "국" with a particle.
+    for (const query of ["회를", "강을", "시를", "국을", "원을", "분은"]) expect(await ids(query), query).toEqual([]);
+    expect(await ids("회의에서")).toEqual(["회의"]);
+    expect(await ids("개를")).toEqual(["dog"]);
+  });
+
+  it("puts the word as it was asked for above the same noun with another particle, and cites the line that has the noun", async () => {
+    add("clock", "9시\n집중 모드\n모집은 끝\n집에서 보낸 사진", { startAt: "2030-01-02" });
+    expect((await search.search("집을"))[0]).toMatchObject({ line: 4, excerpt: "집에서 보낸 사진" });
+    add("exact", "집을 고쳤다", { startAt: "2020-01-01" });
+    expect((await ids("집을"))[0]).toBe("exact");
+    add("title", "9시", { title: "책" });
+    expect((await search.search("책은"))[0]).toMatchObject({ recordId: "title", inText: false });
+    // Only the filters decide which records count.
+    expect(await ids("책은", { until: "2000-01-01" })).toEqual([]);
+  });
+
+  it("says which captures are of what was said", async () => {
+    add("seen", "Kestrel on the screen", { properties: { appName: "Notes" } });
+    add("said", "Kestrel, she said", { properties: { kind: "transcript" } });
+    db.createRecord({ id: "note", type: "note", title: "Kestrel", properties: { kind: "transcript" }, provenance: "user_direct" });
+    expect(Object.fromEntries((await search.search("kestrel")).map(({ recordId, spoken }) => [recordId, spoken]))).toEqual({ seen: undefined, said: true, note: undefined });
   });
 
   it("says which of the tasks it found repeat", async () => {

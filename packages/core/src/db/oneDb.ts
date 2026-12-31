@@ -23,6 +23,7 @@ import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { AGENT_HISTORY_SCHEMA } from "../agentHistory/store.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { wordAt } from "../memory/ranking.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
@@ -727,6 +728,7 @@ export class OneDb {
     if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
+    this.sqlite.function("has_word", { deterministic: true }, (words, text) => (wordAt([...(words as string)], (text as string).normalize("NFC")) < 0 ? 0 : 1));
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
