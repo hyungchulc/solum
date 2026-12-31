@@ -175,6 +175,8 @@ export const EXPORTED: Record<string, Kept> = {
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
   // The phones and other devices of the user, never the hash of a token.
   devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may rights", not: "token_hash" },
+  // Which messages of the Home chat came from one of them. The messages themselves are above.
+  device_questions: { file: "device-questions", plain: "id device_id name turn_id asked_at", not: "request" },
   // Of a workspace that a company shares: who is in it, who may read what, and the log. An import gives nobody a right.
   team_people: { file: "team-people", plain: "id name created_at", flags: "active" },
   team_identities: { file: "team-identities", plain: "channel external_id person_id verified_at" },

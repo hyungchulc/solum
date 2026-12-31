@@ -6,6 +6,7 @@ export * from "./agentInbox.js";
 export * from "./funnel.js";
 export * from "./portKeeper.js";
 export * from "./deviceFiles.js";
+export * from "./deviceQuestions.js";
 export * from "./devices.js";
 export * from "./agentInboxSetup.js";
 export * from "./tunnels.js";
