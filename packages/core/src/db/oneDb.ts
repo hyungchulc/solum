@@ -665,6 +665,8 @@ export class OneDb {
   readonly createdDatabase:boolean;
   private readonly persistent: boolean;
   private transactionDepth = 0;
+  /** Why SQLite has taken back the whole transaction in the middle of an inner one. */
+  private lostTransaction?: { error: unknown };
   private readonly later: ScrubLater | undefined;
   private closed = false;
   /**
@@ -1369,13 +1371,23 @@ export class OneDb {
     this.transactionDepth++;
     try {
       const result = work();
+      if (this.lostTransaction) throw this.lostTransaction.error;
       this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
+      try {
+        this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
+      } catch {
+        // On a full disk SQLite takes all of it back by itself. An outer one that went on would then write each statement for good,
+        // so it gets a new one to write into, which is never kept.
+        if (inner && !this.lostTransaction) {
+          this.lostTransaction = { error };
+          this.sqlite.exec("BEGIN");
+        }
+      }
       throw error;
     } finally {
-      this.transactionDepth--;
+      if (--this.transactionDepth === 0) this.lostTransaction = undefined;
     }
   }
 
