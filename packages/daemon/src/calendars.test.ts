@@ -3,9 +3,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RecordTrash, updateSettings } from "@solum/core";
+import { beginRun, openGoogleConnection, RecordTrash, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FakeServer, PASSWORD } from "../../core/dist/calendar/caldav.testServer.js";
+import { FakeWorkspace } from "../../core/dist/calendar/googleWorkspace.testServer.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { useGoogleConnection } from "./connectors.js";
 
 let dir: string, ctx: SolumContext, server: http.Server, feed: http.Server, text: string;
 const listening = (one: http.Server) => new Promise<void>((resolve) => one.listen(0, "127.0.0.1", resolve));
@@ -154,4 +157,127 @@ it("answers no other website, and says what is wrong", async () => {
   text = "<html>";
   expect(await call("POST", "", wanted)).toMatchObject({ status: 502, data: { text: { key: "What is at this address is not a calendar that Solum can read." } } });
   expect((await call("GET", "")).data.accounts).toEqual([]);
+});
+
+it("changes an event that repeats in its calendar when the user says for how much of it, tells of the guests first, and takes it back", async () => {
+  const fake = new FakeServer(), day = (more: number) => new Date(Date.now() + (7 + more) * 86_400_000).toISOString().slice(0, 10), basic = (at: string) => at.replaceAll("-", "");
+  await listening(fake.server);
+  const put = (uid: string, ...lines: string[]) => fake.put(uid, ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${uid}`, `DTSTART:${basic(day(0))}T090000Z`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+  put("row", "RRULE:FREQ=DAILY;COUNT=3"); put("guests", "ATTENDEE;CN=Bo:mailto:bo@example.com");
+  const { data: { account } } = await call("POST", "", { kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }), work = account.calendars.find(({ name }: { name: string }) => name === "Work").id;
+  for (const change of [{ chosen: true }, { writes: true }]) { await call("PATCH", `/${account.id}`, { calendar: work, ...change }); await vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false)); }
+  const other = async (method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: response.status, data: await response.json() }; };
+  const second = events().find(({ startAt, title }) => title === "row" && startAt!.startsWith(day(1)))!, party = events().find(({ title }) => title === "guests")!;
+  expect((await other("GET", `records/${second.id}/calendar`)).data.event).toMatchObject({ calendar: "Work", writes: true, repeats: true, guests: 0 });
+  const wish = { op: "edit", scope: "following", changes: { title: "later" }, seen: { title: "row" } };
+  expect((await other("POST", `records/${second.id}/calendar`, wish, {})).status).toBe(403);
+  expect(await other("POST", `records/${second.id}/calendar`, { ...wish, seen: { title: "old" } })).toMatchObject({ status: 409, data: { record: { title: "row" } } });
+  const made = (await other("POST", `records/${second.id}/calendar`, wish)).data;
+  expect(made).toMatchObject({ record: { title: "later" }, change: { state: "done", scope: "following", undo: true } });
+  expect([fake.files.size, events().filter(({ title }) => title === "later").length]).toEqual([3, 2]);
+  expect((await other("POST", `calendar-changes/${made.change.id}/undo`, {})).data).toEqual({ undone: true, change: null });
+  expect([fake.files.size, events().filter(({ title }) => title === "row").length]).toEqual([2, 3]);
+  // With guests, only after the user has seen them, and the log says that they may hear of it.
+  const move = { op: "edit", scope: "all", changes: { title: "party" } }, before = fake.writes.length;
+  expect(await other("POST", `records/${party.id}/calendar`, move)).toMatchObject({ status: 400, data: { error: expect.stringContaining("has guests") } });
+  const { data: { guests, digest } } = await other("POST", `records/${party.id}/calendar/guests`, {});
+  expect([guests, fake.writes.length]).toEqual([[{ address: "bo@example.com", name: "Bo" }], before]);
+  expect((await other("POST", `records/${party.id}/calendar`, { ...move, guests: digest })).data.change).toMatchObject({ state: "done", guests: true });
+  expect(JSON.stringify(ctx.db.listAudit())).toContain("the guests of an event may get a message from its calendar");
+  await ended(fake.server);
+});
+
+it("lets an agent change an event only after a yes that shows old and new, in the calendar too, with Undo, and never one with guests", async () => {
+  const fake = new FakeServer(), day = (more: number) => new Date(Date.now() + (7 + more) * 86_400_000).toISOString().slice(0, 10), basic = (at: string) => at.replaceAll("-", "");
+  await listening(fake.server);
+  beginRun(dir);
+  const put = (uid: string, ...lines: string[]) => fake.put(uid, ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${uid}`, `DTSTART:${basic(day(0))}T090000Z`, `DTEND:${basic(day(0))}T100000Z`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+  put("row", "RRULE:FREQ=DAILY;COUNT=3"); put("guests", "ATTENDEE;CN=Bo:mailto:bo@example.com"); put("one");
+  const { data: { account } } = await call("POST", "", { kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }), work = account.calendars.find(({ name }: { name: string }) => name === "Work").id;
+  const quiet = () => vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false));
+  for (const change of [{ chosen: true }, { writes: true }]) { await call("PATCH", `/${account.id}`, { calendar: work, ...change }); await quiet(); }
+  const api = async (method: string, route: string, body?: unknown) => (await fetch(`http://127.0.0.1:${ctx.port}/${route}`, { method, headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body) })).json();
+  const agent = async (args: object) => (await api("POST", "mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "db_change_event", arguments: { agent: "codex", ...args } } })).result as { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, unknown> };
+  const named = (title: string, at = day(0)) => events().find((one) => one.title === title && one.startAt!.startsWith(at))!, asks = async () => (await api("GET", "api/agent-asks")).asks as { id: string; digest: string; change: Record<string, unknown> }[], yes = async () => { const [ask] = await asks(); const answer = await api("POST", `api/agent-asks/${ask!.id}`, { answer: "once", digest: ask!.digest }); expect(answer.done).toBe(true); return answer.made[0]; };
+  for (const [args, words] of [[{ id: named("guests").id, title: "x" }, "has guests"], [{ id: named("row").id, title: "x" }, "Give scope"], [{ id: "none", title: "x" }, "no event"], [{ id: named("one").id, endAt: `${day(-3)}T10:00:00Z` }, "after the start"]] as const) expect(JSON.stringify(await agent(args))).toContain(words);
+  expect(await asks()).toEqual([]);
+
+  // An event of its own: moved with its length, on the way that a change in the app takes.
+  const wish = { id: named("one").id, startAt: `${day(1)}T11:00:00Z` };
+  expect((await agent(wish)).structuredContent.status).toBe("waiting");
+  expect((await asks())[0]!.change).toEqual({ kind: "event", event: { id: wish.id, title: "one", startAt: `${day(0)}T09:00:00.000Z`, calendar: "Work" }, sends: true, changes: [{ field: "startAt", from: `${day(0)}T09:00:00.000Z`, to: `${day(1)}T11:00:00.000Z` }, { field: "endAt", from: `${day(0)}T10:00:00.000Z`, to: `${day(1)}T12:00:00.000Z` }] });
+  expect(ctx.db.getRecord(wish.id)!.startAt).toBe(`${day(0)}T09:00:00.000Z`);
+  const made = await yes();
+  expect(made).toMatchObject({ recordId: wish.id, changed: true, agent: "codex" });
+  expect(await agent(wish)).toMatchObject({ structuredContent: { status: "done", record: { startAt: `${day(1)}T11:00:00.000Z` } } });
+  await call("POST", `/${account.id}/sync`, {}); await quiet();
+  expect(fake.text("one")).toContain(`DTSTART:${basic(day(1))}T110000Z`);
+  expect(await api("POST", `api/records/${wish.id}/changes/${made.receiptId}/undo`, {})).toMatchObject({ state: "undone" });
+
+  // One that repeats: for as much of the row as the agent has said and the user has seen.
+  const row = { id: named("row", day(1)).id, title: "later", scope: "following" };
+  await agent(row);
+  expect((await asks())[0]!.change).toMatchObject({ scope: "following", sends: true, changes: [{ field: "title", from: "row", to: "later" }] });
+  const { receiptId } = await yes();
+  await vi.waitFor(() => expect(fake.files.size).toBe(4)); await quiet();
+  expect(events().filter(({ title }) => title === "later")).toHaveLength(2);
+  expect(await api("GET", `api/records/${row.id}/changes/${receiptId}`)).toMatchObject({ state: "current", made: "edit" });
+  expect(await api("POST", `api/records/${row.id}/changes/${receiptId}/undo`, {})).toMatchObject({ state: "undone" });
+  expect([fake.files.size, events().filter(({ title }) => title === "row")]).toMatchObject([3, { length: 3 }]);
+
+  // Nobody answered in time: it can do nothing any more, and says which event it was about.
+  await agent({ id: wish.id, title: "Chat" });
+  ctx.db.sqlite.exec("UPDATE agent_asks SET at = at - 7200000, until = until - 7200000 WHERE state = 'waiting'");
+  expect(await api("GET", "api/agent-asks")).toMatchObject({ asks: [], expired: [{ agent: "codex", change: { kind: "event", title: "one" } }] });
+  expect((await agent({ id: wish.id, title: "Chat" })).structuredContent.status).toBe("expired");
+
+  // Somebody was invited after the question, so the yes does nothing.
+  await agent({ id: wish.id, title: "Talk" });
+  const [late] = await asks();
+  put("one", "ATTENDEE:mailto:cy@example.com"); await call("POST", `/${account.id}/sync`, {}); await quiet();
+  expect(await asks()).toEqual([]);
+  expect((await api("POST", `api/agent-asks/${late!.id}`, { answer: "once", digest: late!.digest })).error).toBeTruthy();
+  expect(ctx.db.getRecord(wish.id)!.title).toBe("one");
+  await ended(fake.server);
+});
+
+it("says which projects and views can have a list for their new tasks, and refuses one that is not there", async () => {
+  const project = ctx.db.createRecord({ type: "project", title: "House", provenance: "user_direct" });
+  await call("POST", "", { kind: "ics", address: address() });
+  expect((await call("GET", "")).data.places).toEqual([{ place: `project:${project.id}`, kind: "project", name: "House" }]);
+});
+
+it("reads and changes the tasks of a Google account only after a consent for each of the two", async () => {
+  const fake = new FakeWorkspace();
+  await fake.listen();
+  const google = openGoogleConnection(ctx.db, { endpoints: fake.google.endpoints });
+  useGoogleConnection(ctx.db, google);
+  try {
+    const post = async (route: string, body: object) => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/connectors/google/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify(body) }); return { status: response.status, data: await response.json() }; };
+    const { status, data } = await call("POST", "", { kind: "google", accountId: google.accountId });
+    expect([status >= 400, data.error]).toEqual([true, "Google is not connected for this any more. Connect it again under Connections."]);
+    const tasks = () => ctx.db.listRecords({ type: "task" }).filter(({ provenance }) => provenance === "web");
+    fake.task({ id: "abc", title: "Milk" });
+    await fake.allow(google, "tasks", "read");
+    const { data: { account } } = await call("POST", "", { kind: "google", accountId: google.accountId }), [list] = account.taskLists;
+    expect(account).toMatchObject({ kind: "google", google: { events: false, tasks: false }, calendars: [], taskLists: [{ name: "My tasks", chosen: false, readonly: true }] });
+    const quiet = () => vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false));
+    await call("PATCH", `/${account.id}`, { taskList: list.id, chosen: true }); await quiet();
+    expect(tasks().map(({ title }) => title)).toEqual(["Milk"]);
+    expect((await call("PATCH", `/${account.id}`, { taskList: list.id, writes: true })).status).toBe(400);
+    // The route asks Google for the one scope more, and an agent has no way to it.
+    const { data: { signIn } } = await post("connect", { serviceId: "tasks", capabilities: ["write"] });
+    expect(new URL(signIn.address).searchParams.get("scope")!.split(" ")).toContain("https://www.googleapis.com/auth/tasks");
+    expect((await post("connect", { serviceId: "gmail", capabilities: ["write"] })).status).toBe(400);
+    await fake.allow(google, "tasks", "write");
+    expect((await call("POST", `/${account.id}/look`, {})).data.account).toMatchObject({ google: { tasks: true }, taskLists: [{ readonly: false, writes: false }] });
+    await call("PATCH", `/${account.id}`, { taskList: list.id, writes: true }); await quiet();
+    ctx.db.updateRecord(tasks()[0]!.id, { title: "Oat milk" }, "desktop_ui");
+    await call("POST", `/${account.id}/sync`, {}); await quiet();
+    expect(fake.tasks.get("abc")!.title).toBe("Oat milk");
+    // Taken back: it is only read from the next look on.
+    expect((await post("services/tasks/capabilities", { capability: "write", enabled: false })).status).toBe(200);
+    expect((await call("POST", `/${account.id}/look`, {})).data.account).toMatchObject({ google: { tasks: false }, taskLists: [{ readonly: true }] });
+    expect(JSON.stringify(ctx.db.listAudit())).not.toMatch(/ya29|GOCSPX/);
+  } finally { await google.close(); await fake.close(); }
 });

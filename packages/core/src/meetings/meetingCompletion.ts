@@ -6,11 +6,14 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { noteEdit } from "../db/recordTrash.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
-import { languageFor, type Language } from "../languages.js";
+import { languageFor } from "../languages.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { getSettings } from "../settings/settings.js";
 import type { OneDbRecord } from "../types.js";
-import { pickedNotes } from "./summary.js";
+import { writtenNotes } from "./notes.js";
+import { dayOfMeeting, pickedNotes } from "./summary.js";
+import { meetingTaskKeys } from "./meetingTasks.js";
+import { leftOpen } from "./todos.js";
 import { MISSING_PARTS, SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
 
 const CHOICE = "privacy.meetingAutoSummary";
@@ -42,6 +45,10 @@ CREATE TRIGGER IF NOT EXISTS meeting_completion_policy_${write} AFTER ${write} O
 BEGIN UPDATE meeting_completion_policy SET generation=generation+1 WHERE lane=1; END;
 `).join("")}`;
 
+/** A summary that nobody has touched for this long is no news any more. */
+const FOLLOW_UP_MS=30*86_400_000;
+/** `todos` and `questions` are how many are left. Neither is there when nothing is. */
+export interface MeetingNotice { id:string; at:string; recordId:string; title:string; todos?:number; questions?:number }
 export type MeetingCompletionState = "waiting_transcript"|"transcribing"|"done"|"no_summary"|"cancelled"|"failed";
 export const SPEECH_FAILURES=["authorizationNotDetermined","authorizationDenied","authorizationRestricted","authorizationUnknown","invalidLocale","invalidFile","invalidTimeout","invalidRequest","unavailable","onDeviceUnsupported","busy","recognitionFailed","emptyTranscript","transcriptTooLarge","responseTooLarge","timedOut","fileTooLarge","helperUnavailable"] as const;
 export type SpeechFailure=typeof SPEECH_FAILURES[number];
@@ -90,10 +97,6 @@ function source(db:OneDb,record:OneDbRecord,attachmentId:string) {
 }
 const failureOf=(value:unknown):SpeechFailure|undefined=>typeof value==="string"&&SPEECH_FAILURES.includes(value as SpeechFailure)?value as SpeechFailure:undefined;
 const statusOf = (row:Row):MeetingCompletionStatus=>({state:row.state,createdAt:row.created_at,...(row.finished_at&&{finishedAt:row.finished_at}),...(row.state==="failed"&&failureOf(row.failure_reason)&&{reason:failureOf(row.failure_reason)}),...(row.speech_language&&{language:row.speech_language})});
-const labels:Record<Language,readonly [string,string,string]>={en:["Decisions","To do","Main points"],ko:["결정 사항","할 일","주요 내용"],ja:["決定事項","やること","主なポイント"],
-  "zh-Hans":["决定","待办","要点"],"zh-Hant":["決定","待辦事項","重點"],es:["Decisiones","Pendientes","Puntos principales"],"pt-BR":["Decisões","A fazer","Pontos principais"],
-  fr:["Décisions","À faire","Points principaux"],de:["Entscheidungen","Zu erledigen","Wichtigste Punkte"],sv:["Beslut","Att göra","Huvudpunkter"]};
-
 /** Enroll only a successful, exact-lease finalization; called inside its DB transaction. No generic record update calls this. */
 export function enrollMeetingCompletion(db:OneDb,record:OneDbRecord,attachmentId:string,now:string,language?:string):void {
   // Nothing is enrolled while Solum is incognito: a completion would transcribe and write the record by itself.
@@ -300,9 +303,7 @@ export class MeetingCompletion {
       const lines=[...spoken,...missing.map(ms=>({ms,speaker:"Speech",text:MISSING_PARTS[locale]}))].sort((a,b)=>(a.ms??0)-(b.ms??0));
       if(lines.reduce((sum,line)=>sum+line.text.length,0)>TRANSCRIPT_LIMITS.characters||lines.reduce((sum,line)=>sum+Buffer.byteLength(line.text,"utf8"),0)>2*1024*1024)return this.finish(row.record_id,"failed",now.toISOString(),"transcriptTooLarge");
       const transcript=withTranscript(record.body,lines,TRANSCRIPT_HEADINGS[locale]);
-      const notes=pickedNotes(spoken.map(({text})=>({speaker:"",text})));
-      const text=[notes.decisions,notes.todos,notes.points].flatMap((items,i)=>items.length?
-        [`**${labels[locale][i]}**\n\n${items.map(item=>"- "+item).join("\n")}`]:[]).join("\n\n");
+      const text=writtenNotes(pickedNotes(spoken.map(({ms,text})=>({...(ms!==undefined&&{ms}),speaker:"",text})),dayOfMeeting(this.db,record)),locale);
       const body=text?withSummary(transcript,text,SUMMARY_HEADINGS[locale]):transcript;
       if(!this.valid(row))return this.finish(row.record_id,"cancelled",now.toISOString());
       noteEdit(this.db.sqlite,record.id,"solum", [["body",body]]);
@@ -310,13 +311,22 @@ export class MeetingCompletion {
       return this.finish(row.record_id,text?"done":"no_summary",now.toISOString());
   }
 
-  /** A stable completion notice; no audio, transcript or private source digest leaves this local record. */
-  notices():{id:string;at:string;recordId:string;title:string}[] {
-    return (this.db.sqlite.prepare("SELECT record_id,finished_at FROM meeting_completion WHERE state='done' AND workspace_key=? ORDER BY finished_at DESC").all(workspaceKey(this.db)) as {record_id:string;finished_at:string}[])
-      .flatMap(row=>{
-        const record=this.db.getRecord(row.record_id);
-        return record&&summaryOf(record.body)?[{id:`meeting-summary:${row.record_id}`,at:row.finished_at,recordId:row.record_id,title:record.title}]:[];
-      });
+  /**
+   * One notice for the summary of a meeting; no audio, transcript or private source digest leaves this local record. While something in it
+   * is to be done or decided it says how much, and it is over when all of that is ticked or has its task. A summary that never had
+   * anything to follow up is told once it is there. One that the user has asked for and saved is told only for what is left to do in it.
+   */
+  notices(now=new Date()):MeetingNotice[] {
+    const {sqlite}=this.db,done=new Map((sqlite.prepare("SELECT record_id,finished_at FROM meeting_completion WHERE state='done' AND workspace_key=? ORDER BY finished_at DESC").all(workspaceKey(this.db)) as {record_id:string;finished_at:string}[]).map(row=>[row.record_id,row.finished_at]));
+    // Only a summary that Solum has written since it gives these boxes has them, so older ones and those of an import are no news.
+    const kept=sqlite.prepare("SELECT id FROM records WHERE type='event' AND json_extract(properties,'$.kind')='meeting' AND updated_at>=? AND body LIKE '%- [ ] %' ORDER BY start_at DESC").all(new Date(now.getTime()-FOLLOW_UP_MS).toISOString()).map(row=>row.id as string);
+    return [...new Set([...done.keys(),...kept])].flatMap(id=>{
+      const record=this.db.getRecord(id);
+      if(!record||!summaryOf(record.body))return [];
+      const at=done.get(id),open=leftOpen(record.body,meetingTaskKeys(this.db,id)).filter(item=>at!==undefined||item.done===false),questions=open.filter(({part})=>part==="questions").length;
+      if(!open.length&&(at===undefined||leftOpen(record.body,new Set(),true).length))return [];
+      return [{id:`meeting-summary:${id}`,at:at??record.endAt??record.startAt??record.updatedAt,recordId:id,title:record.title,...(open.length&&{todos:open.length-questions,questions})}];
+    });
   }
   /** At-most-once announcement across windows/restarts. The bell remains regardless of delivery. */
   claimNotice(id:string,now=new Date()):boolean {
