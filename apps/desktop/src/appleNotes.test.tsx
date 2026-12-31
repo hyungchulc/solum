@@ -92,7 +92,7 @@ it('has what macOS needs to ask the user, and nothing more',()=>{
   const read = (name:string) => readFileSync(join(import.meta.dirname,'../src-tauri',name),'utf8')
   expect(read('Info.plist')).toMatch(/<key>NSAppleEventsUsageDescription<\/key><string>[^<]{20,}<\/string>/)
   expect(JSON.parse(read('tauri.conf.json')).bundle.macOS).toEqual({entitlements:'./Entitlements.plist'})
-  expect([...read('Entitlements.plist').matchAll(/<key>([^<]*)<\/key>/g)].map(([,key])=>key)).toEqual(['com.apple.security.automation.apple-events','com.apple.security.personal-information.location'])
+  expect([...read('Entitlements.plist').matchAll(/<key>([^<]*)<\/key>/g)].map(([,key])=>key)).toEqual(['com.apple.security.automation.apple-events','com.apple.security.device.audio-input','com.apple.security.personal-information.location'])
   // codesign can refuse a file of entitlements that has a comment.
   expect(read('Entitlements.plist')).not.toContain('<!--')
 })
