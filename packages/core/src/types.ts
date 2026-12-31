@@ -465,6 +465,7 @@ export interface SchedulerJob {
   lastRunAt?: string;
   lastStatus?: SchedulerRunRecord["status"];
   lastSummary?: string;
+  lastProblems?: SchedulerRunRecord["problems"];
 }
 
 /** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
@@ -491,6 +492,8 @@ export interface SchedulerRunRecord {
   /** "stopped" by the user, which is no failure. */
   status: "ok" | "error" | "stopped";
   summary: string;
+  /** Of one that failed: what its first lines are, with the key of each that Solum wrote, so that the app can say it in its own language. None from before Solum kept them. */
+  problems?: (string | SolumText)[];
   metrics: Record<string, number | string>;
   /** How many steps it has, when the job has some. */
   steps?: number;

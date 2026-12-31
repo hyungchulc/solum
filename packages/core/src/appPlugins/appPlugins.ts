@@ -50,7 +50,7 @@ export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "d
   /** What nothing keeps it from, as the user was told before the yes. */
   gaps: PluginGap[];
   /** Its jobs as the scheduler has them. `on` is the switch of each one there, whatever the plugin itself may do. */
-  jobs: (Pick<SchedulerJob, "schedule" | "lastRunAt" | "lastStatus" | "lastSummary"> & { id: string; title: string; on: boolean })[];
+  jobs: (Pick<SchedulerJob, "schedule" | "lastRunAt" | "lastStatus" | "lastSummary" | "lastProblems"> & { id: string; title: string; on: boolean })[];
   note?: AppPluginNote;
 };
 
@@ -259,8 +259,8 @@ export class AppPlugins {
     const jobs = contributes.jobs.length ? this.scheduler?.pluginJobs(id) ?? [] : [];
     return {
       id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), gaps: terms?.gaps ?? BEFORE,
-      jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary }) => ({
-        id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary }),
+      jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary, lastProblems }) => ({
+        id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary, ...(lastProblems && { lastProblems }) }),
       }))),
       ...(note && { note }),
     };

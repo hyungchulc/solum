@@ -651,7 +651,7 @@ export const api = {
   /** Stops it, or throws away what it has read. */
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
-  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
+  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string; most?:number}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
   /** What an export of everything would have now. */
   exportPlan: async() => (await request<{plan:ExportPlan}>('export/plan')).plan,

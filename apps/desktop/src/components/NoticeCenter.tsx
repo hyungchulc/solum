@@ -9,7 +9,7 @@ import { nativeNotices } from '../nativeNotices'
 import { openedModels } from '../openedModels'
 import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
-import { lateReason, lateText } from '../runText'
+import { failureText, lateReason, lateText } from '../runText'
 import { cliNames } from './DoctorPanel'
 import { formatBytes, SpaceUsed } from './StoragePanel'
 import { useOnline } from './OfflineNotice'
@@ -75,7 +75,7 @@ function useWords(memory:MemorySystemKind) {
         // What to do comes first, because long words of a program are cut off.
         return {title:all.length>1?t('{count} jobs failed',{count:formatNumber(locale,all.length)}):t('{job} failed',{job:all[0]}),
           detail:[notice.runs>1&&t('{count} failed runs since {time}.',{count:formatNumber(locale,notice.runs),time:formatMoment(locale,notice.since)}),
-            notice.signIn&&t('Sign in to {programs} again, then it can go on at the next time.',{programs:notice.signIn.join(', ')}),all.length>1&&all.join(', ')+'.',notice.summary].filter(Boolean).join(' ')}
+            notice.signIn&&t('Sign in to {programs} again, then it can go on at the next time.',{programs:notice.signIn.join(', ')}),all.length>1&&all.join(', ')+'.',failureText(notice,locale)].filter(Boolean).join(' ')}
       }
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
       case 'job_done': return notice.taskId?{title:t('{job}: a Task waits for you',{job:notice.job.name}),detail:t('Nothing has started. Look at it, then approve or cancel it.')}:notice.ended?{title:t('{job} has ended',{job:notice.job.name}),detail:t('The model said that what you wait for is true. Its last answer is with the runs of the job, in the Scheduler.')}:{title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}

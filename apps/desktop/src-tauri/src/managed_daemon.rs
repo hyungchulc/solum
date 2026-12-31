@@ -796,6 +796,16 @@ fn configure_daemon_env(command: &mut Command, home: &Path, work: &Path, port: u
     Some(())
 }
 
+/// Where Ollama answers, when the person has set that for the apps of this computer (`launchctl setenv
+/// OLLAMA_HOST …` on a Mac). solumd counts every other computer as one that things leave to. An address
+/// with a name or a password in it stays out, and Ollama is then asked on this computer.
+fn ollama_host(value: Option<std::ffi::OsString>) -> Option<String> {
+    let value = value?.into_string().ok()?;
+    let value = value.trim();
+    let plain = |byte: u8| byte.is_ascii_graphic() && byte != b'@';
+    (!value.is_empty() && value.len() <= 255 && value.bytes().all(plain)).then(|| value.to_owned())
+}
+
 fn launch(
     root: &Path,
     home: &Path,
@@ -835,6 +845,9 @@ fn launch(
     #[cfg(target_os = "linux")]
     crate::linux_session::pass_on(&mut command);
     configure_bundled_speech(&mut command, root);
+    if let Some(address) = ollama_host(std::env::var_os("OLLAMA_HOST")) {
+        command.env("OLLAMA_HOST", address);
+    }
     if let Some(id) = orders.cancel_restore {
         // solumd calls it off before anything else, or does not start.
         command.env("SOLUM_CANCEL_RESTORE", id);
@@ -1934,6 +1947,20 @@ mod tests {
         }
         assert!(!valid_username(""));
         assert!(!valid_username(&"a".repeat(256)));
+    }
+
+    #[test]
+    fn passes_on_only_a_plain_address_of_ollama() {
+        let read = |value: &str| ollama_host(Some(value.into()));
+        for address in ["0.0.0.0", "192.0.2.4:11434", "http://studio.local:11434", "[::1]:11434"] {
+            assert_eq!(read(address).as_deref(), Some(address));
+        }
+        assert_eq!(read(" 192.0.2.4 ").as_deref(), Some("192.0.2.4"));
+        for refused in ["", "  ", "http://me:secret@studio.local", "a b", "a\nb", "ä.local"] {
+            assert_eq!(read(refused), None);
+        }
+        assert_eq!(read(&"a".repeat(256)), None);
+        assert_eq!(ollama_host(None), None);
     }
 
     #[cfg(unix)]

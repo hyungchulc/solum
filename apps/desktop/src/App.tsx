@@ -13,7 +13,7 @@ import { Mark, SegmentedControl, StatusDot, errorMessage } from './components/ui
 import { OpenReport, Part } from './components/Part'
 import { Dialogs, Pages } from './components/Parts'
 import { KeptWords } from './components/KeptWords'
-import { WorkspaceFacts } from './components/WorkspaceFacts'
+import { diskText, WorkspaceFacts } from './components/WorkspaceFacts'
 import { LayoutDashboard, Maximize2, X } from 'lucide-react'
 import { FirstScreen } from './components/FirstScreen'
 import { HomeView } from './components/HomeView'
@@ -822,7 +822,7 @@ export default function App() {
             if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
-          {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
+          {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{diskText(data.workspaceFilesystem,t)}</span></div>}
           <RecordingProblem/>
           <KeptWords workspace={data.workspaceKey} session={data.incognito?.session?.id}/>
           <IncognitoBar state={data.incognito} asking={leaving} ask={setLeaving} note={incognitoNote} seen={()=>setIncognitoNote('')} left={(state,discarded)=>{

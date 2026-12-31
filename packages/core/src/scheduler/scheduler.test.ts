@@ -635,6 +635,18 @@ describe("runDue", () => {
     expect(runs.map((run) => [run.jobId, run.status])).toEqual([["nightly_maintenance", "ok"], ["extra", "error"]]);
   });
 
+  it("keeps why a run failed with the key of what Solum wrote, and as it came otherwise", async () => {
+    await engine.toggleJob("backup", true);
+    const failed = await engine.runJobNow("backup", hub);
+    expect(failed).toMatchObject({ status: "error", summary: "Choose a folder for backups first.", problems: [{ key: "Choose a folder for backups first." }] });
+    expect((await engine.getJob("backup"))!.lastProblems).toEqual(failed.problems);
+    // A restart reads the same.
+    expect((await new SchedulerEngine(db).listJobs()).find(({ id }) => id === "backup")!.lastProblems).toEqual(failed.problems);
+    vi.spyOn(MemoryHub.prototype, "requireReachable").mockImplementationOnce(() => { throw new Error("EIO: made up"); });
+    expect(await engine.runJobNow("nightly_maintenance", hub)).toMatchObject({ status: "error", problems: expect.arrayContaining(["EIO: made up"]) });
+    expect((await engine.runJobNow("retrieval_eval", hub)).problems).toBeUndefined();
+  });
+
   it("runs nothing on its own while safe mode is on, though a job the user runs now still runs, and catches up once after", async () => {
     setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z"));
     expect(await engine.nextRuns(at(11, 9))).toEqual({});

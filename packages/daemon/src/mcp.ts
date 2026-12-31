@@ -426,7 +426,7 @@ const TOOLS: Record<string, Tool> = {
     // What a user has named a job of their own can say more than any agent has to know.
     // Agents have no way to app plugins, and what one says about its run is no text for a model.
     run: async (_args, ctx) => ({
-      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own" && type !== "app_plugin"),
+      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own" && type !== "app_plugin").map(({ lastProblems: _, ...job }) => job),
       runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own" && jobType !== "app_plugin").slice(0, 20),
     }),
   },

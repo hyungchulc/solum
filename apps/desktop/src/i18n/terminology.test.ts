@@ -65,6 +65,16 @@ describe('terminology consistency', () => {
     }
   })
 
+  it('sends nobody to a file of the repository or to a variable that the packaged app does not read', () => {
+    // The one text is shown only where Solum runs from its source, and the other is of the check that `solum doctor` makes too.
+    const source = ['To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.', "Workspace is on a network filesystem. SQLite's WAL mode can be corrupted there; move the workspace to a local disk, or set SOLUM_ALLOW_NETWORK_WORKSPACE=1 to accept the risk.", 'It is on by the variable SOLUM_SAFE_MODE, so it cannot be switched off here.']
+    for (const catalog of [en, ko, ja] as Catalog[]) expect(Object.entries(catalog).filter(([key, value]) => /\bdocs\/|SOLUM_[A-Z]/.test(value) && !source.includes(key)).map(([key]) => key)).toEqual([])
+  })
+
+  it('speaks of no capture where also the versions of a page and other things are meant', () => {
+    for (const key of ['There is nothing to remove.', 'The oldest is from {date}.'] as const) expect(ko[key]).not.toContain('캡처')
+  })
+
   it('uses the Korean product name 메모리 포레스트 and keeps Agent Memory Forest in English', () => {
     expect(Object.entries(ko).filter(([, value]) => /(?<!Agent )Memory Forest/.test(value)).map(([key]) => key)).toEqual([])
     expect(ko['Memory Forest']).toBe('메모리 포레스트')

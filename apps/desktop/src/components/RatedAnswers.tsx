@@ -12,7 +12,7 @@ import { modelName } from '../modelChoice'
 import { Disclosure, errorMessage, Modal, stamp, useAction } from './ui'
 
 /** The answers that the user did not like, with what they were made from, so that it shows whether the model, the rules or the memory was at fault. */
-export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, close }: { models: Bootstrap['models']; /** Not where no chat can be opened. */ open?: (chat: string) => void; close: () => void }) {
+export const RatedAnswers = dialogPart(function RatedAnswers({ models, close }: { models: Bootstrap['models']; close: () => void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [answers, setAnswers] = useState<RatedAnswer[]>()
@@ -39,7 +39,6 @@ export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, clo
         {!!answer.pages.length && <Disclosure title={t('Memory pages ({count})', { count: answer.pages.length })}><ul>{answer.pages.map(page => <li key={page} className="break-all">{page}</li>)}</ul></Disclosure>}
         {!!answer.context.length && <Disclosure title={t('Context ({count})', { count: answer.context.length })}>{answer.context.map((text, index) => <p key={index} className="mt-2 break-words">{text}</p>)}</Disclosure>}
         {!!answer.rules?.length && <RulesUsed ids={answer.rules} models={models}/>}
-        {open && <button type="button" className="btn" onClick={() => { close(); open(answer.conversationId) }}>{t('Open the chat “{title}”', { title: answer.chat })}</button>}
       </li>)}</ul>
       <div className="space-y-1"><button type="button" className="btn" disabled={!!busy} onClick={event => void save(event.isTrusted)}><Download/>{t('Save as JSONL for other tools')}</button>
         <p className="muted">{t('Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.')}</p></div>

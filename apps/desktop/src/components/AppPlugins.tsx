@@ -7,7 +7,8 @@ import { errorText } from '../i18n/said'
 import { jobSchedule } from '../../../../packages/core/src/appPlugins/jobs'
 import { describeSchedule } from '../schedule'
 import { dialogPart } from './Part'
-import { Disclosure, Modal, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
+import { lastFailure } from '../runText'
+import { Disclosure, GuideLink, Modal, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 const permissions:Record<PluginPermission,{title:MessageKey;text:MessageKey}> = {
   'records.search':{title:'Find records',text:'It gets the title, the date and a part of the text of tasks, notes, events with their meetings, projects and artifacts that fit its search. It never gets captures of the screen.'},
@@ -28,10 +29,10 @@ function Adds({contributes:{commands,panels}}:Pick<AppPluginInfo,'contributes'>)
 function Jobs({plugin:{jobs,note}}:{plugin:AppPluginInfo}) {
   const {t,locale} = useI18n()
   if (!jobs.length) return null
-  return <ul className="space-y-1" aria-label={t('Run by itself')}>{jobs.map(({id,title,schedule,on,lastRunAt,lastStatus,lastSummary})=><li key={id} className="break-words">
+  return <ul className="space-y-1" aria-label={t('Run by itself')}>{jobs.map(({id,title,schedule,on,lastRunAt,lastStatus,lastSummary,lastProblems})=><li key={id} className="break-words">
     {title}<span className="muted">{[describeSchedule(schedule,locale,t),...(on?[]:[t('Off')]),lastRunAt?t('Last run: {date}',{date:stamp(lastRunAt,locale)}):t('No runs yet')].map(part=>' · '+part)}</span>
     {/* The note above says why in the language of the app, until the plugin has worked again. */}
-    {lastStatus==='error' && <p role="alert" className="whitespace-pre-wrap">{t('Last run failed.')} {lastSummary!==note?.error && lastSummary}</p>}</li>)}</ul>
+    {lastStatus==='error' && <p role="alert" className="whitespace-pre-wrap">{t('Last run failed.')} {lastSummary!==note?.error && lastFailure({lastSummary,lastProblems},locale)}</p>}</li>)}</ul>
 }
 
 /** What the Node.js of this computer does not keep a plugin from. solumd has tried that out, and does not go by the version. */
@@ -78,7 +79,7 @@ function AddPlugin({look,busy,error}:{look:(dir:string)=>Promise<boolean>;busy:b
       <input className="field flex-1 !min-w-40" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} spellCheck={false} value={dir} disabled={busy} onChange={event=>setDir(event.target.value)}/>
       <button className="btn" disabled={busy||!dir.trim()}>{t(busy?'Looking…':'Look at it')}</button>
     </div>
-    <p className="muted">{t('Solum only reads the folder first, and shows you what it is. Nothing runs before your yes. How to make a plugin is in docs/plugins.md.')}</p>
+    <p className="muted">{t('Solum only reads the folder first, and shows you what it is. Nothing runs before your yes.')} <GuideLink file="plugins.md"/></p>
     {error && <p role="alert">{error}</p>}
   </form>
 }
