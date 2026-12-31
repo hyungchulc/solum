@@ -121,11 +121,14 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
   }
   let expected=cached?.source_digest,saved=false;
   const after=cached?.through_id??0;
-  const older=bottom?rows(db,id,localOnly,after,bottom,true):[],olderVersion=digest(older),source=packOlder(older,budget),sourceIds=source.map(row=>row.id);
   const pending=count(after,bottom);
+  // When a turn is about to fall out, those behind it that go along for now are put in too, except for the newer half. Else each message
+  // of a long conversation would push out one more, and so ask a model twice for years.
+  const until=pending?Math.max(bottom,packRecent(all,{...budget,recent:Math.floor(budget.recent/2)}).bottom):0;
+  const older=pending?rows(db,id,localOnly,after,until,true):[],olderVersion=digest(older),source=packOlder(older,budget),sourceIds=source.map(row=>row.id);
   const current=()=>!!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)&&
     // A Task that ends meanwhile adds its results behind these. That changes nothing of what went along.
-    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(bottom?rows(db,id,localOnly,after,bottom,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
+    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(pending?rows(db,id,localOnly,after,until,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
   const key=JSON.stringify([id,scope]),known=failures.get(db)??new Map<string,Failed>(),before=known.get(key),same=before?.after===after?before:undefined;
   failures.set(db,known);
   const waits=!!same&&same.times>=MOST_FAILURES&&same.bottom===bottom;
@@ -145,7 +148,7 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
           VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id,scope) DO UPDATE SET first_id=excluded.first_id,through_id=excluded.through_id,covered_count=excluded.covered_count,source_digest=excluded.source_digest,summary=excluded.summary,model=excluded.model`)
           .run(id,scope,first,through,covered,chain,summary,model);
         expected=chain;saved=true;known.delete(key);
-        return earlier(summary,covered,Math.max(0,pending-sourceIds.length));
+        return earlier(summary,covered,count(through,bottom));
       });
     }};
 }

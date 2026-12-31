@@ -48,6 +48,23 @@ describe("single Home history continuity",()=>{
       expect(after.compact?.text).toContain("Earlier decision and later notes");
     }finally{db.close();await rm(dir,{recursive:true,force:true});}
   });
+  it("asks for a synopsis only now and then once a conversation is long, and still leaves no turn out",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"solum-often-synopsis-")),db=new OneDb({workspaceDir:dir});
+    try{
+      const chats=new Conversations(db);let id:string|undefined,asked=0;const covered=new Set<number>();
+      for(let i=0;i<120;i++){
+        id=chats.add(id,{message:`Question ${i} ${"x".repeat(300)}`,reply:`Reply ${i} ${"y".repeat(1200)}`,modelUsed:"claude",onDevice:false,context:[],files:[]})!.id;
+        const now=prepareHomeContinuity(db,id,false)!;
+        if(now.compact){asked++;for(const one of now.compact.sourceIds)covered.add(one);expect(now.save(`Up to ${i}`,"claude")?.text).toContain("0 older turn(s) still awaiting");}
+        // Each turn goes along as it is, or in the synopsis.
+        const next=prepareHomeContinuity(db,id,false)!,words=next.recent.map(({text})=>text).join("\n");
+        expect(next.compact).toBeUndefined();expect(next.pending).toBe(0);
+        chats.turns(id).forEach(turn=>expect(covered.has(turn.id!)||words.includes(turn.message)).toBe(true));
+        expect(covered.has(chats.lastTurn(id)!)).toBe(false);
+      }
+      expect(asked).toBeGreaterThan(8);expect(asked).toBeLessThan(20);
+    }finally{db.close();await rm(dir,{recursive:true,force:true});}
+  });
   it("follows the window of the model, and keeps a synopsis through a larger one",async()=>{
     const dir=await mkdtemp(join(tmpdir(),"solum-window-context-")),db=new OneDb({workspaceDir:dir});
     try{
