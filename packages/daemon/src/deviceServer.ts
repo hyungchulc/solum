@@ -178,7 +178,10 @@ export class DeviceServer {
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse, server: http.Server) {
     let status = 200, body: object, headers: http.OutgoingHttpHeaders = {};
-    const clocks = this.clocks.get(req.socket)!, over = setTimeout(() => req.socket.end("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n", () => req.socket.destroy()), requestMs);
+    const clocks = this.clocks.get(req.socket)!, over = setTimeout(() => {
+      if (res.headersSent) req.socket.destroy();
+      else req.socket.end("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n", () => req.socket.destroy());
+    }, requestMs);
     clocks.asked = over;
     req.once("end", () => clearTimeout(over));
     try {
@@ -197,9 +200,12 @@ export class DeviceServer {
     const text = JSON.stringify(body), always = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" };
     // The device has kept the answer with this mark, so it need not come again over a phone line when nothing is different.
     const mark = status === 200 && req.method === "GET" ? `"${createHash("sha256").update(text).digest("base64url")}"` : undefined, same = mark !== undefined && marksOf(req).includes(mark);
-    if (same) res.writeHead(304, { ...always, ETag: mark }).end();
-    else res.writeHead(status, { ...headers, ...(mark && { ETag: mark }), ...always, "Content-Type": "application/json; charset=utf-8" }).end(text);
-    // What is still coming is not kept, but read, so that the other side gets the answer.
+    if (same) res.writeHead(304, { ...always, ETag: mark });
+    else res.writeHead(status, { ...headers, ...(mark && { ETag: mark }), ...always, "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text) }).write(text);
+    // What is still coming is not kept, but read before the connection ends. A system that ends one with something unread takes the answer away
+    // from the other side, and Windows always does.
+    const end = () => res.end();
+    if (req.complete) end(); else req.once("end", end).once("close", end);
     req.resume();
   }
 

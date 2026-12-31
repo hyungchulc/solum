@@ -354,7 +354,7 @@ describe("iMessage", () => {
   const withModel = async () => {
     const bin = path.join(workspaceDir, "bin"), asked = path.join(workspaceDir, "asked");
     await mkdir(bin);
-    await writeFile(path.join(bin, "claude"), `#!${process.execPath}\nconst fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); console.log(JSON.stringify({ type: "result", is_error: false, result: "An answer" }));`, { mode: 0o755 });
+    runnable(path.join(bin, "claude"), `#!${process.execPath}\nconst fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); console.log(JSON.stringify({ type: "result", is_error: false, result: "An answer" }));`);
     vi.stubEnv("PATH", bin);
     updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
     return async () => (await readFile(asked, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);

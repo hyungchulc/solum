@@ -47,7 +47,8 @@ beforeEach(() => {
   asked = []; items = new Map(); does = () => 0;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
-afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
+// Windows lets go of a program that was ended only a moment later.
+afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("a program that keeps passwords", () => {
   /** Writes down each start, and then does what the test wants. */
@@ -92,7 +93,10 @@ describe("a program that keeps passwords", () => {
   });
 });
 
-describe("a keychain that does not answer", () => {
+/** The keychain and its rules for a folder are only on a Mac. What stands behind it on Windows is in windowsCredentialManager.test.ts. */
+const withKeychain = process.platform !== "win32";
+
+describe.runIf(withKeychain)("a keychain that does not answer", () => {
   it.each([[29, "it would have to ask"], [36, "it may not ask"], [51, "the password was wrong"], [128, "the person said no"], [77, "nobody knows the code"]])("is asked no more after exit code %i (%s), until the person wants that", async (status) => {
     await passwords().add("token", "made up");
     asked = []; does = () => status;
@@ -179,7 +183,7 @@ describe("a keychain that does not answer", () => {
   });
 });
 
-describe("whether a password is saved", () => {
+describe.runIf(withKeychain)("whether a password is saved", () => {
   it("is known without a question, also after a restart and for one from before the keychain, and is put right by an answer", async () => {
     await passwords().add("token", "made up");
     mkdirSync(join(dir, "credentials-old")); writeFileSync(join(dir, "credentials-old", "early"), "made up");
@@ -208,13 +212,13 @@ describe("what needs a password", () => {
     expect(await list()).toEqual([]);
     does = () => LOCKED;
     for (const folder of ["credentials", "credentials-mcp", "credentials-models"]) await passwords(folder).get("token").catch(() => {});
-    expect(await list()).toEqual([{ id: expect.stringMatching(/^passwords:/), kind: "passwords_locked", at: expect.any(String), seen: false }]);
+    expect(await list()).toEqual([{ id: expect.stringMatching(/^passwords:/), kind: "passwords_locked", at: expect.any(String), seen: false, ...(!withKeychain && { windows: true }) }]);
     does = () => 0;
     await gate().tryAgain();
     expect(await list()).toEqual([]);
   });
 
-  it("keeps Google connected, asks nothing for a look at it, and can go on afterwards", async () => {
+  it.runIf(withKeychain)("keeps Google connected, asks nothing for a look at it, and can go on afterwards", async () => {
     const credentials = passwords(CONNECTOR_CREDENTIALS_FOLDER), store = new ConnectorStore(db), scope = "https://www.googleapis.com/auth/gmail.readonly", google = () => new GoogleConnection(db, credentials);
     store.markConfigured("google"); store.markServiceRequested("google", "gmail");
     store.markAuthenticated("google", { serviceId: "gmail", scopes: [scope], capabilities: ["read"], account: "owner@example.com" });
@@ -236,7 +240,7 @@ describe("what needs a password", () => {
     expect([one.accountEvidence(), one.currentAccount()?.state]).toEqual([{ bound: false, scopes: [], needsReview: false }, "needs_reauth"]);
   });
 
-  it("keeps a key for a model and a server with a secret, says why they wait, and still lets the person remove them", async () => {
+  it.runIf(withKeychain)("keeps a key for a model and a server with a secret, says why they wait, and still lets the person remove them", async () => {
     const keys = onAMac(new ApiKeys(db), "credentials-models"), servers = onAMac(new McpServers(db), "credentials-mcp");
     await keys.save("openai-api", "sk-proj-Made0Up1Key2For3Tests", API_BILLING_TERMS);
     db.sqlite.prepare("UPDATE model_api_keys SET models = ?, chosen = ?").run(JSON.stringify([{ id: "m", name: "M" }]), '["m"]');
@@ -252,7 +256,7 @@ describe("what needs a password", () => {
     await vi.waitFor(() => expect(items.size).toBe(0));
   });
 
-  it("does not use a key that was removed while the keychain was asked for it", async () => {
+  it.runIf(withKeychain)("does not use a key that was removed while the keychain was asked for it", async () => {
     const keys = onAMac(new ApiKeys(db), "credentials-models"), question = late();
     await keys.save("openai-api", "sk-proj-Made0Up1Key2For3Tests", API_BILLING_TERMS);
     db.sqlite.prepare("UPDATE model_api_keys SET models = ?, chosen = ?").run(JSON.stringify([{ id: "m", name: "M" }]), '["m"]');
