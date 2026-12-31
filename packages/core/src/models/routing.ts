@@ -5,7 +5,7 @@ import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCatego
 import { namedChoice, namedModelRows, ledgerOf, providerOfChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
-import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
+import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
@@ -20,6 +20,7 @@ import { withModelUse } from "./modelDeletionGuard.js";
 import { ApiKeys } from "./apiKeys.js";
 import { apiChoice } from "./apiVendors.js";
 import { CliStart } from "./cliStart.js";
+import { liveThrough } from "./liveAnswer.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -52,13 +53,13 @@ export interface Routing {
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
 export function classifyTask(message: string): ModelTask {
-  if (/```|\b(code|coding|bugs?|debug|function|typescript|javascript|python|swift|rust|sql|regex|refactor|compile|stack trace)\b|코드|코딩|버그|함수|리팩터|컴파일|(?<![A-Za-zァ-ヶー証])コード|コーディング|バグ|関数|リファクタ|コンパイル/i.test(message)) {
+  if (/```|\b(code|coding|bugs?|debug|function|typescript|javascript|python|swift|rust|sql|regex|refactor|compile|stack trace)\b|(?<!바)코드|코딩|버그|디버깅|함수|리팩[터토]|컴파일|파이썬|자바스크립트|타입스크립트|정규 ?(표현)?식|(?<![A-Za-zァ-ヶー証])コード|コーディング|バグ|関数|リファクタ|コンパイル|デバッグ|パイソン|正規表現|スタックトレース/i.test(message)) {
     return "coding";
   }
-  if (message.length > 600 || /\b(analy[sz]e|analysis|compare|comparison|evaluate|trade-?offs?|strategy|pros and cons)\b|분석|비교|평가|전략|장단점|分析|比較|評価|戦略|長所と短所/i.test(message)) {
+  if (lengthOf(message) > 600 || /\b(analy[sz]e|analysis|compare|comparison|evaluate|trade-?offs?|strategy|pros and cons)\b|분석|비교|평가|전략|장단점|장점과 ?단점|트레이드 ?오프|分析|比較|評価|戦略|長所と短所|トレードオフ/i.test(message)) {
     return "analysis";
   }
-  return message.length <= 60 ? "quick_lookup" : "chat";
+  return lengthOf(message) <= 60 ? "quick_lookup" : "chat";
 }
 
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
@@ -89,7 +90,7 @@ export function chosenNow(db: OneDb, picked?: string): string {
 }
 
 const SUMMARY = /\b(summari[sz]e|summary)\b|요약|간추려|要約|まとめて/i;
-const WRITING = /\b(write|draft|rewrite|rephrase|proofread)\b|작성해|초안|다듬어|써 ?줘|書いて|下書き|添削/i;
+const WRITING = /\b(write|draft|rewrite|rephrase|proofread)\b|작성해|초안|다듬어|교정 ?(봐|해)|(?<![애힘])써 ?(줘|주)|書いて|書き直|言い換え|下書き|添削|校正/i;
 /** The role that a message is for. It is finer than the task, which also decides about the rules that go along. */
 export const roleOf = (message: string, task: ModelTask): ModelRole => task === "coding" ? task : SUMMARY.test(message) ? "summary" : WRITING.test(message) ? "writing" : task;
 
@@ -372,7 +373,10 @@ export async function runRouted(
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
-    const send: Send = async (request, options = {}) => {
+    let ended: string | undefined;
+    // The callers count letters, and how many of them make a token depends on the language.
+    let went = "";
+    const send: Send = async (request, { live: shown, ...options } = {}) => {
       // A local-only place is proven by askModel on its exact destination — verified on this computer right before the call —
       // before the final callback runs. Unknown, changed and remote-only destinations are refused there.
       const place = localOnly ? { at: "here" as const } : await placeOf(modelId);
@@ -383,9 +387,13 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
+      // What another request or another model has written is not this answer.
+      shown?.text(undefined);
+      // The words of a service are covered in private mode until the end of a placeholder is there.
+      const live = shown && cover ? liveThrough(shown, (text) => cover.showPart(text)) : shown;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
       const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, options.turn) : undefined;
-      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, check: () => {
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -397,16 +405,18 @@ export async function runRouted(
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
+        went += rules + prompt;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
-      } })).catch((error: unknown) => {
+      } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {
         start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;
       });
       start?.end("answered");
+      ended = answer.ended ?? ended;
       sent.set(entry, answer.searched?.map(hide));
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
@@ -424,8 +434,8 @@ export async function runRouted(
     busy.set(modelId, (busy.get(modelId) ?? 0) + 1);
     try {
       const reply = await run(modelId, standing ? { system: standing.prompt, ...(effort && { effort }) } : {}, send);
-      const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
-          inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
+      const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...(ended && { error: ended }), ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
+          inputTokens: tokensUsed(went, textLength), outputTokens: tokensUsed(reply.reply), usageSource: "estimated",
         }) });
       // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
       return { ...reply, ...(reply.modelUsed !== LOCAL_MODEL && rules), ...(usageId && { usageId }), routing: { task, mode, reason, why, skipped } };

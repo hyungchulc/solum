@@ -166,6 +166,11 @@ export interface MemorySearchHit {
   layer: MemoryLayer;
   line: number;
   excerpt: string;
+  /** From when the line is: the day or month in it or in a heading above, else the day on which the page was changed last. Missing where the memory cannot tell. */
+  date?: string;
+  dateOf?: "line" | "page";
+  /** Two more lines of the page at most, where they match about as well. */
+  also?: { line: number; excerpt: string; date?: string }[];
   score: number;
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
@@ -307,6 +312,8 @@ export interface MemoryAdapter {
    * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
    * nothing about the others. One that cannot do that finds nothing then.
    */
+  /** False for one that cannot search within some of its pages only. Its answer to `only` is then always empty, which does not mean that nothing is there. */
+  readonly searchesPart?: false;
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
@@ -331,6 +338,8 @@ export interface MemoryAdapter {
      * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
      */
     seen?: string;
+    /** Ids of proposals by the same author that still wait. This one has what they said and takes their place. It rejects when one of them was decided meanwhile. */
+    replaces?: string[];
   }): Promise<MemoryProposal>;
   /**
    * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
@@ -402,7 +411,7 @@ export interface RunLate {
   /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
   missed?: number;
   /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
-  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito" | "no_room";
   /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
   since?: string;
   until?: string;
@@ -715,6 +724,8 @@ export interface SolumSettings {
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
     /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
     embeddingModel: string;
+    /** The memory plugin that Home may search, or empty. It gets words of the question, and can be a program that sends them on, so a yes counts for this one alone. */
+    homePlugin: string;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
@@ -729,6 +740,8 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
+    briefModel: string;
   };
   privacy: {
     /** Restricts Home chat only, including queued chat. */

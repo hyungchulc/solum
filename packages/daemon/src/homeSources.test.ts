@@ -87,6 +87,18 @@ describe("one question over everything", () => {
     expect((await call("GET", "/api/home/conversation")).data.turns[0].recordContext).toEqual(data.recordContext);
   });
 
+  it("says of an event when its calendar was read last, once that has stopped", async () => {
+    const { id } = ctx.db.createRecord({ type: "event", title: "Heron talk", body: "In the old hall", startAt: "2026-12-31T10:00:00", provenance: "web" });
+    ctx.db.sqlite.exec(`INSERT INTO calendar_accounts (id, kind, name, host, secret_file, enabled, created_at, problem) VALUES ('a', 'ics', 'Team', 'h', 'f', 1, '', '{"at":"2026-12-29T00:00:00.000Z","signIn":true}');
+      INSERT INTO calendars (id, account_id, href, name, chosen, synced_at) VALUES ('c', 'a', '', 'Team', 1, '2026-12-28T23:00:00.000Z');`);
+    ctx.db.sqlite.prepare("INSERT INTO calendar_events (calendar_id, uid, day, href, record_id, starts, seen) VALUES ('c', 'u', '', '', ?, 0, '{}')").run(id);
+    note("Heron", "They nest near the hall");
+    script({ tool: "search_everything", queries: ["hall"] }, answer("In the old hall [R1]"));
+    expect((await ask("Where is the heron talk?")).status).toBe(200);
+    const { results } = JSON.parse(sent()[1]!.prompt) as { results: string[] };
+    expect(results.map((text) => [text.includes("Heron talk"), text.includes("was last read 2026-12-28T23:00:00.000Z and cannot be read since")]).sort()).toEqual([[false, false], [true, true]]);
+  });
+
   it("goes on in a long meeting from a line that the model names, as a source with its own second", async () => {
     const talk = meeting(), lines = MEETING.split("\n"), late = lines.findIndex((line) => line.includes("포스터")) + 1;
     script({ tool: "search_records", query: "출시일", type: "meeting" }, { tool: "read_record", source: "R1", line: late }, { tool: "read_record", source: "R2", line: late }, { tool: "read_record", source: "R7" }, answer("남색입니다 [R2]."));

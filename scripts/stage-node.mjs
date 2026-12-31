@@ -1,4 +1,4 @@
-// Package a pinned, previously downloaded official macOS Node archive. No download,
+// Package a pinned, previously downloaded official Node archive for macOS or Linux. No download,
 // developer runtime copy, installer, or app startup is performed here.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,6 +14,7 @@ export const NODE_RELEASE = Object.freeze({
   targets: Object.freeze({
     'darwin-arm64': Object.freeze({bytes: 53_188_409, sha256: 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14'}),
     'darwin-x64': Object.freeze({bytes: 54_598_457, sha256: '584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272'}),
+    'linux-x64': Object.freeze({bytes: 58_536_341, sha256: 'dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937'}),
   }),
 });
 
@@ -100,7 +101,7 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
   try {
     const [target,archive,output,...rest]=process.argv.slice(2);
     if (!target || !archive || !output || (rest.length && (rest.length!==1 || rest[0]!=='--capture-headers')) || !Object.hasOwn(NODE_RELEASE.targets,target)) {
-      throw Error('Usage: node scripts/stage-node.mjs <darwin-arm64|darwin-x64> <official-archive.tar.gz> <new-output-directory>');
+      throw Error('Usage: node scripts/stage-node.mjs <darwin-arm64|darwin-x64|linux-x64> <official-archive.tar.gz> <new-output-directory>');
     }
     await stageNodeRelease(resolve(archive),resolve(output),{version:NODE_RELEASE.version,target,...NODE_RELEASE.targets[target]},rest.length===1);
     console.log('Staged verified Node runtime at '+resolve(output));

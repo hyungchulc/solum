@@ -116,6 +116,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["general.voiceAnswerVoice", "voice:Yuna", "", "voice:Yuna"], ["general.voiceAnswerSpeed", "fast", "slow", "fast"], ["memory.embeddingModel", "nomic", "", "nomic"],
   // Both are of Solum. A plugin has a test of its own below.
+  ["scheduler.briefModel", "claude", "claude", "claude"], ["scheduler.briefModel", "claude", "", ""], ["scheduler.briefModel", "", "claude", ""], ["scheduler.briefModel", "claude", "codex", ""],
   ["memory.activeSystem", "llm-wiki", "memory-forest", "llm-wiki"], ["memory.activeSystem", "memory-forest", "llm-wiki", "memory-forest"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
@@ -126,6 +127,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...[[true, true], [true, false], [false, true]].map(([backup, now]) => ["general.quickWrite", backup, now, false] as [string, unknown, unknown, unknown]),
   ...["general.quickWriteCleanUp", "general.quickWriteContext", "general.quickWriteHistory"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   ["general.quickWritePreview", "long", "always", "always"], ["general.quickWritePreview", "always", "long", "always"], ["general.quickWritePreview", "long", "long", "long"], ["general.quickWriteAskShortcut", "Control+Alt+J", "Control+Alt+K", "Control+Alt+J"],
+  // One yes for one plugin, and none that only the backup has.
+  ["memory.homePlugin", "custom:mem0", "", ""], ["memory.homePlugin", "", "custom:mem0", ""], ["memory.homePlugin", "custom:mem0", "custom:mem0", "custom:mem0"], ["memory.homePlugin", "custom:a", "custom:b", ""],
   ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 

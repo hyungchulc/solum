@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { Copy, ExternalLink, Send } from 'lucide-react'
 import { type Bootstrap, type ChannelChat, type ChannelLogin } from '../api'
 import { useApi } from '../workspace'
+import { useLedHere } from '../openedConnection'
 import { useI18n, type MessageKey } from '../i18n'
 import { defaultModelOf } from '../../../../packages/core/src/settings/settings'
 import { errorText } from '../i18n/said'
@@ -166,9 +167,10 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
   const {chats = [],others = []} = channel, [first] = chats, alone = chats.length===1
   const asked = defaultModelOf(data.settings.models)
   const model = everyModel(data).find(({id})=>id===asked)?.name ?? asked
+  const led = useLedHere(channel.id)
   const {homeLocalOnly,privateMode,privateLocalOnly} = data.settings.privacy, athome = homeLocalOnly||privateMode&&privateLocalOnly
 
-  return <article className="card space-y-2">
+  return <article className="card space-y-2" ref={led} tabIndex={-1}>
     <div className="flex items-center gap-2 flex-wrap">
       <Send className="text-accent"/><h3>{channel.name}</h3>
       <span className="ml-auto flex items-center gap-2">

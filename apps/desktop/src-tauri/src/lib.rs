@@ -2,13 +2,19 @@
 mod apple_connections;
 #[cfg(target_os = "macos")]
 mod apple_location;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod desktop_actions;
+#[cfg(target_os = "linux")]
+mod linux_dialog;
+#[cfg(target_os = "linux")]
+mod linux_instance;
+#[cfg(target_os = "linux")]
+mod linux_session;
 #[cfg(target_os = "macos")]
 mod login_item;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod managed_daemon;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod managed_transport;
 #[cfg(target_os = "macos")]
 mod media_permissions;
@@ -26,6 +32,10 @@ mod native_captions;
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
 mod native_timeline;
+// The Timeline and Quick Ask windows are only on a Mac. No window of Linux is ever one of them.
+#[cfg(target_os = "linux")]
+#[path = "no_native_timeline.rs"]
+mod native_timeline;
 #[cfg(target_os = "macos")]
 mod onboarding_window;
 #[cfg(any(target_os = "macos", test))]
@@ -38,7 +48,7 @@ mod quick_write;
 #[cfg(desktop)]
 mod tray;
 use serde::Serialize;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
 
@@ -157,8 +167,24 @@ mod tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Development has no solumd of its own, so more than one window may be there.
+    #[cfg(target_os = "linux")]
+    let instance = if tauri::is_dev() {
+        None
+    } else {
+        match linux_instance::claim() {
+            linux_instance::Start::First(instance) => Some(instance),
+            linux_instance::Start::Unknown => None,
+            linux_instance::Start::Second(shown) => {
+                if !shown {
+                    eprintln!("Solum is running already, but its window does not answer.");
+                }
+                return;
+            }
+        }
+    };
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
     #[cfg(target_os = "macos")]
@@ -172,7 +198,16 @@ pub fn run() {
         .manage(native_shortcuts::NativeShortcuts::default())
         .setup(|app| {
             native_shortcuts::setup(app)?;
-            #[cfg(target_os = "macos")]
+            #[cfg(target_os = "linux")]
+            if let Some(instance) = instance {
+                let handle = app.handle().clone();
+                instance.listen(move |token| {
+                    let first = handle.clone();
+                    let _ = handle.run_on_main_thread(move || tray::show_main_for(&first, token));
+                });
+                app.manage(instance);
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::start_for_app(app);
             if let Err(error) = tray::setup(app) {
                 eprintln!("Tray icon could not start: {error}");
@@ -181,27 +216,31 @@ pub fn run() {
         })
         .on_window_event(native_shortcuts::on_window_event);
     // The state starts empty; setup may admit only a verified, directly owned child.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
     builder
         .invoke_handler(tauri::generate_handler![
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_status,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_retry,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::managed_daemon_end_earlier,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::managed_daemon_cancel_restore,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_last_error,
             #[cfg(target_os = "macos")]
             managed_daemon::native_capture_host_identity_status,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_request,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_cancel,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_media_ready,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::desktop_open_link,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::desktop_save_file,
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
@@ -299,7 +338,11 @@ pub fn run() {
                 tray::shutdown(app);
                 #[cfg(target_os = "macos")]
                 quick_write::shutdown();
-                #[cfg(target_os = "macos")]
+                #[cfg(target_os = "linux")]
+                if let Some(instance) = app.try_state::<linux_instance::Instance>() {
+                    instance.close();
+                }
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 // ExitRequested may be cancelled; close admission only at final exit.
                 if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
                     if let Some(Err(error)) = host.close() {

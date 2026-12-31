@@ -17,6 +17,7 @@ import { Slack } from "./slack.js";
 import { Telegram } from "./telegram.js";
 import { plainMarkdown } from "../markdown.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
+import { Outages } from "../connectors/outages.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
 
@@ -130,6 +131,7 @@ export class ChannelRuntime {
   private readonly problems = new Map<string, { error: Error; reply?: Error }>();
   private readonly checked = new Map<string, string>();
   private readonly sent: SentLog;
+  private readonly outages: Outages;
   /** Connectors that go on between checks, one for all chats of a messenger. Each one belongs to the consents of exactly these. */
   private readonly live = new Map<ChannelId, { consents: string; connector: ChannelConnector }>();
   /** Chats whose messenger could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
@@ -150,6 +152,7 @@ export class ChannelRuntime {
   ) {
     this.credentials = new Credentials(db.workspaceDir);
     this.sent = new SentLog(db, () => new Date(now()));
+    this.outages = new Outages(db, now);
   }
 
   /** Whether this version can use the messenger at all. */
@@ -534,6 +537,7 @@ export class ChannelRuntime {
       if (!this.isCurrent(id, connection)) return;
       // Nothing listens without its password. The other chats have the same one, each under its own name.
       if (!chats.some((other) => this.hasPassword(other))) this.hangUp(id);
+      this.outages.stopped(id, connection.id, "sign_in");
       throw error;
     }
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS), known = new Set<string>();
@@ -544,7 +548,7 @@ export class ChannelRuntime {
     const along = chats.filter((other) => other !== connection).map((other) => other.cursor);
     // From the saved place each time, which moves only once all of it is dealt with. Says whether there was something new.
     const look = async () => {
-      const page = await connector.receive(connection.chat.id, connection.cursor, since, signal, along);
+      const page = await this.outages.watch(id, connection.id, signal, () => connector.receive(connection.chat.id, connection.cursor, since, signal, along));
       if (over()) return false;
       const open = this.fresh(id, connection, connector, page.messages, since), fresh = open.filter((message) => !known.has(message.id));
       // An album is one message, and more of its pictures can have come since.

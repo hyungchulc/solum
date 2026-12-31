@@ -146,7 +146,7 @@ export class Slack implements ChannelConnector {
   }
 
   private stop(key: SolumText["key"]) {
-    this.stopped ??= told(ChannelError, key, undefined, true);
+    this.stopped ??= Object.assign(told(ChannelError, key, undefined, true), { signIn: true as const });
     this.closed.abort();
     this.hangUp();
     return this.stopped;

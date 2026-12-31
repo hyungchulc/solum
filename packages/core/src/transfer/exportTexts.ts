@@ -6,12 +6,14 @@ export interface ExportWords {
   files: string;
   sources: string;
   tools: string;
+  /** Below an answer that was stopped or broke off. */
+  unfinished: string;
   readme(facts: { date: string; elsewhere: string[] }): string;
 }
 
 export const EXPORT_WORDS: Record<Language, ExportWords> = {
   en: {
-    you: "You", files: "Files", sources: "Sources", tools: "Tools",
+    you: "You", files: "Files", sources: "Sources", tools: "Tools", unfinished: "This answer is not complete.",
     readme: ({ date, elsewhere }) => `# Everything from Solum, ${date}
 
 This folder is not encrypted. Anyone who can open it can read all of it.
@@ -37,7 +39,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   ko: {
-    you: "나", files: "파일", sources: "출처", tools: "도구",
+    you: "나", files: "파일", sources: "출처", tools: "도구", unfinished: "완성되지 않은 답변입니다.",
     readme: ({ date, elsewhere }) => `# Solum에서 내보낸 모든 데이터, ${date}
 
 이 폴더는 암호화되어 있지 않습니다. 열 수 있는 사람은 모두 내용을 읽을 수 있습니다.
@@ -63,7 +65,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   ja: {
-    you: "自分", files: "ファイル", sources: "出典", tools: "ツール",
+    you: "自分", files: "ファイル", sources: "出典", tools: "ツール", unfinished: "この回答は完成していません。",
     readme: ({ date, elsewhere }) => `# Solum から書き出したすべてのデータ、${date}
 
 このフォルダは暗号化されていません。開ける人は誰でも中身を読めます。
@@ -89,7 +91,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   "zh-Hans": {
-    you: "我", files: "文件", sources: "来源", tools: "工具",
+    you: "我", files: "文件", sources: "来源", tools: "工具", unfinished: "这个回答不完整。",
     readme: ({ date, elsewhere }) => `# 从 Solum 导出的全部数据，${date}
 
 这个文件夹没有加密。能打开它的人都能读到全部内容。
@@ -115,7 +117,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   "zh-Hant": {
-    you: "我", files: "檔案", sources: "來源", tools: "工具",
+    you: "我", files: "檔案", sources: "來源", tools: "工具", unfinished: "這個回答不完整。",
     readme: ({ date, elsewhere }) => `# 從 Solum 匯出的所有資料，${date}
 
 這個資料夾沒有加密。能打開它的人都能讀到全部內容。
@@ -141,7 +143,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   es: {
-    you: "Tú", files: "Archivos", sources: "Fuentes", tools: "Herramientas",
+    you: "Tú", files: "Archivos", sources: "Fuentes", tools: "Herramientas", unfinished: "Esta respuesta no está completa.",
     readme: ({ date, elsewhere }) => `# Todo lo que hay en Solum, ${date}
 
 Esta carpeta no está cifrada. Cualquiera que pueda abrirla puede leerlo todo.
@@ -167,7 +169,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   "pt-BR": {
-    you: "Você", files: "Arquivos", sources: "Fontes", tools: "Ferramentas",
+    you: "Você", files: "Arquivos", sources: "Fontes", tools: "Ferramentas", unfinished: "Esta resposta não está completa.",
     readme: ({ date, elsewhere }) => `# Tudo do Solum, ${date}
 
 Esta pasta não está criptografada. Quem conseguir abri-la pode ler tudo.
@@ -193,7 +195,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   fr: {
-    you: "Vous", files: "Fichiers", sources: "Sources", tools: "Outils",
+    you: "Vous", files: "Fichiers", sources: "Sources", tools: "Outils", unfinished: "Cette réponse n’est pas complète.",
     readme: ({ date, elsewhere }) => `# Tout le contenu de Solum, ${date}
 
 Ce dossier n’est pas chiffré. Toute personne qui peut l’ouvrir peut tout lire.
@@ -219,7 +221,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   de: {
-    you: "Du", files: "Dateien", sources: "Quellen", tools: "Werkzeuge",
+    you: "Du", files: "Dateien", sources: "Quellen", tools: "Werkzeuge", unfinished: "Diese Antwort ist nicht vollständig.",
     readme: ({ date, elsewhere }) => `# Alles aus Solum, ${date}
 
 Dieser Ordner ist nicht verschlüsselt. Wer ihn öffnen kann, kann alles darin lesen.

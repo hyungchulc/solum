@@ -70,7 +70,7 @@ function settleHome(ctx: SolumContext): void {
   if (!home || !attempt) return;
   home.attempt = undefined;
   if (attempt.waiting) expireCall(ctx, attempt.waiting.id);
-  home.store.finish(attempt.id, false);
+  home.end(attempt, false);
 }
 
 /**

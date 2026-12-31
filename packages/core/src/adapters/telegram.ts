@@ -98,7 +98,7 @@ export class Telegram implements ChannelConnector {
     }
     if (response.ok && data?.ok) return data.result as T;
     const { status } = response;
-    if (status === 401 || status === 404) throw told(ChannelError, "Telegram refused the token of the bot.", undefined, true);
+    if (status === 401 || status === 404) throw Object.assign(told(ChannelError, "Telegram refused the token of the bot.", undefined, true), { signIn: true });
     if (status === 409) throw told(ChannelError, "Another program reads the messages of this bot. Make a bot for Solum alone.", undefined, true);
     if (status === 429) {
       const seconds = Number(data?.parameters?.retry_after);

@@ -63,6 +63,8 @@ export interface ChannelConnector {
 export class ChannelError extends Error {
   /** Nobody took the connection or answered in time. */
   unreached?: true;
+  /** It does not take the token or the password any more, or gives too few rights, so only the user can go on. */
+  signIn?: true;
 
   /** `refused` means that the service did nothing, and `waitMs` that it takes the same again after that time. */
   constructor(message: string, readonly refused = false, readonly waitMs?: number) {

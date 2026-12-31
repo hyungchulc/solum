@@ -10,7 +10,7 @@ export const useRecorder = () => useSyncExternalStore(recorder.watch, recorder.g
 /** What this window records, on every page, with what is needed to end it. */
 export function RecordingBar() {
   const { t } = useI18n()
-  const { step, ms, keptMs, quiet, waiting, gapMs, record } = useRecorder()
+  const { step, ms, keptMs, quiet, waiting, gapMs, freeBytes, record } = useRecorder()
   const busy = step !== 'off'
   useEffect(() => {
     if (!busy) return
@@ -22,7 +22,7 @@ export function RecordingBar() {
   if (!busy) return null
   const words = step === 'starting' ? t('Starting the recording…') : step === 'ending' ? t('Keeping the recording…') : step === 'paused' ? t('Paused. The microphone stays open, and nothing is kept.') : t('Recording')
   return <div className="recording-bar" role="group" aria-label={t('Recording of {title}', { title: record?.title ?? '' })} data-step={step} data-tauri-drag-region="false">
-    <span className="recording-dot" aria-hidden="true"/><span role="status">{words}{waiting ? ' · ' + t('waiting for solumd, which does not have the last {time}', { time: clockOf(ms - keptMs) }) : quiet ? ' · ' + t('no sound') : ''}{gapMs ? ' · ' + t('{time} of this recording is missing.', { time: clockOf(gapMs) }) : ''}</span>
+    <span className="recording-dot" aria-hidden="true"/><span role="status">{words}{waiting ? ' · ' + t('waiting for solumd, which does not have the last {time}', { time: clockOf(ms - keptMs) }) : quiet ? ' · ' + t('no sound') : ''}{gapMs ? ' · ' + t('{time} of this recording is missing.', { time: clockOf(gapMs) }) : ''}{freeBytes !== undefined ? ' · ' + t('The disk is almost full. The recording goes on, and is ended and kept before nothing is left.') : ''}</span>
     {step === 'starting' && <button type="button" className="icon" aria-label={t('Cancel')} title={t('Cancel')} onClick={recorder.stop}><Square/></button>}
     {step === 'ending' && waiting && <button type="button" className="btn" onClick={recorder.leaveRest}>{t('End without the rest')}</button>}
     {(step === 'recording' || step === 'paused') && <>

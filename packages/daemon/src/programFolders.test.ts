@@ -21,7 +21,7 @@ const added = () => withProgramFolders(given, home).slice(given.length + 1).spli
 
 it("finds programs where nvm, fnm, asdf and the others put them, which the app from the Dock did not", async () => {
   const places = [
-    ".nvm/versions/node/v22.11.0/bin", "Library/Application Support/fnm/aliases/default/bin", ".asdf/shims", ".volta/bin", ".bun/bin", "Library/pnpm", ".local/share/mise/shims", ".npm-global/bin",
+    ".nvm/versions/node/v22.11.0/bin", "Library/Application Support/fnm/aliases/default/bin", ".asdf/shims", ".volta/bin", ".bun/bin", "Library/pnpm", ".local/share/pnpm", ".local/share/mise/shims", ".npm-global/bin",
   ];
   // The default of fnm is a link to one of its versions.
   mkdirSync(join(home, "Library/Application Support/fnm/aliases"), { recursive: true }); mkdirSync(join(home, "installation"));

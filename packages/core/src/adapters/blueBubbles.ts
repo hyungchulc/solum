@@ -84,7 +84,7 @@ export class BlueBubbles implements ChannelConnector {
       // The cause is left out, because it can hold the address with the password.
       throw Object.assign(told(ChannelError, timeout.aborted ? "BlueBubbles Server did not answer in time." : "BlueBubbles Server cannot be reached. Check that it is running."), { unreached: true });
     }
-    if (response.status === 401) throw told(ChannelError, "BlueBubbles Server refused the password.", undefined, true);
+    if (response.status === 401) throw Object.assign(told(ChannelError, "BlueBubbles Server refused the password.", undefined, true), { signIn: true });
     if (!response.ok) throw told(ChannelError, "BlueBubbles Server answered with error {status}.", { status: response.status }, response.status >= 400 && response.status < 500);
     return data as T;
   }
