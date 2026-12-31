@@ -154,7 +154,11 @@ export class ForestPasses {
     const info = this.agent.need();
     const keepers = this.agent.keepers(info), other = keepers.find(({ id }) => id !== info.id);
     if (other) throw told(ForestError, "{name} keeps this forest now, so Solum does not. Only one agent may do that.", { name: other.name });
-    if (!keepers.length || !info.kept) throw told(ForestError, "Solum does not keep this forest. Let it do that first, in Memory under Agent Memory Forest.");
+    if (!keepers.length || !info.kept) {
+      // The user said that another agent keeps it, and it never wrote itself down there.
+      if (!keepers.length && info.keeper === "other") throw told(ForestError, "Another agent keeps this forest now, so Solum does not. Only one agent may do that.");
+      throw told(ForestError, "Solum does not keep this forest. Let it do that first, in Memory under Agent Memory Forest.");
+    }
     if (!this.allowed(pass, settings)) throw told(ForestError, "Your yes was to something else: the forest, the agent or the model is another one now. Look at this step and say yes again.");
     const { usedUp, limitUsd } = budgetStatus(this.db);
     if (usedUp) throw told(ModelError, "This month's budget of ${limit} is used up.", { limit: limitUsd });

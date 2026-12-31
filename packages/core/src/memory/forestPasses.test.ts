@@ -736,6 +736,7 @@ describe.skipIf(!python)("who keeps the forest", () => {
     await agent.apply(answers, (await agent.preview(answers)).digest);
     // Nobody wrote itself down there, yet the user said that another agent keeps it.
     expect([agent.keeperState(), passes.keeper()]).toEqual([{ self: false, other: true }, { self: false, other: true }]);
+    await expect(go()).rejects.toThrow("Another agent keeps this forest now, so Solum does not. Only one agent may do that.");
     const preview = await agent.previewKeeper();
     expect(preview.from).toEqual({ id: ANOTHER_KEEPER });
     expect(preview.recent).toBeUndefined();
