@@ -218,7 +218,7 @@ describe("an incognito session", () => {
     for (const row of changed.sent_requests!.added.map((item) => JSON.parse(item))) {
       expect(row).toEqual({
         id: expect.any(String), at: expect.any(String), used_for: "incognito", name: "claude", place: '{"at":"provider","name":"Claude"}', task: null, reason: null, parts: "[]", characters: 0, web: 0,
-        searched: null, status: expect.stringMatching(/^(ok|error)$/), usage_id: expect.any(String), text: null,
+        searched: null, status: expect.stringMatching(/^(ok|error)$/), usage_id: expect.any(String), text: null, effort: null, allowed: null,
       });
     }
     // An agent is not told of them either.
