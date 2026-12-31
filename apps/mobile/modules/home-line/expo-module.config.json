@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["HomeLineModule"] },
+  "android": { "modules": ["dev.solum.homeline.HomeLineModule"] }
+}

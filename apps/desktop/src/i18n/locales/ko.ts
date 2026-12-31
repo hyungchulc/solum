@@ -5940,7 +5940,6 @@ export const ko = {
   "{name} said something that the rules for plugins do not have, so it was stopped.": "{name}이(가) 플러그인 규칙에 없는 메시지를 보내서 중지했습니다.",
   "{name} gave Solum something that it cannot show: {reason}": "{name}이(가) Solum에서 표시할 수 없는 내용을 보냈습니다: {reason}",
   "What you changed here is not saved.": "여기서 변경한 내용이 저장되지 않았습니다.",
-  "First give the address at which your devices reach this computer.": "먼저 기기가 이 컴퓨터에 접속할 주소를 입력하세요.",
   "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.": "지금 다른 프로그램이 이 메모리를 변경하고 있습니다. 여기서는 아무것도 변경하지 않았습니다. 잠시 후 다시 시도하세요.",
   "First let devices in.": "먼저 기기의 접속을 허용하세요.",
   "First give the address at which your devices reach this computer, or let them in from your home network.": "먼저 기기가 이 컴퓨터에 접속할 주소를 입력하거나, 집 네트워크에서 접속을 허용하세요.",

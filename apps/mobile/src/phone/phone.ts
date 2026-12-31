@@ -1,6 +1,7 @@
 import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/quickCapture";
 import { Chat, type Line } from "./chat";
-import { hostOf, readCode } from "./code";
+import { addressOf, hostOf, readCode } from "./code";
+import { fetchAt, isHome, search, type HomeLine, type Reach } from "./home";
 import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingFile, WaitingNote } from "./keep";
 import { Records } from "./records";
@@ -22,10 +23,10 @@ const PART = 2 * 1024 * 1024;
 const PLACES = ["solum.token.1", "solum.token.2"] as const;
 type Place = typeof PLACES[number];
 
-export interface Computer {
+export interface Computer extends Reach {
   /** Which device this phone is there. */
   id: string;
-  address: string; place: Place;
+  place: Place;
   /** How this phone is called there. */
   name: string;
   may: string[];
@@ -35,7 +36,7 @@ export interface Computer {
   ended?: boolean;
 }
 /** A computer that has the code and waits for the yes of the person there. */
-export interface Asked { id: string; address: string; place: Place; name: string; check: string; until: string }
+export interface Asked extends Reach { id: string; place: Place; name: string; check: string; until: string }
 
 /** Why something waits. `later` is that the computer has said so. */
 export type Trouble = "unreachable" | "ended" | "not_allowed" | "later";
@@ -66,10 +67,12 @@ export interface PhoneState {
   /** Whether this phone tells by itself what is due. */
   remind: boolean;
   looking: boolean;
+  /** The phone does not let the app into the network at home. */
+  denied?: boolean;
 }
 
 export interface Files { read(place: string, at: number, length: number): Promise<Uint8Array<ArrayBuffer>>; /** As hex. */ sha256(place: string): Promise<string>; delete(place: string): void }
-export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): number; key(): string; /** The storage of the app, for photos and files. */ files: Files; /** Tests wait shorter. */ rest?: (ms: number) => Promise<void> }
+export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): number; key(): string; /** The storage of the app, for photos and files. */ files: Files; /** To the computer in the network at home. */ home?: HomeLine; /** Tests wait shorter. */ rest?: (ms: number) => Promise<void> }
 
 /**
  * The phone's side of docs/devices.md, without anything of a screen: pairing, the notes that wait, and what is due. The screens show
@@ -122,28 +125,28 @@ export class Phone {
 
   /** Sends the code once. After that, `asked` has the number that both show, and `asks` says what became of it. */
   async pair(text: string, name: string): Promise<PairTrouble | null> {
-    const code = readCode(text), { keep, secrets, fetch } = this.world;
+    const code = readCode(text), { keep, secrets } = this.world;
     if (!code) return "no_code";
     await this.begin();
     let answer: Answer;
-    try { answer = await ask(fetch, code.address, "POST", "/v1/pair", { body: { secret: code.secret, name, may: WISHES } }); } catch { return "unreachable"; }
+    try { answer = await this.reach(code, "POST", "/v1/pair", { body: { secret: code.secret, name, may: WISHES } }, true); } catch { return "unreachable"; }
     const { status, data: { id, token, check, until } } = answer;
     if (status !== 200) return status === 401 ? "used" : status === 403 ? "address" : "later";
     if (typeof id !== "string" || typeof token !== "string" || typeof check !== "string" || typeof until !== "string") return "address";
     const place = PLACES.find((one) => one !== keep.get<Computer>("computer")?.place)!;
     await secrets.set(place, token);
-    keep.set("asked", { id, address: code.address, place, name, check, until } satisfies Asked);
+    keep.set("asked", { id, ...reachOf(code), place, name, check, until } satisfies Asked);
     this.refresh();
     return null;
   }
 
   /** Whether the person at the computer has said yes. `refused` is a no, or that the time was over. */
   async asks(): Promise<"waiting" | "allowed" | PairTrouble> {
-    const { keep, secrets, fetch } = this.world, asked = keep.get<Asked>("asked");
+    const { keep, secrets } = this.world, asked = keep.get<Asked>("asked");
     if (!asked) return "refused";
     const token = await secrets.get(asked.place);
     let answer: Answer;
-    try { answer = token ? await ask(fetch, asked.address, "GET", "/v1/device", { token }) : { status: 401, data: {} }; } catch { return "unreachable"; }
+    try { answer = token ? await this.reach(asked, "GET", "/v1/device", { token }) : { status: 401, data: {} }; } catch { return "unreachable"; }
     // Meanwhile the person can have given up here, or asked another computer.
     if (keep.get<Asked>("asked")?.id !== asked.id) return "refused";
     const { status, data } = answer;
@@ -151,11 +154,11 @@ export class Phone {
     if (status !== 200) return "later";
     if (data.state !== "allowed") return "waiting";
     const before = keep.get<Computer>("computer");
-    keep.set("computer", { id: asked.id, address: asked.address, place: asked.place, name: asked.name, ...rightsOf(data) } satisfies Computer);
+    keep.set("computer", { id: asked.id, ...reachOf(asked), place: asked.place, name: asked.name, ...rightsOf(data) } satisfies Computer);
     keep.set("asked", undefined);
     // The lists were those of the other computer, and so was what was checked off in them.
     this.forgetLists();
-    if (before && before.address !== asked.address) for (const { key } of keep.checks()) keep.dropCheck(key);
+    if (before && !(before.address && before.address === asked.address) && !(before.key && before.key === asked.key)) for (const { key } of keep.checks()) keep.dropCheck(key);
     if (before) await secrets.delete(before.place);
     this.until = 0;
     this.refresh({ trouble: undefined, dueTrouble: undefined });
@@ -259,7 +262,7 @@ export class Phone {
   setRemind(on: boolean): void { this.world.keep.set("remind", on || undefined); this.refresh(); }
 
   /** Everything that the app does when it is opened. */
-  async open(): Promise<void> { await Promise.all([this.send(), this.look(), this.records.send()]); }
+  async open(): Promise<void> { await Promise.all([this.send(), this.look(), this.records.send(), this.learn()]); }
 
   /** Sends what waits, one after the other. While it runs, a second call lets it look once more. */
   send(): Promise<void> {
@@ -425,6 +428,60 @@ export class Phone {
 
   // To the computer that lets this phone in
 
+  /** Until when the phone does not look for the computer at home first, and in which networks it has looked for a new address. */
+  private away = 0;
+  private readonly searched = new Map<string, number>();
+
+  /** At home first, then the other way. With `once`, a request that may have come through does not go a second way. */
+  private async reach(way: Reach, method: "GET" | "POST" | "PUT" | "DELETE", path: string, more: Parameters<typeof ask>[4], once = false): Promise<Answer> {
+    const { home: line, fetch, now } = this.world, { address, home = [], key } = way;
+    let why = new Unreachable(true);
+    const at = async (to: string) => {
+      try { const answer = await ask(fetchAt(line!, key!), `https://${to}`, method, path, more); this.away = 0; if (this.state.denied) this.show({ denied: false }); return answer; } catch (error) {
+        if (!(error instanceof Unreachable)) throw error;
+        why = error;
+        if (error.denied && !this.state.denied) this.show({ denied: true });
+        return undefined;
+      }
+    };
+    if (line && key && !(address && this.away > now())) {
+      for (const to of home) { const answer = await at(to); if (answer) return answer; if (once && !why.unsent) throw why; }
+      this.away = now() + 60_000;
+    }
+    if (address) try { return await ask(fetch, address, method, path, more); } catch (error) { if (!(error instanceof Unreachable) || once) throw error; why = error; }
+    if (line && key && !once && !why.denied) {
+      const place = (await line.networks()).map(({ address, prefix }) => `${address}/${prefix}`).join(" ");
+      if (place && !((this.searched.get(place) ?? -Infinity) > now() - 600_000)) {
+        this.searched.set(place, now());
+        const found = await search(line, way), computer = this.world.keep.get<Computer>("computer");
+        if (found) {
+          if (computer?.key === key) this.world.keep.set("computer", { ...computer, home: [found] });
+          const answer = await at(found);
+          if (answer) return answer;
+        }
+      }
+    }
+    throw why;
+  }
+
+  /** Where the computer is reached by now: it can have got another address, or the network at home was switched on or off. */
+  private async learn(): Promise<void> {
+    const computer = this.world.keep.get<Computer>("computer");
+    if (!this.world.home || !computer || this.until > this.world.now()) return;
+    const got = await this.request("GET", "/v1/device", {}, computer);
+    if (typeof got === "string" || got.status !== 200 || got.data.state !== "allowed") return;
+    const { reach } = got.data as { reach?: Partial<Record<keyof Reach, unknown>> };
+    this.know(computer.id, rightsOf(got.data));
+    const still = this.world.keep.get<Computer>("computer");
+    if (still?.id !== computer.id) return;
+    const { address, home, key, ...rest } = still, near = listed(reach?.home)?.filter(isHome) ?? [], said = typeof reach?.key === "string" && /^[\w-]{43}$/.test(reach.key) ? reach.key : undefined, other = typeof reach?.address === "string" ? addressOf(reach.address) : undefined;
+    // By the network at home it has just shown its key, so another one there is a mistake. By the other way it says the one that is true now.
+    if (!address && said !== key) return;
+    // Without a network with a yes, the last addresses stay, for when it is there again.
+    this.world.keep.set("computer", { ...rest, ...((address ?? other) && { address: address ?? other }), ...(said && { key: said, home: near.length ? near : home ?? [] }) } satisfies Computer);
+    this.refresh();
+  }
+
   private async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, more: { body?: object; bytes?: Uint8Array<ArrayBuffer>; etag?: string; waitMs?: number }, computer = this.world.keep.get<Computer>("computer")): Promise<Answer | Trouble> {
     if (!computer || computer.ended) return "ended";
     let token: string | null;
@@ -433,7 +490,7 @@ export class Phone {
     // On a phone that was set up from the backup of this one, all is there but the token.
     if (!token) return this.end(computer);
     let answer: Answer;
-    try { answer = await ask(this.world.fetch, computer.address, method, path, { token, ...more }); } catch (error) { if (error instanceof Unreachable) return "unreachable"; throw error; }
+    try { answer = await this.reach(computer, method, path, { token, ...more }); } catch (error) { if (error instanceof Unreachable) return "unreachable"; throw error; }
     if (answer.status === 401) return this.end(computer);
     if (answer.status === 403) { await this.standing(computer, token); return "not_allowed"; }
     // With a reason it is only about this one thing, and can last a day.
@@ -453,14 +510,14 @@ export class Phone {
   }
 
   /** What this phone may do by now. */
-  private async standing({ id, address }: Computer, token: string) {
+  private async standing({ id, ...way }: Computer, token: string) {
     try {
-      const { status, data } = await ask(this.world.fetch, address, "GET", "/v1/device", { token });
+      const { status, data } = await this.reach(way, "GET", "/v1/device", { token });
       if (status === 200 && data.state === "allowed") this.know(id, rightsOf(data));
     } catch { /* The next time. */ }
   }
 
-  private know(id: string | undefined, rights: { may: string[]; knows?: string[] }) {
+  private know(id: string | undefined, rights: { may: string[]; knows?: string[] } & Reach) {
     const { keep } = this.world, computer = keep.get<Computer>("computer");
     if (computer?.id !== id || !computer) return;
     keep.set("computer", { ...computer, ...rights });
@@ -473,6 +530,7 @@ export class Phone {
 
 const listed = (list: unknown) => Array.isArray(list) ? list.filter((right): right is string => typeof right === "string") : undefined;
 const rightsOf = ({ may, knows }: Record<string, unknown>) => ({ may: listed(may) ?? [], knows: listed(knows) });
+const reachOf = ({ address, home, key }: Reach): Reach => ({ ...(address && { address }), ...(key && { home, key }) });
 
 /** SQLite ends a text at a zero, and solumd leaves it out too. */
 const plain = (text: string) => text.replaceAll("\0", "");

@@ -1,9 +1,11 @@
 /** What of `fetch` is used, so that a test can bring its own. */
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string | Uint8Array<ArrayBuffer>; signal: AbortSignal; credentials: "omit"; cache: "no-store"; redirect: "error" }) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string | Uint8Array<ArrayBuffer>; signal: AbortSignal; credentials: "omit"; cache: "no-store"; redirect: "error"; waitMs: number }) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
 export interface Answer { status: number; data: Record<string, unknown>; etag?: string; /** In seconds. */ retryAfter?: number }
 
 /** The computer sleeps, is off, or the way to it is closed. That is normal every day, and whether the request came through is not known. */
-export class Unreachable extends Error {}
+export class Unreachable extends Error {
+  constructor(/** Nothing of the request has gone out. */ readonly unsent = false, /** The phone does not let the app into the network at home. */ readonly denied = false) { super(); }
+}
 
 const WAIT_MS = 20_000;
 
@@ -12,7 +14,7 @@ export async function ask(fetch: Fetch, address: string, method: "GET" | "POST" 
   const over = new AbortController(), clock = setTimeout(() => over.abort(), waitMs);
   try {
     const response = await fetch(address + path, {
-      method, signal: over.signal, credentials: "omit", cache: "no-store", redirect: "error",
+      method, waitMs, signal: over.signal, credentials: "omit", cache: "no-store", redirect: "error",
       headers: { Accept: "application/json", ...(body && { "Content-Type": "application/json" }), ...(bytes && { "Content-Type": "application/octet-stream" }), ...(token && { Authorization: `Bearer ${token}` }), ...(etag && { "If-None-Match": etag }) },
       ...(body && { body: JSON.stringify(body) }), ...(bytes && { body: bytes }),
     });

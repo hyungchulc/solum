@@ -62,7 +62,7 @@ export function Connect({ asked, computer, link, onLink, texts: { t } }: { asked
   const code = link ? readCode(link) : null, problem = trouble && <Words look="bad" live>{t(WHY[trouble])}</Words>;
   if (link && code) return (
     <Box>
-      <Words look="head">{t("Connect to {computer}?", { computer: hostOf(code.address) })}</Words>
+      <Words look="head">{t("Connect to {computer}?", { computer: hostOf(code) })}</Words>
       <Words look="small">{t("Go on only if you have just made this code in Solum on your own computer.")}</Words>
       {problem}
       <Row><Button main label={t("Connect")} disabled={busy} onPress={() => void pair(link)} /><Button label={t("Cancel")} onPress={() => { onLink(undefined); setTrouble(undefined); }} /></Row>

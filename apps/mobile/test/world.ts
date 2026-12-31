@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Keep, type Sql } from "../src/phone/keep";
 import { Phone, type Files, type Secrets } from "../src/phone/phone";
+import type { HomeLine } from "../src/phone/home";
 import type { Fetch } from "../src/phone/requests";
 
 export function sqlOf(file: string): Sql & { close(): void } {
@@ -21,6 +22,7 @@ export class Handset {
   phone!: Phone;
   now = () => Date.now();
   rest?: (ms: number) => Promise<void>;
+  home?: HomeLine;
   private sql?: ReturnType<typeof sqlOf>;
   constructor(readonly file: string, readonly fetch: Fetch) {}
   private starts = 0;
@@ -29,7 +31,7 @@ export class Handset {
     // An app that was closed hears nothing any more.
     const mine = ++this.starts, only = <T>(one: Promise<T>) => new Promise<T>((resolve, reject) => { one.then((value) => { if (mine === this.starts) resolve(value); }, (error) => { if (mine === this.starts) reject(error); }); });
     this.sql = sqlOf(this.file);
-    this.phone = new Phone({ keep: new Keep(this.sql), secrets: this.secrets, files: this.files, fetch: (url, init) => only(this.fetch(url, init)), now: () => this.now(), key: () => randomUUID(), rest: this.rest });
+    this.phone = new Phone({ keep: new Keep(this.sql), secrets: this.secrets, files: this.files, fetch: (url, init) => only(this.fetch(url, init)), now: () => this.now(), key: () => randomUUID(), rest: this.rest, home: this.home });
     await this.phone.begin();
     return this.phone;
   }

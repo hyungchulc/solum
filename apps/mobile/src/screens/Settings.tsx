@@ -19,7 +19,7 @@ export function Settings({ computer, remind, onClose, texts }: { computer: Compu
   ]);
   return <>
     <Box>
-      <Words look="head">{hostOf(computer.address)}</Words>
+      <Words look="head">{hostOf(computer)}</Words>
       <Words look="small">{t("Name of this phone")}: {computer.name}</Words>
       <Words look="small">{t("What this phone may do there")}</Words>
       {WISHES.filter((right) => computer.may.includes(right)).map((right) => <Words key={right}>{t(WHAT[right])}: {t("Allowed")}</Words>)}
