@@ -835,6 +835,7 @@ fn launch(
     #[cfg(target_os = "linux")]
     crate::linux_session::pass_on(&mut command);
     configure_bundled_speech(&mut command, root);
+    crate::apple_calendar::configure(&mut command, std::env::current_exe().ok());
     if let Some(id) = orders.cancel_restore {
         // solumd calls it off before anything else, or does not start.
         command.env("SOLUM_CANCEL_RESTORE", id);
