@@ -743,12 +743,11 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
-  let executable=path,metadata:CatalogIdentity|undefined;
+  let metadata:CatalogIdentity|undefined;
   if(command==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
   if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||command==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
     if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
-    executable=metadata.executable;
     // A listed AGY slug already specifies any model-level effort; never
     // add an independent flag that could silently select another variant.
     if(command==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
@@ -759,7 +758,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const seen = await start.measure(path, signal);
     // What was measured is what starts, and not whatever is found under that name by then.
     if (seen && metadata && seen.key !== metadata.key) throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
-    if (seen) ({ executable } = metadata = seen);
+    if (seen) metadata = seen;
   }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
@@ -796,7 +795,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     let seen = 0;
     // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
     const pieces = shown && live && linesOf(shown, live);
-    const { code, stderr } = await runProgram(executable, args, {
+    const { code, stderr } = await runProgram(path, args, {
       cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
       read: (chunk) => {
         if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,6 +75,18 @@ const LOCKED = {
   codex: ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "-c", 'web_search="disabled"',
     ...["shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks", "multi_agent", "browser_use", "computer_use", "image_generation"].flatMap((name) => ["-c", `features.${name}=false`]), "-"],
 };
+
+it.skipIf(process.platform === "win32")("lets a program of Volta do what was allowed, which is a link to one file for all of its programs", async () => {
+  install("claude");
+  mkdirSync(join(dir, "tools"));
+  renameSync(join(dir, "claude"), join(dir, "tools", "claude"));
+  writeFileSync(join(dir, "volta-shim"), `#!/bin/sh\nname=\${0##*/}\n[ "$name" = volta-shim ] && exit 126\nexec "${dir}/tools/$name" "$@"\n`);
+  chmodSync(join(dir, "volta-shim"), 0o755);
+  symlinkSync("volta-shim", join(dir, "claude"));
+  await auto("claude");
+  expect((await ask("claude")).reply).toBe("Done.");
+  expect(runs()[0]!.args.join(" ")).toContain("--permission-mode auto");
+});
 
 describe("how a program is started by the choice of the user (#525)", () => {
   it("starts exactly as before while nothing was chosen, and does not even look at the program", async () => {

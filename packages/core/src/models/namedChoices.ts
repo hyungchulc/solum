@@ -119,13 +119,13 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
   const key=provider+":"+identity.key,existing=inFlight.get(key);
   if(existing)return existing;
   const promise=(async()=>{
-    const help=await metadataCommand(identity.executable,provider==="claude"?"claude-help":"agy-help");
+    const help=await metadataCommand(path,provider==="claude"?"claude-help":"agy-help");
     if(!help||(await catalogIdentity(path))?.key!==identity.key)return;
     const text=help.stdout+"\n"+help.stderr;
     let rows:NamedChoice[];
     if(provider==="claude")rows=parseClaudeHelp(text);
     else if(agyCatalogSupported(text)){
-      const listing=await metadataCommand(identity.executable,"agy-models");
+      const listing=await metadataCommand(path,"agy-models");
       rows=listing?parseAgyModels(listing.stdout):[];
     }else rows=[];
     if((await catalogIdentity(path))?.key!==identity.key)return;
