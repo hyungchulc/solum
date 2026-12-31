@@ -9,7 +9,7 @@ import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import type { TaskAnswerWhy } from "../scheduler/taskAnswer.js";
 import type { TaskOutcome } from "../scheduler/taskResults.js";
-import type { OwnJobSettings } from "../scheduler/ownJobs.js";
+import type { JobDraft } from "../scheduler/ownJobs.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { WidgetSpec } from "../types.js";
@@ -72,8 +72,8 @@ export interface ToolStep {
   taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
   /** What became of a Task that this chat began. It is written by Solum, not by a model. */
   taskAnswer?: TaskAnswerReceipt;
-  /** A job at set times that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
-  jobProposal?: {id:string;job:OwnJobSettings};
+  /** A job that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
+  jobProposal?: {id:string}&JobDraft;
   /**
    * A widget that the user asked for. It is nothing but this text until they say yes to it, and is saved under `id` then. With `of`, it is
    * another version of the saved one with that id, and `before` is what that was when the model was asked.

@@ -110,7 +110,7 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
   }, [api, data])
   if (!notices) return null
   if (!notices.length) return <p className="muted">{t('No notices.')}</p>
-  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : undefined) }}>
+  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : notice.kind === 'job_done' ? notice.taskId : undefined) }}>
     {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="min-w-0" dir="auto">{words(notice).title}</span></button></li>)}</ul>
 }
 

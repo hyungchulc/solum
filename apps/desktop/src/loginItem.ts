@@ -1,7 +1,7 @@
 import { isNativeQuickCapture } from './nativeQuickCapture'
 
 /**
- * Device-local login item state for #149. The Mac shell holds the actual OS
+ * Device-local login item state for #149. The shell reads the actual OS
  * state (login_item.rs); nothing here stores it or registers at startup. The
  * native command checks who calls; this controller is no authorization boundary.
  */
@@ -96,9 +96,9 @@ export function createLoginItemController(adapter?: LoginItemAdapter) {
   }
 }
 
-/** Only the Mac shell has the two commands. A browser and the other systems get no adapter, so no switch. */
+/** The shell has the two commands on a Mac and on Linux. A browser and Windows get no adapter, so no switch. */
 export function nativeLoginItem(): LoginItemAdapter | undefined {
-  if (!isNativeQuickCapture() || !/Mac/.test(navigator.platform)) return
+  if (!isNativeQuickCapture() || !/Mac|Linux/.test(navigator.platform)) return
   const core = () => import('@tauri-apps/api/core')
   return {
     readStatus: async () => (await core()).invoke('login_item_status'),
