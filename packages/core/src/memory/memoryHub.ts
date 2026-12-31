@@ -9,6 +9,7 @@ import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore, type PluginClaims } from "./plugin.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { IncognitoError } from "../incognito/session.js";
+import { placeOfSource } from "../pluginSource.js";
 import { told } from "../texts.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit: MemoryAudit | undefined, workspaceDir: string): MemoryAdapter {
@@ -20,7 +21,7 @@ function builtIn(kind: MemorySystemKind, rootDir: string, onAudit: MemoryAudit |
 }
 
 const unreachable = (dir: string) =>
-  told(Error, "The connected memory folder cannot be reached: {folder}. Make it available again or connect another one.", { folder: dir });
+  told(Error, "The connected memory folder cannot be reached: {folder}. Make it available again or connect another one.", { folder: placeOfSource(dir) });
 
 /**
  * Stands in for a connected folder that cannot be reached. Reading falls back to the folder in the workspace. Everything
@@ -215,7 +216,7 @@ export class MemoryHub {
 
   private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
 
-  /** The folder that a plugin was loaded from. */
+  /** Where a plugin was loaded from, as its folder or as the name of one that comes with Solum. */
   pluginDir(kind: MemorySystemKind) { return this.plugins.get(kind); }
 
   /** Plugins whose code ran in this process (they may have timers of their own that gating cannot stop), removed or not. */
@@ -225,7 +226,7 @@ export class MemoryHub {
   async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
     // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
-    const { id, name, mainPath, keeps, outside } = await readManifest(pluginDir);
+    const { id, name, mainPath, folder, keeps, outside } = await readManifest(pluginDir);
     // Checked again after the awaited read: safe mode can be turned on while the manifest is being read.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const kind = `custom:${id}` as const;
@@ -235,7 +236,7 @@ export class MemoryHub {
     // Recorded before the loader runs: importing and calling the plugin's main file can run its code (and start its
     // own timers) even when the load then fails, and those timers stay until a restart.
     this.loaded.add(kind);
-    const store = await openStore(mainPath, dataDir);
+    const store = await openStore(mainPath, dataDir, folder);
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const adapter = this.pluginAdapter(kind, name, store, { keeps, outside });
     await adapter.init();

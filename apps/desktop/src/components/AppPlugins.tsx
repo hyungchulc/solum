@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Puzzle, Undo2 } from 'lucide-react'
-import type { AppPluginInfo, AppPluginPreview, OneDbRecord, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../api'
+import type { AppPluginInfo, AppPluginOffer, AppPluginPreview, OneDbRecord, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { jobSchedule } from '../../../../packages/core/src/appPlugins/jobs'
 import { describeSchedule } from '../schedule'
+import { HomeLookSwitch } from './HomeLook'
 import { dialogPart } from './Part'
 import { lastFailure } from '../runText'
 import { PluginExport, PluginImport, PluginSearch, type PluginPoint } from './PluginPoints'
@@ -17,7 +18,7 @@ const permissions:Record<PluginPermission,{title:MessageKey;text:MessageKey}> = 
   'jobs.run':{title:'Run by itself',text:'Solum starts its jobs at their times, also when you do nothing. You can change the time of each one in the Scheduler, or switch it off there.'},
   'files.import':{title:'Read a file that you pick',text:'It gets the name and the content of a file each time that you pick one, and not where it is. Solum shows you what would be added, and adds it only after your yes.'},
   'records.export':{title:'Make a file from records',text:'It gets the whole text of the records that you choose each time, without captures of the screen and what you exclude. You save the file yourself.'},
-  'connectors.search':{title:'Look things up',text:'It gets what you search for on its card. Solum fetches for it only from the addresses that are named here, and keeps nothing of the answer.'},
+  'connectors.search':{title:'Look things up',text:'It gets what you search for on its card, and in Home once you let Home look there. Solum fetches for it only from the addresses that are named here, and keeps no text of what it finds.'},
 }
 const titles = (list:{title:string}[]) => list.map(({title})=>title).join(', ')
 
@@ -30,6 +31,24 @@ function Adds({contributes:{commands,panels,importers,exporters,connectors}}:Pic
     {!!exporters.length && <p className="break-words">{t('Makes files: {names}',{names:exporters.map(({title,file})=>`${title} (${file})`).join(', ')})}</p>}
     {!!connectors.length && <p className="break-words">{t('Looks things up: {names}',{names:connectors.map(({title,hosts})=>`${title} (${hosts.join(', ')})`).join(', ')})}</p>}
   </>
+}
+
+/** Those that come with Solum, in the language of the app. Another one says itself what it is. */
+const INCLUDED:Record<string,{name:MessageKey;text:MessageKey}> = {
+  wikipedia:{name:'Wikipedia',text:'Looks for an article in the English Wikipedia and shows its beginning. Needs the internet.'},
+  'csv-tasks':{name:'Tasks from a table',text:'Makes tasks from a CSV file with the columns title, notes, due, done, tags and id. Only title has to be there.'},
+  'csv-table':{name:'Records as a table',text:'Makes a CSV file for a spreadsheet, with one row for each record that you choose.'},
+}
+function Included({offers,busy,look}:{offers:AppPluginOffer[];busy:boolean;look:(dir:string)=>void}) {
+  const {t} = useI18n()
+  if (!offers.length) return null
+  return <section className="card space-y-3" aria-label={t('Comes with Solum')}>
+    <h3>{t('Comes with Solum')}</h3>
+    <p className="muted">{t('These are here already and off. Each shows you what it is and may do before you switch it on, and is updated with Solum.')}</p>
+    <ul className="divide-y">{offers.map(({id,name,description,dir})=>{ const own = INCLUDED[id], title = own?t(own.name):name; return <li key={id} className="flex items-start gap-3 py-2">
+      <div className="min-w-0 flex-1 break-words"><strong>{title}</strong><p className="muted">{own?t(own.text):description}</p></div>
+      <button type="button" className="btn" disabled={busy} aria-label={t('Look at {name}',{name:title})} onClick={()=>look(dir)}>{t('Look at it')}</button></li> })}</ul>
+  </section>
 }
 
 /** Each with when it runs, how the last run went, and why it failed. */
@@ -101,7 +120,7 @@ function PluginCard({plugin,safeMode,look,changed,removed,open,use}:{plugin:AppP
       <StatusPill tone={unread?'warning':enabled&&!safeMode?'success':'neutral'}>{t(unread?'Needs another look':enabled?'On':'Off')}</StatusPill>
       {!unread && <span className="ml-auto"><Toggle label={t('Use the plugin {name}',{name})} checked={enabled} disabled={!!busy} onChange={on=>void run('switch',async()=>changed((await api.switchAppPlugin(id,on)).plugin))}/></span>}</div>
     {plugin.description && <p className="break-words">{plugin.description}</p>}
-    <p className="muted break-all">{id} · {plugin.version} · <code>{plugin.dir}</code></p>
+    <p className="muted break-all">{id} · {plugin.version} · {plugin.included ? t('Comes with Solum') : <code>{plugin.dir}</code>}</p>
     {note && <div className="warning rounded-lg p-3"><p className="break-words whitespace-pre-wrap">{errorText(note.error,note.text,locale)}</p><p className="muted">{stamp(note.at,locale)}</p></div>}
     {/* Also before it is switched on again, which asks nothing more. */}
     {!enabled && !unread && <div className="warning rounded-lg p-3"><Gaps gaps={plugin.gaps}/></div>}
@@ -112,6 +131,7 @@ function PluginCard({plugin,safeMode,look,changed,removed,open,use}:{plugin:AppP
     {!!plugin.permissions.length && <ul className="space-y-2">{plugin.permissions.map(({name:permission,allowed})=><li key={permission} className="flex items-start gap-3">
       <div className="min-w-0 flex-1"><strong>{t(permissions[permission].title)}</strong><p className="muted">{t(permissions[permission].text)}</p></div>
       <Toggle label={t('{name}: {permission}',{name,permission:t(permissions[permission].title)})} checked={allowed} disabled={!!busy||unread} onChange={on=>void run('permission',async()=>changed((await api.allowAppPlugin(id,permission,on)).plugin))}/></li>)}</ul>}
+    {contributes.connectors.map(one=>{ const on = plugin.home.includes(one.id); return (may('connectors.search')||on) && <HomeLookSwitch key={one.id} source={one} on={on} disabled={!!busy||!on&&!may('connectors.search')} change={next=>void run('home',async()=>changed((await api.letHomeLookInPlugin(id,one.id,next)).plugin))}/> })}
     {leaving ? <div role="group" aria-label={t('Remove {item}',{item:name})} className="space-y-2"><p>{t('Solum forgets this plugin and what it has kept in Solum. Its folder and the records that it has made stay.')}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setLeaving(false)}>{t('Cancel')}</button>
         <button className="btn danger" disabled={!!busy} onClick={()=>void run('remove',async()=>{ await api.removeAppPlugin(id);removed() })}>{t('Remove')}</button></div></div>
@@ -128,7 +148,7 @@ function PluginCard({plugin,safeMode,look,changed,removed,open,use}:{plugin:AppP
 /** Programs that add something to the app. Tools for the models are in the section of the MCP servers. */
 export function AppPluginsSection({refresh,records=[],flag=true}:Pick<ViewProps,'refresh'>&{records?:readonly OneDbRecord[];flag?:boolean}) {
   const api = useApi(), {t} = useI18n()
-  const [state,setState] = useState<{plugins:AppPluginInfo[];safeMode:boolean}>(), [failed,setFailed] = useState('')
+  const [state,setState] = useState<{plugins:AppPluginInfo[];included?:AppPluginOffer[];safeMode:boolean}>(), [failed,setFailed] = useState('')
   const [preview,setPreview] = useState<AppPluginPreview>(), [panel,setPanel] = useState<{plugin:string;panel:string}>(), [point,setPoint] = useState<PluginPoint&{plugin:string}>()
   const {busy,error,run,clear} = useAction()
   const load = ()=>api.appPlugins().then(now=>{ setState(now);setFailed('') },failure=>setFailed(errorMessage(failure)))
@@ -146,7 +166,10 @@ export function AppPluginsSection({refresh,records=[],flag=true}:Pick<ViewProps,
     {failed && <p role="alert">{failed}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {state?.plugins.map(plugin=><PluginCard key={plugin.id} plugin={plugin} safeMode={state.safeMode} look={()=>void look(plugin.dir)} changed={put} open={id=>setPanel({plugin:plugin.id,panel:id})} use={one=>setPoint({...one,plugin:plugin.id})}
-        removed={()=>change(plugins=>plugins.filter(({id})=>id!==plugin.id))}/>)}
+        removed={()=>{ change(plugins=>plugins.filter(({id})=>id!==plugin.id))
+          // One that comes with Solum can be added again.
+          void api.appPlugins().then(({included})=>setState(now=>now&&{...now,included}),()=>{}) }}/>)}
+      {!preview && <Included offers={(state?.included??[]).filter(({id})=>!state!.plugins.some(plugin=>plugin.id===id))} busy={!!busy} look={dir=>void look(dir)}/>}
       {preview ? <Consent key={preview.digest} preview={preview} cancel={()=>setPreview(undefined)} added={plugin=>{ setPreview(undefined);clear();put(plugin) }}/> : <AddPlugin look={look} busy={!!busy} error={error}/>}
     </div>
     {panel && shown && <PluginWindow plugin={shown} show={{panel:panel.panel}} refresh={refresh} close={()=>{ setPanel(undefined);void load() }}/>}
