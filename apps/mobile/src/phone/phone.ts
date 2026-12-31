@@ -1,4 +1,5 @@
 import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/quickCapture";
+import { Chat } from "./chat";
 import { hostOf, readCode } from "./code";
 import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingNote } from "./keep";
@@ -8,7 +9,7 @@ import { ask, Unreachable, type Answer, type Fetch } from "./requests";
 export interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
 
 /** What this app can do. A computer that knows more is no trouble. */
-export const WISHES = ["note", "today", "done", "ahead"] as const;
+export const WISHES = ["note", "today", "done", "ahead", "chat"] as const;
 export type Right = typeof WISHES[number];
 /** In characters, as solumd counts them. */
 export const NOTE_LIMIT = 20_000;
@@ -60,7 +61,7 @@ export interface PhoneState {
   looking: boolean;
 }
 
-export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): number; key(): string }
+export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): number; key(): string; /** Tests wait shorter. */ rest?: (ms: number) => Promise<void> }
 
 /**
  * The phone's side of docs/devices.md, without anything of a screen: pairing, the notes that wait, and what is due. The screens show
@@ -77,7 +78,11 @@ export class Phone {
   private until = 0;
   private begun?: Promise<void>;
 
+  /** The chat has its own state and takes the same way. */
+  readonly chat: Chat;
+
   constructor(private readonly world: World) {
+    this.chat = new Chat({ keep: world.keep, now: world.now, key: world.key, computer: () => world.keep.get<Computer>("computer"), request: (method, path, more = {}) => this.request(method, path, more) }, world.rest);
     this.state = { notes: [], checked: {}, remind: false, sending: false, looking: false };
     this.refresh();
   }
@@ -318,11 +323,11 @@ export class Phone {
     return undefined;
   }
 
-  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; }
+  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; this.chat.forget(); }
 
   // To the computer that lets this phone in
 
-  private async request(method: "GET" | "POST", path: string, more: { body?: object; etag?: string }, computer = this.world.keep.get<Computer>("computer")): Promise<Answer | Trouble> {
+  private async request(method: "GET" | "POST" | "DELETE", path: string, more: { body?: object; etag?: string; waitMs?: number }, computer = this.world.keep.get<Computer>("computer")): Promise<Answer | Trouble> {
     if (!computer || computer.ended) return "ended";
     let token: string | null;
     // Before the phone is unlocked for the first time after a start, the system gives nothing out.
@@ -333,7 +338,8 @@ export class Phone {
     try { answer = await ask(this.world.fetch, computer.address, method, path, { token, ...more }); } catch (error) { if (error instanceof Unreachable) return "unreachable"; throw error; }
     if (answer.status === 401) return this.end(computer);
     if (answer.status === 403) { await this.standing(computer, token); return "not_allowed"; }
-    if (answer.status === 429 && path !== "/v1/rights") this.until = this.world.now() + (answer.retryAfter ?? 60) * 1000;
+    // With a reason it is only about this one thing, and can last a day.
+    if (answer.status === 429 && path !== "/v1/rights" && !answer.data.why) this.until = this.world.now() + (answer.retryAfter ?? 60) * 1000;
     return answer;
   }
 

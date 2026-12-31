@@ -15,14 +15,18 @@ export class Handset {
   secrets: Secrets = { get: async (name) => this.kept.get(name) ?? null, set: async (name, value) => { this.kept.set(name, value); }, delete: async (name) => { this.kept.delete(name); } };
   phone!: Phone;
   now = () => Date.now();
+  rest?: (ms: number) => Promise<void>;
   private sql?: ReturnType<typeof sqlOf>;
   constructor(readonly file: string, readonly fetch: Fetch) {}
+  private starts = 0;
   async start() {
     this.sql?.close();
+    // An app that was closed hears nothing any more.
+    const mine = ++this.starts, only = <T>(one: Promise<T>) => new Promise<T>((resolve, reject) => { one.then((value) => { if (mine === this.starts) resolve(value); }, (error) => { if (mine === this.starts) reject(error); }); });
     this.sql = sqlOf(this.file);
-    this.phone = new Phone({ keep: new Keep(this.sql), secrets: this.secrets, fetch: this.fetch, now: () => this.now(), key: () => randomUUID() });
+    this.phone = new Phone({ keep: new Keep(this.sql), secrets: this.secrets, fetch: (url, init) => only(this.fetch(url, init)), now: () => this.now(), key: () => randomUUID(), rest: this.rest });
     await this.phone.begin();
     return this.phone;
   }
-  close() { this.sql?.close(); this.sql = undefined; }
+  close() { this.starts++; this.sql?.close(); this.sql = undefined; }
 }

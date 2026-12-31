@@ -8,7 +8,7 @@ export class Unreachable extends Error {}
 const WAIT_MS = 20_000;
 
 /** One request of the protocol in docs/devices.md. Neither the token nor what is sent is ever in an error. */
-export async function ask(fetch: Fetch, address: string, method: "GET" | "POST", path: string, { token, body, etag, waitMs = WAIT_MS }: { token?: string; body?: object; etag?: string; waitMs?: number } = {}): Promise<Answer> {
+export async function ask(fetch: Fetch, address: string, method: "GET" | "POST" | "DELETE", path: string, { token, body, etag, waitMs = WAIT_MS }: { token?: string; body?: object; etag?: string; waitMs?: number } = {}): Promise<Answer> {
   const over = new AbortController(), clock = setTimeout(() => over.abort(), waitMs);
   try {
     const response = await fetch(address + path, {
