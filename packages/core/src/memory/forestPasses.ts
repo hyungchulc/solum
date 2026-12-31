@@ -16,7 +16,7 @@ import { scrubSecrets } from "../security/scrubSecrets.js";
 import { askInstalled } from "../startProgram.js";
 import { reasonOf, textOf, told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import { ForestError, runForest, type ForestRunner } from "./agentForest.js";
-import { ForestAgent, type ForestAgentInfo } from "./forestAgent.js";
+import { ForestAgent, type ForestAgentInfo, type KeeperState } from "./forestAgent.js";
 import { changesBetween, checkChanges, copyForest, ForestUndo, isPage, isPlain, isRegistry, PassCopy, snapshot, sweepCopies, writable, type FileChange, type PassRun, type Snapshot, type TakenBack } from "./forestCopy.js";
 import { dayList, daysOf, openDays, workOf } from "./forestDays.js";
 import { lockForest } from "./forestLock.js";
@@ -86,7 +86,7 @@ export interface PassOffer {
   /** Missing while Solum is no agent of a forest. */
   forest?: { dir: string; agent: string };
   /** Who keeps it now. `self` is Solum, and only then a pass runs. */
-  keeper?: { name: string; self: boolean };
+  keeper?: KeeperState;
   /** `why` is there when a pass cannot run with it. */
   models: { id: string; name: string; available: boolean; why?: SolumText }[];
   /** The yes to each pass with each model that can do it. */
@@ -140,10 +140,7 @@ export class ForestPasses {
 
   /** Undefined when nobody does, and also when the forest is not there. The page says that by itself. */
   keeper(): PassOffer["keeper"] {
-    try {
-      const { id } = this.agent.need(), all = this.agent.keepers();
-      return all.length ? { name: all.map(({ name }) => name).join(", "), self: all.every((one) => one.id === id) } : undefined;
-    } catch { return undefined; }
+    try { return this.agent.keeperState(); } catch { return undefined; }
   }
 
   /** Whether this is a yes to how things are now. Asked when it is saved, and again whenever something is about to happen. */

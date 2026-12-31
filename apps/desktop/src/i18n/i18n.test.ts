@@ -41,6 +41,21 @@ describe('translation catalogs', () => {
   it('calls every language by its own name', () => {
     expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Português (Brasil)', 'Français', 'Deutsch', 'Svenska'])
   })
+  it('names the memory that the nightly run works on in all ten languages', async () => {
+    const keys = [
+      "Works on Solum's own memory. Your other memories stay as they are.",
+      'Works on the connected memory. Your other memories stay as they are.',
+      'Solum only reads this memory. Its night work is done elsewhere, and these steps are left out.',
+      'The connected memory cannot be reached right now. The night run waits for it.',
+    ] as const
+    for (const locale of SUPPORTED_LOCALES) {
+      const messages = LOCALES[locale].messages ?? await LOCALES[locale].load!()
+      for (const key of keys) {
+        expect(messages[key], `${locale}: ${key}`).toBeTruthy()
+        expect(placeholders(messages[key]!), `${locale}: ${key}`).toEqual(placeholders(key))
+      }
+    }
+  })
 })
 
 describe('locale resolution', () => {
