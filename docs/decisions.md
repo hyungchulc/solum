@@ -126,6 +126,21 @@ Not in this list: messengers and the scheduled jobs of Solum itself make no reco
 - **A message that went out by itself and failed waits again** with the reason, because nobody was there to be told, and it says when it may have arrived.
 - **At most 20 wait.** With one Ollama that answers one request at a time, the short question comes after the running answer, so there an addition is answered next.
 
+## What "always" means for a tool that acts (2026-12-31, issue 844)
+
+- **Always means every later message.** A yes that ends with the message it was given in is none, and being asked again and again teaches people
+  to press without reading. So the yes covers the tool with any input, or with any text to the recipients that the user chose.
+- **The review of #295 still holds:** "do not send" wins over an old yes, a wish of a page is asked about, and a yes for Mia is none for Ben. The
+  last one is compared by Solum. The first two are about meaning, so a model looks at them, in a request that has no answer of a tool in it.
+- **The same model as the chat.** It has the message and the call already, so nothing reaches anybody new, and every limit and privacy setting of
+  the chat counts for this request too. When it may not or cannot answer, the user is asked.
+- **Every covered call of a tool that acts is looked at, also the first one of an answer.** Nothing in the structure of a turn tells "send it"
+  from "do not send it". A tool that only reads is never looked at. It changes nothing, and whether it asks goes by which server has said
+  something before, as until now.
+- **Taken while building, not yet confirmed by the owner:** a call that was made already in the same answer is asked about, and after a no the same tool
+  is asked about until the answer is written. A question despite a yes for good offers only a single yes.
+- **What is allowed for good is neither synced nor restored**, as before. An export has the tool and whether it is free, and not for whom.
+
 ## Without a connection
 
 - **What counts as offline.** Only that the service of a model was not reached, by what its command says at that moment (`saysNotReached` in `providers.ts`), or by the failed connection to an Ollama on another computer. A missing sign-in, a limit, an answer with an error status, a connection that broke off later and a timeout are ordinary failures. In doubt it is one of those. Solum asks no host just to find out. What the window or the system says about the network is a hint to try sooner, or, without any network address, not to try.

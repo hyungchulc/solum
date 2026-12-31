@@ -190,13 +190,13 @@ it('ends the yes to tools when they are other ones by now',async()=>{
   api.askHome.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.askHome).toHaveBeenLastCalledWith(expect.objectContaining({message:'Tell Kim',tools:'claude',toolsGrant:'g2'}))
 })
 
-it('allows an exact call for good from the question and refreshes the current grant for automatic tools',async()=>{
+it('allows a tool for good from the question and refreshes the current grant for automatic tools',async()=>{
   const now = (chat:string,mode:string) => api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:mode as never})]}],grants:{...grants,chat}})
   now('g1','ask'); render(home()); await screen.findByText(/^Claude chooses tools from what you write/)
   api.askHome.mockImplementationOnce(async req=>waiting(call('1'))(req));api.decideHomeCall.mockImplementationOnce(async()=>settleTool({reply:'Sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[]}))
   await write('Tell Kim'); now('g2','free')
   await click('Always allow this tool…'); await click('Allow it always')
-  expect(api.decideHomeCall).toHaveBeenCalledExactlyOnceWith('1',true,{warned:true})
+  expect(api.decideHomeCall).toHaveBeenCalledExactlyOnceWith('1',true,{warned:true,covers:'any'})
   await screen.findByText('Sent'); await waitFor(()=>expect(api.mcpServers).toHaveBeenCalledTimes(2))
   expect(screen.queryByRole('checkbox',{name:'Use my tools'})).toBeNull()
   api.askHome.mockRejectedValueOnce(new Error('No')); await write('Another message'); expect(api.askHome).toHaveBeenLastCalledWith(expect.objectContaining({message:'Another message',tools:'claude',toolsGrant:'g2'}))
