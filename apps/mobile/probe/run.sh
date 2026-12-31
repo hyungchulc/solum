@@ -20,7 +20,7 @@ echo "allowed: $(order allow)"
 flow 3-lists '- extendedWaitUntil: {visible: "Water the garden", timeout: 20000}
 - takeScreenshot: b1-due
 - tapOn: "Water the garden"
-- scrollUntilVisible: {element: "Flight to Oslo"}
+- scrollUntilVisible: {element: ".*Flight to Oslo"}
 - takeScreenshot: b2-ahead'
 sleep 2; echo "tasks: $(order tasks)"
 restart
@@ -68,10 +68,14 @@ restart
 flow 7-photo '- extendedWaitUntil: {visible: "Add photos", timeout: 20000}
 - tapOn: "Add photos"'
 sleep 4
-flow 7b-pick '- takeScreenshot: c1-picker
+if [ "$system" = android ]; then
+  # The picker belongs to the system, and there Maestro sees nothing.
+  touch() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null; adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | grep -E "$1" | head -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | { read -r a b c d; echo "touch $1: $a $b $c $d"; adb shell input tap $(((a + c) / 2)) $(((b + d) / 2)); }; sleep 2; }
+  adb exec-out screencap -p > "$out/c1-picker.png"; touch 'content-desc="(Photo|Media)[^"]*"'; adb exec-out screencap -p > "$out/c2-chosen.png"; touch '(text|content-desc)="(Add|Done)'; sleep 3
+else flow 7b-pick '- takeScreenshot: c1-picker
 - tapOn: {point: "17%,45%", optional: true}
 - takeScreenshot: c2-chosen
-- tapOn: {text: "Add.*|Done", optional: true}'
+- tapOn: {text: "Add.*|Done", optional: true}'; fi
 sleep 3
 flow 7c-send '- takeScreenshot: c3-back
 - tapOn: {id: "note"}
