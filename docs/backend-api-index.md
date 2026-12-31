@@ -132,6 +132,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
+| GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
+| POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
 | POST | `/api/notices/claim` | — | write | — | #735 | Asks whether this window is the one to show a message about what is due. Yes once for each |
@@ -270,12 +272,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
+| GET | `/api/home/live` | yes | read | — | #718 | The text of the running answer up to now, as `{ turn, at, partial, doing?, ended }`. Waits up to 20 seconds until `at` is larger than `after` (`?turn=<active id>&after=<n>`); `partial` is always the whole text. A turn that is over answers at once with `ended: true`. It writes nothing and opens nothing |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
@@ -290,8 +293,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
 | POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
 | POST | `/api/channels/:id/chats` | — | read | — | — | Lists the confirmed chats of a channel (e.g. iMessage) |
-| POST | `/api/channels/:id` | — | write | — | — | Connects a channel |
-| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel's consent |
+| POST | `/api/channels/:id` | — | write | — | — | Connects a channel; `records: true` once the user was told that it reads records |
+| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
 | DELETE | `/api/channels/:id` | — | write | — | — | Disconnects a channel |
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
@@ -455,11 +458,14 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
-| GET | `/api/devices` | — | read | — | — | Paired devices, waiting requests, door state, code expiry |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each and since when, waiting requests, `wishes` for more rights, door state, code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (enabled, port, address) |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
-| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
+| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
+| POST | `/api/devices/wishes/:id` | — | write | — | — | Allows a paired device what this one question is about, or a part of it (`may`) |
+| DELETE | `/api/devices/wishes/:id` | — | write | — | — | Refuses that |
+| PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
 | GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |

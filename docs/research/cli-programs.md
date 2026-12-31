@@ -38,6 +38,20 @@ opencode run --model opencode/<model> --standalone --format json --title Solum -
 
 What cannot be switched off: configuration of an administrator (`/etc/opencode`, managed preferences) ranks above every other. So it can start an MCP server in spite of Solum's configuration, and may also allow what that denies: Solum's denials hold only as far as nothing ranks above them. Solum does not look for such a configuration, so on a computer that somebody manages it promises no isolation. OpenCode also loads its list of models from its own servers.
 
+## What they say while they write
+
+Read on 2026-12-30 for #718, again without running any of them.
+
+| Program | How it reports the pieces | Read in |
+| --- | --- | --- |
+| Claude | `--include-partial-messages` with `stream-json` and `--verbose`: `stream_event` with the events of its API, `text_delta` and `content_block_start` (also of `thinking` and `tool_use`). A text before a tool belongs to an earlier message | [Headless mode](https://code.claude.com/docs/en/headless.md), [streaming](https://code.claude.com/docs/en/agent-sdk/streaming-output.md) |
+| Codex | Whole items: `item.started` and `item.completed`. Pieces of a text are not named | [Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode.md)* |
+| Antigravity | `step_update` with `step_type`, `state` and `text_delta`. The last one of a step has only the rest | [11]* |
+| Ollama | One JSON object a line, `message.content` and `message.thinking`, until `done` is true. `stream` is on by default | [Chat](https://docs.ollama.com/api/chat.md)* |
+| OpenCode | `text` and `reasoning` for each part. How often a part is reported while it is written was not read again | [2] |
+
+A message that comes in while Claude uses a tool reaches it after that tool. Without a tool it "starts a new turn for it" ([messages to a running agent](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode.md)). Antigravity asks to wait for the `result` before the next message [11]. For the others nothing of the kind was found.
+
 ## The free models of OpenCode
 
 In OpenCode's own words [6]: "All our models are hosted in the US and EU. Our providers follow a zero-retention policy and do not use your data for model training, with the following exceptions".

@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { countPages, excerptAround, plain, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { countPages, excerptAround, plain, queryTerms, rankPages, type Place, type SearchablePage } from "./ranking.js";
+import { datesOf } from "./lineDates.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
@@ -269,6 +270,12 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return (await stat(await this.local(path))).mtime;
   }
 
+  /** The day on which a page was changed last, by the calendar of this computer. Undefined where that is not known. */
+  protected async changedOn(path: string): Promise<string | undefined> {
+    const at = await this.changedAt(path).catch(() => undefined);
+    return at && [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+  }
+
   protected async setChangedAt(path: string, date: Date) {
     await utimes(await this.local(path), date, date);
   }
@@ -394,14 +401,16 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const allowed = (path: string) => !options.only || options.only(path);
     const pages = await this.texts(retrieval ? allowed : (path) => allowed(path) && wanted(path));
     await countPages(pages);
-    const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
+    const found: { page: typeof pages[number]; score: number; line: number; at: number; also: Place[]; passage?: string; scores?: MemoryHitScores }[] = retrieval
       ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
       : rankPages(query, pages, limit);
     const authors = await this.authors();
-    return Promise.all(found.map(async ({ page, score, line, at, passage, scores }) => {
-      const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
+    return Promise.all(found.map(async ({ page, score, line, at, also, passage, scores }) => {
+      const texts = page.content.normalize("NFC").split(/\r?\n/), text = texts[line]!, dates = datesOf(texts, page.path);
+      const changed = dates[line] ? undefined : await this.changedOn(page.path);
       return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
-        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind, authors: (await authors(page.path))(text) };
+        excerpt: passage?.trim() ?? excerptAround(text, at), ...(dates[line] ? { date: dates[line], dateOf: "line" as const } : changed && { date: changed, dateOf: "page" as const }),
+        ...(also.length && { also: also.map((other) => ({ line: other.line + 1, excerpt: excerptAround(texts[other.line]!, other.at), ...(dates[other.line] && { date: dates[other.line] }) })) }), score, ...(scores && { scores }), system: this.kind, authors: (await authors(page.path))(text) };
     }));
   }
 
@@ -492,7 +501,11 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   /** Puts it into the state, which the caller keeps. */
   private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
     if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
-    const { seen, ...rest } = input, path = await this.asOnDisk(input.path);
+    const { seen, replaces = [], ...rest } = input, path = await this.asOnDisk(input.path);
+    for (const id of replaces) {
+      const old = this.pending(state, id);
+      if (old.authorModel !== input.authorModel || old.provenance !== input.provenance) throw new Error("A proposal can only take the place of one by the same author");
+    }
     await this.requireEditable(path);
     const before = await this.load(path);
     if (seen === undefined) {
@@ -504,6 +517,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       ...rest, path, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
       status: "pending", createdAt: new Date().toISOString(),
     };
+    // Nobody has decided about them, and what they said is in the new one. Under its own id, so a yes to an older one counts for nothing.
+    state.proposals = state.proposals.filter(({ id }) => !replaces.includes(id));
+    for (const id of replaces) delete state.baseHashes[id];
     state.baseHashes[proposal.id] = hash(before);
     state.proposals.push(proposal);
     return proposal;
@@ -1024,6 +1040,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 }
 
+/** The first page of a day in a new memory. Solum wrote it, not the user. */
+export const WELCOME_NOTE = "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n";
+
 export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
   protected readonly directories = Object.values(folders);
@@ -1037,7 +1056,7 @@ export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapte
     await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
     // The local day. Before nine in the morning in Seoul, it is still yesterday in UTC.
     const now = new Date(), day = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-    await this.save("05-daily/" + day + ".md", "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n");
+    await this.save("05-daily/" + day + ".md", WELCOME_NOTE);
   }
 
   protected importPath(entry: MemoryExportEntry) {

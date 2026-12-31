@@ -18,6 +18,7 @@ export function lateReason({ why, since, until }: Pick<RunLate, 'why' | 'since' 
     case 'asleep': return t('The computer was asleep, or Solum could not go on, from {from} to {to}.', { from: time(since), to: time(until) })
     case 'busy': return t('An earlier job was still running then.')
     case 'safe_mode': return t('Solum was in safe mode then.')
+    case 'no_room': return t('The disk was almost full then.')
     case 'incognito': return t('Solum was incognito then.')
     default: return t('Solum does not know why.')
   }

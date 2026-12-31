@@ -282,6 +282,18 @@ describe('the recorder', () => {
   })
 })
 
+it('knows while it goes on that the disk is almost full, and why solumd has ended it',async()=>{
+  const recorder=createRecorder(open)
+  await recorder.start(api as unknown as Api,'key','x')
+  api.addRecording.mockResolvedValueOnce({bytes:32_000,freeBytes:1e9} as never)
+  seconds(1);await pass(2000)
+  expect(recorder.get()).toMatchObject({step:'recording',keptMs:1000,freeBytes:1e9})
+  api.addRecording.mockRejectedValueOnce(Object.assign(new Error('The disk is almost full, so this recording was ended. What was recorded until then is kept.'),{status:507}))
+  seconds(1);await pass(2000)
+  expect(recorder.get()).toMatchObject({step:'off',problem:expect.objectContaining({message:expect.stringContaining('is kept')}),lostMs:1000})
+  expect(recorder.get().freeBytes).toBeUndefined()
+})
+
 it('pins the spoken locale of the owning recording and sends it only with that lease on normal Stop',async()=>{
   const recorder=createRecorder(open)
   await recorder.start(api as unknown as Api,'key','Locale fixture',undefined,'ja-JP')

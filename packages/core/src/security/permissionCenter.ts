@@ -41,8 +41,9 @@ export interface Permission {
   secrets?: string[];
   /** Who can write and read in a chat. */
   people?: string[];
-  /** What a paired device may do. */
+  /** What a paired device may do, and since when each of it. */
   may?: DeviceRight[];
+  maySince?: Partial<Record<DeviceRight, string>>;
   /** Which chats a forest gets. */
   chats?: "all" | "asked" | "none";
   /** The models that get messages by default, by id, and whether Auto picks among them. */

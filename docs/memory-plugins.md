@@ -95,4 +95,6 @@ Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header
 | `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it. `POST /api/memory/migrate/preview` with the same body says what that would do and gives a `digest`, with which only exactly that is copied |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |
 
+Home, the timeline and Quick Ask do not search a plugin by themselves, because it gets words of the question. **Settings → Memory → Let Home search this memory** allows it for that one plugin. Until then the answer says that the memory was left out. A question that stays on this computer never reaches it.
+
 Solum loads added plugins again when it starts. If one cannot be loaded, Solum says so in the memory status and writes nothing until it works again. It does not fall back to another memory by itself.

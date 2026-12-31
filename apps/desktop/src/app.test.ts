@@ -519,7 +519,7 @@ beforeEach(() => {
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
-  vi.spyOn(api, 'devices').mockResolvedValue({door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],devices:[]})
+  vi.spyOn(api, 'devices').mockResolvedValue({door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],wishes:[],devices:[]})
   vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
@@ -856,16 +856,26 @@ describe('desktop workflow preservation', () => {
     await fill()
     fireEvent.change(screen.getByLabelText('Answer only messages that start with (optional)'), { target: { value: 'Solum, 솔룸,' } })
     expect(connect).not.toHaveBeenCalled()
+    // What it reads and what it keeps, before the yes.
+    expect(group.isConnected ? group.textContent : screen.getByRole('group', { name: 'Connect this chat?' }).textContent).toMatch(/tasks, events, notes, meetings and captured screens.*It only reads.*last 12 answers.*saves none of this text/s)
     await click('Yes, connect')
     expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
 
-    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
+    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'], records: false }, problem: 'It cannot be reached.' }
     const update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: imessage })
     const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })
     rerender(h(ConnectionsView, { data: { ...data, channels: [connected] }, refresh }))
     expect(screen.getByRole('alert').textContent).toBe('It cannot be reached.')
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in iMessage' })) })
     expect(update).toHaveBeenCalledWith('imessage', false)
+    // Connected before a chat could read records: nothing is read until the switch says so.
+    expect(screen.getByText(/^It does not read your tasks, events, notes/)).toBeTruthy()
+    const read = vi.spyOn(api, 'letChannelRead').mockResolvedValue({ channel: imessage })
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Look in your records too' })) })
+    expect(read).toHaveBeenCalledExactlyOnceWith('imessage', true)
+    const settings = { ...data.settings, privacy: { ...data.settings.privacy, homeLocalOnly: true } }
+    rerender(h(ConnectionsView, { data: { ...data, settings, channels: [{ ...connected, chat: { ...connected.chat, records: true } }] }, refresh }))
+    expect(screen.getByText(/^It also reads your tasks.*Not at the moment/s)).toBeTruthy()
     await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
     expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
   })
@@ -1723,7 +1733,7 @@ describe('runtime localization', () => {
       act(()=>initializeI18n().setPreference('ko'))
       expect(screen.getAllByText('일일 작업 공간 브리핑')).toHaveLength(2)
       expect(screen.getByText('일일 작업 공간 브리핑 일정')).toBeTruthy()
-      expect(screen.getByText('최근 메모리와 검토 대기 중인 제안을 확인합니다.')).toBeTruthy()
+      expect(screen.getByText('오늘의 일정과 마감, 결정을 기다리는 것, 새로 생긴 것을 모아 보여 줍니다.')).toBeTruthy()
       expect(screen.getByText(builtin.name)).toBeTruthy()
       expect(screen.getByText('My custom eval')).toBeTruthy()
       expect(screen.getByText('Original run summary')).toBeTruthy()
