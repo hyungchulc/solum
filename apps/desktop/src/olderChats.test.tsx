@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { apiOf, showWorkspace, type Bootstrap, type Conversation } from './api'
 import App from './App'
 import { OlderChats } from './components/OlderChats'
+import { SchedulerView } from './components/SchedulerView'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 import { runnable } from '../../../scripts/testing/stand-in.mjs'
@@ -145,3 +146,24 @@ it('says so when a chat was deleted in another window', async () => {
   await press('Rename Gone soon'); await press('Save')
   await waitFor(() => expect(names()).toEqual(['Stays'])); await waitFor(async () => expect((await list()).querySelector('[role="alert"]')).toBeTruthy())
 })
+
+it('opens the chat of an answer that was rated down, at that answer', async () => {
+  const id = await say('Where does the heron live?')
+  // More than are shown at once.
+  for (let index = 0; index < 55; index++) await solumd('chat', 'POST', { message: 'Question ' + index, modelId: 'solum-local', conversationId: id, attachmentIds: [], onDevice: false })
+  const { turns } = await solumd<{ turns: { id: number; message: string }[] }>('conversations/' + id)
+  await solumd(`conversations/${id}/answers/${turns.find(({ message }) => message === 'Question 52')!.id}/rating`, 'PUT', { rating: 'down' })
+  const seen: (string | null)[] = []; Element.prototype.scrollIntoView = function () { seen.push(this.textContent) }
+  try {
+    showWorkspace(data.workspaceKey); render(<WorkspaceApi value={apiOf(data.workspaceKey)}><SchedulerView data={data} refresh={async () => {}}/></WorkspaceApi>)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Answer Eval' }))
+    await press('Answers rated down'); await press(/^Open the chat “/)
+    const chat = await screen.findByRole('dialog', { name: 'Chat' }); expect(screen.queryByRole('dialog', { name: 'Answers rated down' })).toBeNull()
+    expect(await within(chat).findByText('Question 52')).toBeTruthy(); expect(within(chat).queryByText('Question 53')).toBeNull()
+    expect(seen.at(-1)).toContain('Question 52')
+    // It can be the chat on Home, where one can go on, and there is no list behind it.
+    expect([within(chat).queryByText(/can only be read/), within(chat).queryByRole('button', { name: 'Back' })]).toEqual([null, null])
+    await press('Show more', chat); expect(within(chat).getByText('Question 54')).toBeTruthy()
+    await press('Close', chat); expect(screen.queryByRole('dialog', { name: 'Chat' })).toBeNull()
+  } finally { delete (Element.prototype as Partial<Element>).scrollIntoView }
+}, 40_000)
