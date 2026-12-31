@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { CreateRecordInput, OneDb } from "../db/oneDb.js";
+import type { RowScope } from "../calendar/rows.js";
 import type { SchedulerJob } from "../types.js";
 
 /**
@@ -52,6 +53,8 @@ export type AgentAskState = "waiting" | "doing" | "done" | "refused" | "unclear"
 /** Exactly what would be done, with what it is about as that is now. */
 export type AgentChange =
   | { kind: "record"; record: Omit<CreateRecordInput, "provenance"> }
+  /** Of an event, with what each field is now and what it would be. `scope` is there when it goes to the calendar for that much of a row. */
+  | { kind: "event"; event: { id: string; title: string; startAt?: string; calendar?: string }; /** The change goes to that calendar too. */ sends: boolean; scope?: RowScope; changes: { field: "title" | "startAt" | "endAt" | "location" | "body"; from: string | null; to: string | null }[] }
   | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name" | "description">; /** Of its steps, when it has some. */ version?: number }
   | { kind: "settings"; changes: { path: string; from: unknown; to: unknown }[] };
 

@@ -101,6 +101,22 @@ const formOf = (record: OneDbRecord, calendar: string) => eventFields({ ...recor
 /** The location as One DB has it, among the properties. */
 const placed = (properties: Record<string, unknown>, location: string) => { const { location: _, ...others } = properties; return { ...others, ...(location && { location }) }; };
 
+/**
+ * Where an event is, for a change that an agent asks for. It needs only the database, because an agent can ask through a program of its own. Undefined for one that is in no
+ * calendar. `asks`: a change goes to the calendar only when somebody says for how much of the row. `guests` is -1 when nobody has looked yet.
+ */
+export function eventPlace({ sqlite }: OneDb, record: string): { calendar: string; writes: boolean; repeats: boolean; asks: boolean; guests: number } | undefined {
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_event_facts'").get()) return undefined;
+  const rows = sqlite.prepare(`SELECT c.name, e.day, x.again_at, COALESCE(f.guests, 0) AS guests, COALESCE(f.open, 0) AS open, a.enabled AND c.chosen AND COALESCE(w.writes AND NOT w.readonly, 0) AS writes FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id
+    JOIN calendar_accounts a ON a.id = c.account_id LEFT JOIN calendar_event_facts f ON f.calendar_id = e.calendar_id AND f.uid = e.uid LEFT JOIN calendar_writes w ON w.calendar_id = c.id LEFT JOIN calendar_files x ON x.calendar_id = e.calendar_id AND x.href = e.href WHERE e.record_id = ? AND e.gone = 0`).all(record) as Row[];
+  const [row] = rows;
+  if (!row) return undefined;
+  const writes = rows.some((one) => !!one.writes), repeats = row.day !== "";
+  return { calendar: row.name as string, writes, repeats, asks: rows.length === 1 && writes && repeats && !!row.open, guests: rows.some(({ again_at: again }) => again === UNSEEN) ? -1 : Math.max(...rows.map(({ guests }) => Number(guests))) };
+}
+/** When a file is to be read again that was read before Solum looked at guests and alarms. */
+const UNSEEN = new Date(0).toISOString();
+
 export class EventChanges {
   private readonly receipts: ChangeReceipts;
   /** `allowed` says whether the exclusion rules let in all of an event, `on` whether the user lets Solum write there, and `take` brings a file into One DB. */
@@ -113,7 +129,7 @@ export class EventChanges {
     sqlite.exec(EVENT_CHANGE_TABLES);
     // Guests and alarms of what was read before were not looked at then. All of it is read once more.
     if (first) {
-      sqlite.prepare("UPDATE calendar_files SET again_at = ?").run(new Date(0).toISOString());
+      sqlite.prepare("UPDATE calendar_files SET again_at = ?").run(UNSEEN);
       sqlite.exec("UPDATE calendar_task_lists SET mark = NULL");
     }
     this.receipts = new ChangeReceipts(db);

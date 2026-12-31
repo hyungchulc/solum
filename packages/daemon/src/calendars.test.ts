@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RecordTrash, updateSettings } from "@solum/core";
+import { beginRun, RecordTrash, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeServer, PASSWORD } from "../../core/dist/calendar/caldav.testServer.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -182,5 +182,53 @@ it("changes an event that repeats in its calendar when the user says for how muc
   expect([guests, fake.writes.length]).toEqual([[{ address: "bo@example.com", name: "Bo" }], before]);
   expect((await other("POST", `records/${party.id}/calendar`, { ...move, guests: digest })).data.change).toMatchObject({ state: "done", guests: true });
   expect(JSON.stringify(ctx.db.listAudit())).toContain("the guests of an event may get a message from its calendar");
+  await ended(fake.server);
+});
+
+it("lets an agent change an event only after a yes that shows old and new, in the calendar too, with Undo, and never one with guests", async () => {
+  const fake = new FakeServer(), day = (more: number) => new Date(Date.now() + (7 + more) * 86_400_000).toISOString().slice(0, 10), basic = (at: string) => at.replaceAll("-", "");
+  await listening(fake.server);
+  beginRun(dir);
+  const put = (uid: string, ...lines: string[]) => fake.put(uid, ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${uid}`, `DTSTART:${basic(day(0))}T090000Z`, `DTEND:${basic(day(0))}T100000Z`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+  put("row", "RRULE:FREQ=DAILY;COUNT=3"); put("guests", "ATTENDEE;CN=Bo:mailto:bo@example.com"); put("one");
+  const { data: { account } } = await call("POST", "", { kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }), work = account.calendars.find(({ name }: { name: string }) => name === "Work").id;
+  const quiet = () => vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false));
+  for (const change of [{ chosen: true }, { writes: true }]) { await call("PATCH", `/${account.id}`, { calendar: work, ...change }); await quiet(); }
+  const api = async (method: string, route: string, body?: unknown) => (await fetch(`http://127.0.0.1:${ctx.port}/${route}`, { method, headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body) })).json();
+  const agent = async (args: object) => (await api("POST", "mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "db_change_event", arguments: { agent: "codex", ...args } } })).result as { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, unknown> };
+  const named = (title: string, at = day(0)) => events().find((one) => one.title === title && one.startAt!.startsWith(at))!, asks = async () => (await api("GET", "api/agent-asks")).asks as { id: string; digest: string; change: Record<string, unknown> }[], yes = async () => { const [ask] = await asks(); const answer = await api("POST", `api/agent-asks/${ask!.id}`, { answer: "once", digest: ask!.digest }); expect(answer.done).toBe(true); return answer.made[0]; };
+  for (const [args, words] of [[{ id: named("guests").id, title: "x" }, "has guests"], [{ id: named("row").id, title: "x" }, "Give scope"], [{ id: "none", title: "x" }, "no event"], [{ id: named("one").id, endAt: `${day(-3)}T10:00:00Z` }, "after the start"]] as const) expect(JSON.stringify(await agent(args))).toContain(words);
+  expect(await asks()).toEqual([]);
+
+  // An event of its own: moved with its length, on the way that a change in the app takes.
+  const wish = { id: named("one").id, startAt: `${day(1)}T11:00:00Z` };
+  expect((await agent(wish)).structuredContent.status).toBe("waiting");
+  expect((await asks())[0]!.change).toEqual({ kind: "event", event: { id: wish.id, title: "one", startAt: `${day(0)}T09:00:00.000Z`, calendar: "Work" }, sends: true, changes: [{ field: "startAt", from: `${day(0)}T09:00:00.000Z`, to: `${day(1)}T11:00:00.000Z` }, { field: "endAt", from: `${day(0)}T10:00:00.000Z`, to: `${day(1)}T12:00:00.000Z` }] });
+  expect(ctx.db.getRecord(wish.id)!.startAt).toBe(`${day(0)}T09:00:00.000Z`);
+  const made = await yes();
+  expect(made).toMatchObject({ recordId: wish.id, changed: true, agent: "codex" });
+  expect(await agent(wish)).toMatchObject({ structuredContent: { status: "done", record: { startAt: `${day(1)}T11:00:00.000Z` } } });
+  await call("POST", `/${account.id}/sync`, {}); await quiet();
+  expect(fake.text("one")).toContain(`DTSTART:${basic(day(1))}T110000Z`);
+  expect(await api("POST", `api/records/${wish.id}/changes/${made.receiptId}/undo`, {})).toMatchObject({ state: "undone" });
+
+  // One that repeats: for as much of the row as the agent has said and the user has seen.
+  const row = { id: named("row", day(1)).id, title: "later", scope: "following" };
+  await agent(row);
+  expect((await asks())[0]!.change).toMatchObject({ scope: "following", sends: true, changes: [{ field: "title", from: "row", to: "later" }] });
+  const { receiptId } = await yes();
+  await vi.waitFor(() => expect(fake.files.size).toBe(4)); await quiet();
+  expect(events().filter(({ title }) => title === "later")).toHaveLength(2);
+  expect(await api("GET", `api/records/${row.id}/changes/${receiptId}`)).toMatchObject({ state: "current", made: "edit" });
+  expect(await api("POST", `api/records/${row.id}/changes/${receiptId}/undo`, {})).toMatchObject({ state: "undone" });
+  expect([fake.files.size, events().filter(({ title }) => title === "row")]).toMatchObject([3, { length: 3 }]);
+
+  // Somebody was invited after the question, so the yes does nothing.
+  await agent({ id: wish.id, title: "Talk" });
+  const [late] = await asks();
+  put("one", "ATTENDEE:mailto:cy@example.com"); await call("POST", `/${account.id}/sync`, {}); await quiet();
+  expect(await asks()).toEqual([]);
+  expect((await api("POST", `api/agent-asks/${late!.id}`, { answer: "once", digest: late!.digest })).error).toBeTruthy();
+  expect(ctx.db.getRecord(wish.id)!.title).toBe("one");
   await ended(fake.server);
 });

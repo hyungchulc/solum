@@ -127,7 +127,7 @@ and `denied`, the last 1,000 of each subject kind stay, and beyond that the last
 
 ## Changes of agents over MCP
 
-`db_create_record`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
+`db_create_record`, `db_change_event`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
 (`packages/daemon/src/agentChanges.ts`, `packages/core/src/security/agentAsks.ts`). Until now they went through without a
 question in the standard setting, so an agent that writes today waits too. Connections says so. A memory proposal has its own
 approval and is not asked about here. What was refused before, such as any other setting, or everything with the strict gate, is
@@ -138,6 +138,8 @@ refused as before, and nobody is asked.
 - **The user** sees it in Connections, in Security and as a notice: the way that the agent came, what it calls itself, and the
   whole record, the job with its name and description, or each setting with its old and new value. The answers are Allow once and Do
   not allow. The steps of a job are not listed there.
+- **An event** (`db_change_event`, #143) is shown with each field as it is and as it would be, and for how much of a row, when it repeats. The change is then made as one of the user in the app: with a receipt in the
+  history, with Undo in the same list, and into its calendar where the user lets Solum write there. An event with guests cannot be asked for, because its server may send them a message.
 - **There is no yes for good.** Solum cannot tell one agent from another. A name is only what the agent calls itself: `clientInfo.name`
   of its connection (over HTTP, of the request, which only 2026-07-28 has), or else the argument `agent`. Any program can say any
   name, so it is shown and written down, and allows nothing. No rule can have the capability `change_solum`, and one that a

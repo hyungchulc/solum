@@ -128,6 +128,9 @@ and sends these, and `rows.ts` makes the text):
 - **Undo**, for a day, in the event and in the card of the calendar: the file is put back as it was, only while it is what the change has made of it. With guests it asks first, because they may hear of that too.
   For this the text of the file is in the database for that day.
 
+**Agents** over MCP can ask to move or change an event with `db_change_event`. It is done only after a yes of the user, who sees each field as it is and as it would be, and for how much of the row. It takes the same
+way as a change in the app, with the same Undo. One with guests is refused before anybody is asked, and once more at the yes.
+
 ## Task lists
 
 The lists of a CalDAV account that can hold tasks (`VTODO`) are shown under **Task lists** in its card. An account that was

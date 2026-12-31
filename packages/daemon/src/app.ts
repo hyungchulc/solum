@@ -231,7 +231,7 @@ const FOLDER_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
 const ATTACHMENT_KINDS = ["file", "image", "folder"] as const;
 const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
   "send_message", "send_email", "http_post", "shell_exec", "delete_record", "memory_commit_upper", "vm_command",
-  "agent_service_call", "settings_change", "create_record", "run_job",
+  "agent_service_call", "settings_change", "create_record", "change_record", "run_job",
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
@@ -1165,7 +1165,12 @@ const sameWorkspace = ({ ctx, workspaceSeen }: RouteCall) => {
   if (workspaceSeen !== ctx.workspaceKey) throw new HttpError(409, "The shared conversation is for another workspace. Refresh it.");
 };
 /** What has become of a change by the assistant or an agent. */
-const recordChange: Handler = (call) => { sameWorkspace(call); return new ChangeReceipts(call.ctx.db).look(call.params[0]!, call.params[1]!); };
+const recordChange: Handler = (call) => {
+  sameWorkspace(call);
+  const { ctx, params: [id, receipt] } = call, now = new ChangeReceipts(ctx.db).look(id!, receipt!), change = ctx.calendars.changeOf(id!, receipt!), info = change && ctx.calendars.changeInfo(change);
+  // What a calendar has made of it since, such as another day in its row, does not keep it from being taken back there.
+  return now.state === "changed" && info && info.undo && !info.guests ? { ...now, state: "current" } : now;
+};
 /** Takes exactly that change back, and only while the record is as the change left it. What it says then is the state after that. */
 const undoRecordChange: Handler = async (call) => {
   sameWorkspace(call);

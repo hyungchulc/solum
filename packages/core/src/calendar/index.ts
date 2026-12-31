@@ -5,5 +5,6 @@ export * from "./calendars.js";
 export type { TaskListChange, TaskListInfo } from "./taskLists.js";
 export type { EventWritingChange, EventWritingInfo } from "./eventWriting.js";
 export * from "./repeat.js";
+export { eventPlace } from "./eventChanges.js";
 export type { CalendarChangeInfo, CalendarEventFacts, ChangeProblem, WantedChange } from "./eventChanges.js";
 export type { Guest, RowScope } from "./rows.js";

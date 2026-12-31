@@ -90,3 +90,14 @@ it('shows what agents have added in the last day, with Undo', async () => {
   expect(text()).toContain('The record “Ferns” is in the trash.'); expect(refresh).toHaveBeenCalled()
   expect(seen).toEqual(['GET /api/records/n1/changes/q1', 'POST /api/records/n1/changes/q1/undo'])
 })
+
+it('shows an event as it is and as it would be, for how much of a row, and lists what was changed by itself', async () => {
+  asks = [{ ...asks[0]!, change: { kind: 'event', event: { id: 'e', title: 'Standup', startAt: '2030-01-07', calendar: 'Work' }, sends: true, scope: 'following', changes: [{ field: 'startAt', from: '2030-01-07', to: '2030-01-08' }, { field: 'location', from: null, to: 'Room 2' }] } }]
+  await open()
+  for (const words of ['Change an event', 'Standup · Jan 7, 2030', 'Event dateJan 7, 2030 becomes Jan 8, 2030', 'PlaceEmpty becomes Room 2', 'It goes to the calendar “Work” too, for this one and all that follow.']) expect(text()).toContain(words)
+  cleanup(); asks = []
+  vi.stubGlobal('fetch', async (url: string) => url === '/api/agent-asks' ? Response.json({ asks, unclear, made: [{ receiptId: 'q1', recordId: 'n1', title: 'Standup', at, way: 'mcp_http', changed: true }] })
+    : Response.json({ state: 'current', made: 'edit', title: 'Standup', before: { startAt: '2030-01-07' }, after: { startAt: '2030-01-08' } }))
+  await open()
+  for (const words of ['What agents have done', 'Changed in the last day, after your yes', 'Event date: Jan 7, 2030 → Jan 8, 2030']) expect(text()).toContain(words)
+})
