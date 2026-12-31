@@ -1196,7 +1196,8 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
     const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
     child.on("error", () => over({ code: null, stdout: "" }));
-    child.on("close", (code) => over({ code, stdout }));
+    // One that was ended says nothing. Windows gives it the code 1 then, which would be a no.
+    child.on("close", (code) => over({ code: combined.aborted ? null : code, stdout }));
     // Windows throws at once when the file is no program.
   }).catch(() => ({ code: null, stdout: "" }));
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
