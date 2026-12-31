@@ -222,6 +222,10 @@ test('explicit signed package fake: exact nested roles, outer last, verified bef
   const signatures=f.commands.filter(c=>c[0]==='/usr/bin/codesign'&&c.includes('--sign'));
   assert.deepEqual(signatures.map(c=>c[c.indexOf('--identifier')+1]),[
     'dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.capture-attestation','dev.solum.app.local-speech','dev.solum.app']);
+  // Without them the signed app gets no microphone, no Notes and no Contacts, and macOS asks nobody. The helpers get none.
+  const entitlements=signatures.map(c=>c.includes('--entitlements')&&c[c.indexOf('--entitlements')+1]);
+  assert.deepEqual(entitlements.slice(1,-1),[false,false,false]);
+  assert.equal(entitlements.at(-1),fileURLToPath(new URL('../apps/desktop/src-tauri/Entitlements.plist',import.meta.url)));
   assert.ok(f.commands.indexOf(signatures.at(-1))<f.commands.findIndex(c=>c[0]==='hdiutil'));
   assert.equal(f.commands.filter(c=>c[0].endsWith('/verify-signature')).length,9);
   f.preserved();

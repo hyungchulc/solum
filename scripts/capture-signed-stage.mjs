@@ -2,6 +2,7 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, realpath, writeFile, rename, readdir } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export function captureSigningRequirement(id, team, profile) {
   if (!['dev.solum.app','dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.capture-attestation','dev.solum.app.local-speech'].includes(id) ||
@@ -78,6 +79,8 @@ export async function stageCapture({repoDir,stagedDir,arch,run,plan,env}) {
   verifyCaptureMachO(await canonicalFile(verifier),arch,2);
   return {scratch,helperBytes,addonBytes,verifier};
 }
+/** With the hardened runtime, macOS refuses the microphone, Notes, Mail, Contacts and the rest without a question when these are not in the signature. */
+const appEntitlements=fileURLToPath(new URL('../apps/desktop/src-tauri/Entitlements.plist',import.meta.url));
 export async function signCaptureCopy({app,stage,plan,run}) {
   const env={PATH:'/usr/bin:/bin',LANG:'C'};
   const sign=(path,id,entitlements)=>run('/usr/bin/codesign',['--force','--sign',plan.identity,'--identifier',id,
@@ -102,13 +105,14 @@ export async function signCaptureCopy({app,stage,plan,run}) {
   const speech={path:'Contents/Resources/speech/bin/solum-local-speech-file',identifier:'dev.solum.app.local-speech'};
   const nested=[...plan.code.slice(0,3),speech];
   // Only known nested code, no --deep signing. Explicit library validation
-  // and allow-jit only for Node; never disable-library-validation.
+  // and allow-jit only for Node; never disable-library-validation. Only the
+  // app itself has the entitlements of its own file.
   for(const code of nested) {
     const path=join(app,code.path);await canonicalFile(path,256*1024*1024);
     sign(path,code.identifier,code===nested[0]?entitlements:undefined);
     check(path,code.identifier,code===nested[0]);
   }
-  sign(app,plan.code[3].identifier);
+  sign(app,plan.code[3].identifier,appEntitlements);
   for(const code of nested) check(join(app,code.path),code.identifier,code===nested[0]);
   check(app,plan.code[3].identifier);
   run('/usr/bin/codesign',['--verify','--deep','--strict',app],{env,stdio:'inherit'});
