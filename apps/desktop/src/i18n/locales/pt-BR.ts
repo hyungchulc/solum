@@ -979,6 +979,8 @@ export const ptBR: LoadedTexts = {
   "{spent} of {limit} reported so far.": "{spent} de {limit} informados até agora.",
   "Show new notices as they come": "Mostrar novos avisos assim que chegarem",
   "The bell at the top counts them either way.": "O sino no alto conta todos eles de qualquer forma.",
+  "New notices on the app icon": "Avisos novos no ícone do app",
+  "The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.": "O mesmo número do sino, ou só um ponto no Windows. Nada mais deles aparece ali.",
   "Tell me when an evaluation scores below (%)": "Avisar quando uma avaliação ficar abaixo de (%)",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "Considera o primeiro resultado na busca e as respostas com fontes nas respostas. 0 desativa.",
   "Score history": "Histórico de pontuação",

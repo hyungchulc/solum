@@ -1164,6 +1164,8 @@ export const ko = {
   "{spent} of {limit} reported so far.": "지금까지 보고된 금액은 {limit} 중 {spent}입니다.",
   "Show new notices as they come": "새 알림을 바로 보여주기",
   "The bell at the top counts them either way.": "꺼도 위쪽 종 아이콘에 개수가 표시됩니다.",
+  "New notices on the app icon": "앱 아이콘에 새 알림 표시",
+  "The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.": "위쪽 종 아이콘과 같은 숫자를 표시하고, Windows에서는 점만 표시합니다. 알림 내용은 나오지 않습니다.",
   "Tell me when an evaluation scores below (%)": "평가 점수가 이보다 낮으면 알림 (%)",
   "By top 1 for retrieval and grounded answers for answers. 0 turns it off.": "검색은 1위 적중률, 답변은 근거 있는 답변 비율로 봅니다. 0이면 끕니다.",
   "Score history": "점수 기록",
