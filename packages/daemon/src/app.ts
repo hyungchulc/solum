@@ -19,7 +19,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, RepriseCaptureController, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -29,7 +29,7 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
-  liveThrough, type AnswerLive,
+  liveThrough, type AnswerLive, chooseCapture, pauseCapture,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
@@ -128,8 +128,7 @@ export interface SolumContext {
   /** How much is free where the workspace is. */
   disk: DiskSpace;
   scheduler: SchedulerEngine;
-  repriseCapture: RepriseCaptureController;
-  /** Native capture is inert until a privileged, verified host grants this process. */
+  /** Records the screen. Only the Mac app gives it the part that can look at it. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
@@ -148,6 +147,8 @@ export interface SolumContext {
   notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
+  /** This solumd has the lock of the workspace, so no other one works in it. A context without a server has none. */
+  holdsWorkspace?: boolean;
   /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
   keepAwake?: KeepAwake;
   /** Where this Solum has something, on this computer. */
@@ -421,7 +422,6 @@ export async function createSolumContext(
     const deferredForestRecovery=!!options.finishRestore&&!setupReady();
     if (options.finishRestore&&!deferredForestRecovery) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields, incognito: () => isIncognito(db), noSpace: () => isPausedForSpace(db) });
     const disk = new DiskSpace(db, options.readRoom);
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model, () => !isIncognito(db) && !isPausedForSpace(db));
     memoryHub.incognito = () => isIncognito(db);
@@ -435,11 +435,10 @@ export async function createSolumContext(
         ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
-    // Deliberately no capture authority/factory in unverified packaged or CLI contexts.
-    const nativeCaptureRuntime=new NativeCaptureRuntime(db);
+    const nativeCaptureRuntime = new NativeCaptureRuntime(db);
     if (options.finishRestore) void endLeftPlugins().catch((error: Error) => console.error(error.message));
     const appPlugins = new AppPlugins(db, scheduler, setupReady);
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -461,7 +460,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -587,7 +586,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   return {
     workspaceDir, workspaceKey, db,
     memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, disk: unavailable("disk") as DiskSpace, sync: unavailable("sync") as FolderSync,
-    scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
+    scheduler: unavailable("scheduler") as SchedulerEngine,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     localAgents: unavailable("localAgents") as LocalAgents, agentEntries: unavailable("agentEntries") as AgentEntries,
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
@@ -611,12 +610,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
-    nativeCapture.reconcile();
+    nativeCapture.follow();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
@@ -639,12 +638,10 @@ function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureCont
       }
     }
     await followPlugins(db, hub, failedPlugins);
-    const { memory, connections } = getSettings(db);
+    const { memory } = getSettings(db);
     // Such as after the plugin was removed by hand. Nothing else may take its place without the user knowing.
     if (!hub.kinds.includes(memory.activeSystem)) await hub.markUnavailable(memory.activeSystem, memory.activeSystem);
     if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
-    capture.updateConfig({ enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec });
-    nativeCapture.reconcile();
   };
   // One at a time, so nobody works with a folder that is still being connected.
   let last: Promise<void> = Promise.resolve();
@@ -1117,7 +1114,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     forestTakes: ctx.forest.info()?.conversations,
     grokBotMcpConfig: generateGrokBotMcpConfig(agentUrl),
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
-    repriseStatus: ctx.repriseCapture.status(),
+    capture: captureStatus(ctx),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
@@ -2334,6 +2331,7 @@ const TASK_PROPOSED: Record<Language, string> = {
   "pt-BR": "Criei uma proposta de tarefa em Tasks. Nenhum executor começou ainda. Antes de executar, revise e aprove o conteúdo exato e os destinatários.",
   fr: "Une proposition de tâche a été créée dans Tasks. Aucun exécutant n’a encore commencé. Avant de l’exécuter, vérifiez et approuvez le contenu exact et les destinataires.",
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
+  sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
 };
 
 /** A model has put the message into a private project, so from now on it is private like the others in there. */
@@ -2639,7 +2637,8 @@ async function switchChannel(call: RouteCall) {
   if (records !== undefined) {
     if (on !== undefined) throw new InputError("Change one thing at a time: enabled or records.");
     authorizeUserAction(ctx, "settings_change", `${records ? "let" : "stop"} the chat of ${id} read records`);
-    ctx.channels.setRecords(id, records, chat);
+    // `with` are the chats that the user saw beside this switch, because those that they have put together have one.
+    ctx.channels.setRecords(id, records, chat, optStrings(body, "with"));
     return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
   }
   if (on === undefined) throw new InputError("enabled must be true or false.");
@@ -2654,6 +2653,21 @@ async function disconnectChannel(call: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
   await ctx.channels.disconnect(id, chat);
   return { disconnected: id };
+}
+
+/** The user says that they are the one person in these chats, also of different messengers. `chats` are all that they saw, and `records` is the one switch. */
+function joinChats({ ctx, body }: RouteCall) {
+  const chats = optStrings(body, "chats") ?? [], records = optBoolean(body, "records");
+  if (records === undefined) throw new InputError("records must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `put ${chats.length} chats together as one person${records ? " that may read records" : ""}`);
+  ctx.channels.join(chats, records);
+  return { channels: channelStatus(ctx) };
+}
+
+function partChats({ ctx, params }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "take a chat out of those that are together");
+  if (!ctx.channels.part(params[0]!)) throw new HttpError(404, "Connected chat not found.");
+  return { channels: channelStatus(ctx) };
 }
 
 /** A no to somebody who has written. Nothing goes out, and Solum does not ask about them again. */
@@ -2896,12 +2910,16 @@ function testGate({ ctx, body }: RouteCall) {
   return { decision };
 }
 
-async function toggleReprise({ ctx, body }: RouteCall) {
-  const enabled = optBoolean(body, "enabled");
-  if (enabled === undefined) throw new InputError("enabled is required.");
-  updateSettings(ctx.db, { connections: { repriseCaptureEnabled: enabled } });
+const captureStatus = (ctx: SolumContext) => ctx.nativeCaptureRuntime?.status() ?? { supported: false, state: "off" as const, permission: "unknown" as const };
+
+/** The user's own yes to recording the screen, where they have read what it means. The menu bar only pauses. */
+async function changeCapture({ ctx, body }: RouteCall) {
+  const on = optBoolean(body, "on"), paused = optBoolean(body, "paused");
+  if ((on === undefined) === (paused === undefined)) throw new InputError("Send either on or paused.");
+  if (on && !captureStatus(ctx).supported) throw refuse(409, "Only the Mac app can record the screen.");
+  if (on !== undefined) chooseCapture(ctx.db, on); else pauseCapture(ctx.db, paused!);
   await ctx.followSettings();
-  return { status: ctx.repriseCapture.status() };
+  return { capture: captureStatus(ctx) };
 }
 
 /** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
@@ -2960,6 +2978,17 @@ function startRepriseImport({ ctx, body }: RouteCall) {
   assertNotIncognito(ctx.db);
   const request = { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
+}
+
+/** For the full-size pictures that Reprise has moved into movies. Both unseal movies for a while, so neither in incognito. */
+function framesRequest({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  return { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), rules: () => exclusionRules(ctx.db) };
+}
+async function startRepriseFrames(call: RouteCall) {
+  const { atMost } = call.body;
+  if (typeof atMost !== "number" || !Number.isSafeInteger(atMost) || atMost <= 0) throw new InputError("atMost must be the number of bytes that was shown.");
+  return { import: await call.ctx.repriseImport.startFrames({ ...framesRequest(call), atMost }) };
 }
 
 /** What a sample is in until it is read, as it came. */
@@ -3496,6 +3525,48 @@ function removeAppPlugin({ ctx, params }: RouteCall) {
   return { removed: ctx.appPlugins.remove(id) };
 }
 
+/** What a file would add. Only the content goes to the plugin, and nothing is written. */
+async function previewPluginImport(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { preview: found(await ctx.appPlugins.previewImport(params[0]!, params[1]!, { name: reqString(body, "name"), bytes: decodeBase64(body.contentBase64) }), "Importer") };
+}
+
+function writePluginImport(call: RouteCall) {
+  const { ctx, params, body } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin"), receipt = reqString(body, "receipt");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "create_record", `the records of a file, read by the app plugin ${id}`);
+  return { plugin: ctx.appPlugins.writeImport(id, receipt) };
+}
+
+function undoPluginImport(call: RouteCall) {
+  const { ctx, params } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "delete_record", `what the last import with the app plugin ${id} has made`);
+  return { ...found(ctx.appPlugins.undoImport(id), "Import"), plugin: found(ctx.appPlugins.get(id), "Plugin") };
+}
+
+/** The file goes to the app, and only the user saves it. */
+async function exportWithPlugin(call: RouteCall) {
+  const { ctx, params, body } = call, ids = optStrings(body, "ids");
+  requirePluginWorkspace(call);
+  if (!ids?.length) throw new InputError("ids must be a list of record ids.");
+  const { bytes, ...file } = found(await ctx.appPlugins.exportRecords(params[0]!, params[1]!, ids), "Exporter");
+  return { file: { ...file, contentBase64: bytes.toString("base64") } };
+}
+
+async function searchPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { hits: found(await ctx.appPlugins.searchConnector(params[0]!, params[1]!, { query: (optString(body, "query") ?? "").trim() }), "Connector") };
+}
+
+async function readPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { read: found(await ctx.appPlugins.readConnector(params[0]!, params[1]!, reqString(body, "item")), "Connector") };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind), paused: () => isPausedForSpace(ctx.db) },
@@ -3584,7 +3655,7 @@ const ROUTES: Route[] = [
     workspace: ctx.workspaceKey,
     recording: new Recordings(ctx.db).state()?.alive === true,
     agents: ctx.taskLifecycle?.hasRunningWorkers()===true||ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
-    captureEnabled: getSettings(ctx.db).connections.repriseCaptureEnabled,
+    capture: captureStatus(ctx).state,
   })),
   route("GET", "/api/devices", ({ ctx }) => deviceStatus(ctx)),
   route("PATCH", "/api/devices", changeDeviceDoor),
@@ -3642,6 +3713,12 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/app-plugins/:id", startsPrograms(changeAppPlugin)),
   route("DELETE", "/api/app-plugins/:id", removeAppPlugin),
   route("POST", "/api/app-plugins/:id/commands/:command", startsPrograms(async ({ ctx, params }) => found(await ctx.appPlugins.runCommand(params[0]!, params[1]!), "Command"))),
+  route("POST", "/api/app-plugins/:id/importers/:importer", startsPrograms(previewPluginImport)),
+  route("POST", "/api/app-plugins/:id/import", startsPrograms(writePluginImport)),
+  route("POST", "/api/app-plugins/:id/import/undo", startsPrograms(undoPluginImport)),
+  route("POST", "/api/app-plugins/:id/exporters/:exporter", startsPrograms(exportWithPlugin)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/search", startsPrograms(searchPluginConnector)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/read", startsPrograms(readPluginConnector)),
   route("POST", "/api/app-plugins/:id/panels/:panel", startsPrograms(async ({ ctx, params, body }) => ({
     view: found(await ctx.appPlugins.openPanel(params[0]!, params[1]!, body.action === undefined ? undefined : { id: body.action, values: body.values }), "Panel"),
   }))),
@@ -3961,6 +4038,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/versions/forget", forgetPageVersions),
   route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
   route("POST", "/api/memory/pages/delete", deleteMemoryPage),
+  route("POST", "/api/channels/together", joinChats),
+  route("DELETE", "/api/channels/together/:chat", partChats),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
@@ -4087,12 +4166,18 @@ const ROUTES: Route[] = [
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
-  route("POST", "/api/reprise/toggle", toggleReprise),
+  route("GET", "/api/capture", ({ ctx }) => ({ capture: captureStatus(ctx) })),
+  route("PATCH", "/api/capture", startsPrograms(changeCapture)),
+  // With `ask`, macOS puts its own question to the user. Without, it is only asked what it allows now.
+  route("POST", "/api/capture/permission", startsPrograms(async ({ ctx, body }) => ({ capture: await ctx.nativeCaptureRuntime?.look(optBoolean(body, "ask") === true) ?? captureStatus(ctx) }))),
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
   // It only looks: nothing is stored, and no key goes along.
   route("POST", "/api/reprise/size", async ({ ctx, body, signal }) => ({ size: await measureRepriseLibrary({ source: repriseSource(body), db: ctx.db, signal }) })),
+  route("GET", "/api/reprise/frames", ({ ctx }) => ({ frames: ctx.repriseImport.frames() })),
+  route("POST", "/api/reprise/frames/size", startsPrograms(async (call) => ({ size: await call.ctx.repriseImport.lookAtFrames({ ...framesRequest(call), signal: call.signal }) }))),
+  route("POST", "/api/reprise/frames", startsPrograms(startRepriseFrames)),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),

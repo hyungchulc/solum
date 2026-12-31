@@ -1,0 +1,12 @@
+{
+  "apiVersion": 4,
+  "id": "csv-tasks",
+  "name": "Tasks from a table",
+  "version": "1.0.0",
+  "description": "Makes tasks from a CSV file with the columns title, notes, due, done, tags and id. Only title has to be there.",
+  "entry": "index.mjs",
+  "permissions": ["files.import"],
+  "contributes": {
+    "importers": [{ "id": "tasks", "title": "Tasks from a table", "files": [".csv"] }]
+  }
+}

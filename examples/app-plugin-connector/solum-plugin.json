@@ -1,0 +1,12 @@
+{
+  "apiVersion": 4,
+  "id": "wikipedia",
+  "name": "Wikipedia",
+  "version": "1.0.0",
+  "description": "Looks for an article in the English Wikipedia and shows its beginning.",
+  "entry": "index.mjs",
+  "permissions": ["connectors.search"],
+  "contributes": {
+    "connectors": [{ "id": "articles", "title": "Wikipedia", "hosts": ["en.wikipedia.org"] }]
+  }
+}

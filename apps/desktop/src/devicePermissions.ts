@@ -7,8 +7,9 @@ export interface DevicePermission {
   settingsUrl: string
 }
 
+export const SCREEN_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
 const MAC_SETTINGS: Record<DevicePermission['id'], string> = {
-  screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  screen: SCREEN_SETTINGS,
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
   speech: 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition',
   accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',

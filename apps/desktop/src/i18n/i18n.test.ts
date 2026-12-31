@@ -39,16 +39,16 @@ describe('translation catalogs', () => {
     expect(translate(locale, ONLY_TEXT_HERE.en as MessageKey)).toBe(ONLY_TEXT_HERE[locale])
   })
   it('calls every language by its own name', () => {
-    expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Português (Brasil)', 'Français', 'Deutsch'])
+    expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Português (Brasil)', 'Français', 'Deutsch', 'Svenska'])
   })
 })
 
 describe('locale resolution', () => {
   it.each([
     [['ko-KR'],'ko'], [['en-US'],'en'], [['en-GB'],'en'], [['KO-kr'],'ko'],
-    [['sv-SE','ko-KR'],'ko'], [['sv-SE','it-IT'],'en'], [['ja-JP'],'ja'], [['th','ja'],'ja'], [['ja-JP','ko-KR','en-US'],'ja'], [['sv-SE','ko-KR','ja-JP'],'ko'], [['en-US','ja-JP'],'en'], [['not a tag','ko'],'ko'], [[], 'en'],
+    [['nb-NO','ko-KR'],'ko'], [['nb-NO','it-IT'],'en'], [['ja-JP'],'ja'], [['th','ja'],'ja'], [['ja-JP','ko-KR','en-US'],'ja'], [['nb-NO','ko-KR','ja-JP'],'ko'], [['en-US','ja-JP'],'en'], [['not a tag','ko'],'ko'], [[], 'en'],
     [['ko','en-US'],'ko'], [['en','ko-KR'],'en'],
-    [['fr-CA'],'fr'], [['de-AT','en'],'de'], [['es-MX'],'es'], [['es-419'],'es'], [['pt'],'pt-BR'], [['pt-PT'],'pt-BR'], [['pt-BR'],'pt-BR'],
+    [['fr-CA'],'fr'], [['de-AT','en'],'de'], [['es-MX'],'es'], [['es-419'],'es'], [['pt'],'pt-BR'], [['pt-PT'],'pt-BR'], [['pt-BR'],'pt-BR'], [['sv-SE','ko-KR'],'sv'], [['sv-FI'],'sv'],
     [['zh-CN'],'zh-Hans'], [['zh-SG'],'zh-Hans'], [['zh-TW'],'zh-Hant'], [['zh-HK'],'zh-Hant'], [['zh-MO'],'zh-Hant'],
   ] as const)('resolves system languages %j to %s', (languages,locale) => {
     expect(resolveLocale('system',languages)).toBe(locale)
@@ -59,7 +59,7 @@ describe('locale resolution', () => {
   it('explicit choices override OS and unsupported preferences fall back to English', () => {
     expect(resolveLocale('en',['ko-KR'])).toBe('en')
     expect(resolveLocale('ko',['en-US'])).toBe('ko')
-    expect(resolveLocale('sv' as never,['ko-KR'])).toBe('en')
+    expect(resolveLocale('it' as never,['ko-KR'])).toBe('en')
   })
   it('formats dates, currency, and numbers for each locale', () => {
     expect(formatNumber('en',1234.5)).toBe('1,234.5')
@@ -73,8 +73,10 @@ describe('locale resolution', () => {
     expect(formatDate('de',new Date(2026,11,28))).toBe('28. Dez. 2026')
     expect(formatDate('zh-Hans',new Date(2026,11,28))).toBe('2026年12月28日')
     expect(formatNumber('de',1234.5)).toBe('1.234,5')
+    expect(formatDate('sv',new Date(2026,11,28))).toBe('28 dec. 2026')
+    expect(formatNumber('sv',1234.5)).toBe('1\u00a0234,5')
     expect(formatNumber('pt-BR',1234.5)).toBe('1.234,5')
-    expect(SUPPORTED_LOCALES.map(intlLocale)).toEqual(['en-US','ko-KR','ja-JP','zh-CN','zh-TW','es-ES','pt-BR','fr-FR','de-DE'])
+    expect(SUPPORTED_LOCALES.map(intlLocale)).toEqual(['en-US','ko-KR','ja-JP','zh-CN','zh-TW','es-ES','pt-BR','fr-FR','de-DE','sv-SE'])
   })
 })
 
@@ -89,7 +91,7 @@ describe('i18n controller', () => {
     languages=['ko']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('en')
     controller.setPreference('system'); expect(root.lang).toBe('ko')
     languages=['ja-JP']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('ja')
-    languages=['sv-SE']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('en')
+    languages=['it-IT']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('en')
     values.set(languageStorageKey,'ko'); events.dispatchEvent(new StorageEvent('storage',{key:languageStorageKey})); expect(root.lang).toBe('ko')
     controller.dispose(); values.set(languageStorageKey,'en'); events.dispatchEvent(new StorageEvent('storage',{key:languageStorageKey})); expect(root.lang).toBe('ko')
   })

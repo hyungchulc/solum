@@ -169,7 +169,7 @@ export const EXPORTED: Record<string, Kept> = {
     as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] },
   },
   // App plugins, and what each has kept for itself. The yes to its files and to what it may do counts only here.
-  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note terms" },
+  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note terms imported" },
   app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note icon token_ends_at token_days", not: "token_hash" },
@@ -218,6 +218,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleMail.connection",
   // That a model may ask where the user is: the same.
   "appleLocation.connection",
+  // That Solum may record the screen: a yes for this workspace on this disk.
+  "capture.consent",
   // Where Home may look among what is connected on this computer: the same.
   "homeLooks.allowed",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.

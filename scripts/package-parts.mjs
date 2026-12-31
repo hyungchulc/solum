@@ -78,9 +78,9 @@ export function buildProjects(repoDir, run) {
     '--recursive', '--filter', '@solum/core', '--filter', '@solum/daemon', '--filter', '@solum/desktop', 'build',
   ], { cwd: repoDir, stdio: 'inherit' });
 }
-export function stageParts({ repoDir, target, archive, into, run, nodeOptions = [] }) {
+export function stageParts({ repoDir, target, archive, into, run }) {
   const options = { cwd: repoDir, stdio: 'inherit' };
-  run(process.execPath, [join(repoDir, 'scripts', 'stage-node.mjs'), target, archive, join(into, 'runtime'), ...nodeOptions], options);
+  run(process.execPath, [join(repoDir, 'scripts', 'stage-node.mjs'), target, archive, join(into, 'runtime')], options);
   run(process.execPath, [join(repoDir, 'scripts', 'stage-daemon.mjs'), join(into, 'daemon')], options);
 }
 

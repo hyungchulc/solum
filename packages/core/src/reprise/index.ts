@@ -2,8 +2,8 @@
 export * from "./repriseMigration.js";
 export * from "./repriseVault.js";
 export { measureRepriseLibrary } from "./repriseSize.js";
+export { bringRepriseFrames, hasFramesLeft, measureRepriseFrames, type ReadFrames } from "./repriseFrames.js";
 export { clearStaging } from "./staging.js";
 export type { RepriseFiles } from "./repriseFiles.js";
-export * from "./repriseCapture.js";
 export * from "./nativeCaptureWriter.js";
 

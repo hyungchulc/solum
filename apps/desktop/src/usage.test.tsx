@@ -43,7 +43,7 @@ function fixture(): Bootstrap {
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
     incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-    repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:false,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+    capture: { supported: false, state: 'off', permission: 'unknown' },
   }
 }
 beforeEach(() => {
