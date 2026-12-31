@@ -22,7 +22,7 @@ INSERT OR IGNORE INTO task_api_policy VALUES(1,0);
 export const TASKS_DO_NOT_CARE = [
   "models.limitWarnings", "models.limitWarningPct", "models.newModelNotices",
   "privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
-  "privacy.keepSentText", "privacy.sentRetentionDays", "privacy.telemetryAsked",
+  "privacy.keepSentText", "privacy.sentRetentionDays", "privacy.telemetryAsked", "privacy.agentAskWait",
   "usage.showCompactIndicator", "usage.showEstimatedBadges", "usage.quotaWarningThresholdPct",
 ] as const;
 const SETTINGS = `((key LIKE 'models.%' OR key LIKE 'privacy.%' OR key LIKE 'usage.%') AND key NOT IN (${TASKS_DO_NOT_CARE.map((key) => `'${key}'`).join(",")}))`;
