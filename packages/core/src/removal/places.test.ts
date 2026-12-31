@@ -538,7 +538,7 @@ describe("what this list goes by", () => {
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
-      "packages/daemon/src/keepAwake.ts",
+      "packages/daemon/src/devicesAwake.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
