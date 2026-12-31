@@ -5,20 +5,21 @@ import { AppState, KeyboardAvoidingView, Linking, RefreshControl, ScrollView, St
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { readCode } from "./phone/code";
 import { noteOf } from "./phone/shared";
+import { Chat } from "./screens/Chat";
 import { Connect } from "./screens/Connect";
 import { Ahead, Due } from "./screens/Due";
 import { Editor, NewNote, Waiting } from "./screens/Notes";
 import { Settings } from "./screens/Settings";
 import { useTexts } from "./system/texts";
 import { phone, ready } from "./system/world";
-import { Box, Button, useColors, Words } from "./ui";
+import { Box, Button, Row, useColors, Words } from "./ui";
 
 export const App = () => <SafeAreaProvider><Main /></SafeAreaProvider>;
 
 /** One page: a note, what waits, and what is due. */
 function Main() {
   const texts = useTexts(), { t } = texts, colors = useColors(), state = useSyncExternalStore(phone.subscribe, () => phone.state);
-  const [now, setNow] = useState(() => Date.now()), [link, setLink] = useState<string>(), [settings, setSettings] = useState(false);
+  const [now, setNow] = useState(() => Date.now()), [link, setLink] = useState<string>(), [settings, setSettings] = useState(false), [chats, setChats] = useState(false);
   const { sharedPayloads, refreshSharePayloads } = useIncomingShare(), shared = noteOf(sharedPayloads);
 
   useEffect(() => {
@@ -45,8 +46,12 @@ function Main() {
     <SafeAreaView style={[styles.all, { backgroundColor: colors.canvas }]}>
       <StatusBar style="auto" />
       <KeyboardAvoidingView style={styles.all} behavior="padding">
-        <ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={connected ? <RefreshControl refreshing={state.looking} onRefresh={() => void phone.open()} /> : undefined}>
-          <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Button label={t("Settings")} onPress={() => setSettings(true)} />}</View>
+        {/* What came by a link or from another app goes before the chat. */}
+        {connected && chats && !link && !state.asked && shared === "" ? <>
+          <View style={[styles.top, styles.head]}><Words look="title">{t("Chat")}</Words><Button label={t("Close")} onPress={() => setChats(false)} /></View>
+          <Chat computer={computer} texts={texts} />
+        </> : <ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={connected ? <RefreshControl refreshing={state.looking} onRefresh={() => void phone.open()} /> : undefined}>
+          <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Row><Button main label={t("Chat")} onPress={() => setChats(true)} /><Button label={t("Settings")} onPress={() => setSettings(true)} /></Row>}</View>
           {shared !== "" && <Box><Words look="head">{t("Save in Solum")}</Words><Editor key={shared} start={shared} label={t("Save in Solum")} texts={texts} onCancel={done} onSave={(text) => { phone.write(text); done(); }} /></Box>}
           {connected && settings && <Settings computer={computer} remind={state.remind} texts={texts} onClose={() => setSettings(false)} />}
           {(!connected || state.asked || link) && <Connect asked={state.asked} computer={computer} link={link} onLink={setLink} texts={texts} />}
@@ -54,7 +59,7 @@ function Main() {
           <Waiting state={state} texts={texts} />
           {connected && <Due state={state} now={now} texts={texts} />}
           {connected && <Ahead state={state} now={now} texts={texts} />}
-        </ScrollView>
+        </ScrollView>}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -63,5 +68,6 @@ function Main() {
 const styles = StyleSheet.create({
   all: { flex: 1 },
   page: { padding: 16, gap: 16, width: "100%", maxWidth: 640, alignSelf: "center" },
+  head: { paddingHorizontal: 16, paddingVertical: 8, width: "100%", maxWidth: 640, alignSelf: "center" },
   top: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
 });

@@ -40,6 +40,7 @@ const OFF: Record<Right, MessageKey> = {
   today: "Seeing what is due is switched off for this phone on your computer.",
   done: "Checking tasks off is switched off for this phone on your computer.",
   ahead: "Seeing the next two weeks is switched off for this phone on your computer.",
+  chat: "Chatting is switched off for this phone on your computer.",
 };
 
 /** The question for a right that was switched off at the computer. */
