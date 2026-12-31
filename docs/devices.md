@@ -86,6 +86,8 @@ Every request goes to the address with its own `Host`, without `Origin` and with
 | `v=1` with `address` | As ever. An app that does not know `home` and `key` leaves them out and uses the address |
 | `v=2` without `address` | Only the network at home. An app that knows only `v=1` has to say that it is too old |
 
+The Solum app for phones knows only `address` so far. It leaves out the rest of a `v=1`, and does not take a `v=2`: it says that this is not a code of Solum.
+
 A device that was paired before hears the same from `GET /v1/device`, as `"reach": {"address": "https://…", "home": ["192.168.1.23:47824"], "key": "…"}`. It is there only while the switch is on. `address` is missing when there is none, and `home` is empty while the computer is in a network without a yes. So a device that comes by one way learns the other. It is one pairing, and the token is good on both.
 
 **How a device knows the computer at home:** by its public key, before it sends anything.

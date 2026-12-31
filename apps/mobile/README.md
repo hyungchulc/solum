@@ -25,7 +25,7 @@ It speaks the languages of Solum and takes the one of the phone.
 
 ## Build it
 
-You need [Tailscale](https://tailscale.com) or another private https address that leads to your computer, see [Pairing](../../docs/devices.md#pairing).
+You need [Tailscale](https://tailscale.com) or another private https address that leads to your computer, see [Pairing](../../docs/devices.md#pairing). The app does not know [the network at home](../../docs/devices.md#in-the-network-at-home) as a way of its own yet.
 
 ```bash
 cd apps/mobile

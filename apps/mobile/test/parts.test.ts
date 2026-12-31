@@ -13,6 +13,8 @@ describe("the code of the computer", () => {
   it("is read from the camera or a paste", () => {
     expect(readCode(` ${code("https://my-mac.tail1234.ts.net:9443")}\n`)).toEqual({ address: "https://my-mac.tail1234.ts.net:9443", secret: "solum_pair_abcdefghijklmnop" });
     expect(readCode(code("https://mac.ts.net/"))?.address).toBe("https://mac.ts.net");
+    // The computer can be reached in two networks at home as well.
+    expect(readCode(code("https://mac.ts.net", "&home=192.168.1.23%3A47824&home=10.0.0.5%3A47824&key=abc"))?.address).toBe("https://mac.ts.net");
   });
   it.each(["", "https://my-mac.ts.net", "solum://expo-sharing", "solum://pair", code("http://my-mac.ts.net"), code("https://me:x@my-mac.ts.net"), code("https://my-mac.ts.net/x"), code("https://my-mac.ts.net?x"), code("https://a.ts.net\\@evil.example"), code("https://a.ts.net", "&address=https%3A%2F%2Fevil.example"), code("https://a.ts.net").replace("v=1", "v=2"), code("https://a.ts.net").replace("abcdefghijklmnop", ""), "solum://pair?v=1&address=%E0%A4%A&secret=solum_pair_abcdefghijklmnop"])("is nothing else: %s", (text) => {
     expect(readCode(text)).toBeNull();
