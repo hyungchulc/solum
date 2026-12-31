@@ -92,6 +92,7 @@ const ALWAYS = { from: -Infinity, to: Infinity };
 /** How long somebody waits to hear whether their change has reached the calendar. It goes on without them. */
 const HEARD_MS = 20_000;
 const EVERY_MS = 15 * 60_000, FIRST_WAIT_MS = 5 * 60_000, LONGEST_WAIT_MS = 6 * 3_600_000;
+/** Of the events that the window has. Those that are over stay for good, and after years a busy calendar would take nothing new because of them. */
 const MOST_RECORDS = 10_000;
 /** How many of the events that could not be read are named. */
 const NAMED = 5;
@@ -604,7 +605,7 @@ export class Calendars {
     for (const event of file.events) { const uid = event.uid ?? `solum:${digest(event.start.value + event.summary)}`; groups.set(uid, [...groups.get(uid) ?? [], event]); }
     const names: UnreadName[] = [], name = (one: UnreadName) => { const named = names.length < NAMED && this.nameOf(one, calendar); if (named) names.push(named); };
     file.skipped?.forEach(name);
-    let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
+    let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ? AND starts >= ?").get(id, window.from)!.count);
     const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
     // What it takes to write its event, where the user lets Solum do that.
     const mine = "text" in change && this.writing.on(id) ? change.fixed ? { held: 1 as const } : this.writtenIn(file as IcsCalendar, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;

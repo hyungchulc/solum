@@ -34,7 +34,8 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
 - **Times.** A `TZID` can be an IANA name, one with a prefix in front, or one of the common names of Windows. Times without a zone are times
   of this computer. When the clocks change, the time on the wall counts. An all-day event has dates, and its end is the last day.
 - **Window.** What ended more than 90 days ago does not come in. An event that repeats is there as single records up to 180
-  days ahead, at most 400 of one row, and the window moves on by itself. A calendar brings at most 10,000 records.
+  days ahead, at most 400 of one row, and the window moves on by itself. A calendar
+  brings at most 10,000 records in this window. Those that are over longer stay, and do not count.
 - **Repeating.** `DAILY`, `WEEKLY`, `MONTHLY` and `YEARLY` with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`,
   `BYSETPOS` and `WKST`, with `RDATE`, `EXDATE` and moved or cancelled single ones. A record stands for one day of the row, so
   it stays the same one when the time of the row changes.
