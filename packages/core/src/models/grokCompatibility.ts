@@ -12,7 +12,7 @@ async function grokHelp(path: string, signal?: AbortSignal): Promise<string | nu
   const timeout = AbortSignal.timeout(3_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (combined.aborted) return null;
-  return new Promise((resolve) => {
+  return new Promise<string | null>((resolve) => {
     const child = spawn(path, ["--help"], {
       cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
       env: { ...process.env, GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" },
@@ -25,7 +25,8 @@ async function grokHelp(path: string, signal?: AbortSignal): Promise<string | nu
     });
     child.on("error", () => resolve(null));
     child.on("close", (code) => resolve(code === 0 && !oversized && !combined.aborted ? stdout : null));
-  });
+    // Windows throws at once when the file is no program.
+  }).catch(() => null);
 }
 
 function grokHasOption(help: string, option: string): boolean {

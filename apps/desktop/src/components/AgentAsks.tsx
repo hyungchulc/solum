@@ -11,7 +11,7 @@ import { fields } from './RecordHistory'
 import { repeatText, zoneHere } from './Repeats'
 import { errorMessage, longDate, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
 
-const TITLES = { record: 'Add a record', event: 'Change an event', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
+const TITLES = { record: 'Add a record', event: 'Change an event', task: 'Change a task', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
 /** Where a change of an event goes, before the yes to it. */
 const REACH = { one: 'It goes to the calendar “{calendar}” too, for this one time only.', following: 'It goes to the calendar “{calendar}” too, for this one and all that follow.', all: 'It goes to the calendar “{calendar}” too, for all times of this event.' } as const satisfies Record<string, MessageKey>
 /** The way in is what Solum knows. The name is only what comes with it. */
@@ -28,8 +28,8 @@ function About({ change }: { change: ExpiredAsk['change'] }) {
   const { t } = useI18n()
   return <p className="break-words">{change.kind === 'record' ? `${t(recordTypes[change.type])}: ${change.title}`
     : change.kind === 'job' ? `${t('Job')}: ${jobName(change.job.id, change.job.type, change.job.name, t)}`
-      : change.kind === 'event' ? change.title ?? t('It is not there any more.')
-        : change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')}</p>
+      : change.kind === 'settings' ? change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')
+        : change.title ?? t('It is not there any more.')}</p>
 }
 
 function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
@@ -51,6 +51,15 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
       <dl className="space-y-2">{changes.map(({ field, from, to }) => line(t(field === 'location' ? 'Place' : fields[field]), t('{from} becomes {to}', { from: shown(field === 'location' ? 'title' : field, from), to: shown(field === 'location' ? 'title' : field, to) })))}</dl>
       <p className="muted break-words">{calendar && sends ? t(scope ? REACH[scope] : 'It goes to the calendar “{calendar}” too.', { calendar }) : t('It stays in Solum.')}</p>
       {flag && <DirectiveWarning text={changes.map(({ to }) => to ?? '').join('\n')}/>}</>
+  }
+  if (change.kind === 'task') {
+    const { task: { title, dueAt, list }, sends, scope, next, takesNext, changes } = change, shown = (field: 'dueAt' | 'status', value: string | null) => value === null ? t('Empty') : field === 'dueAt' ? longDate(value, locale) : t(statuses[value as keyof typeof statuses])
+    return <><p className="break-words"><strong>{title}</strong>{dueAt && ` · ${longDate(dueAt, locale)}`}</p>
+      <dl className="space-y-2">{changes.map(({ field, from, to }) => line(t(fields[field]), t('{from} becomes {to}', { from: shown(field, from), to: shown(field, to) })))}</dl>
+      {scope && <p className="muted">{t(scope === 'one' ? 'This task repeats. The new date counts only for this one.' : 'This task repeats. The new date counts for this one and all that follow.')}</p>}
+      {next && <p className="muted">{t('This task repeats. The next one is due on {date}.', { date: longDate(next, locale) })}</p>}
+      {takesNext && <p className="muted">{t('This task repeats. The next one is taken away again, unless somebody has changed it.')}</p>}
+      <p className="muted break-words">{list && sends ? t('It goes to the list “{list}” too.', { list }) : t('It stays in Solum.')}</p></>
   }
   const { type, title, body, status = 'inbox', priority = 'medium', dueAt, repeat, tags } = change.record
   return <><dl className="space-y-2">

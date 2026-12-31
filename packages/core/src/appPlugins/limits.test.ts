@@ -15,6 +15,7 @@ import { findGaps, gapsOf, TRIES } from "./enforcement.js";
 import { endLeftPlugins, OWNER_FILE, pluginArguments } from "./process.js";
 import { RUNNER } from "./runner.js";
 import { PLUGIN_LIMITS, type PluginGap } from "./sdk.js";
+import { ending, runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 // Made-up plugins that try to get out, run as every plugin is. They touch only what this file has made itself: a temporary folder, and
 // a server on 127.0.0.1. Each run starts a program, and a busy computer takes its time for that.
@@ -24,7 +25,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "solum-plugin-limits-")));
   dir = join(root, "plugin");
   for (const folder of [dir, join(root, "tmp")]) mkdirSync(folder);
-  vi.stubEnv("TMPDIR", join(root, "tmp"));
+  vi.stubEnv("TMPDIR", join(root, "tmp")); vi.stubEnv("TEMP", join(root, "tmp"));
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   plugins = new AppPlugins(db);
 });
@@ -33,7 +34,7 @@ afterEach(async () => {
   db.close();
   await gone();
   vi.unstubAllEnvs();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const gone = () => vi.waitFor(() => expect(readdirSync(join(root, "tmp"))).toEqual([]), 20_000);
@@ -82,7 +83,7 @@ describe("a plugin that tries to get out", () => {
     vi.stubEnv("NODE_OPTIONS", "--no-warnings");
     vi.stubEnv("MADE_UP_KEY", "made-up-secret");
     const out = await attempts({
-      spawn: `const { error } = (await import("node:child_process")).spawnSync(process.execPath, ["-v"]); if (error) throw error`, fork: `(await import("node:cluster")).default.fork()`, exec: `process.execve ? process.execve(process.execPath, ["node", "-v"], {}) : (await import("node:child_process")).execSync("ls")`,
+      spawn: `const { error } = (await import("node:child_process")).spawnSync(process.execPath, ["-v"]); if (error) throw error`, fork: `(await import("node:cluster")).default.fork()`, exec: `process.execve && process.platform !== "win32" ? process.execve(process.execPath, ["node", "-v"], {}) : (await import("node:child_process")).execSync("ls")`,
       worker: `new (await import("node:worker_threads")).Worker("1", { eval: true })`, wasi: `new (await import("node:wasi")).WASI({ version: "preview1", preopens: { "/": "/" } })`,
       inspect: `(await import("node:inspector")).open(0, "127.0.0.1")`, session: `new (await import("node:inspector")).Session().connect()`, binding: `process.binding("process_wrap")`,
       kill: `process.kill(process.ppid, 0)`, named: `(await import("node:process")).kill(process.ppid, 0)`, required: `process.getBuiltinModule("node:process").kill(process.ppid, 0)`, inner: `process._kill(process.ppid, 0)`,
@@ -282,15 +283,14 @@ describe("what the Node that is here keeps a plugin from", () => {
     const gaps = await findGaps();
     expect(gaps).toEqual(tryWith(WAITS).network ? [] : ["network"]);
     expect([gapsOf({ ...all(true), network: true }, "v0"), gapsOf({ ...all(true), network: false }, "v0"), gapsOf(all(true), "v0")]).toEqual([[], ["network"], ["network"]]);
-    const node = process.execPath, link = join(root, "link"), other = join(root, "other");
+    const node = process.execPath, link = join(root, "link" + ending), other = runnable(join(root, "other"), `#!${node}\nconsole.error("not this one"); process.exit(9);`);
     symlinkSync(node, link);
-    writeFileSync(other, "#!/bin/sh\necho not this one >&2\nexit 9\n", { mode: 0o755 });
     try {
       process.execPath = link;
       // Nothing can start without this folder, so it does not.
-      vi.stubEnv("TMPDIR", join(root, "none"));
+      vi.stubEnv("TMPDIR", join(root, "none")); vi.stubEnv("TEMP", join(root, "none"));
       expect(await findGaps()).toEqual(gaps);
-      vi.stubEnv("TMPDIR", join(root, "tmp"));
+      vi.stubEnv("TMPDIR", join(root, "tmp")); vi.stubEnv("TEMP", join(root, "tmp"));
       process.execPath = other;
       expect((await problem(findGaps())).message).toBe(`Node.js ${process.version} ended by itself (9). not this one`);
     } finally {
@@ -353,7 +353,8 @@ describe("a record with a key", () => {
   });
 });
 
-it("ends what a solumd has left that was killed, and nothing of one that runs", async () => {
+// Windows does not say when a process has begun, so nothing is ended there (#758).
+it.skipIf(process.platform === "win32")("ends what a solumd has left that was killed, and nothing of one that runs", async () => {
   const busy = join(root, "busy.mjs"), note = (name: string, plugin: number, solumd: number) => {
     const home = join(root, "tmp", `solum-plugin-${name}`);
     mkdirSync(home);

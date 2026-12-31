@@ -18,25 +18,49 @@ An update feed is one small JSON document (at most 256 KB):
   object (a repeated key is refused instead of letting the last value win).
 - `signature` is the 64-byte Ed25519 signature of the **payload bytes**, base64 encoded. The app holds the owner's
   Ed25519 public key (PEM); anything this key did not sign is refused with `UpdateCheckError`.
-- The release JSON has exactly four fields: `version` (`major.minor.patch`, no leading `v`, at most 100 characters,
+- The release JSON has four fields and may have a fifth, `page`: `version` (`major.minor.patch`, no leading `v`, at most 100 characters,
   compared as exact integers with no size limit loss), `notes` (at most 50 000 characters), `publishedAt` (an actual
   ISO 8601 date-time with `Z` or an offset — a real calendar date, valid time and offset; date-only, rolled-over dates
-  such as 30 February and free-form dates are refused) and `files` (1–50 entries).
-- Each file has `platform` (`darwin-arm64`, `darwin-x64`, `win32-x64`, `linux-x64`), `url` (https, no user name or
+  such as 30 February and free-form dates are refused) and `files` (1–50 entries). `page` is the https address of the page
+  about this version, and is needed as soon as one file names a `package`.
+- Each file has `platform` (`darwin-arm64`, `darwin-x64`, `win32-x64`, `linux-x64`, and `win32-arm64` and `linux-arm64`,
+  for which nothing is built yet), on Linux `package` ([below](#linux)), `url` (https, no user name or
   password), `sha256` (64 hexadecimal characters, stored lower-case) and `size` (a positive whole number of bytes, at
-  most 4 GB). A platform may be listed once per release.
+  most 4 GB). A platform may be listed once per release, on Linux once for each kind of package.
+
+A feed in the form from before, without `page`, `package` and the names for ARM, is read as before. The other way round it is
+not so: an app that does not know a field or a name refuses the whole feed. So both have to be in the app before the first
+feed is published. No released app reads one today.
 
 ## Checking
 
 `verifyUpdateFeed(feedText, publicKeyPem)` checks the signature first, then the release fields, and returns the
-release. `checkForUpdate({ currentVersion, feedText, publicKeyPem, platform })` returns:
+release. `checkForUpdate({ currentVersion, feedText, publicKeyPem, platform, package })` returns:
 
 - `{ available: true, file, release }` when the signed version is newer than `currentVersion` and the release has a
-  file for this platform;
+  file for this platform. On Linux with a `package`, it has `page` in place of `file`;
 - `{ available: false, reason: "up-to-date" }` when it is the same or older;
 - `{ available: false, reason: "no-file-for-platform" }` when it is newer but has no file for this platform.
 
 Nothing is downloaded by this function.
+
+## Linux
+
+One computer with Linux can have Solum as a `deb`, a `rpm` or an `appimage`, and these cannot replace each other.
+
+| Installed as | What Solum may do with a new version |
+| --- | --- |
+| `deb`, `rpm` | Say that there is one, and open its page after a press. The files belong to the package manager, so Solum never replaces one |
+| `appimage` | The same, for now. It is a single file that its owner could replace, after the signature and the SHA-256 are checked. But no code in the app downloads, checks and replaces anything on any system yet, so this comes with that code (#134, #173) |
+
+- **The kind has to be exactly the same.** A computer with a `deb` hears only of a version that has a `deb`. When a release
+  has none, the answer is `no-file-for-platform`, also when it has an AppImage, and also when it has a file for `linux-x64`
+  that does not say what it is. Whoever asks without a kind gets only such a file, as before.
+- **The answer has no `file`,** so that nothing can download and install one by mistake.
+- **How Solum knows its kind:** the build writes the file `package-kind` beside `runtime` and `daemon`, with one word in it, and
+  a different one in each package (`scripts/build-linux-package.mjs`). `installedPackage(folder)` reads it. The variable
+  `APPIMAGE` does not count, because every program that an AppImage starts gets it too. Without the file, as in a build from
+  the source, nobody knows the kind and nothing is guessed.
 
 ## Installing
 

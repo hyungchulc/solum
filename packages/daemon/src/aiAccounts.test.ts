@@ -10,6 +10,7 @@ import { installPrograms } from "../../core/dist/models/aiAccounts.testPrograms.
 import { homeTaskOffer } from "./homeTaskPlanner.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let base: string, bin: string, home: string, ctx: SolumContext, server: http.Server, port: number, token: string;
 const starts = () => (existsSync(join(bin, "starts.jsonl")) ? readFileSync(join(bin, "starts.jsonl"), "utf8").trim().split("\n") : []).map((line) => JSON.parse(line) as { program: string; args: string[]; home: string });
@@ -61,13 +62,13 @@ beforeEach(async () => {
 afterEach(async () => {
   server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
   await ctx.aiInstaller.close(); await ctx.taskLifecycle?.close(); await ctx.mcpServers.close(); ctx.db.close();
-  vi.unstubAllEnvs(); rmSync(base, { recursive: true, force: true });
+  vi.unstubAllEnvs(); rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("the accounts of AI programs", () => {
   it("name each program that is here: those with accounts, and those with one login and why", async () => {
     installPrograms(bin, { grok: true });
-    for (const name of ["agy", "opencode"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+    for (const name of ["agy", "opencode"]) runnable(join(bin, name), `#!${process.execPath}\nprocess.exit(9)\n`);
     const { data } = await call("GET", "/api/ai-accounts");
     expect(data.programs.map(({ program, asked, installed }: Record<string, unknown>) => [program, asked, installed])).toEqual([["claude", true, true], ["codex", true, true], ["grok", false, true]]);
     expect(data.oneLogin.map(({ program, why }: { program: string; why: { key: string } }) => [program, why.key.slice(0, 27)])).toEqual([["agy", "{product} keeps one login f"], ["opencode", "Solum asks {product} only f"]]);

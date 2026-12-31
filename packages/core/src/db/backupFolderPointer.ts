@@ -1,6 +1,7 @@
-import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
+import { replaceFileSync } from "../replaceFile.js";
 
 /**
  * A small copy of the configured backup folder next to the workspace, so a damaged solum.db (whose settings table cannot be
@@ -29,7 +30,7 @@ export function rememberBackupFolder(workspaceDir: string, folder: string): void
     writeFileSync(tmp, JSON.stringify({ folder }) + "\n", { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, path);
+    replaceFileSync(tmp, path);
     try {
       const dir = openSync(dirname(path), "r");
       try { fsyncSync(dir); } finally { closeSync(dir); }

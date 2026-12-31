@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type SavedEvalCase, SentLog, updateSettings, UsageLog } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext, server: Server;
@@ -19,7 +20,7 @@ const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];
 calls.push({prompt:fs.readFileSync(0,"utf8"),system:fs.readFileSync("instructions.txt","utf8")});fs.writeFileSync(log,JSON.stringify(calls));
 console.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify(replies[calls.length-1]??{answer:"UNEXPECTED"}),usage:{input_tokens:3,output_tokens:4}}));
 `);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${route}`, {

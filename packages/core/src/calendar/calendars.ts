@@ -11,7 +11,7 @@ import { textOf, told, type SolumText } from "../texts.js";
 import type { ChangeSource } from "../db/changeReceipts.js";
 import type { GoogleConnection } from "../connectors/google.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
-import { alarmText } from "./alarms.js";
+import { ringsOf } from "./alarms.js";
 import { CalDav, type Lookup } from "./caldav.js";
 import { freeEvent } from "./events.js";
 import { EventChanges, type CalendarChangeInfo, type CalendarEventFacts, type WantedChange } from "./eventChanges.js";
@@ -20,9 +20,9 @@ import { IcsFeed, type Feed } from "./feed.js";
 import { GOOGLE_TASK_TABLES, GoogleServer } from "./googleServer.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
 import { CalendarError, digest, isServer, typedAddress, type CalendarProvider, type CalendarServer, type Change, type FoundCalendar } from "./provider.js";
-import { momentOf, occurrencesOf, type Occurrence } from "./recurrence.js";
+import { occurrencesOf, type Occurrence } from "./recurrence.js";
 import { guestsIn, openFile, type Guest } from "./rows.js";
-import { TaskLists, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
+import { TaskLists, type CalendarTaskFacts, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_accounts (
@@ -173,7 +173,7 @@ export class Calendars {
     this.taskLists = new TaskLists(db, this.trash, rules, about);
     this.writing = new EventWriting(db, (text, etag, calendar, own) => this.written(text, etag, calendar, own), about);
     this.changes = new EventChanges(db, this.trash, {
-      on: (calendar) => this.writing.on(calendar), allowed: (event, calendar) => this.wordsOf(event, calendar)?.body !== undefined, take: (calendar, change) => this.take({ dropsPast: false }, calendar, change, this.unconnected()),
+      on: (calendar) => this.writing.on(calendar), allowed: (event, calendar) => this.wordsOf(event, calendar)?.body !== undefined, take: (calendar, change) => this.take({ dropsPast: false }, calendar, change, this.unconnected(), false, true),
       fieldsAt: (events, day, calendar) => {
         const around = day ? { from: Date.parse(day) - 40 * DAY, to: Date.parse(day) + 40 * DAY } : ALWAYS, one = occurrencesOf(events, around, this.zone()).found.find((each) => each.day === day), words = one && this.wordsOf(one.event, calendar);
         return one && words ? { fields: fieldsOf(words, one.event.uid ?? "", one, this.zone()), event: one.event } : undefined;
@@ -390,6 +390,8 @@ export class Calendars {
 
   /** What the app has to know before an event is changed. Null for a record that is in no calendar. */
   eventFacts(record: string): CalendarEventFacts | null { return this.changes.facts(record); }
+  /** The same for a task. */
+  taskFacts(record: string): CalendarTaskFacts | null { return this.taskLists.facts(record); }
 
   private async serverFor(calendar: string, signal: AbortSignal): Promise<{ server: CalendarServer; place: CalendarPlace & { href: string } }> {
     const row = this.db.sqlite.prepare("SELECT c.id AS calendar_id, c.name AS calendar_name, c.href, a.* FROM calendars c JOIN calendar_accounts a ON a.id = c.account_id WHERE c.id = ?").get(calendar) as Row | undefined, server = row && await this.providerOf(row, signal);
@@ -575,14 +577,14 @@ export class Calendars {
       WHERE type = 'event' AND provenance = 'web' AND json_extract(properties, '$.calendarEvent') IS NOT NULL AND id NOT IN (SELECT record_id FROM calendar_events)`).all() as Row[]).map((row) => [String(row.event), row.id as string]));
   }
 
-  /** `keep`: what is gone there stays here, and is only here from now on. */
-  private take(provider: Pick<CalendarProvider, "dropsPast">, calendar: CalendarPlace, change: Change, kept: Map<string, string>, keep = false) {
+  /** `keep`: what is gone there stays here, and is only here from now on. `settling`: a change that Solum has made there is over, and this is what it came to. */
+  private take(provider: Pick<CalendarProvider, "dropsPast">, calendar: CalendarPlace, change: Change, kept: Map<string, string>, keep = false, settling = false) {
     const { sqlite } = this.db, { id } = calendar;
     if ("token" in change) {
       sqlite.prepare("UPDATE calendars SET token = ?, synced_at = ? WHERE id = ?").run(change.token, this.now().toISOString(), id);
       return;
     }
-    if (this.changes.isHalf(id, change.href) && !("gone" in change)) return;
+    if (!("gone" in change) && !settling && this.changes.holds(id, change.href)) return;
     const save = (etag: string | null, again: string | null, unread: number, withheld: number, names: UnreadName[] = []) => sqlite.prepare(`INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld, unread_names) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld, unread_names = excluded.unread_names`).run(id, change.href, etag, again, unread, withheld, names.length ? JSON.stringify(names) : null);
     const links = sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[];
@@ -715,11 +717,8 @@ export class Calendars {
   }
 }
 
-function fieldsOf(words: Fields, uid: string, { event, day, startAt, endAt, starts, meant, zone }: Occurrence, here: string): Fields {
-  // A day begins when it does on this computer. An alarm at a moment is about the first one of a row, and says nothing of the others.
-  const start = event.allDay ? momentOf(starts, here) : starts, end = endAt === undefined ? start + (event.allDay ? DAY : 0) : event.allDay ? momentOf(Date.parse(endAt) + DAY, here) : Date.parse(endAt);
-  const alarms = alarmText(meant !== undefined && !event.recurrenceId ? event.alarms?.filter((one) => !("at" in one)) : event.alarms, { date: start, start, end });
-  return { ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim(), alarms };
+function fieldsOf(words: Fields, uid: string, one: Occurrence, here: string): Fields {
+  return { ...words, startAt: one.startAt, endAt: one.endAt ?? null, timeZone: one.zone ?? null, calendarEvent: `${uid} ${one.day}`.trim(), alarms: ringsOf(one, here) };
 }
 
 /** Looks each minute which calendar is due. */

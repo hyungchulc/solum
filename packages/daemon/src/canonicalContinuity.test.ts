@@ -1,19 +1,20 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import type { Server } from "node:http";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined;
 afterEach(async()=>{
  if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
- ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true});
+ ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true, maxRetries: 10});
 });
 /** Separate HTTP clients exercise the actual same-workspace canonical protocol.
  * Fake executables merely return controlled JSON and log actual stdin. Never call a provider. */
 it("carries a corrected fact across two canonical surfaces and model switch, with fresh record identities and no local-only leak",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-continuity-http-"));
- vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
  const recordQuery="fixtureprojectalpha",otherQuery="fixturedecoybeta";
  const oldUser="Set our project launch to Tuesday ESTABLISHED-USER-731";
  const correction="Correction: our launch is Thursday CORRECTION-USER-982";
@@ -33,7 +34,7 @@ const stdin=fs.readFileSync(0,"utf8");seq.push(stdin);fs.writeFileSync(log,JSON.
 const text=${JSON.stringify(replies)}[seq.length-1]??"UNEXPECTED_EXTRA_DISPATCH";
 ${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,result:text}));':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));'}
 `);
-  chmodSync(file,0o755);
+  runnable(file);
  }
  ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
  server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
@@ -108,11 +109,11 @@ ${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,resu
  const memoryDir=join(ctx.memoryHub.rootDir,"02-ltm");mkdirSync(memoryDir,{recursive:true});
  writeFileSync(join(memoryDir,"owl-fixture.md"),"# Daily fixture\nowl fixture OWL-MEMORY-ONLY-71");
  const memoryLog=join(dir,"memory-prompt");
- writeFileSync(join(dir,"claude"),`#!${process.execPath}
+ runnable(join(dir,"claude"),`#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(memoryLog)};
 const seq=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];seq.push(fs.readFileSync(0,"utf8"));fs.writeFileSync(log,JSON.stringify(seq));
 const reply=${JSON.stringify([JSON.stringify({tool:"search_memory",query:"owl fixture"}),answer("Memory result [M1].")])}[seq.length-1]??"UNEXPECTED";
-console.log(JSON.stringify({type:"result",result:reply}));`,{mode:0o755});
+console.log(JSON.stringify({type:"result",result:reply}));`);
  const memory=await send(home,"Look for owl fixture","claude");
  expect(memory.reply).toBe("Memory result [M1].");expect(memory.memoryContext.sources).toEqual([expect.objectContaining({path:"02-ltm/owl-fixture.md"})]);
  const memoryInputs=JSON.parse(readFileSync(memoryLog,"utf8")) as string[];
@@ -121,13 +122,13 @@ console.log(JSON.stringify({type:"result",result:reply}));`,{mode:0o755});
  // Web remains a separate actual fake CLI invocation enabled only by the user-word capability.
  // The combined decision receives context; the web invocation never receives workspace source bodies or earlier assistant answers.
  const webLog=join(dir,"web-boundary-prompt");
- writeFileSync(join(dir,"claude"),`#!${process.execPath}
+ runnable(join(dir,"claude"),`#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(webLog)};
 const seq=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];
 const web=process.argv.includes("WebSearch");seq.push({web,input:fs.readFileSync(0,"utf8")});fs.writeFileSync(log,JSON.stringify(seq));
 const replies=${JSON.stringify([JSON.stringify({tool:"search_web"}),JSON.stringify({done:true}),JSON.stringify({answer:"Synthetic public result.",pages:[{title:"Fixture public page",url:"https://example.invalid/fixture"}]}),"Public answer [1]."])};
 if(web)console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"WebSearch",input:{query:"fixture public topic"}}]}}));
-console.log(JSON.stringify({type:"result",result:replies[seq.length-1]??"UNEXPECTED"}));`,{mode:0o755});
+console.log(JSON.stringify({type:"result",result:replies[seq.length-1]??"UNEXPECTED"}));`);
  const webDraft=await save(timeline,"Look up public fixture topic","claude");
  const web=await timeline("POST","/api/home/ask",{message:webDraft.value,modelId:"claude",web:"claude",onDevice:false,attachmentIds:[],expectedRevision:webDraft.revision});
  expect(web.status,web.data.error).toBe(200);expect(web.data.reply).toBe("Public answer [1].");

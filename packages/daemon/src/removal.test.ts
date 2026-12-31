@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -8,6 +8,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Place } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 /** A real solumd on a computer of its own: with its own home, its own temporary folder and no programs but a stand-in for a model. */
 let dir: string, home: string, temporary: string, port: number, solumd: ChildProcess;
@@ -28,13 +30,13 @@ beforeEach(async () => {
   for (const folder of [home, temporary, path.join(dir, "bin"), path.join(dir, "backups"), path.join(dir, "out")]) await mkdir(folder);
   const model = path.join(dir, "bin", "claude");
   await writeFile(model, `#!${process.execPath}\nprocess.stdin.resume().on("end", () => console.log(JSON.stringify({ type: "result", result: "An answer" })));\n`);
-  await chmod(model, 0o755);
+  runnable(model);
   // Another program has a configuration here.
   await writeFile(path.join(home, ".claude.json"), "{\"mine\":true}");
   there = await files(dir);
   port = await freePort();
   solumd = spawn(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.join(import.meta.dirname, "server.ts")], {
-    cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { PATH: path.join(dir, "bin"), HOME: home, USERPROFILE: home, TMPDIR: temporary, TEMP: temporary, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", TSX_DISABLE_CACHE: "1" },
+    cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { ...surroundings, PATH: path.join(dir, "bin"), HOME: home, USERPROFILE: home, TMPDIR: temporary, TEMP: temporary, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", TSX_DISABLE_CACHE: "1" },
   });
   let log = "";
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });
@@ -46,7 +48,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   if (solumd.exitCode === null) { solumd.kill(); await once(solumd, "exit"); }
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, what: string, body?: object) {

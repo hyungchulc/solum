@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { LimitChecks } from "./limitChecks.js";
 import { LimitLog } from "./limits.js";
 import { refreshQuotaStatus } from "./quotaStatus.js";
 import { answerChat, quotaOrder, runRouted } from "./routing.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 const HOUR = 3_600_000, DAY = 24;
@@ -34,7 +35,7 @@ function install(command: string, body: string) {
     const each = (heard) => require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => heard(JSON.parse(line)));
     if (["auth status", "login status", "login --status"].includes(all)) process.exit(fs.existsSync(${JSON.stringify(join(dir, `${command}.out`))}) ? 1 : 0);
     ${body}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 type Week = { left: number; hours: number };
 const claude = (week: Week | undefined, along = "") => install("claude", `
