@@ -549,6 +549,8 @@ describe("what this list goes by", () => {
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
+      // The window of Linux itself, which was in the lock file through tauri too. Only its requests for the microphone and the like are answered with it, in memory.
+      "webkit2gtk",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.
