@@ -24,6 +24,9 @@ mod login_item;
 mod managed_daemon;
 #[cfg(desktop)]
 mod managed_transport;
+// Its decisions are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+mod mac_language;
 #[cfg(target_os = "macos")]
 mod media_permissions;
 #[cfg(target_os = "macos")]

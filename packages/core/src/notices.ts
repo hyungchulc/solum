@@ -52,6 +52,8 @@ export type Notice = {
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
    */
   | { kind: "job_failed"; run: string; job: JobName; summary: string; since: string; runs: number; others?: JobName[]; signIn?: string[] }
+  /** Something in this run has taken more than an hour, and goes on. It is over with the run. */
+  | { kind: "job_long"; run: string; job: JobName }
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   /** A job of the user has an answer, and they wanted to hear of it. */
@@ -120,7 +122,7 @@ export class Notices {
     for (const job of jobs) if (job.kind === "job_done" && waiting.some(({ recordId }) => recordId === job.taskId)) job.waits = true;
     const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.devicesElsewhere(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
-    all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
+    all.push(...this.longJobs(), ...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
     all.push(...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
@@ -221,6 +223,12 @@ export class Notices {
       });
     }
     return { notices: [...notices, ...lates.values()], held };
+  }
+
+  private longJobs(): Fresh[] {
+    if (!this.db.sqlite.prepare("SELECT 1 FROM pragma_table_info('scheduler_open_runs') WHERE name = 'long_at'").get()) return [];
+    return this.db.sqlite.prepare("SELECT o.run_id, o.long_at, j.id, j.type, j.name FROM scheduler_open_runs o JOIN scheduler_jobs j ON j.id = o.job_id WHERE o.long_at IS NOT NULL AND o.restored = 0").all()
+      .map((row) => ({ id: `long:${row.run_id}`, kind: "job_long", at: row.long_at as string, run: row.run_id as string, job: { id: row.id as string, type: row.type as SchedulerJob["type"], name: row.name as string } }));
   }
 
   /** That of today alone. By its first run, so a second one on the same day is no news. */

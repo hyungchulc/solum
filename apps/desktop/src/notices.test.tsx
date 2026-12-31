@@ -56,6 +56,16 @@ it('lists everything that waits for a yes together, each with the way to its ans
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')
 })
 
+it('says once which job takes very long, that nobody knows whether it hangs, and leads to the Scheduler',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'long:r1',at,seen:false,kind:'job_long',run:'r1',job:{id:'backup',type:'backup',name:'Workspace Backup'}}],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^A job is taking very longWorkspace Backup has been at work.*may hang.*stop it in Live activity/)
+  fireEvent.click(button('Open Scheduler')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Scheduler','r1','backup')
+})
+
 it('rings once for an outage, whatever is added to it, and says since when, for which jobs and what to do',async()=>{
   const outage=(runs:number,more={}):Notice=>({id:'run:r1',at,seen:false,kind:'job_failed',run:'r'+runs,job,summary:'Claude: Not logged in',since:at,runs,signIn:['Claude'],...more})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)

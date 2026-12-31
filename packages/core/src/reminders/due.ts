@@ -68,6 +68,11 @@ function momentsOf({ type, due, alarms = [] }: DueCandidate, { dueDayHour, dueTa
   if (own.length) return [...own, at];
   return [at - (type === "event" ? dueEventLeadMin : dueTaskLeadMin) * MINUTE, at];
 }
+/** What a clock in this zone shows at that moment, to the minute. */
+function clockIn(at: number, timeZone: string): string {
+  const { year, month, day, hour, minute } = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(at).map(({ type, value }) => [type, value]));
+  return `${year}-${month}-${day}T${hour}:${minute}`;
+}
 /** An event that is over is not told any more. A task waits. */
 function isOver({ type, due, ends }: DueCandidate, now: number, zone: string): boolean {
   if (type === "task") return false;
@@ -138,13 +143,32 @@ export class DueReminders {
 
   /** Open tasks and events near now or since Solum tells, that were not told with this date. */
   private waiting(now: Date): DueCandidate[] {
-    const { sqlite } = this.db, sources = new Map((sqlite.prepare("SELECT id, since FROM due_sources").all() as Row[]).map(({ id, since }) => [id as string, Date.parse(since as string)]));
+    const sources = this.sources();
     const day = (at: number) => new Date(at).toISOString().slice(0, 10), from = Math.min(...sources.values(), now.getTime());
-    const rows = sqlite.prepare(`SELECT id, type, ${FIRST} AS due, end_at, created_at, provenance, json_extract(properties, '$.answer') AS answer, json_extract(properties, '$.alarms') AS alarms,
+    return this.candidates(sources, `substr(${FIRST}, 1, 10) BETWEEN ?1 AND CASE WHEN json_extract(properties, '$.alarms') IS NULL THEN ?2 ELSE ?3 END
+        AND NOT EXISTS (SELECT 1 FROM due_told t WHERE t.record_id = r.id AND t.due = ${FIRST})`, day(from - AROUND), day(now.getTime() + AROUND), day(now.getTime() + ALARMED));
+  }
+
+  /**
+   * When each of these is to be told, for a device that tells it by itself, without what has passed or is not told at all. A moment is in UTC.
+   * For a whole day it is the time on the clock, `YYYY-MM-DDTHH:MM`, wherever the device is. Whether the computer tells it too is another choice.
+   */
+  moments(ids: readonly string[], now = new Date()): Map<string, string> {
+    const { general } = getSettings(this.db), zone = this.zone(), sources = this.sources();
+    if (!sources.has(OWN)) sources.set(OWN, 0);
+    return new Map(this.candidates(sources, "r.id IN (SELECT value FROM json_each(?1))", JSON.stringify(ids)).flatMap((item): [string, string][] => {
+      const moment = momentsOf(item, general, zone).find((at) => at > Math.max(item.changedAt, item.since));
+      return moment === undefined || !(moment > now.getTime()) ? [] : [[item.id, isDay(item.due) ? clockIn(moment, zone) : new Date(moment).toISOString()]];
+    }));
+  }
+
+  private sources() { return new Map((this.db.sqlite.prepare("SELECT id, since FROM due_sources").all() as Row[]).map(({ id, since }) => [id as string, Date.parse(since as string)])); }
+
+  private candidates(sources: Map<string, number>, which: string, ...values: string[]): DueCandidate[] {
+    const rows = this.db.sqlite.prepare(`SELECT id, type, ${FIRST} AS due, end_at, created_at, provenance, json_extract(properties, '$.answer') AS answer, json_extract(properties, '$.alarms') AS alarms,
         COALESCE(json_extract(properties, '$.calendarTask'), json_extract(properties, '$.calendarEvent')) AS outside,
         (SELECT MAX(at) FROM record_changes c WHERE c.record_id = r.id AND (c.action = 'restore' OR json_type(c.before, CASE r.type WHEN 'task' THEN '$.due_at' ELSE '$.start_at' END) IS NOT NULL OR json_type(c.before, '$.status') IS NOT NULL)) AS changed_at
-      FROM records r WHERE type IN ('task', 'event') AND ${OPEN} AND substr(${FIRST}, 1, 10) BETWEEN ?1 AND CASE WHEN json_extract(properties, '$.alarms') IS NULL THEN ?2 ELSE ?3 END AND json_extract(properties, '$.demo') IS NULL
-        AND NOT EXISTS (SELECT 1 FROM due_told t WHERE t.record_id = r.id AND t.due = ${FIRST})`).all(day(from - AROUND), day(now.getTime() + AROUND), day(now.getTime() + ALARMED)) as Row[];
+      FROM records r WHERE type IN ('task', 'event') AND ${OPEN} AND json_extract(properties, '$.demo') IS NULL AND ${which}`).all(...values) as Row[];
     const placeOf = this.places();
     return rows.flatMap((row): DueCandidate[] => {
       const id = row.id as string, places = placeOf(row.type as DueCandidate["type"], id);

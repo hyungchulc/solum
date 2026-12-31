@@ -10,6 +10,7 @@ import { keepErrors } from "./errorLog.js";
 import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { chatsNow } from "./activity.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
@@ -159,7 +160,7 @@ try {
       owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized()));
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
-    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
+    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db,undefined,{chats:()=>ctx?chatsNow(ctx):[]})).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
