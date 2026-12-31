@@ -231,6 +231,8 @@ export const LOCAL_TEXTS = [
   "No AI is connected yet. Connect one and I can answer.",
   "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
   "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
+  // To a chat of a messenger, when only a picture or a file came.
+  "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
@@ -697,6 +699,7 @@ export const ERROR_TEXTS = [
   "Solum is still busy with this messenger. Try again in a moment.",
   "A chat is connected already. Disconnect it first.",
   "This chat was changed or switched off meanwhile, so it was not switched on.",
+  "This chat is not on the list any more.",
   "Only the first part of an answer was sent. Solum does not send it again.",
   "This chat went back and forth so often that Solum may be answering itself or another program, so it has paused. Write there again after a minute, or switch the chat off and on, to go on.",
   "The people in this chat have changed. Look at it again before you connect it.",
