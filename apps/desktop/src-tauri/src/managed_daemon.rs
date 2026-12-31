@@ -1302,9 +1302,31 @@ fn live_query(query: &str) -> bool {
         && (1..=15).contains(&after.len())
         && after.bytes().all(|b| b.is_ascii_digit())
 }
+/// Words to find a moment by. Only in captures, which this window has anyway, and never kept: solumd would keep the words with `save`.
+fn moment_search(request: &NativeRequest) -> bool {
+    request.method == "POST"
+        && !request.confirmed.unwrap_or(false)
+        && request.workspace.as_deref().is_some_and(transport::valid_workspace)
+        && request
+            .body
+            .as_deref()
+            .filter(|body| body.len() <= 8 * 1024)
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .is_some_and(|body| {
+                body.as_object().is_some_and(|fields| {
+                    fields.len() == 3
+                        && fields.get("type").and_then(|v| v.as_str()) == Some("capture")
+                        && fields.get("save").and_then(|v| v.as_bool()) == Some(false)
+                        && fields.get("query").and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty())
+                })
+            })
+}
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/recovery/errors" {
         return fault_note(request);
+    }
+    if request.path == "/api/search" {
+        return moment_search(request);
     }
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
@@ -2682,6 +2704,54 @@ mod timeline_scope_tests {
         request = note(good);
         request.method = "DELETE".into();
         assert!(!timeline_request(&request));
+    }
+    /// timelineSearch.test.tsx holds what the timeline asks for against the same file.
+    #[test]
+    fn a_moment_is_found_only_in_captures_and_its_words_are_not_kept() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/timeline-search-requests.json")).unwrap();
+        let request = |body: Option<String>| NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/search".into(),
+            body,
+            workspace: Some("fixture".into()),
+            confirmed: None,
+        };
+        let items = list.as_array().unwrap();
+        assert!(!items.is_empty());
+        for item in items {
+            let word = |key: &str| item.get(key).and_then(|v| v.as_str()).unwrap();
+            let mut ask = request(Some(word("body").into()));
+            ask.method = word("method").into();
+            ask.path = word("path").into();
+            assert!(timeline_request(&ask));
+            assert!(timeline_phase_allows(&ask, true, false, false));
+            // Not while the window opens or closes.
+            assert!(!timeline_phase_allows(&ask, false, true, false));
+            assert!(!timeline_phase_allows(&ask, true, false, true));
+            ask.workspace = None;
+            assert!(!timeline_request(&ask));
+        }
+        for body in [
+            r#"{"query":"x","save":false}"#,
+            r#"{"type":"note","query":"x","save":false}"#,
+            r#"{"type":"capture","query":"x","save":true}"#,
+            r#"{"type":"capture","query":"x"}"#,
+            r#"{"type":"capture","query":" ","save":false}"#,
+            r#"{"type":"capture","query":"x","save":false,"limit":5000}"#,
+            r#"{"type":"capture","query":["x"],"save":false}"#,
+        ] {
+            assert!(!timeline_request(&request(Some(body.into()))), "{body}");
+        }
+        assert!(!timeline_request(&request(None)));
+        let long = format!(r#"{{"type":"capture","query":"{}","save":false}}"#, "x".repeat(8 * 1024));
+        assert!(!timeline_request(&request(Some(long))));
+        for path in ["/api/search/session", "/api/search/ask", "/api/searches", "/api/search?all=1"] {
+            let mut ask = request(Some(r#"{"type":"capture","query":"x","save":false}"#.into()));
+            ask.path = path.into();
+            assert!(!timeline_request(&ask), "{path}");
+        }
     }
     #[test]
     fn timeline_has_only_history_reads() {

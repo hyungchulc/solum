@@ -215,6 +215,41 @@ describe('Timeline', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' })); await screen.findByText('There is no transcript of this moment.')
   })
 
+  it('finds a moment by its words: what was on the screen, and what was said at the nearest capture', async () => {
+    const hit = (recordId: string, at: number, more = {}) => ({ recordId, type: 'capture' as const, title: 'Found ' + recordId, at: new Date(at).toISOString(), app: 'Safari', excerpt: 'About ' + recordId, inText: true, score: 1, ...more })
+    const said = all[30]!.at + 4000
+    const searchRecords = vi.fn<Api['searchRecords']>().mockResolvedValue({ hits: [hit('c42', all[42]!.at), hit('line', said, { spoken: true }), hit('nowhere', 0, { at: 'some day' })] })
+    timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: place.from.id, at: place.from.at, app: '', text: 'We take the train' }] } : { lines: [] })
+    render(<WorkspaceApi value={{ timeline, timelineLines, picture, searchRecords } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+    await waitFor(() => expect(title()).toBe('Window 499'))
+    fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
+    const words = screen.getByRole('searchbox', { name: 'Words that were on the screen or were said' })
+    expect(document.activeElement).toBe(words)
+    // Keys in the field are for the field.
+    fireEvent.change(words, { target: { value: ' train ' } }); fireEvent.keyDown(words, { key: 'ArrowLeft' }); expect(title()).toBe('Window 499')
+    fireEvent.submit(words.closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: /Found c42/ })); await waitFor(() => expect(title()).toBe('Window 42'))
+    expect(searchRecords.mock.calls).toEqual([['train', { type: 'capture' }, expect.any(AbortSignal), false]])
+    // One without a time has no place here.
+    expect(screen.queryByText('Found nowhere')).toBeNull()
+    const line = screen.getByRole('button', { name: /Found line/ }); expect(line.textContent).toContain('What was said')
+    fireEvent.click(line); await screen.findByText('We take the train')
+    expect([title(), screen.getByText('This was said then. The picture is the nearest one.').tagName, timelineLines.mock.lastCall]).toEqual(['Window 30', 'P', [{ from: { at: said, id: 'line' } }]])
+    fireEvent.click(screen.getByRole('button', { name: 'Back to this capture' })); await screen.findByText('There is no transcript of this moment.')
+    expect(timelineLines.mock.lastCall).toEqual([{ at: all[30]!.at }])
+    fireEvent.click(line); await screen.findByText('We take the train')
+    key('ArrowRight'); expect([title(), screen.queryByText('We take the train')]).toEqual(['Window 31', null])
+    searchRecords.mockResolvedValueOnce({ hits: [] }).mockRejectedValueOnce(new Error('No connection'))
+    fireEvent.submit(words.closest('form')!); await screen.findByText('No capture has “train”.')
+    fireEvent.submit(words.closest('form')!); expect((await screen.findByRole('alert')).textContent).toBe('No connection')
+  })
+  it('shows what was said also when nothing was ever captured', async () => {
+    all = []
+    timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: 'line', at: start, app: '', text: 'We take the train' }] } : { lines: [] })
+    render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
+    await screen.findByText('We take the train')
+    expect(screen.queryByRole('button', { name: 'Back to this capture' })).toBeNull()
+  })
   it('forgets a part that was on its way when it goes somewhere else', async () => {
     await show()
     const late: { resolve: (part: TimelineWindow) => void; reject: (error: Error) => void }[] = []

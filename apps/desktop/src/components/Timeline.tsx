@@ -1,6 +1,7 @@
 import type {Identity} from './AssistantIdentity'
 import type {Bootstrap} from '../api'
 import {TimelineConversation} from './TimelineConversation'
+import { TimelineSearch } from './TimelineSearch'
 import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, X } from 'lucide-react'
@@ -18,7 +19,7 @@ import type { SourceDoor } from './ContextSources'
 import { noteTimelineMoment, timelineMoment } from '../overlayPlace'
 import { createTimelinePictureLoader, type PictureSnapshot } from '../timelinePicture'
 import type { Mark } from '../timelineDraw'
-import type { Api } from '../api'
+import type { Api, RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
@@ -108,12 +109,12 @@ export function CurrentFramePicture({frame,drawing,onShown}:{frame:TimelineFrame
   </div>
 }
 
-/** What was said around the frame in the middle. From there one can go on to what was said before and after, also where nothing was captured. */
-function Said({ frame }: { frame: TimelineFrame }) {
+/** What was said around a moment, or from one line on. From there one can go on to what was said before and after, also where nothing was captured. */
+function Said({ at: moment, line, back }: { at: number; line?: string; /** From that line to the capture, when there is one. */ back?: () => void }) {
   const { t, locale } = useI18n()
   const api = useApi()
   /** Where one has gone on to. */
-  const [place, setPlace] = useState<Parameters<typeof api.timelineLines>[0]>()
+  const [place, setPlace] = useState<Parameters<typeof api.timelineLines>[0] | undefined>(line === undefined ? undefined : { from: { at: moment, id: line } })
   const [said, setSaid] = useState<TimelineLines>()
   const [problem, setProblem] = useState<unknown>()
   const [tries, setTries] = useState(0)
@@ -121,27 +122,31 @@ function Said({ frame }: { frame: TimelineFrame }) {
     let live = true
     setSaid(undefined); setProblem(undefined)
     // Not for one that is only passed by.
-    const wait = setTimeout(() => void api.timelineLines(place ?? { at: frame.at }).then(found => { if (live) setSaid(found) }).catch(error => { if (live) setProblem(error) }), 120)
+    const wait = setTimeout(() => void api.timelineLines(place ?? { at: moment }).then(found => { if (live) setSaid(found) }).catch(error => { if (live) setProblem(error) }), 120)
     return () => { live = false; clearTimeout(wait) }
-  }, [api, frame.at, place, tries])
+  }, [api, moment, place, tries])
   const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
   const full = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
-  const when = (at: number) => (localDay(at) === localDay(frame.at) ? time : full).format(at)
+  const when = (at: number) => (localDay(at) === localDay(moment) ? time : full).format(at)
   if (problem) return <p role="alert">{t('What was said could not be loaded.')} {errorMessage(problem)} <button type="button" className="btn" onClick={() => setTries(tries + 1)}>{t('Retry')}</button></p>
   if (!said) return <p className="muted" role="status">{t('Loading what was said…')}</p>
   return <>
     {said.earlier && <button type="button" className="btn" onClick={() => setPlace({ until: said.earlier! })}><ChevronLeft/>{t('Said before, at {time}', { time: when(said.earlier.at) })}</button>}
-    {place && <button type="button" className="btn" onClick={() => setPlace(undefined)}>{t('Back to this capture')}</button>}
+    {place && (line === undefined || back) && <button type="button" className="btn" onClick={back ?? (() => setPlace(undefined))}>{t('Back to this capture')}</button>}
     {said.lines.length ? <ol>{said.lines.map(line => <li key={line.id}><time>{when(line.at)}</time>{line.app && <strong>{line.app}</strong>}<p>{line.text}</p></li>)}</ol>
       : <p className="muted">{t('There is no transcript of this moment.')}</p>}
     {said.later && <button type="button" className="btn" onClick={() => setPlace({ from: said.later! })}>{t('Said after, at {time}', { time: when(said.later.at) })}<ChevronRight/></button>}
   </>
 }
 
+/** A capture to go to. One of what was said has no picture. */
+export interface Moment { id: string; at: number; spoken?: true }
+export const momentOf = ({ recordId: id, at, spoken }: RecordSearchHit): Moment => ({ id, at: Date.parse(at), ...(spoken && { spoken }) })
+
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
 export function Timeline({ shortcut, close, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault,start,openSource }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;
   /** A capture to begin at, instead of the newest. */
-  start?:{id:string;at:number};openSource?:(place:AnswerPlace)=>void|Promise<unknown> }) {
+  start?:Moment;openSource?:(place:AnswerPlace)=>void|Promise<unknown> }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const { capture } = useComputer()
@@ -149,6 +154,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const [place, setPlace] = useState<Place>()
   const [problem, setProblem] = useState<{ error: unknown; again: () => void }>()
   const [note, setNote] = useState('')
+  /** What was said, when somebody went to that. The capture in the middle is only the nearest one then. */
+  const [heard, setHeard] = useState<Moment>()
   /** A date that is being typed. */
   const [day, setDay] = useState<string>()
   const [moving, setMoving] = useState(false)
@@ -180,6 +187,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     const request = ++asked.current
     adding.current = undefined
     setProblem(undefined)
+    setHeard(undefined)
     api.timeline(around === undefined ? {} : { around }).then(history => {
       if (!open.current || request !== asked.current) return
       const { index, note = '' } = pick(history.frames)
@@ -207,7 +215,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   useEffect(() => { if (workspaceKey && current) noteTimelineMoment(workspaceKey, atNewest ? undefined : { id: current.id, time: current.at }) }, [workspaceKey, current?.id, current?.at, atNewest])
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
 
-  const goToCapture = useCallback(({ id, at }: { id: string; at: number }) => goTo(at, found => {
+  const goToCapture = useCallback(({ id, at, spoken }: Moment) => goTo(at, found => {
+    if (spoken) { setHeard({ id, at, spoken }); return { index: nearestFrame(found, at), note: found.length ? t('This was said then. The picture is the nearest one.') : '' } }
     const exact = found.findIndex(frame => frame.id === id)
     return { index: exact < 0 ? nearestFrame(found, at) : exact, note: exact < 0 ? t('That capture is not here any more. This is the nearest moment.') : '' }
   }), [goTo, t])
@@ -234,7 +243,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   }, [api, frames, index, newer, older, place, problem])
 
   const select = (find: (index: number, frames: TimelineFrame[]) => number) => {
-    setNote('')
+    setNote('');setHeard(undefined)
     setPlace(now => {
       const all = now?.history.frames
       return all?.length ? { ...now!, shift: 0, index: Math.min(Math.max(find(now!.index, all), 0), all.length - 1) } : now
@@ -246,7 +255,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     return ms < 0 ? Math.min(found, from - 1) : Math.max(found, from + 1)
   })
   const move = (pixels: number) => {
-    setNote('')
+    setNote('');setHeard(undefined)
     setPlace(now => now && { ...now, ...moveStrip(now.history.frames, now.index, now.shift + pixels, { ...SIZES, pauses: now.history.pauses }) })
   }
   const settle = () => { setMoving(false); setPlace(now => now && { ...now, shift: 0 }) }
@@ -272,7 +281,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       const target=event.target
       if(event.ctrlKey||event.metaKey)return
       if(nativeOverlay && target instanceof Element && !element.contains(target)
-        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
+        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-lookup,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
@@ -354,6 +363,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     <div className="timeline-stage">
 
       <div className="timeline-image-stage">
+      <TimelineSearch go={hit => goToCapture(momentOf(hit))}/>
       {current ? <figure>
           <div className="timeline-screen"><CurrentFramePicture frame={current} onShown={setShown} drawing={drawing?{leave:()=>setDrawing(false),use:async mark=>{const taken=await takeMark.current?.(mark)??false;if(taken)setDrawing(false);return taken}}:undefined}/></div>
           <figcaption><AppMark frame={current}/><strong>{appName(current)}</strong><span className="timeline-title">{current.title}</span>
@@ -380,7 +390,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       })}
     </div>
     <section className="timeline-said" aria-label={t('What was said')}>
-      {current && <Said key={current.id} frame={current}/>}
+      {(heard || current) && <Said key={(heard ?? current)!.id} at={(heard ?? current)!.at} line={heard?.id} back={heard && current && (() => { setHeard(undefined); setNote('') })}/>}
     </section>
     <footer className="muted"><span><kbd>←</kbd> <kbd>→</kbd> {t('one capture')}</span><span><kbd>{fixedKey('jumpBack')}</kbd> <kbd>{fixedKey('jumpOn')}</kbd> {t('30 seconds')}</span><span><kbd>{formatShortcut(shortcut, isApplePlatform())}</kbd> {t('Close')}</span></footer>
   </dialog>

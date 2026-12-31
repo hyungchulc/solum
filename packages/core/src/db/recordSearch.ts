@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages } from "../memory/ranking.js";
+import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages, shortWords, standingAlone } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { isIncognito } from "../incognito/session.js";
+import { SPOKEN_CAPTURE } from "../timeline/captureWindow.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
 
@@ -57,6 +58,8 @@ export interface RecordSearchHit {
   app?: string;
   /** Of a task that repeats. */
   repeats?: true;
+  /** A capture of what was said. It has no picture, and stands below the timeline at its time. */
+  spoken?: true;
   /** The part of the text that says most about the query, or its start when `inText` is false. */
   excerpt: string;
   /** False when the words are only in the title, the app or a tag. */
@@ -81,6 +84,7 @@ export interface Readable { clause: string; values: Record<string, SQLInputValue
 type Row = Record<string, unknown>;
 
 const matching = (wanted: readonly string[]) => wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
+const exactly = (words: readonly string[]) => words.flatMap(standingAlone).map((term) => `"${term}"`).join(" OR ");
 /** What the index has of a record beside its text. */
 const headingOf = (row: Row) => [row.title, row.app ?? "", ...(JSON.parse(row.tags as string) as string[])].join("\n");
 
@@ -134,14 +138,17 @@ export class RecordSearch {
     if (!wanted.length) return [];
     await this.catchUp();
 
-    const match = matching(wanted);
-    const { clauses, params } = conditions(filters);
+    const short = shortWords(query), found = this.best(matching(wanted), filters, limit);
+    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit));
+  }
 
+  private best(match: string, filters: RecordSearchFilters, limit: number) {
+    const { clauses, params } = conditions(filters);
     const most = Math.max(0, Math.floor(limit));
     // A common word can be in nearly every record. Only those that score at least as well as the last one that fits are read and put in
     // the order of their time, because reading all of them takes longer than the search itself.
     const recordsOf = (doc: string) => `JOIN search_docs d ON d.doc = ${doc} JOIN records r ON r.id = d.record_id`;
-    const found = this.db.sqlite
+    return this.db.sqlite
       .prepare(
         `WITH matched AS MATERIALIZED (
            SELECT f.rowid AS doc, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score FROM search_index f
@@ -152,7 +159,6 @@ export class RecordSearch {
       )
       .all(match, ...params, most - 1, most)
       .map((row) => [row.id as string, row.score as number] as const);
-    return this.describe(query, found);
   }
 
   /**
@@ -238,12 +244,15 @@ export class RecordSearch {
 
   private describe(query: string, found: readonly (readonly [string, number])[]): RecordSearchHit[] {
     const select = this.db.sqlite.prepare(
-      `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats FROM records r WHERE r.id = ?`,
+      `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats,
+         r.type = 'capture' AND ${SPOKEN_CAPTURE} AS spoken FROM records r WHERE r.id = ?`,
     );
+    const short = shortWords(query).join(" ");
     return found.flatMap(([id, score]) => {
       const row = select.get(id);
       if (!row) return [];
-      const [best] = rankPages(query, [{ path: "", title: "", content: row.body as string }]);
+      const page = [{ path: "", title: "", content: row.body as string }];
+      const best = rankPages(query, page)[0] ?? (short ? rankPages(short, page)[0] : undefined);
       const text = (row.body as string).normalize("NFC").split(/\r?\n/)[best?.line ?? 0]!;
       return [{
         recordId: id,
@@ -252,6 +261,7 @@ export class RecordSearch {
         at: row.at as string,
         ...(row.app !== null && { app: String(row.app) }),
         ...(row.repeats !== null && { repeats: true as const }),
+        ...(row.spoken && { spoken: true as const }),
         excerpt: excerptAround(text, best?.at ?? 0),
         inText: best !== undefined,
         ...(best && { line: best.line + 1 }),

@@ -39,6 +39,29 @@ describe("RecordSearch", () => {
     expect(await ids('" OR title:* NEAR(')).toEqual([]);
   });
 
+  it("finds a Korean word with any particle or none, and nothing that has only the particle in common", async () => {
+    const texts = ["팀 회의에서 정한 것", "회의록 정리", "예산안을 검토한다", "냉장고 수리", "학교에서 온 편지", "서울까지 가는 기차", "집에서 일하기", "방 계약서", "월세는 25일", "이번 주 계획", "Slack 알림"];
+    for (const text of texts) add(text, text);
+    for (const [query, ...found] of [
+      ["회의", "회의록 정리", "팀 회의에서 정한 것"], ["회의에서", "팀 회의에서 정한 것", "회의록 정리"], ["회의에서는", "팀 회의에서 정한 것", "회의록 정리"], ["예산안은", "예산안을 검토한다"],
+      ["냉장고에서", "냉장고 수리"], ["서울에서", "서울까지 가는 기차"], ["월세를", "월세는 25일"], ["자동차에서"], ["여권까지"], ["Slack이", "Slack 알림"], ["Jira에서"],
+      // A word of one syllable has no pair of its own.
+      ["집", "집에서 일하기"], ["집을", "집에서 일하기"], ["방에서", "방 계약서"], ["방".normalize("NFD") + "은", "방 계약서"],
+    ] as const) expect((await ids(query)).sort(), query).toEqual([...found].sort());
+    expect((await search.search("집을"))[0]).toMatchObject({ inText: true, excerpt: "집에서 일하기" });
+    // Neither the beginning of another word nor the end of one that only looks like a particle.
+    add("river", "강남 가는 길"); add("closet", "방향을 바꾼다");
+    for (const query of ["강의", "가을", "나이"]) expect(await ids(query), query).toEqual([]);
+    expect(await ids("방을")).toEqual(["방 계약서"]);
+  });
+
+  it("says which captures are of what was said", async () => {
+    add("seen", "Kestrel on the screen", { properties: { appName: "Notes" } });
+    add("said", "Kestrel, she said", { properties: { kind: "transcript" } });
+    db.createRecord({ id: "note", type: "note", title: "Kestrel", properties: { kind: "transcript" }, provenance: "user_direct" });
+    expect(Object.fromEntries((await search.search("kestrel")).map(({ recordId, spoken }) => [recordId, spoken]))).toEqual({ seen: undefined, said: true, note: undefined });
+  });
+
   it("says which of the tasks it found repeat", async () => {
     add("a", "Kestrel", { type: "task", dueAt: "2030-01-05", repeat: { rule: "FREQ=DAILY" } });
     add("b", "Kestrel", { type: "task" });

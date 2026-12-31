@@ -78,8 +78,38 @@ function endings(query: string): Set<string> {
   ]);
 }
 
+/**
+ * Korean particles of two syllables, also with another one behind them. Their pairs of characters, such as "에서" of "회의에서", are in
+ * nearly every text, so a word would find all of those. The particles of one syllable have no pair of their own.
+ */
+const LONG_PARTICLE = /(?<=[\p{L}\p{N}])(?:에서|에게|한테|께서|까지|부터|처럼|마다|으로)(?:서|써)?(?:는|도|만|의|부터)?$/u;
+/** After a word in Latin letters every particle stands alone: "Slack이" would find each word that begins with "이". */
+const AFTER_LATIN = /(?<=\p{Script=Latin})(?:은|는|이|가|을|를|에|의|로|와|과|랑|도|만)$/u;
+
 /** The terms that a page has to match, without repeats. */
-export const queryTerms = (query: string) => [...new Set([...terms(subject(query))].map(({ term }) => term))];
+export function queryTerms(query: string): string[] {
+  const words = subject(query).split(" ");
+  const of = (texts: readonly string[]) => [...new Set(texts.flatMap((text) => [...terms(text)].map(({ term }) => term)))];
+  const telling = of(words.map((word) => {
+    const particle = LONG_PARTICLE.exec(word), latin = particle ? null : AFTER_LATIN.exec(word);
+    if (latin) return word.slice(0, latin.index);
+    // The pair that begins before the particle stays, because it finds the same word with the same one.
+    return particle ? word.slice(0, particle.index + (/\p{Script=Hangul}$/u.test(word.slice(0, particle.index)) ? 1 : 0)) : word;
+  }));
+  return telling.length ? telling : of(words);
+}
+
+/** Syllables that are mostly a pronoun or the stem of a verb: "가을" is no "가" with a particle, and "나이" no "나". */
+const NO_NOUN = "가나너저이그내네제하되보오사주지쓰";
+const SHORT_WORD = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])((?![${NO_NOUN}])\\p{Script=Hangul})(?:은|는|이|가|을|를|에|의|로|와|과|랑|도|만|에서|에게|한테|까지|부터|처럼|마다|으로)(?![\\p{L}\\p{N}\\p{M}])`, "gu");
+
+/**
+ * The words of one syllable in a query that has them with a particle, such as "집" of "집을". The pair "집을" finds neither "집" nor
+ * "집에서". Only for a search that found nothing, because "강의" could be "강" with a particle, and is not.
+ */
+export const shortWords = (query: string) => [...new Set([...query.normalize("NFC").matchAll(SHORT_WORD)].map(([, word]) => word!))];
+/** What a text has where such a word stands by itself or with a particle, and not where it begins another word. */
+export const standingAlone = (word: string) => [word, ...[..."은는이가을를에의로와과랑도만한까부처마으"].map((particle) => word + particle)];
 
 /** Whether a word may also stand for longer words that begin with it. Short Latin words would match too much. */
 export const matchesPrefix = (word: string) => word.length >= 3 || SPACELESS.test(word);

@@ -198,6 +198,17 @@ describe("server basics", () => {
     expect((await call("GET",route+"/"+second.sessionId+"?workspace="+ctx.workspaceKey,undefined,ASKED)).status).toBe(409);
   });
 
+  it("finds a moment with exactly what the timeline asks for, tells what was said from what was seen, and keeps no words", async()=>{
+    const requests=JSON.parse(await readFile(new URL("../../../apps/desktop/src-tauri/tests/timeline-search-requests.json",import.meta.url),"utf8")) as {method:string;path:string;body:string}[];
+    const add=(title:string,type:"capture"|"note",properties={})=>ctx.db.createRecord({type,title,body:"팀 회의는 세 시",properties,startAt:"2026-12-01T09:00:00Z",provenance:type==="note"?"user_direct":"ocr"}).id;
+    const seen=add("Calendar","capture",{appName:"Calendar"}),said=add("Call","capture",{kind:"transcript"});add("A note","note");
+    for(const {method,path,body} of requests){
+      const {hits}=await ok(method,path,JSON.parse(body));
+      expect(hits.map(({recordId,spoken,at}:{recordId:string;spoken?:true;at:string})=>[recordId,spoken,at]).sort()).toEqual([[seen,undefined,"2026-12-01T09:00:00Z"],[said,true,"2026-12-01T09:00:00Z"]].sort());
+    }
+    expect((await ok("GET","/api/searches")).searches).toEqual([]);
+  });
+
   it("verifies explicit composer search context for the exact query without rerunning or exposing stale sources",async()=>{
     const query="synthetic evening nightjar", signal=new AbortController().signal;
     const record=ctx.db.createRecord({type:"note",title:query,body:"Fixture body",provenance:"user_direct"});
