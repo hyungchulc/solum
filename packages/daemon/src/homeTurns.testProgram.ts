@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -57,7 +58,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   const pieces = raw ? [raw] : coded ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say;
   if (args.includes("--include-partial-messages")) line({ type: "stream_event", event: { type: "message_start" } });
   for (const [index, text] of pieces.entries()) {
-    if (part.holdAt === index) { fs.appendFileSync(dir + "/held", part.when + "\\n"); while (!fs.existsSync(dir + "/go")) await wait(10); }
+    if (part.holdAt === index) { fs.appendFileSync(dir + "/held", part.when + "\\n"); while (!fs.existsSync(dir + "/go")) { if (!fs.existsSync(dir + "/play.json")) process.exit(0); await wait(10); } }
     if (args.includes("--include-partial-messages")) line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
   }
   if (part.dies) process.exit(3);
@@ -120,8 +121,10 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
-    // Windows can hold a file of a program that has just ended for a moment. The folder is temporary, so a retry that still fails is no reason to fail the test.
-    try { rmSync(this.dir, { recursive: true, force: true, maxRetries: 10 }); }
+    // A message that waited can have started its program at the last moment. It ends when what it plays is gone. Windows gives a folder away
+    // only when nobody has anything in it open, and this process has to go on meanwhile, because it can be the one that has.
+    // Windows can also hold a file of a program that has just ended for a moment. The folder is temporary, so a retry that still fails is no reason to fail the test.
+    try { await rm(this.dir, { recursive: true, force: true, maxRetries: 20 }); }
     catch (error) { if (!["EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
   }
 

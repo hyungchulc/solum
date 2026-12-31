@@ -1,3 +1,5 @@
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Conversations, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
@@ -258,7 +260,8 @@ describe("a message that is sent during an answer", () => {
     expect((await turns()).at(-1)).toEqual(["What is a heron?", "Fine."]);
   });
 
-  it("is not sent again when solumd is killed while it is answered", async () => {
+  // The system gives the number of a program that has ended to another one.
+  it.each([["while it is answered", false], ["and its number belongs to another program by then", true]])("is not sent again when solumd is killed %s", async (_when, reused) => {
     await desk.start();
     desk.play([SLOW, { when: "heron", say: ["Herons ", "are grey."], holdAt: 1 }]);
     const { id } = await slow();
@@ -266,6 +269,11 @@ describe("a message that is sent during an answer", () => {
     await desk.send("POST", "/api/home/cancel", { id });
     expect((await written("Herons ")).id).toBe(waiting);
     await desk.kill();
+    if (reused) {
+      const db = new DatabaseSync(path.join(desk.workspace, "solum.db"));
+      db.prepare("UPDATE home_conversation SET active_owner = ?").run(process.pid);
+      db.close();
+    }
     desk.go();
     await desk.start();
     const { next: left, active } = await desk.state();

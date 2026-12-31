@@ -12,7 +12,9 @@ import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
-import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
+import { movieFrameReader } from "./movieFrames.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
@@ -76,7 +78,6 @@ function shutdown() {
   clearTimeout(startupDeadline);
   shuttingDown = true;
   stopDiskSpace();
-  managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
   ctx?.keepAwake?.stop();
   const installerStopped = stopAiInstaller();
@@ -122,6 +123,9 @@ try {
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
+  const captureHint=managed?process.env.SOLUM_CAPTURE_HELPER:undefined;
+  delete process.env.SOLUM_CAPTURE_HELPER;
+  const captureHelper=installedCaptureHelper(captureHint);
   // Expand known version-manager folders only for authenticated managed launch.
   // The app gives a short PATH, without what a version manager such as nvm adds in a terminal. Models, tools and `forest` are searched there.
   if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
@@ -140,23 +144,22 @@ try {
     await callOffRestore(workspace, calledOff);
   }
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
+  if (ctx) ctx.holdsWorkspace = true;
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
     if(managed&&!ctx.recoveryOnly){
       const owner=ctx;
+      if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
       owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
+    }
+    if(managed&&!ctx.recoveryOnly&&captureHelper){
+      const owner=ctx,start=startCaptureHelper(captureHelper);
+      owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized()));
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
     if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
-    // Private inherited control descriptor only; no renderer/HTTP route.
-    // Setup/recovery never authorize writing. Production admission remains
-    // independently denied until verified native consent/helper integration.
-    if (!ctx.recoveryOnly) {
-      const owner=ctx;
-      managed?.captureWriter?.attach(owner.db,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db));
-    } else managed?.captureWriter?.close();
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
@@ -209,7 +212,6 @@ try {
   }
 } catch (error) {
   clearTimeout(startupDeadline);
-  managed?.captureWriter?.close();
   errors?.fatal(error);
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.closing?.abort();

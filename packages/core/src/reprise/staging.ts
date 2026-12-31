@@ -10,11 +10,12 @@ import { replaceFileSync } from "../replaceFile.js";
 import { openPlain } from "../openPlain.js";
 
 /**
- * Where an import keeps what is not a part of the workspace yet: the copy of the library without encryption, and the picture or
- * recording that is coming. A file with an id and MARK is there first, and says that Solum made the others with that id. The
+ * Where an import keeps what is not a part of the workspace yet: the copy of the library or of a movie without encryption, and the
+ * picture or recording that is coming. A file with an id and MARK is there first, and says that Solum made the others with that id. The
  * database cannot say so, because an older one can take its place before the next start.
  */
 const FOLDER = ".reprise-import";
+const MOVIE = ".mp4";
 const MARK = ".solum-copy", MARKED = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\.solum-copy$)/;
 const UPLOADS = "uploads", SET_ASIDE = /^before-restore-[\d_-]+$/;
 /** What the mark says while a file is between two places: its new name, its device and its inode. */
@@ -104,6 +105,14 @@ async function removeFile(folder: Folder, id: string, db: OneDb): Promise<void> 
   await writeNote(folder, id, "");
 }
 
+/** Of the library or of a movie, without encryption. */
+async function removeCopy(folder: Folder, name: string): Promise<void> {
+  const copy = join(folder.path, name), kind = await kindOf(copy);
+  if (kind === "other") throw new Error(`${copy} is not a file any more.`);
+  await requireSame(folder);
+  if (kind) await rm(copy);
+}
+
 async function writeNote(folder: Folder, id: string, text: string, { sync = true } = {}): Promise<void> {
   await requireSame(folder);
   const file = await openPlain(join(folder.path, id + MARK), constants.O_WRONLY);
@@ -122,18 +131,16 @@ async function writeNote(folder: Folder, id: string, text: string, { sync = true
  */
 async function clear(folder: Folder, id: string, db: OneDb): Promise<void> {
   await removeFile(folder, id, db);
-  const copy = join(folder.path, `${id}.sqlite`), kind = await kindOf(copy);
-  if (kind === "other") throw new Error(`${copy} is not a file any more.`);
-  await requireSame(folder);
-  if (kind) await rm(copy);
+  for (const name of [`${id}.sqlite`, id + MOVIE]) await removeCopy(folder, name);
   await rm(join(folder.path, id + MARK));
   await rmdir(folder.path).catch(() => undefined);
 }
 
 export interface Staging {
-  /** Neither is there yet. */
+  /** None is there yet. */
   readonly library: string;
   readonly part: string;
+  readonly movie: string;
   /** Notes which file will get which name in the uploads. To be called with the finished `part`, before the transaction that lists it. */
   announce(name: string): Promise<void>;
   /** Moves it there, as the last step of that transaction. */
@@ -142,6 +149,8 @@ export interface Staging {
   arrived(): Promise<void>;
   /** Instead of that: removes the file, wherever it has come to. */
   discard(): Promise<void>;
+  /** Removes the movie, to make room for the next one. */
+  dropMovie(): Promise<void>;
   /** Removes what is left. */
   end(): Promise<void>;
 }
@@ -169,6 +178,7 @@ export async function openStaging(db: OneDb): Promise<Staging> {
   return {
     library: `${join(dir, id)}.sqlite`,
     part,
+    movie: join(dir, id + MOVIE),
     async announce(name) {
       if (!into) {
         await mkdir(uploads, { recursive: true });
@@ -191,6 +201,7 @@ export async function openStaging(db: OneDb): Promise<Staging> {
     // When this is lost with the power, the next start finds that a record has the file.
     arrived: () => writeNote(folder, id, "", { sync: false }),
     discard: () => removeFile(folder, id, db),
+    dropMovie: () => removeCopy(folder, id + MOVIE),
     end: () => clear(folder, id, db).catch((cause: unknown) => {
       const error = told(Error, "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.", { path: dir });
       throw Object.assign(error, { cause });

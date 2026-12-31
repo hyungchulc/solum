@@ -1,0 +1,102 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { CaptureStatus, CaptureWait } from '../../../../packages/core/src/capture/captureConsent'
+import { SCREEN_SETTINGS } from '../devicePermissions'
+import { useI18n, type MessageKey } from '../i18n'
+import { useApi } from '../workspace'
+import { Row } from './settingsParts'
+import { StatusPill, useAction, type ViewProps } from './ui'
+
+const EVERY = 3000
+/** Beside every switch, so that nobody says yes without it. */
+export const RECORDING: MessageKey = 'Every few seconds, Solum keeps a picture of the window in front and the text in it, in your workspace on this computer, until you delete it or for the days that you set under Advanced. Never kept: sound, excluded apps and, unless you change that, anything while an app reports a password field. Keys and passwords that it recognizes are taken out of the text, but not out of the picture. The recording sends nothing by itself. An AI that you ask later can get what fits, as from your other records.'
+const WHY: Record<CaptureWait, MessageKey> = {
+  starting: 'It is starting.',
+  permission: 'macOS does not allow it yet.',
+  incognito: 'Solum is incognito. It goes on when you leave that.',
+  disk: 'The disk is almost full. It goes on when there is room.',
+  helper: 'The part of the app that looks at the screen does not answer. Solum tries it again by itself.',
+}
+const HOW: MessageKey = 'Switch Solum on in System Settings, under Screen Recording. If it is on there already, as after an update, switch it off and on again. If macOS wants to open Solum again, let it.'
+
+/** How it stands, looked at again while it is on the screen, and the switch. Only solumd knows whether it records. */
+function useRecording(first?: CaptureStatus, refresh?: ViewProps['refresh']) {
+  const api = useApi(), [status, setStatus] = useState(first), { busy, error, run } = useAction(refresh)
+  /** An answer from before the last change says nothing any more. */
+  const change = useRef(0)
+  const take = async (look: Promise<CaptureStatus>) => {
+    const mine = change.current, next = await look
+    if (mine === change.current) setStatus(next)
+    return next
+  }
+  const act = (key: string, step: () => Promise<CaptureStatus>) => run(key, () => { change.current++; return take(step()) })
+  useEffect(() => {
+    let gone = false, wait: ReturnType<typeof setTimeout> | undefined
+    const look = (step = () => api.capture()) => {
+      clearTimeout(wait)
+      void take(step()).then(({ supported }) => supported, () => true).then(again => { if (!gone && again) wait = setTimeout(look, EVERY) })
+    }
+    // The user may have been in the System Settings. A program that runs already does not learn of that, so this starts one that looks.
+    const back = () => look(() => api.capturePermission(false))
+    void take(api.capture()).then(({ supported, permission }) => { if (gone || !supported) return; if (permission === 'allowed') look(); else back() }, () => { if (!gone) look() })
+    window.addEventListener('focus', back)
+    return () => { gone = true; change.current++; clearTimeout(wait); window.removeEventListener('focus', back) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api])
+  return {
+    status, busy: !!busy, error,
+    turn: (on: boolean) => act('turn', async () => {
+      const next = await api.changeCapture({ on })
+      return on && next.permission !== 'allowed' ? api.capturePermission(true) : next
+    }),
+    pause: (paused: boolean) => act('pause', () => api.changeCapture({ paused })),
+    ask: () => act('ask', () => api.capturePermission(true)),
+  }
+}
+
+function State({ status: { state, why } }: { status: CaptureStatus }) {
+  const { t } = useI18n()
+  return <StatusPill tone={state === 'recording' ? 'success' : state === 'waiting' && why !== 'starting' ? 'warning' : 'neutral'}>{t(({ off: 'Off', paused: 'Capture paused', waiting: 'Waiting', recording: 'Recording the screen' } as const)[state])}</StatusPill>
+}
+
+/** The switch and all that belongs to it. `children` is what else can be set for it. */
+export function ScreenRecording({ first, children, refresh }: { first: CaptureStatus; children: ReactNode; refresh?: ViewProps['refresh'] }) {
+  const { t, locale } = useI18n(), { status = first, busy, error, turn, pause, ask } = useRecording(first, refresh)
+  if (!status.supported) return <Row label={t('Record the screen')} hint={t('Only the Mac app can record the screen.')}><span className="muted">{t('Not on this computer')}</span></Row>
+  const on = status.state !== 'off'
+  const last = status.last && t('Last capture: {time}', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(status.last)) })
+  return <>
+    <Row label={t('Record the screen')} id="capture-switch" hint={[status.why && t(WHY[status.why]), last].filter(Boolean).join(' ') || t('Off until you switch it on. After that it also goes on when Solum starts again.')}>
+      <div className="flex items-center gap-2"><State status={status}/>
+      <button id="capture-switch" type="button" role="switch" className="mac-switch" aria-label={t('Record the screen')} aria-checked={on} disabled={busy} onClick={() => void turn(!on)}><span/></button></div>
+    </Row>
+    {on && <Row label={t('Pause')} hint={t('It stays so until you go on, also after Solum starts again. The menu bar has the same button.')}>
+      <button type="button" className="btn" disabled={busy} onClick={() => void pause(status.state !== 'paused')}>{t(status.state === 'paused' ? 'Resume capture' : 'Pause capture')}</button>
+    </Row>}
+    <Row label={t('Permission of macOS')} hint={t(status.permission === 'missing' ? HOW : 'macOS gives it to Solum together with the programs that Solum starts, such as AI programs and your tools. After an update it can ask again.')}>
+      <div className="flex flex-wrap items-center justify-end gap-2"><StatusPill tone={status.permission === 'allowed' ? 'success' : on && status.permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[status.permission])}</StatusPill>
+      {status.permission !== 'allowed' && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>
+        <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</div>
+    </Row>
+    {children}
+    {error && <p role="alert" className="settings-hint">{error}</p>}
+  </>
+}
+
+/** Where the captures would be: the same switch, as long as there are none. */
+export function RecordingOffer({ settingsLink, stored }: { /** Only the main window can open the System Settings. */ settingsLink: boolean; stored: () => void }) {
+  const { t } = useI18n(), { status, busy, error, turn, ask } = useRecording(), last = status?.last
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (last) stored() }, [last])
+  if (!status?.supported) return status ? <p>{t('Only the Mac app can record the screen.')}</p> : null
+  if (status.state === 'off') return <>
+    <p>{t(RECORDING)}</p>
+    <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t('Record the screen')}</button>
+    {error && <p role="alert">{error}</p>}
+  </>
+  const missing = status.why === 'permission'
+  return <>
+    <p role="status">{t(status.state === 'recording' ? 'Solum records the screen. The first capture is here in a moment.' : status.state === 'paused' ? 'Capture paused' : missing ? HOW : WHY[status.why!])}</p>
+    {missing && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>{settingsLink && <> <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</>}
+    {error && <p role="alert">{error}</p>}
+  </>
+}

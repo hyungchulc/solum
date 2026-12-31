@@ -491,7 +491,7 @@ const fixture = (): Bootstrap => ({
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+  capture: { supported: false, state: 'off', permission: 'unknown' }, audit: [],
 })
 // Synthetic connected LLM; Solum Local is no longer a selectable chat model.
 const llmFixture = (): Bootstrap => {
@@ -922,6 +922,46 @@ describe('desktop workflow preservation', () => {
     expect(screen.getAllByRole('alert').map(({ textContent }) => textContent)).toEqual(['It cannot be reached.'])
     await click('Disconnect +15550100')
     screen.getByText('Solum forgets this chat. Messages that were sent stay where they are.')
+  })
+
+  it('puts chats of two messengers together only where the user is alone and says so, with one yes to the records', async () => {
+    const data = fixture(), base = { protocol: '', available: true, configured: true, enabled: true, docsUrl: '' }, more = { names: [], enabled: true }
+    const phone = { ...more, id: 'one', name: '+15550100', people: ['+15550100'], records: true }, family = { ...more, id: 'fam', name: 'Family', people: ['a@example.com', 'b@example.com'], records: true }, bot = { ...more, id: 'two', name: 'Owner @owner', people: ['7'], records: false }
+    const channels = (...chats: [object[], object[]]) => [{ ...base, id: 'imessage', name: 'iMessage', chats: chats[0] }, { ...base, id: 'telegram', name: 'Telegram', chats: chats[1] }] as typeof data.channels
+    const show = (all: typeof data.channels) => h(ConnectionsView, { data: { ...data, channels: all }, refresh })
+    // With one of them alone, there is nothing to put together.
+    const page = render(show(channels([phone, family], []))), click = async (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    expect(screen.queryByRole('button', { name: /^Put together/ })).toBeNull()
+    page.rerender(show(channels([phone, family], [bot])))
+    expect(screen.getAllByRole('button', { name: /^Put together/ }).map(item => item.getAttribute('aria-label'))).toEqual(['Put together with my other chats… +15550100', 'Put together with my other chats… Telegram'])
+    const join = vi.spyOn(api, 'joinChats').mockResolvedValue({ channels: [] })
+    await click('Put together with my other chats… +15550100')
+    const card = screen.getByRole('group', { name: 'Are you alone in each of these chats?' }), yes = within(card).getByRole('button', { name: 'Yes, all of these are me' }) as HTMLButtonElement
+    // Nothing is guessed: only this one is chosen, and one with somebody else in it is not there.
+    expect(within(card).getAllByRole('checkbox').map(item => [item.closest('label')!.textContent, (item as HTMLInputElement).checked])).toEqual([['iMessage: +15550100', true], ['Telegram: Owner @owner (7)', false]])
+    expect(yes.disabled).toBe(true)
+    await act(async () => { fireEvent.click(within(card).getByRole('checkbox', { name: 'Telegram: Owner @owner (7)' })) })
+    // One of them has no yes yet, so it is not on by itself.
+    const records = within(card).getByRole('checkbox', { name: 'Look in your records too, in all of these: iMessage: +15550100, Telegram: Owner @owner (7)' }) as HTMLInputElement
+    expect(records.checked).toBe(false)
+    await act(async () => { fireEvent.click(yes) })
+    expect(join).toHaveBeenCalledExactlyOnceWith(['one', 'two'], false)
+
+    const together = channels([{ ...phone, records: false, joined: true }, family], [{ ...bot, joined: true }]), read = vi.spyOn(api, 'letChannelRead').mockResolvedValue({ channel: data.channels[0]! })
+    page.rerender(show(together))
+    screen.getByText('One person with Telegram: Owner @owner (7). They share what was said last and the switch for your records.')
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Look in your records too: +15550100' })) })
+    expect(read).not.toHaveBeenCalled()
+    screen.getByText('May answers with your records go to all of these chats: iMessage: +15550100, Telegram: Owner @owner (7)?')
+    await click('Yes, in all of them')
+    expect(read).toHaveBeenCalledExactlyOnceWith('imessage', true, 'one', ['one', 'two'])
+    // Off needs no question.
+    page.rerender(show(channels([{ ...phone, joined: true }], [{ ...bot, records: true, joined: true }])))
+    await act(async () => { fireEvent.click(screen.getAllByRole('switch', { name: /^Look in your records too/ })[0]!) })
+    expect(read).toHaveBeenLastCalledWith('imessage', false, 'one')
+    const part = vi.spyOn(api, 'partChat').mockResolvedValue({ channels: [] })
+    await click('Keep this chat apart again: Telegram')
+    expect(part).toHaveBeenCalledExactlyOnceWith('two')
   })
 
   it('asks a second Telegram account for the code too, and not for the token again', async () => {

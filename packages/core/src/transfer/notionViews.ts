@@ -47,7 +47,7 @@ const NAME_MAX = 80, TEXT_MAX = 200, MOST = 20;
 /** Of the kinds of Notion. A list is a table with fewer lines, and both others show what is when. */
 const MODES: Record<string, RecordViewSpec["mode"]> = { table: "Table", list: "Table", board: "Board", gallery: "Gallery", calendar: "Calendar", timeline: "Calendar" };
 const SUGGESTED: Record<Language, [board: string, calendar: string]> = {
-  en: ["Board", "Calendar"], ko: ["보드", "캘린더"], ja: ["ボード", "カレンダー"], "zh-Hans": ["看板", "日历"], "zh-Hant": ["看板", "行事曆"], es: ["Tablero", "Calendario"], "pt-BR": ["Quadro", "Calendário"], fr: ["Tableau", "Calendrier"], de: ["Board", "Kalender"],
+  en: ["Board", "Calendar"], ko: ["보드", "캘린더"], ja: ["ボード", "カレンダー"], "zh-Hans": ["看板", "日历"], "zh-Hant": ["看板", "行事曆"], es: ["Tablero", "Calendario"], "pt-BR": ["Quadro", "Calendário"], fr: ["Tableau", "Calendrier"], de: ["Board", "Kalender"], sv: ["Tavla", "Kalender"],
 };
 
 /** All saved views stand in one list, so each says which table it is of. */

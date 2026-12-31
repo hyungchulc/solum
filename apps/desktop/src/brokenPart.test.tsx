@@ -61,7 +61,7 @@ const fixture = (): Bootstrap => ({
   memoryStatuses: [{ kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 1, pendingProposals: 0, currentRevision: 'r' }], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: 'ssh' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: '', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+  capture: { supported: false, state: 'off', permission: 'unknown' }, audit: [],
 })
 const FAILED = 'Something went wrong here, and the rest of Solum still works.', AGAIN = 'It went wrong again here, and the rest of Solum still works.'
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
@@ -272,7 +272,7 @@ describe('the last net', () => {
 
   it('speaks every language of its own without the catalogs, and says the same as they do', () => {
     for (const locale of SUPPORTED_LOCALES) {
-      // The six that are loaded when chosen have no words of their own on this screen: it is in English for them.
+      // Those that are loaded when chosen have no words of their own on this screen: it is in English for them.
       const own = (lastTexts as Partial<Record<string, typeof lastTexts.en>>)[locale], texts = own ?? lastTexts.en
       if (own) expect([texts.report, texts.close, texts.copy, texts.copied, texts.hint, texts.words]).toEqual((['Report a problem', 'Close', 'Copy', 'Copied', 'Copy this and give it to whoever helps you. Solum sends it nowhere.', 'What you were writing when something went wrong:'] as const).map(key => translate(locale, key)))
       act(() => initializeI18n().setPreference(locale)); cleanup()
