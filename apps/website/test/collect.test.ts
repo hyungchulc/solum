@@ -64,15 +64,15 @@ describe("What Solum collects matches the telemetry schema", () => {
     }
   });
 
-  it("states that this build sends nothing and keeps the schema's numbers on the page", () => {
+  it("states that this build sends no telemetry and keeps the schema's numbers on the page", () => {
     expect(TELEMETRY_SCHEMA.transport).toBe("none");
     expect(TELEMETRY_SCHEMA.sendsNothing).toBe(true);
     expect(section("en", "today").list).toEqual([
       `Schema version: ${TELEMETRY_SCHEMA_VERSION}`,
       `Terms (field list) version: ${TELEMETRY_TERMS_VERSION}`,
-      `Transport: ${TELEMETRY_SCHEMA.transport} — this build sends nothing over the network.`,
+      `Transport: ${TELEMETRY_SCHEMA.transport} — this build sends no telemetry over the network.`,
       `Payload limit: at most ${TELEMETRY_MAX_CRASHES} crash summaries, each counting 1 to ${TELEMETRY_MAX_CRASH_COUNT} occurrences.`,
-      `Local send history: at most ${TELEMETRY_MAX_HISTORY} payloads; it is empty in this build because nothing is sent.`,
+      `Local send history: at most ${TELEMETRY_MAX_HISTORY} payloads; it is empty in this build because no telemetry is sent.`,
     ]);
     for (const locale of locales) {
       const text = guide(locale).sections.flatMap((s) => [s.h, ...s.p, ...(s.list ?? []), s.code?.text ?? ""]).join("\n");
@@ -90,5 +90,18 @@ describe("What Solum collects matches the telemetry schema", () => {
     expect(ko[3]).toContain(String(TELEMETRY_MAX_CRASHES));
     expect(ko[3]).toContain(String(TELEMETRY_MAX_CRASH_COUNT));
     expect(ko[4]).toContain(String(TELEMETRY_MAX_HISTORY));
+  });
+
+  it("names telemetry only, and says the app has no place yet for the second yes", () => {
+    for (const locale of locales) {
+      const g = guide(locale);
+      const text = [g.title, g.description, g.lead, ...g.sections.flatMap((s) => [s.h, ...s.p, ...(s.list ?? []), s.code?.text ?? ""])].join("\n");
+      // Solum does send what is asked of a cloud model, calendars and messengers: the page never says the network as a
+      // whole is unused, and it never claims the local daemon has no network code.
+      expect(text).not.toMatch(/sends nothing over the network|네트워크로 아무것도 보내지|로컬 데몬 어디에도/);
+      // The switch is never the yes by itself; only PUT /api/telemetry/consent records it today, and the place in the
+      // app to give it is still to come.
+      expect(text).toContain("PUT /api/telemetry/consent");
+    }
   });
 });

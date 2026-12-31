@@ -399,7 +399,7 @@ const docs: DocsText = {
           h: "What stays on your computer",
           p: [
             "Notes, tasks, projects, chats, meetings, memory pages, settings, and the audit log live in the workspace folder (by default ~/.solum). The local database is not encrypted, so anyone who can read your files or an unencrypted backup can read it; backups can be encrypted with a passphrase.",
-            "solumd listens only on 127.0.0.1 and refuses requests from other websites. Search runs on this computer. The current build sends no usage or crash reports; the switch to share anonymous usage in Settings → Privacy & Security is off and still sends nothing. The exact field list, what is never sent, and how to reset or turn it off are on What Solum collects.",
+            "solumd listens only on 127.0.0.1 and refuses requests from other websites. Search runs on this computer. The current build sends no usage data and no crash reports. The Share anonymous usage data switch in Settings → Privacy & Security is off, and turning it on is never a yes by itself: this workspace also needs an explicit consent to field list version 1, and the place in the app to give it is still to come. The exact field list, what is never sent, and how to reset or turn it off are on What Solum collects.",
           ],
           links: [
             ["What Solum collects", "/docs/collect/"],
@@ -439,23 +439,23 @@ const docs: DocsText = {
     "collect": {
       nav: "What Solum collects",
       title: "What Solum collects",
-      description: "Every field Solum's opt-in telemetry can carry, what is never sent, and why this build sends nothing over the network.",
-      lead: "Solum's telemetry is off by default and opt-in only. This build sends nothing over the network: no sender exists. This page lists every field a payload may carry, taken from the app's own telemetry schema, and everything that is never sent.",
+      description: "Every field Solum's opt-in telemetry can carry, what is never sent, and why this build sends no usage data or crash reports over the network.",
+      lead: "Solum's telemetry is off by default and opt-in only. This build sends no usage data and no crash reports over the network: no sender exists. This page lists every field a payload may carry, taken from the app's own telemetry schema, and everything that is never sent.",
       sections: [
         {
           id: "today",
-          h: "This build sends nothing",
+          h: "This build sends no telemetry",
           p: [
-            "The telemetry schema declares transport: \"none\" and sendsNothing: true. There is no sender in this build: no socket, no fetch, and no extra request anywhere in the telemetry code or the local daemon. After you opt in, a payload is built only as a local preview, and nothing leaves your computer.",
-            "Telemetry and crash sharing are off by default, twice. The Share anonymous usage data switch in Settings → Privacy & Security starts off, and a separate explicit consent to this exact field list (terms version 1) must be given in this workspace. First-run setup asks no telemetry question. Update checks (#134) and the server (#172) are later work; until they land, no transport exists that could send anything.",
-            "The fields exist to count installs and active installs, know which Solum versions, platforms and languages to support, and fix crashes. No server-side retention period is set yet, and none can apply while nothing is sent.",
+            "The telemetry schema declares transport: \"none\" and sendsNothing: true. There is no sender in this build: the telemetry code alone opens no socket, makes no fetch and sends no extra request. After you opt in, a payload is built only as a local preview, and nothing leaves your computer.",
+            "Telemetry and crash sharing are off by default, twice. The Share anonymous usage data switch in Settings → Privacy & Security starts off, and turning it on is never a yes by itself: a separate explicit consent to this exact field list (terms version 1) must be given in this workspace. There is no place in the app to give that second yes yet (#170); today only the local daemon's PUT /api/telemetry/consent records it. First-run setup asks no telemetry question. Update checks (#134) and the server (#172) are later work; until they land, no transport exists that could send anything.",
+            "The fields exist to count installs and active installs, know which Solum versions, platforms and languages to support, and fix crashes. No server-side retention period is set yet, and none can apply while no telemetry is sent.",
           ],
           list: [
             "Schema version: 1",
             "Terms (field list) version: 1",
-            "Transport: none — this build sends nothing over the network.",
+            "Transport: none — this build sends no telemetry over the network.",
             "Payload limit: at most 20 crash summaries, each counting 1 to 1000 occurrences.",
-            "Local send history: at most 50 payloads; it is empty in this build because nothing is sent.",
+            "Local send history: at most 50 payloads; it is empty in this build because no telemetry is sent.",
           ],
         },
         {
@@ -532,7 +532,7 @@ const docs: DocsText = {
             "Turn telemetry off with the Share anonymous usage data switch in Settings → Privacy & Security; it is off by default. Turning the switch off ends the consent record in the same step and deletes the whole telemetry folder in the workspace (telemetry/): the random install ID (install.json), the local crash summaries (crashes.jsonl) and the send history (history.jsonl). Resetting settings deletes the same folder.",
             "To reset the install ID, the local daemon offers POST /api/telemetry/install-id/reset while consent is on; it needs the header X-Solum-Request: 1. The old ID is replaced with a new random UUID v4, and the send history already recorded stays. Opting in fresh again after turning it off also starts clean: an earlier install ID, crash summaries and history are removed before a new ID is made.",
             "A backup does not carry the telemetry folder. A restore deletes the consent record and the telemetry folder, so a yes kept in a backup never comes back as a yes. Exporting everything leaves the consent record behind.",
-            "A Settings → Privacy & data panel that shows the exact last and next payload, the send history and a reset button is still to come (#170). Today the read-only preview is available from the local daemon at GET /api/telemetry.",
+            "The place in the app to give the second yes, and a Settings → Privacy & data panel that shows the exact last and next payload, the send history and a reset button, are still to come (#170). Today the read-only preview is available from the local daemon at GET /api/telemetry, and the explicit consent is recorded only by PUT /api/telemetry/consent.",
           ],
         },
         {
@@ -990,7 +990,7 @@ export const en = {
       {
         "h": "Usage and crash reports",
         "p": [
-          "Telemetry and crash sharing are off by default and opt-in only from Settings → Privacy & Security (the Share anonymous usage data switch). First-run setup asks no telemetry question. The current build sends nothing over the network: there is no sender yet. The exact fields a future payload may carry, what is never sent, and how to turn it off or reset it are on the What Solum collects page."
+          "Telemetry and crash sharing are off by default and opt-in only. The Share anonymous usage data switch in Settings → Privacy & Security starts off, and turning it on is never a yes by itself: a separate explicit consent to field list version 1 must be given in this workspace. There is no place in the app to give that second yes yet; today only the local daemon's PUT /api/telemetry/consent records it. First-run setup asks no telemetry question. This build sends no usage data and no crash reports: there is no sender yet. The exact fields a future payload may carry, what is never sent, and how to turn it off or reset it are on the What Solum collects page."
         ]
       },
       {
