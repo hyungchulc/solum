@@ -21,9 +21,9 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Storage'|'Stop'|'Log'|'Dashboard'
-const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
 /** With nothing cut off, only the log has more to say about a stop. */
-const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
+const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]
 const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
@@ -71,7 +71,7 @@ function useWords(memory:MemorySystemKind) {
             notice.signIn&&t('Sign in to {programs} again, then it can go on at the next time.',{programs:notice.signIn.join(', ')}),all.length>1&&all.join(', ')+'.',notice.summary].filter(Boolean).join(' ')}
       }
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
-      case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
+      case 'job_done': return notice.taskId?{title:t('{job}: a Task waits for you',{job:notice.job.name}),detail:t('Nothing has started. Look at it, then approve or cancel it.')}:notice.ended?{title:t('{job} has ended',{job:notice.job.name}),detail:t('The model said that what you wait for is true. Its last answer is with the runs of the job, in the Scheduler.')}:{title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'brief': return {title:t('Your brief for today is ready'),detail:t('Things for today: {count}.',{count:formatNumber(locale,notice.count)})}
       case 'jobs_late': {
         const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs
@@ -83,10 +83,14 @@ function useWords(memory:MemorySystemKind) {
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
       case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
-      case 'agent_change': return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
+      case 'agent_change': if(notice.expired) return {title:t(notice.expired>1?'Questions of agents were not answered in time: {count}':'A question of an agent was not answered in time',{count:notice.expired}),
+        // Of several without one name, nothing is said about who they are by.
+        detail:(notice.known&&notice.agent?t('“{name}”, an agent on this computer that you have let in.',{name:notice.agent})+' ':notice.agent?t('It calls itself “{name}”.',{name:notice.agent})+' ':notice.expired>1?'':t('It has given no name.')+' ')+t('Nothing was changed. In Security you can let the agent ask again.')}
+        return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.known&&notice.agent?t('“{name}”, an agent on this computer that you have let in.',{name:notice.agent}):notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
-      case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
+      case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.onThisComputer?'“{name}” is an agent on this computer that you have let in.':notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
+      case 'passwords_locked': return {title:t('Solum cannot read its saved passwords'),detail:t(notice.windows?'Windows does not hand them over now. What needs a password waits. Everything else goes on.':'The keychain is locked, or the system is asking you in a window that may be behind this one. What needs a password waits. Everything else goes on.')}
       case 'connection_stopped': {
         const since=formatMoment(locale,notice.since)
         const missing={
@@ -133,6 +137,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const [open,setOpen] = useState(false)
   const [popup,setPopup] = useState<string[]>([])
   const [error,setError] = useState('')
+  /** The keychain is asked once more, and the person may have to answer it. */
+  const [asking,setAsking] = useState(false)
   /** Whether the last look worked. Null before the first one. */
   const [read,setRead] = useState<boolean|null>(null)
   const known = useRef<Set<string>>(undefined)
@@ -214,6 +220,19 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       schedule(EVERY)
     }
   }
+  async function askAgain(notice:Extract<Notice,{kind:'passwords_locked'}>) {
+    setError(''); setAsking(true); setPopup([]); setOpen(true)
+    try {
+      const {answered,...list} = await api.askKeychainAgain()
+      if (!mounted.current) return
+      ++asked.current; take(list); setRead(true); schedule(EVERY)
+      if (!answered) setError(t(notice.windows?'There is still no answer from Windows, so nothing has changed. Try again later.':'There is still no answer, so nothing has changed. Unlock the keychain and try again.'))
+    } catch (e) {
+      if (mounted.current) setError(errorMessage(e))
+    } finally {
+      if (mounted.current) setAsking(false)
+    }
+  }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   // The system notification says nothing of the notice, but this window knows which ones it was shown for. One that is still
   // there is opened at once. For several, or one that is over or of another workspace, the list is.
@@ -260,6 +279,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
   function follow(notice:Notice,recordId?:string) {
+    // Only its own button asks the keychain again.
+    if (notice.kind==='passwords_locked') { setOpen(true); setPopup([]); return }
     pointAt(notice)
     // Several that came together are in the list, each with a way to its record.
     if (notice.kind==='due'&&!recordId) {
@@ -268,6 +289,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     }
     setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId)
     else if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
+    else if(notice.kind==='job_done'&&notice.taskId)go('One DB',notice.taskId)
     // One run is what the notice is about. Several are in the list of the Scheduler.
     else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
     else if('run' in notice&&!('others' in notice&&notice.others?.length))go('Scheduler',notice.run,notice.job.id)
@@ -278,6 +300,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     if (notice.kind==='new_models') openedModels.set()
   }
 
+  const action = (notice:Notice) => notice.kind==='passwords_locked' ? <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
+    : <button className="btn" onClick={()=>follow(notice)}>{t(notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)])}</button>
   const unseen = notices.filter(notice=>!notice.seen)
   const first = popups&&!open ? notices.find(notice=>notice.id===popup[0]) : undefined
   return <div className="notices" ref={root}>
@@ -297,14 +321,14 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
             :<p className="break-words line-clamp-3">{detail}</p>}{notice.kind==='disk_space'&&<SpaceUsed/>}
           <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
             {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
-            {!several && <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button>}</div>
+            {!several && action(notice)}</div>
         </li>
       })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
     {createPortal(<div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
-      <button className="btn" onClick={()=>follow(first)}>{t(first.kind==='due'&&first.records.length!==1?'Show them':actions[pageOf(first)])}</button>
+      {action(first)}
       <button className="icon" aria-label={t('Close')} onClick={()=>setPopup([])}><X/></button>
     </div>}</div>, document.body)}
   </div>
@@ -312,4 +336,4 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
 
 /** For the first screen, which shows the latest of them. */
 export { useWords }
-export const noticePage = (notice:Notice):NoticePage => pages[notice.kind]
+export const noticePage = (notice:Notice):NoticePage => notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]

@@ -308,7 +308,7 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
       {asking && seen?.state==='ready' && wanted ? <div role="group" aria-label={t('Make the inbox public?')} className="warning rounded-lg p-3 space-y-2">
         {problem}
         <p>{t('This computer then has the public address {address}. Everybody on the internet can find it.',{address:wanted})}</p>
-        <p>{t('Only the inbox can be reached there, and only with the token of an agent. Your notes, chats, memory and the app cannot.')}</p>
+        <p>{t('Only the inbox can be reached there, and only with the token of an agent. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app cannot be reached.')}</p>
         <p>{t(LASTS)}</p>
         <p>{t('Solum does not try the address by itself. Press the button to try it.')}</p>
         <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button>
@@ -369,7 +369,7 @@ function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
           <Toggle label={t('Open the inbox for agents')} checked={door.enabled} disabled={!!busy} onChange={on=>{ if (on) setAsking(true); else { setAsking(false);void change({enabled:false}) } }}/></div>
         {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
         {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber,url:door.url}).then(done=>{ if (done) setAsking(false) }) }}>
-          <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.')}</p>
+          <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app are not there.')}</p>
           <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
           <p>{t('It is on the internet only once it has a public address. That is the next step.')}</p>
           <p>{t('It opens again by itself when Solum starts, until you close it.')}</p>

@@ -167,7 +167,7 @@ function NativeNoticeSetting() {
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
-/** What macOS says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
+/** What the system says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
 function LoginItemSetting() {
   const {t}=useI18n()
   const [login]=useState(()=>{const adapter=nativeLoginItem();return adapter&&createLoginItemController(adapter)})
@@ -182,8 +182,12 @@ function LoginItemSetting() {
   },[login])
   if(!login) return null
   const label=t('Launch at login'), on=found?.status==='enabled'
-  const problem:MessageKey|undefined=found?.outcome==='refused'?'macOS did not change this. It is as it was before.':found?.status==='unknown'?'Solum could not find out from macOS whether this is on.':undefined
-  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?'This needs macOS 13 or later and the installed app.':'Opens Solum when you log in to this Mac.')}>
+  const mac=/Mac/.test(navigator.platform)
+  const refused:MessageKey=mac?'macOS did not change this. It is as it was before.':'The system did not change this. It is as it was before.'
+  const unknown:MessageKey=mac?'Solum could not find out from macOS whether this is on.':'Solum could not find out from the system whether this is on.'
+  const problem=found?.outcome==='refused'?refused:found?.status==='unknown'?unknown:undefined
+  const unsupported:MessageKey=mac?'This needs macOS 13 or later and the installed app.':'This needs the installed app, in a folder without characters such as $ or " in its path.'
+  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?unsupported:mac?'Opens Solum when you log in to this Mac.':'Opens Solum when you log in to this computer.')}>
     <button id="login-item" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={busy||!found||found.status==='unsupported'||found.status==='unknown'} onClick={async()=>{
       setBusy(true)
       const result=await login.setEnabled(!on)
@@ -502,7 +506,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Roles {...choice} options={providerOptions}/>
         <AutoAndQuota {...choice}/>
-        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
+        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.')}>
           {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
         </Group>
         <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
@@ -563,6 +567,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
+          {field('privacy','agentAskWait','How long an agent’s question waits',options([['hour','One hour'],['evening','Until 9 in the evening'],['day','One day']]),'When an agent over MCP wants to change something, it waits this long for your answer. After that it can no longer be allowed, and is listed as not answered for a day. A question that comes in the evening waits an hour. This counts for new questions.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
         </Group>
         {openPermissions && <Group title={t('What you have allowed')} hint={t('Tools, agents, messengers, folders and everything else that may act or reach beyond this workspace, with a button to take each of them back.')}>
@@ -610,6 +615,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {can.system==='mac'&&field('advanced','shrinkCapturePicturesDays','Shrink old capture pictures (days)',undefined,"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.")}
           {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
           {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
+          {field('advanced','versionRetentionDays','Keep earlier versions of memory pages for (days)',undefined,'What a page was before a change is removed for good this many days after the change, every night. Deleted pages go by the days for the trash. 0 keeps them all.')}
         </Group>
         <Group title={t('Chats')}><OlderChats data={data}/></Group>
         <Group title={t('Backups')}>

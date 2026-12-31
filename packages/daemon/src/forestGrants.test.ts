@@ -224,3 +224,18 @@ describe("Memory Forest read grants API", () => {
     ]));
   });
 });
+
+describe("off and on without a revoke", () => {
+  it("switches on only what the user has looked at", async () => {
+    const { grant } = await ok("PUT", "/api/forest-grants/pickle", { scope: { kind: "folders", folders: ["02-ltm"] } });
+    const off = (await ok("POST", "/api/forest-grants/pickle/disable")).grants[0];
+    expect(off).toMatchObject({ enabled: false, scope: grant.scope });
+    // Another window makes it wider and switches it off again.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await ok("PUT", "/api/forest-grants/pickle", { scope: { kind: "all" } });
+    const wider = (await ok("POST", "/api/forest-grants/pickle/disable")).grants[0];
+    expect(await call("POST", "/api/forest-grants/pickle/enable", { seen: off.updatedAt })).toMatchObject({ status: 409, data: { error: expect.stringMatching(/^Stale/) } });
+    expect(new ForestReadGrants(ctx.db).canRead("pickle", { path: "02-ltm/a.md" })).toBe(false);
+    expect((await ok("POST", "/api/forest-grants/pickle/enable", { seen: wider.updatedAt })).grants[0]).toMatchObject({ enabled: true, scope: { kind: "all" } });
+  });
+});

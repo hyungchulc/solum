@@ -57,8 +57,9 @@ async function packagePlan(name, destination) {
     if (typeof entry!=='string' || !entry.startsWith('./dist/') || !paths.includes(entry.slice(7)))
       throw Error('Unexpected runtime entry point for '+name);
   }
+  // solum-mcp lets nobody in without a key when it finds this mark (packages/daemon/src/mcpStdio.ts).
   const manifest={name:meta.name,version:meta.version,type:'module',main:meta.main,
-    ...(name==='core'?{exports:{'.':{import:meta.main}}}:{bin:meta.bin})};
+    ...(name==='core'?{exports:{'.':{import:meta.main}}}:{bin:meta.bin,solumInstalled:true})};
   return { root, destination, paths, manifest };
 }
 
