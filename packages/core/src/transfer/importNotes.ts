@@ -292,7 +292,7 @@ function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], { conflicts, 
   });
   // Only now it is known which notes have a record to link to. New ones have none yet, but whatever it is, it is another one.
   const idOf = idsBy(plans, ({ note }) => "new:" + note.identity);
-  return plans.map((item): Plan => {
+  const compared = plans.map((item): Plan => {
     const { note } = item, before = again.get(note);
     if (!before) return item;
     const partOf = wholesOf(note, idOf);
@@ -312,6 +312,16 @@ function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], { conflicts, 
       edited ??= found.edited;
     }
     return { ...copyOf(note, edited ? "edited" : "source", before[0]!.id), original, ...(edited && { fields: edited }) };
+  });
+  // The next one of a series goes on with it only when the one before it is closed here, too, and when it was not here before. Otherwise
+  // there would be two of the same, now or when that one is done here.
+  const here = db.sqlite.prepare("SELECT id, json_extract(repeats, '$.at') AS at, status IN ('done', 'archived') OR json_extract(repeats, '$.closed') IS NOT NULL AS closed FROM records WHERE type = 'task' AND json_extract(repeats, '$.series') = ? ORDER BY id"), thrown = db.sqlite.prepare("SELECT json_extract(record, '$.id') AS id FROM trash WHERE json_extract(json_extract(record, '$.repeats'), '$.series') = ? AND json_extract(json_extract(record, '$.repeats'), '$.at') = ? LIMIT 1");
+  const closes = new Set(compared.flatMap(({ action, existing, update }) => (action === "update" && existing && ["done", "archived"].includes(update!.patch.status as string) ? [existing] : [])));
+  return compared.map((item): Plan => {
+    const { note, action } = item, series = action === "create" && note.repeat && continued.get(note.repeat.series);
+    if (!series) return item;
+    const left = here.all(series).find(({ id, at, closed }) => at === note.repeat!.at || !closed && !closes.has(id as string)) ?? thrown.get(series, note.repeat!.at);
+    return !left ? item : titles.has(lower(note.title)) ? copyOf(note, "title") : copyOf(note, "source", left.id as string);
   });
 }
 

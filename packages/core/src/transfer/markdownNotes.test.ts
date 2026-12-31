@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { readTaskExecutionTarget, withTaskExecutionTarget } from "../db/taskRoutingStore.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
@@ -525,6 +526,32 @@ describe("exporting", () => {
       // One that is opened again there takes back what came after it.
       there.updateRecord(there.listRecords().find(({ dueAt }) => dueAt === "2030-02-05")!.id, { status: "todo" });
       expect(openOnes().map(({ dueAt }) => dueAt)).toEqual(["2030-02-05"]);
+    } finally { there.close(); }
+  });
+
+  it.each<[string, (there: OneDb) => void, string[]]>([
+    ["it is in progress here and done there", (there) => there.updateRecord(there.listRecords()[0]!.id, { status: "in_progress" }), ["2030-01-05"]],
+    ["it was done on both sides", (there) => there.updateRecord(there.listRecords()[0]!.id, { status: "done" }), ["2030-02-05"]],
+    ["the next one was thrown away here", (there) => {
+      there.updateRecord(there.listRecords()[0]!.id, { status: "done" });
+      new RecordTrash(there).put(there.listRecords().find(({ status }) => status === "todo")!.id, "desktop_ui");
+    }, []],
+  ])("never makes a repeating task twice when %s", async (_name, change, open) => {
+    const there = new OneDb({ workspaceDir: path.join(dir, "there") });
+    const again = async () => { const { files } = await exportNotes(db, { records: true }); return bring({ files: [{ path: "solum.zip", contentBase64: writeZip(files).toString("base64") }] }, RECORDS, there); };
+    const openOnes = () => there.listRecords({ type: "task" }).filter(({ status }) => status !== "done").map(({ dueAt }) => dueAt);
+    try {
+      const { id } = db.createRecord({ type: "task", title: "Rent", status: "todo", provenance: "user_direct", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" } });
+      await again();
+      change(there);
+      db.updateRecord(id, { status: "done" });
+      // One further than here.
+      if (open[0] === "2030-02-05") db.updateRecord(db.listRecords().find(({ status }) => status === "todo")!.id, { status: "done" });
+      await again();
+      expect(openOnes()).toEqual(open);
+      for (const { id } of there.listRecords().filter(({ status }) => status !== "done")) there.updateRecord(id, { status: "done" });
+      const dues = there.listRecords({ type: "task" }).map(({ dueAt }) => dueAt);
+      expect(new Set(dues).size).toBe(dues.length);
     } finally { there.close(); }
   });
 

@@ -161,3 +161,12 @@ it.each([
   const { decisions, todos, questions, points } = pickedNotes([{ ms: 0, speaker: "", text: [rest, decided, todo, point, open].join(" ") }]);
   expect([decisions, todos, questions, points].map((items) => items.map(({ text }) => text))).toEqual([[decided], [todo], [open], [point]]);
 });
+
+it.each(["この製品の需要は高いです。", "Temos dois carros novos.", "De acuerdo, seguimos.", "De acordo com o relatório, choveu.", "Hay todo tipo de cosas."])("takes nothing of another language for a decision or something to do: %s", (text) => {
+  const { decisions, todos } = pickedNotes([{ ms: 0, speaker: "", text }]);
+  expect([decisions, todos]).toEqual([[], []]);
+});
+
+it.each(["TODO: call Bob", "Je dois appeler Anna."])("still knows what is to do: %s", (text) => {
+  expect(pickedNotes([{ ms: 0, speaker: "", text }]).todos.map((item) => item.text)).toEqual([text]);
+});
