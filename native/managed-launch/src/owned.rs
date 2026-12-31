@@ -19,6 +19,8 @@ mod system;
 const CHUNK: usize = 8192;
 const STDERR_LIMIT: usize = 64 * 1024;
 const TICK: Duration = Duration::from_millis(5);
+/// How often a stream is read in a row before the other one has its turn.
+const TURN: usize = 64;
 const MAX_GRACE: Duration = Duration::from_secs(30);
 /// For a start that is called off. It has nothing to finish.
 const CANCEL_GRACE: Duration = Duration::from_millis(500);
@@ -202,10 +204,21 @@ fn read_once<R: Read>(pipe: &mut Option<R>, buf: &mut [u8]) -> io::Result<ReadSt
     }
 }
 
-fn drain<R: Read>(pipe: &mut Option<R>, buf: &mut [u8]) {
-    if read_once(pipe, buf).is_err() {
-        *pipe = None;
+/// Reads what is there. A pipe of macOS can be as small as half a kilobyte
+/// when the system has many, so one piece for each tick would hold up a child
+/// that writes much. False when the stream has nothing more for now.
+fn drain<R: Read>(pipe: &mut Option<R>, buf: &mut [u8]) -> bool {
+    for _ in 0..TURN {
+        match read_once(pipe, buf) {
+            Ok(ReadState::Data(_)) => {}
+            Ok(ReadState::Pending | ReadState::Eof) => return false,
+            Err(_) => {
+                *pipe = None;
+                return false;
+            }
+        }
     }
+    true
 }
 
 /// Spawn the supplied command with managed-launch environment and fresh
@@ -348,9 +361,10 @@ fn start_owned_with_cancel(
                         while !stop.load(Ordering::Acquire)
                             && (stdout.is_some() || stderr.is_some())
                         {
-                            drain(&mut stdout, &mut buf);
-                            drain(&mut stderr, &mut buf);
-                            thread::sleep(TICK);
+                            let more = drain(&mut stdout, &mut buf);
+                            if !(drain(&mut stderr, &mut buf) || more) {
+                                thread::sleep(TICK);
+                            }
                         }
                     })
                     .map_err(|_| StartupError::Drain)?,

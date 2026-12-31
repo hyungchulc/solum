@@ -1,5 +1,5 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -97,14 +97,17 @@ describe("the pipe to the helper", () => {
   });
 
   it.runIf(process.platform === "linux")("leaves no other program that solumd starts a way to the helper", async () => {
+    const pipes = (pid: number | undefined) => readdirSync(`/proc/${pid}/fd`)
+      .map((fd) => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { return ""; } }).filter((name) => /^(?:socket|pipe):/.test(name));
+    // Whoever runs the tests can have left this process pipes that every program gets, as a runner of GitHub does. Those are not the helper's.
+    const before = new Set(pipes(process.pid));
     expect(await start()).toBe(true);
+    const helpers = pipes(process.pid).filter((name) => !before.has(name));
     const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
     try {
-      const mine = new Set(readdirSync(`/proc/${process.pid}/fd`).map((fd) => { try { return execFileSync("readlink", [`/proc/${process.pid}/fd/${fd}`], { encoding: "utf8" }).trim(); } catch { return ""; } }));
-      const theirs = readdirSync(`/proc/${child.pid}/fd`).map((fd) => { try { return execFileSync("readlink", [`/proc/${child.pid}/fd/${fd}`], { encoding: "utf8" }).trim(); } catch { return ""; } });
       // The pipes are there, and they are not among what the other program got.
-      expect([...mine].filter((name) => /^(?:socket|pipe):/.test(name)).length).toBeGreaterThan(1);
-      expect(theirs.filter((name) => /^(?:socket|pipe):/.test(name) && mine.has(name))).toEqual([]);
+      expect(helpers.length).toBeGreaterThan(1);
+      expect(pipes(child.pid).filter((name) => helpers.includes(name))).toEqual([]);
     } finally { child.kill("SIGKILL"); }
     expect(await owner!.capture()).toBe("stored");
   });
