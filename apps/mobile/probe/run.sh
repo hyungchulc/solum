@@ -5,7 +5,9 @@ system=$1; out=$PWD/probe-out; mkdir -p "$out"; failed=0
 order() { curl -s "http://127.0.0.1:9500/$1"; }
 flow() { echo "== $1"; printf 'appId: dev.solum.phone\n---\n%s\n' "$2" > "/tmp/$1.yaml"; (cd "$out" && maestro test "/tmp/$1.yaml") || { echo "FLOW FAILED: $1"; failed=1; }; }
 open() { if [ "$system" = ios ]; then xcrun simctl openurl booted "$1"; else adb shell "am start -W -a android.intent.action.VIEW -d '$1' dev.solum.phone"; fi; }
-flow 1-start '- launchApp
+restart() { if [ "$system" = ios ]; then xcrun simctl terminate booted dev.solum.phone 2> /dev/null; xcrun simctl launch booted dev.solum.phone > /dev/null; else adb shell am force-stop dev.solum.phone; adb shell am start -W dev.solum.phone/.MainActivity > /dev/null; fi; sleep 2; }
+restart
+flow 1-start '- extendedWaitUntil: {visible: "Connect your computer", timeout: 20000}
 - assertVisible: "Connect your computer"
 - takeScreenshot: 1-start
 - tapOn: {id: "note"}
@@ -38,14 +40,12 @@ flow 4-offline '- tapOn: {id: "note"}
 - tapOn: "Save"
 - scrollUntilVisible: {element: "Waiting on this phone: 1"}
 - extendedWaitUntil: {visible: "Your computer cannot be reached.*", timeout: 40000}
-- takeScreenshot: 6-offline
-- stopApp
-- launchApp
-- scrollUntilVisible: {element: "In a tunnel"}'
+- takeScreenshot: 6-offline'
+restart
+flow 4b-restart '- scrollUntilVisible: {element: "In a tunnel"}'
 order on
-flow 5-back '- stopApp
-- launchApp
-- extendedWaitUntil: {notVisible: "Waiting on this phone.*", timeout: 30000}
+restart
+flow 5-back '- extendedWaitUntil: {notVisible: "Waiting on this phone.*", timeout: 30000}
 - takeScreenshot: 7-back'
 echo "notes: $(order notes)"
 if [ "$system" = android ]; then
@@ -61,9 +61,8 @@ flow 6-share '- extendedWaitUntil: {visible: "Save in Solum", timeout: 15000}
 - extendedWaitUntil: {notVisible: "Save in Solum", timeout: 10000}'
 sleep 3; echo "notes: $(order notes)"
 order end; echo
-flow 7-ended '- stopApp
-- launchApp
-- extendedWaitUntil: {visible: "This computer does not let.*", timeout: 20000}
+restart
+flow 7-ended '- extendedWaitUntil: {visible: "This computer does not let.*", timeout: 20000}
 - assertNotVisible: "Water the garden"
 - takeScreenshot: 9-ended'
 if [ "$system" = ios ]; then
