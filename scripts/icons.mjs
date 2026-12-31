@@ -44,3 +44,8 @@ for (const state of ["", "-recording", "-agents", "-paused"]) {
 // Only a Mac looks at the screen.
 save("tray-template-capture@2x.png", draw("tray-template-capture", 44));
 for (const place of ["desktop", "website"]) copyFileSync(join(icons, "source/app-small.svg"), join(import.meta.dirname, "../apps", place, "public/favicon.svg"));
+
+// The phone. iOS cuts the corners itself and wants no see-through part, and Android cuts a shape of its own out of the middle two thirds.
+const phone = (name, svg) => writeFileSync(join(import.meta.dirname, "../apps/mobile/assets", name), render(svg, 1024));
+phone("icon.png", source("app").replace('viewBox="0 0 1024 1024"', 'viewBox="100 100 824 824"').replace(' clip-path="url(#tile)"', ""));
+phone("icon-front.png", source("app").replace('viewBox="0 0 1024 1024"', 'viewBox="-212 -212 1448 1448"'));

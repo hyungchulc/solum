@@ -1,6 +1,6 @@
 # Your phone and other devices
 
-The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. A first [app for iPhone and Android](../apps/mobile/README.md) uses the rights `note` and `today`. It is in no store yet. A program of your own can use all of it.
 
 **Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
 
@@ -43,7 +43,7 @@ A device asks for everything that it can use, and gets exactly what you left on.
 
 Every request goes to the address with its own `Host`, without `Origin` and without cookies. Bodies and answers are JSON. A new connection for each request.
 
-**The code** is this text: `solum://pair?v=1&address=<https address>&secret=<once>`. The QR code holds the same, as bytes in UTF-8. The app draws it itself (`apps/desktop/src/qrCode.ts`), so the code goes to no site and into no file. Nothing on a phone knows `solum://` yet, so a camera of today only shows the text.
+**The code** is this text: `solum://pair?v=1&address=<https address>&secret=<once>`. The QR code holds the same, as bytes in UTF-8. The app draws it itself (`apps/desktop/src/qrCode.ts`), so the code goes to no site and into no file. On a phone with the Solum app, its camera offers to open the code there. The app then asks before it sends anything, because any page can have such a link.
 
 ```
 POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today", "done"]}

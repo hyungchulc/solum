@@ -91,7 +91,10 @@ it('says how it is when macOS refuses, when there is no Mac, and lets the user s
 it('has what macOS needs to ask the user, and nothing more',()=>{
   const read = (name:string) => readFileSync(join(import.meta.dirname,'../src-tauri',name),'utf8')
   expect(read('Info.plist')).toMatch(/<key>NSAppleEventsUsageDescription<\/key><string>[^<]{20,}<\/string>/)
-  expect(JSON.parse(read('tauri.conf.json')).bundle.macOS).toEqual({entitlements:'./Entitlements.plist'})
+  // Its files are only the texts of Info.plist in the other languages. scripts/mac-languages.test.mjs has the exact list.
+  const {files,...rest}=JSON.parse(read('tauri.conf.json')).bundle.macOS
+  expect(rest).toEqual({entitlements:'./Entitlements.plist'})
+  expect(Object.keys(files).filter(name=>!/^Resources\/[\w-]+\.lproj\/InfoPlist\.strings$/.test(name))).toEqual([])
   expect([...read('Entitlements.plist').matchAll(/<key>([^<]*)<\/key>/g)].map(([,key])=>key)).toEqual(['com.apple.security.automation.apple-events','com.apple.security.device.audio-input','com.apple.security.personal-information.location',
     'com.apple.security.personal-information.addressbook','com.apple.security.personal-information.calendars','com.apple.security.personal-information.photos-library'])
   // codesign can refuse a file of entitlements that has a comment.

@@ -41,7 +41,19 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "entitlements": "./Entitlements.plist"
+      "entitlements": "./Entitlements.plist",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "./languages/en.lproj/InfoPlist.strings",
+        "Resources/ko.lproj/InfoPlist.strings": "./languages/ko.lproj/InfoPlist.strings",
+        "Resources/ja.lproj/InfoPlist.strings": "./languages/ja.lproj/InfoPlist.strings",
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "./languages/zh-Hans.lproj/InfoPlist.strings",
+        "Resources/zh-Hant.lproj/InfoPlist.strings": "./languages/zh-Hant.lproj/InfoPlist.strings",
+        "Resources/es.lproj/InfoPlist.strings": "./languages/es.lproj/InfoPlist.strings",
+        "Resources/pt-BR.lproj/InfoPlist.strings": "./languages/pt-BR.lproj/InfoPlist.strings",
+        "Resources/fr.lproj/InfoPlist.strings": "./languages/fr.lproj/InfoPlist.strings",
+        "Resources/de.lproj/InfoPlist.strings": "./languages/de.lproj/InfoPlist.strings",
+        "Resources/sv.lproj/InfoPlist.strings": "./languages/sv.lproj/InfoPlist.strings"
+      }
     }
   }
 }
