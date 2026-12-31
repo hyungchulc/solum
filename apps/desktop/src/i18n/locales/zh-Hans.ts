@@ -4881,4 +4881,6 @@ export const zhHans: LoadedTexts = {
   "Take over": "应用",
   "Taken over": "已应用",
   "There are no settings of a project in this file that Solum can use.": "此文件里没有 Solum 可以使用的项目设置。",
+  "This is too much for one file. Choose less of it.": "内容过多，无法存为一个文件。请缩小范围。",
+  "This file is not here any more. Export it again.": "此文件已不在。请重新导出。",
 }

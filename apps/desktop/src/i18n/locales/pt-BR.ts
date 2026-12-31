@@ -4881,4 +4881,6 @@ export const ptBR: LoadedTexts = {
   "Take over": "Aplicar",
   "Taken over": "Aplicado",
   "There are no settings of a project in this file that Solum can use.": "Neste arquivo não há ajustes de projeto que o Solum possa usar.",
+  "This is too much for one file. Choose less of it.": "Isto é demais para um só arquivo. Escolha menos.",
+  "This file is not here any more. Export it again.": "Este arquivo não está mais aqui. Exporte de novo.",
 }

@@ -17,8 +17,8 @@ the focused packaged main can reach an exact, one-time native review;
 Wry's public navigation callback does not expose a reliable user-gesture
 bit. The owned daemon and current workspace are reverified before an action.
 Only HTTP(S) URLs without userinfo or encoded controls, and single bare mailto
-recipients (compose only, no headers), are accepted. Downloads are bounded to
-16 MiB for the three supported export types, staged and atomically linked
+recipients (compose only, no headers), are accepted. Downloads that come as text of the page are bounded to
+16 MiB; exports that can be larger stay with solumd and are fetched by the shell by their id, up to 256 MiB. Both are for the supported names only, staged and atomically linked
 without replacement under the verified, symlink-free Downloads directory.
 If the directory is moved or substituted, the action fails closed; no
 automatic Finder reveal or retry on ambiguous outcomes. Larger notes may be

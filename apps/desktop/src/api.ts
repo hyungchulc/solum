@@ -501,7 +501,10 @@ async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown
 }
 /** Dedicated native-only IPC. The retained apiOf proxy captures the active
  * workspace/generation before Blob encoding or any async native review. */
-async function desktopAction<T>(command:'desktop_open_link'|'desktop_save_file',args:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)):Promise<T>{
+/** A file that was exported for the packaged app and that solumd holds for a few minutes. */
+export interface HeldFile {id:string;bytes:number}
+
+async function desktopAction<T>(command:'desktop_open_link'|'desktop_save_file'|'desktop_save_held',args:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)):Promise<T>{
   if(!usesManagedDaemon())throw new Error('Packaged workspace connection unavailable')
   requireDaemonConnection()
   const workspace=acting,generation=managedDaemonGeneration()
@@ -655,7 +658,7 @@ export const api = {
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
-    post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
+    post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string; download?:HeldFile}>('notes/export',{workspace,...what,...(usesManagedDaemon()&&{hold:true})}),
   /** What an export of everything would have now. */
   exportPlan: async() => (await request<{plan:ExportPlan}>('export/plan')).plan,
   /** The one that runs, or the last one since solumd started. */
@@ -728,6 +731,8 @@ export const api = {
 
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
+  /** One that solumd holds. The app takes it from there, so nothing of it comes through here. */
+  saveHeldFile:(name:string,download:string,language:string)=>desktopAction<string|null>('desktop_save_held',{name,download,language}),
   /** The brief of this morning as things are now. Null when there is none for today. */
   brief: async () => (await request<{brief:Brief|null}>('brief')).brief,
   dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
@@ -745,7 +750,7 @@ export const api = {
   /** Nothing is sent or kept. */
   tryPrivateMode: (text:string) => request<{text:string;counts:Partial<Record<HiddenKind,number>>}>('private-mode/try','POST',{text}),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
-  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
+  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content?:string;download?:HeldFile}>('sent/export?'+sentQuery(filter,{format,...(usesManagedDaemon()&&{hold:'1'})})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
   googleStatus: (signal?:AbortSignal)=>request<GoogleStatusView>('connectors/google/status','GET',undefined,signal),
   googleSetup: async (signal?:AbortSignal)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors','GET',undefined,signal)),
@@ -1055,7 +1060,7 @@ export const api = {
   unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
   /** The text of a file. The exact words are in it only while the user has them kept. */
-  exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
+  exportRated: (ids:string[]) => post<{jsonl?:string;download?:HeldFile}>('rated-answers/export',{ids,...(usesManagedDaemon()&&{hold:true})}),
   answerSources: (rating:string) => request<{model:string;records:Record<string,string>}>('rated-answers/'+id(rating)+'/sources'),
   retrievalQuestions: () => request<{questions:RetrievalQuestion[]}>('retrieval-questions'),
   deleteRetrievalQuestion: (key:string) => request<{deleted:boolean}>('retrieval-questions/'+id(key),'DELETE'),

@@ -1620,9 +1620,28 @@ pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String
     if window.label()!="main"{return Err("Invalid native caller.".into())}
     let bytes=desktop::decode(&name,&content_base64).ok_or("Invalid or oversized download.")?;
     let generation=desktop_generation(&window,&workspace).await?;
+    save_reviewed(&window,&workspace,name,bytes,&language,generation).await
+}
+/// The same for a file that solumd holds, by its id. It can be large, so its bytes never pass through the page.
+#[cfg(unix)]
+#[tauri::command]
+pub async fn desktop_save_held(window:WebviewWindow,workspace:String,name:String,download:String,language:String)->Result<Option<String>,String>{
+    use crate::desktop_actions as desktop;
+    let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    if window.label()!="main"{return Err("Invalid native caller.".into())}
+    if !desktop::valid_name(&name){return Err("Invalid or oversized download.".into())}
+    let generation=desktop_generation(&window,&workspace).await?;
+    let connection=window.app_handle().state::<ManagedDaemonHost>().connection().map_err(str::to_owned)?;
+    let bytes=transport::download(connection,&download,&workspace).await.map_err(|_|"Desktop action unavailable.")?;
+    save_reviewed(&window,&workspace,name,bytes,&language,generation).await
+}
+/// Asks, and writes only after a yes, while the workspace is still the one that the file is of.
+#[cfg(unix)]
+async fn save_reviewed(window:&WebviewWindow,workspace:&str,name:String,bytes:Vec<u8>,language:&str,generation:CaptureGeneration)->Result<Option<String>,String>{
+    use crate::desktop_actions as desktop;
     let detail=format!("{name} ({} bytes)",bytes.len());
-    if !desktop::review(&window,detail,true,&language).await?{return Ok(None)}
-    if !desktop_current(&window,&workspace,&generation).await{return Err("Desktop action unavailable.".into())}
+    if !desktop::review(window,detail,true,language).await?{return Ok(None)}
+    if !desktop_current(window,workspace,&generation).await{return Err("Desktop action unavailable.".into())}
     let folder=window.app_handle().path().download_dir().map_err(|_|"Unsafe Downloads folder.")?;
     let app=window.app_handle().clone();
     let saved=tauri::async_runtime::spawn_blocking(move||{

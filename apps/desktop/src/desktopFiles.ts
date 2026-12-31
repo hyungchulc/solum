@@ -1,4 +1,4 @@
-import { apiOf, currentDesktopWorkspace, type Api } from './api'
+import { apiOf, currentDesktopWorkspace, type Api, type HeldFile } from './api'
 import { encode } from './components/uploads'
 import { usesManagedDaemon } from './daemonConnection'
 import { initializeI18n, translate } from './i18n'
@@ -7,14 +7,18 @@ const t=(key:Parameters<typeof translate>[1])=>translate(initializeI18n().getSna
 const MAX_BYTES=16*1024*1024
 /** This is invoked from an explicit Save click, never from export generation
  * itself or when a workspace view opens. Native consent independently proves
- * intent; the captured trusted-event flag is an additional renderer gate. */
-export async function saveFile(api:Pick<Api,'saveDesktopFile'>,name:string,content:Blob,trusted:boolean):Promise<string|undefined>{
+ * intent; the captured trusted-event flag is an additional renderer gate.
+ * What can be large stays with solumd and comes here as its id: as text of this
+ * page it could be no larger than MAX_BYTES. */
+export async function saveFile(api:Pick<Api,'saveDesktopFile'|'saveHeldFile'>,name:string,content:Blob|HeldFile,trusted:boolean):Promise<string|undefined>{
   if(usesManagedDaemon()){
     if(!trusted)return undefined
+    if(!(content instanceof Blob))return await api.saveHeldFile(name,content.id,initializeI18n().getSnapshot().locale)??undefined
     if(content.size>MAX_BYTES)throw new Error(t('This download is too large. Use the export folder or copy the text instead.'))
     const result=await api.saveDesktopFile(name,()=>encode(content),initializeI18n().getSnapshot().locale)
     return result??undefined
   }
+  if(!(content instanceof Blob))throw new Error(t('Packaged workspace connection unavailable'))
   const url=URL.createObjectURL(content)
   Object.assign(document.createElement('a'),{href:url,download:name}).click()
   setTimeout(()=>URL.revokeObjectURL(url),60_000)

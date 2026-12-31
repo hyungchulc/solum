@@ -250,6 +250,8 @@ pub fn run() {
             managed_daemon::desktop_open_link,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::desktop_save_file,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::desktop_save_held,
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
             #[cfg(target_os = "macos")]

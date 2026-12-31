@@ -4881,4 +4881,6 @@ export const fr: LoadedTexts = {
   "Take over": "Appliquer",
   "Taken over": "Appliqué",
   "There are no settings of a project in this file that Solum can use.": "Ce fichier ne contient aucun réglage de projet que Solum puisse utiliser.",
+  "This is too much for one file. Choose less of it.": "C’est trop pour un seul fichier. Choisissez-en moins.",
+  "This file is not here any more. Export it again.": "Ce fichier n’est plus là. Exportez-le à nouveau.",
 }

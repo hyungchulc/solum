@@ -3,6 +3,8 @@ import { randomBytes, createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { allowManagedHttp, MANAGED_HTTP_HEADER, managedHttpVerifier, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { createSolumServer, type SolumContext } from "./app.js";
+import { HeldDownload, MAX_DOWNLOAD_BYTES } from "./heldDownload.js";
+import { takeNotes } from "./noteTransfer.js";
 
 it("refuses a managed server without its verifier before installing any handler", () => {
   vi.stubEnv("SOLUM_MANAGED_LAUNCH", "1");
@@ -60,12 +62,12 @@ it("desktop context is only an exact managed workspace proof and grants no HTTP 
   await new Promise<void>(resolve=>plainServer.listen(0,"127.0.0.1",resolve));
   const plainPort=(plainServer.address() as import("node:net").AddressInfo).port;
   const agent=new http.Agent({keepAlive:true,maxSockets:1});
-  const call=(method:string,path:string,headers:Record<string,string>)=>new Promise<{status?:number;text:string}>((resolve,reject)=>{
-    const req=http.request({host:"127.0.0.1",port,method,path,headers,agent},res=>{let text="";res.on("data",chunk=>text+=chunk);res.on("end",()=>resolve({status:res.statusCode,text}));});req.on("error",reject);req.end()
+  const call=(method:string,path:string,headers:Record<string,string>,body="")=>new Promise<{status?:number;text:string;bytes:Buffer}>((resolve,reject)=>{
+    const req=http.request({host:"127.0.0.1",port,method,path,headers,agent},res=>{const parts:Buffer[]=[];res.on("data",chunk=>parts.push(chunk));res.on("end",()=>{const bytes=Buffer.concat(parts);resolve({status:res.statusCode,text:bytes.toString(),bytes})});});req.on("error",reject);req.end(body)
   });
-  const proven=async(method:string,path:string,headers:Record<string,string>)=>{
+  const proven=async(method:string,path:string,headers:Record<string,string>,body="")=>{
     expect((await call("GET","/api/managed-proof",{[MANAGED_NONCE_HEADER]:randomBytes(32).toString("hex")})).status).toBe(204);
-    return call(method,path,{...headers,[MANAGED_HTTP_HEADER]:token});
+    return call(method,path,{...headers,[MANAGED_HTTP_HEADER]:token},body);
   };
   try{
     const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
@@ -75,10 +77,32 @@ it("desktop context is only an exact managed workspace proof and grants no HTTP 
     expect((await proven("GET","/api/desktop/context",{...headers,"X-Solum-Workspace":"wrong"})).status).toBe(409);
     const accepted=await proven("GET","/api/desktop/context",headers);
     expect(accepted.status).toBe(200);expect(JSON.parse(accepted.text)).toEqual({workspaceKey:ctx.workspaceKey});
+    // A file that the app saves is given out once, to the app alone, and byte for byte.
+    ctx.db.createRecord({type:"note",title:"한글",body:"Text",provenance:"user_direct"});
+    const exported=await takeNotes(ctx,{workspace:ctx.workspaceDir,records:true,hold:true}) as {download:{id:string;bytes:number}},held="/api/desktop/download/"+exported.download.id;
+    expect(exported).not.toHaveProperty("zipBase64");
+    expect((await fetch(`http://127.0.0.1:${plainPort}${held}`,{headers})).status).toBe(403);expect((await proven("GET",held,{})).status).toBe(403);
+    const file=await proven("GET",held,headers);
+    expect([file.status,file.bytes.byteLength,file.bytes.subarray(0,2).toString()]).toEqual([200,exported.download.bytes,"PK"]);
+    expect((await proven("GET",held,headers)).status).toBe(404);
+    for(const [method,path,body] of [["GET","/api/sent/export?format=csv&hold=1",""],["POST","/api/rated-answers/export",'{"ids":[],"hold":true}']] as const){
+      const {download,...more}=JSON.parse((await proven(method,path,{...headers,...(body&&{"Content-Type":"application/json"})},body)).text);
+      expect([Object.keys(more),(await proven("GET","/api/desktop/download/"+download.id,headers)).bytes.byteLength]).toEqual([[],download.bytes]);
+    }
     for(const action of ["link","download"])expect((await proven("POST","/api/desktop/"+action,headers)).status).toBe(404);
   }finally{
     agent.destroy();server.closeAllConnections();plainServer.closeAllConnections();
     await Promise.all([new Promise<void>(resolve=>server.close(()=>resolve())),new Promise<void>(resolve=>plainServer.close(()=>resolve()))]);
     await ctx.taskLifecycle?.close();ctx.db.close();await rm(dir,{recursive:true,force:true});
   }
+});
+
+it("holds one file at a time for a few minutes, and none that is too large",()=>{
+  vi.useFakeTimers();
+  try{
+    const held=new HeldDownload(),first=held.hold("하나"),second=held.hold(Buffer.from("two"));
+    expect(first.bytes).toBe(6);expect(()=>held.take(first.id)).toThrow(/not here any more/);expect(held.take(second.id).toString()).toBe("two");
+    const late=held.hold("late");vi.advanceTimersByTime(5*60_000);expect(()=>held.take(late.id)).toThrow(/not here any more/);
+    expect(()=>held.hold(Buffer.alloc(MAX_DOWNLOAD_BYTES+1))).toThrow(/too much for one file/);
+  }finally{vi.useRealTimers();}
 });

@@ -4881,4 +4881,6 @@ export const de: LoadedTexts = {
   "Take over": "Übernehmen",
   "Taken over": "Übernommen",
   "There are no settings of a project in this file that Solum can use.": "In dieser Datei sind keine Projekteinstellungen, die Solum nutzen kann.",
+  "This is too much for one file. Choose less of it.": "Das ist zu viel für eine Datei. Wähle weniger davon aus.",
+  "This file is not here any more. Export it again.": "Diese Datei ist nicht mehr da. Exportiere sie noch einmal.",
 }

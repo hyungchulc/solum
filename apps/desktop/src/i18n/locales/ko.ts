@@ -6728,4 +6728,6 @@ export const ko = {
   "Take over": "적용",
   "Taken over": "적용했습니다",
   "There are no settings of a project in this file that Solum can use.": "이 파일에는 Solum이 쓸 수 있는 프로젝트 설정이 없습니다.",
+  "This is too much for one file. Choose less of it.": "한 파일로 만들기에는 너무 큽니다. 범위를 줄여 주세요.",
+  "This file is not here any more. Export it again.": "이 파일은 이제 없습니다. 다시 내보내 주세요.",
 } satisfies Record<MessageKey, string>

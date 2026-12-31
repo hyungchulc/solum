@@ -6726,5 +6726,7 @@ export const en = {
   "Take over": "Take over",
   "Taken over": "Taken over",
   "There are no settings of a project in this file that Solum can use.": "There are no settings of a project in this file that Solum can use.",
+  "This is too much for one file. Choose less of it.": "This is too much for one file. Choose less of it.",
+  "This file is not here any more. Export it again.": "This file is not here any more. Export it again.",
 } as const
 export type MessageKey = keyof typeof en

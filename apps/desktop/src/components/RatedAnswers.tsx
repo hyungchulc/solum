@@ -25,8 +25,8 @@ export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, clo
     return () => { current = false }
   }, [api])
   const save = (trusted: boolean) => run('export', async () => {
-    const { jsonl } = await api.exportRated(answers!.map(({ id }) => id)), name = `solum-rated-answers-${new Date().toLocaleDateString('sv')}.jsonl`
-    const saved = await saveFile(api, name, new Blob([jsonl], { type: 'application/x-ndjson;charset=utf-8' }), trusted)
+    const { jsonl = '', download } = await api.exportRated(answers!.map(({ id }) => id)), name = `solum-rated-answers-${new Date().toLocaleDateString('sv')}.jsonl`
+    const saved = await saveFile(api, name, download ?? new Blob([jsonl], { type: 'application/x-ndjson;charset=utf-8' }), trusted)
     setNote(saved ? t('{name} should be in your downloads now.', { name: saved }) : '')
   })
   return <Modal title={t('Answers rated down')} close={close}><div className="space-y-4">

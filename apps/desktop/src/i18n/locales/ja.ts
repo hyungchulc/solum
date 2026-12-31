@@ -6728,4 +6728,6 @@ export const ja = {
   "Take over": "適用",
   "Taken over": "適用しました",
   "There are no settings of a project in this file that Solum can use.": "このファイルには、Solum が使えるプロジェクトの設定がありません。",
+  "This is too much for one file. Choose less of it.": "1つのファイルにするには大きすぎます。範囲を狭めてください。",
+  "This file is not here any more. Export it again.": "このファイルはもうありません。もう一度書き出してください。",
 } satisfies Record<MessageKey, string>

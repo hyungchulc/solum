@@ -80,6 +80,7 @@ import { appleLocationStatus, locationOf, setAppleLocation, WhereQuestion, type 
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
+import { HeldDownload } from "./heldDownload.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
@@ -146,6 +147,8 @@ export interface SolumContext {
   modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
   notionImport: NotionImport;
+  /** The file that the packaged app is about to save. */
+  held: HeldDownload;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
   /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
@@ -461,7 +464,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -596,7 +599,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
-    notionImport: new NotionImport(),
+    notionImport: new NotionImport(), held: new HeldDownload(),
     funnel,
     modelDownloads,
     historyWork: new HistoryWork(db, unavailable("memoryHub") as MemoryHub, {}),
@@ -1321,6 +1324,11 @@ function timelineContext({ctx}:RouteCall) {
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
 class FileAnswer {
   constructor(readonly file: FileHandle, readonly type: string, readonly size: number) {}
+}
+
+/** One that is in memory. */
+class BytesAnswer {
+  constructor(readonly bytes: Buffer) {}
 }
 
 async function attachedSound({ ctx, params }: RouteCall) {
@@ -3785,6 +3793,11 @@ const ROUTES: Route[] = [
     if(!taskAuthorized)throw new HttpError(403,"Authenticated workspace desktop request required.");
     return {workspaceKey:ctx.workspaceKey};
   }),
+  // The file that was just exported, for the app itself. It asks the user, and writes it.
+  route("GET", "/api/desktop/download/:id", ({ctx,taskAuthorized,params}) => {
+    if(!taskAuthorized)throw new HttpError(403,"Authenticated workspace desktop request required.");
+    return new BytesAnswer(ctx.held.take(params[0]!));
+  }),
   route("GET", "/api/timeline/picture/:id", timelineImage),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
@@ -3857,7 +3870,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/conversations/:id/answers/:turn/rating", ({ ctx, params }) => ({ removed: new AnswerFeedbackStore(ctx.db).remove(params[0]!, Number(params[1])) })),
   route("GET", "/api/rated-answers", ratedAnswers),
   // A file for the user to save. Solum sends it nowhere.
-  route("POST", "/api/rated-answers/export", ({ ctx, body }) => ({ jsonl: new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []) })),
+  route("POST", "/api/rated-answers/export", ({ ctx, body }) => {
+    const jsonl = new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []);
+    return optBoolean(body, "hold") ? { download: ctx.held.hold(jsonl) } : { jsonl };
+  }),
   route("GET", "/api/eval-cases", ({ ctx }) => { const store = new AnswerEvalCases(ctx.db), cases = store.list(); return { cases, records: store.titlesOf(cases.flatMap(({ cited, expectation }) => [...cited.recordIds, ...(expectation.kind === "cites" ? expectation.recordIds : [])])) }; }),
   route("POST", "/api/eval-cases", saveEvalCase),
   route("PATCH", "/api/eval-cases/:id", changeEvalCase),
@@ -4039,7 +4055,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   // Nothing goes out and nothing is kept.
   route("POST", "/api/private-mode/try", ({ ctx, body }) => tryPrivateMode(ctx.db, reqString(body, "text"))),
-  route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
+  route("GET", "/api/sent/export", ({ ctx, query }) => {
+    const content = new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query));
+    return query.hold === "1" ? { download: ctx.held.hold(content) } : { content };
+  }),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
   route("DELETE", "/api/sent", ({ ctx }) => ({ removed: new SentLog(ctx.db).clear() })),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
@@ -4288,6 +4307,11 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
     res.writeHead(part ? 206 : status, { ...headers, "Content-Length": end - start + 1, ...(part && { "Content-Range": `bytes ${start}-${end}/${size}` }) });
     // Who asked can go away in the middle of it. The stream closes the file either way.
     await pipeline(file.createReadStream({ start, end }), res).catch(() => res.destroy());
+    return;
+  }
+  if (body instanceof BytesAnswer) {
+    // With its length, so that one that is cut off is known as such and nothing of it is saved.
+    res.writeHead(status, { "Content-Type": "application/octet-stream", "Content-Length": body.bytes.byteLength, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).end(body.bytes);
     return;
   }
   if (body === undefined) {

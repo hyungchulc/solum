@@ -330,7 +330,8 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   const take = (trusted:boolean) => void run('export', async () => {
     setDone(undefined)
     const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
-    if (answer.zipBase64 && !await saveFile(api,`solum-notes-${new Date().toLocaleDateString('sv')}.zip`,zipOf(answer.zipBase64),trusted)) return
+    const zip = answer.download ?? (answer.zipBase64 && zipOf(answer.zipBase64))
+    if (zip && !await saveFile(api,`solum-notes-${new Date().toLocaleDateString('sv')}.zip`,zip,trusted)) return
     setDone(answer)
   })
   const toggle = (id: string) => setChosen(now => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next })
