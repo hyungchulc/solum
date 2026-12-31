@@ -415,7 +415,8 @@ export default function App() {
     window.addEventListener('solum:tray-refresh',trayRefresh)
     const trayIncognito=(event:Event)=>{if(!firstRunNow.current)void incognitoFromTray.current((event as CustomEvent<boolean>).detail)}
     window.addEventListener('solum:tray-incognito',trayIncognito)
-    return ()=>{window.removeEventListener('solum:tray-incognito',trayIncognito);window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
+    window.addEventListener('solum:tray-end-recording',recorder.stop)
+    return ()=>{window.removeEventListener('solum:tray-end-recording',recorder.stop);window.removeEventListener('solum:tray-incognito',trayIncognito);window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
   // Not during Setup, like the keys. Settings that are open stay as they are.

@@ -669,6 +669,20 @@ mod mac {
             .ok_or_else(|| "Quick write is over".into())
     }
 
+    /// Which app is in front, by its name alone, for the captions of the main window (#15). It asks for no permission.
+    #[tauri::command]
+    pub async fn app_in_front(
+        app: AppHandle,
+        window: WebviewWindow,
+    ) -> Result<Option<Front>, String> {
+        if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
+            return Err("App in front unavailable".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || on_main(&app, front_now).flatten())
+            .await
+            .map_err(|_| "App in front unavailable".into())
+    }
+
     #[tauri::command]
     pub async fn quick_write_events(window: WebviewWindow) -> Result<Vec<Event>, String> {
         own_window(&window)?;

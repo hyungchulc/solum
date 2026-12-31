@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { AppWindow, CircleStop, GripVertical, LoaderCircle, MessageCircleQuestion, Mic, Square, X } from 'lucide-react'
-import { captionsWindow, type OverlayAct, type OverlayView } from '../captionsOverlay'
+import { captionsWindow, LEFT_OUT, type OverlayAct, type OverlayView } from '../captionsOverlay'
 import { formatNumber, initializeI18n, useI18n } from '../i18n'
 import { initializeTheme } from '../theme'
 import { Markdown } from './Markdown'
@@ -64,7 +64,7 @@ export function CaptionsOverlay() {
       </div>
       <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
         {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
-        {lines.map(({ id, text, other }) => <p key={id}>{other ?? text}{other ? other !== text && <small>{text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p>)}
+        {lines.map(({ id, text, other, apart }) => <p key={id}>{other ?? text}{other ? other !== text && <small>{text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}{apart && <small>{t(LEFT_OUT[apart])}</small>}</p>)}
         {interim && <p className="captions-interim">{interim}</p>}
       </div>
       {(view.asking || view.answerProblem !== undefined || answer) && <section className="captions-answers" aria-label={t('Answers')}>

@@ -5,7 +5,7 @@ import { ModelError, type CallOptions } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
 import { told } from "../texts.js";
 import { CAPTION_LANGUAGES, CAPTION_LIMITS, type CaptionContext, type CaptionLanguage } from "./captions.js";
-import { sendable } from "./withheld.js";
+import { KEPT_BACK, sendable } from "./withheld.js";
 
 export interface TranslatedCaptions {
   /** One for each line, in the same order. Null for a line that no model got, because of the words that the user has excluded. */
@@ -29,24 +29,25 @@ function readTranslations(reply: string, count: number): string[] | undefined {
   }
   if (!Array.isArray(raw) || raw.length !== count) return undefined;
   const lines = raw.map((line) => (typeof line === "string" ? line.replace(/\s+/g, " ").trim().slice(0, CAPTION_LIMITS.characters) : ""));
-  return lines.every(Boolean) ? lines : undefined;
+  return lines;
 }
 
 /** Translates what somebody said, with the model that the user chose for it. Nothing of it is stored. */
 export async function translateCaptions(
   db: OneDb,
-  { lines, before, after, to, modelId, onDevice }: { /** One after the other, as they were said. */ lines: readonly string[]; to: string; modelId: string; onDevice?: boolean } & CaptionContext,
+  { to, modelId, onDevice, ...turn }: { /** One after the other, as they were said. */ lines: readonly string[]; to: string; modelId: string; onDevice?: boolean } & CaptionContext,
   options: CallOptions = {},
 ): Promise<TranslatedCaptions> {
+  const { lines } = turn;
   if (!CAPTION_LANGUAGES.includes(to as CaptionLanguage)) throw new TypeError(`to must be one of: ${CAPTION_LANGUAGES.join(", ")}.`);
   if (!lines.length || lines.length > CAPTION_LIMITS.lines || lines.some((line) => !line.trim()) || lines.join("").length > CAPTION_LIMITS.characters) {
     throw new TypeError(`lines must be 1 to ${CAPTION_LIMITS.lines} texts with ${CAPTION_LIMITS.characters} characters at most.`);
   }
   const unable = () => told(ModelError, "Solum Local cannot translate. Choose another model.");
   if (modelId === LOCAL_MODEL) throw unable();
-  const { withheld, kept, check } = sendable(db, { lines, before, after });
+  const { stays, kept, said, check } = sendable(db, turn);
   if (!kept.length) return { translations: lines.map(() => null) };
-  const prompt = request(new Intl.DisplayNames(["en"], { type: "language" }).of(to)!, kept);
+  const prompt = request(new Intl.DisplayNames(["en"], { type: "language" }).of(to)!, said);
   let translations: string[] | undefined;
   const { modelUsed } = await runRouted(db, {
     usedFor: "captions", about: [{ kind: "said", count: kept.length }],
@@ -55,11 +56,13 @@ export async function translateCaptions(
       if (id === LOCAL_MODEL) throw unable();
       const { text, usage } = await send({ system, prompt, effort }, { ...options, check: () => check() });
       // Checked here, so that it counts as a failure of this model, and Auto can go on to the next.
-      translations = readTranslations(text, kept.length);
+      // It can leave out what says that a line is not there.
+      translations = readTranslations(text, said.length)?.filter((_, index) => said[index] !== KEPT_BACK) ?? readTranslations(text, kept.length);
+      if (!translations?.every(Boolean)) translations = undefined;
       if (!translations) throw told(ModelError, "{model} did not answer in a form that Solum can read.", { model: id });
       return { reply: text, modelUsed: id, ...(usage && { usage }) };
     },
   });
   const rest = [...translations!];
-  return { translations: lines.map((_, index) => (withheld.includes(index) ? null : rest.shift()!)), modelUsed };
+  return { translations: lines.map((_, index) => (stays[index] ? null : rest.shift()!)), modelUsed };
 }
