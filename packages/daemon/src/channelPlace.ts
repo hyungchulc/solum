@@ -31,7 +31,7 @@ export function messengerSituation({ lines, now, records }: Pick<AskedInChat, "l
 }
 
 /** For a chat that is only in memory while Solum is incognito. */
-export const INCOGNITO_SITUATION = "This chat is incognito, and Solum saves nothing of it. So you can make no dashboard, task or note here. When the user really asks for a dashboard, say that Solum keeps dashboards in its database and makes none in incognito, and that Home makes one after that. A message that only mentions a dashboard is a question like any other.";
+export const INCOGNITO_SITUATION = "This chat is incognito, and Solum saves nothing of it. So you can make no dashboard, widget, task or note here. When the user really asks for a dashboard or a widget, say that Solum keeps them in its database and makes none in incognito, and that Home makes one after that. A message that only mentions a dashboard is a question like any other.";
 
 /** While the user keeps Home on this computer, or lets only models here answer, what is in One DB does not go into a messenger either. */
 export const recordsMayLeave = (db: OneDb): boolean => !getSettings(db).privacy.homeLocalOnly && !privateMode(db).localOnly;

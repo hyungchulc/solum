@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from 'recharts'
 import type { ModelUsageTotal } from '../../api'
-import { formatDate, formatNumber, useI18n } from '../../i18n'
+import { formatDate, formatNumber, intlLocale, useI18n } from '../../i18n'
 import { textScaleOf, useTheme } from '../../theme'
 
 function ChartFrame({ label, table, children }: { label: string; table?: ReactNode; children: (width: number) => ReactNode }) {
@@ -108,4 +108,22 @@ export function BudgetGauge({ percent, label, warning = false }: { percent: numb
     <circle cx="28" cy="28" r="22" fill="none" stroke={color} strokeWidth="5" pathLength="100" strokeDasharray={`${safe} 100`} strokeLinecap={safe ? 'round' : 'butt'} transform="rotate(-90 28 28)"/>
     <text x="28" y={32 + 2 * (scale - 1)} textAnchor="middle" fill="var(--label-primary)" fontSize={11 * scale}>{Math.round(percent)}%</text>
   </svg>
+}
+
+/** A count for each day, for a widget. Its color is the one of the state around it, or else the accent. */
+export function DayCountChart({ label, days, line = false }: { label: string; days: { day: string; count: number }[]; line?: boolean }) {
+  const { t, locale } = useI18n()
+  const scale = textScaleOf(useTheme().textSize), color = 'var(--status-color, var(--accent))'
+  const date = (day: unknown) => formatDate(locale, String(day) + 'T00:00:00'), short = (day: unknown) => new Date(String(day) + 'T00:00:00').toLocaleDateString(intlLocale(locale), days.length > 7 ? { month: 'numeric', day: 'numeric' } : { weekday: 'short' })
+  const table = <ChartTable label={label} columns={[t('Date'), t('Count')]} rows={days.map(({ day, count }) => [date(day), count])}/>
+  const parts = [
+    <CartesianGrid key="grid" vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>,
+    <XAxis key="x" dataKey="day" tickLine={false} axisLine={false} minTickGap={8} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }} tickFormatter={short}/>,
+    <YAxis key="y" width={28 * scale} tickLine={false} axisLine={false} allowDecimals={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }}/>,
+    <Tooltip key="tip" cursor={{ fill: 'var(--border-subtle)', stroke: 'none' }} content={({ active, payload, label: day }) => active && payload?.length ? <ChartTooltip label={date(day)} rows={[{ name: label, value: Number(payload[0].value) }]}/> : null}/>,
+  ]
+  const shape = { height: 140, data: days, margin: { top: 8, right: 8, bottom: 0, left: 0 }, accessibilityLayer: false }
+  return <ChartFrame label={label} table={table}>{width => line
+    ? <LineChart width={width} {...shape}>{parts}<Line type="linear" dataKey="count" stroke={color} strokeWidth={2} dot={{ r: 2, fill: color, stroke: 'none' }} isAnimationActive={false}/></LineChart>
+    : <BarChart width={width} {...shape}>{parts}<Bar dataKey="count" fill={color} radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false}/></BarChart>}</ChartFrame>
 }
