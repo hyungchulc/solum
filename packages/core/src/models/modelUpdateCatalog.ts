@@ -1,4 +1,5 @@
 import type { ModelProviderInfo, SolumSettings } from "../types.js";
+import { apiKeyLabel, type ApiKeyInfo } from "./apiVendors.js";
 import type { LocalModels } from "./localModels.js";
 import type { CatalogModel, ModelUpdatePolicy, ProviderCatalog } from "./modelUpdates.js";
 import { OLLAMA_PREFIX } from "./providers.js";
@@ -106,9 +107,22 @@ export function catalogsFromLocalModels(local: LocalModels): ProviderCatalog[] {
 }
 
 /**
+ * What the companies have listed for the user's own API keys, all of it and not only the chosen models. A key stands for itself: two
+ * keys of one company can have other models and have other bills. Its first list is no news, and a key whose yes to the bill does not
+ * hold any more, or that was never checked, says nothing.
+ */
+export function catalogsFromApiKeys(keys: readonly ApiKeyInfo[]): ProviderCatalog[] {
+  return keys.filter(({ ready, models }) => ready && models.length).map(({ vendor, slot, name, models }) => ({
+    provider: slot, kind: "api", name: apiKeyLabel({ vendor, name }), silentAtFirst: true,
+    models: models.map((model) => ({ id: `${slot}/${model.id}`, name: model.name ?? model.id, ...(model.efforts?.length && { efforts: model.efforts }) })),
+  }));
+}
+
+/**
  * How detection follows the user's settings. `models.newModelNotices` (Settings → Models, "Tell me about new models")
  * switches detection off completely; a local-only Home or private mode with local-only keeps to the Ollama on this
- * computer. Detection opens no connection to the internet, so there is no offline switch to apply here.
+ * computer. Only the lists of the companies with an API key of the user are read from the internet, and one that cannot be reached
+ * keeps the list that it gave last, so there is no offline switch to apply here.
  */
 export function modelUpdatePolicy(settings: Pick<SolumSettings, "models" | "privacy">): ModelUpdatePolicy {
   const { privacy } = settings;
