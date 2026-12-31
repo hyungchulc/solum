@@ -50,7 +50,7 @@ export type Notice = {
    * From the first run that failed for one cause until it is over, for all jobs that fail for it. `run`, `job` and `summary` are of
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
    */
-  | { kind: "job_failed"; run: string; job: JobName; summary: string; since: string; runs: number; others?: JobName[]; signIn?: string[] }
+  | { kind: "job_failed"; run: string; job: JobName; summary: string; problems?: SchedulerRunRecord["problems"]; since: string; runs: number; others?: JobName[]; signIn?: string[] }
   /** Something in this run has taken more than an hour, and goes on. It is over with the run. */
   | { kind: "job_long"; run: string; job: JobName }
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
@@ -106,6 +106,7 @@ export class Notices {
     db.sqlite.exec(SCHEMA);
     // The scheduler adds them as well, and may not have been here yet.
     addColumn(db, "scheduler_runs", "late", "TEXT");
+    addColumn(db, "scheduler_runs", "problems", "TEXT");
     addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
   }
 
@@ -213,10 +214,10 @@ export class Notices {
     for (const id of off) held.add(id);
     for (const outage of found) groups.set(outage.id, [...groups.get(outage.id) ?? [], outage]);
     for (const [id, group] of groups) {
-      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [JobOutage, ...JobOutage[]], { at, last: run, summary, signIn, score } = last, { job } = jobs.get(last.jobId)!;
+      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [JobOutage, ...JobOutage[]], { at, last: run, summary, problems, signIn, score } = last, { job } = jobs.get(last.jobId)!;
       notices.push(score !== undefined ? { id, kind: "eval_low", at, run, job, score, mark } : {
         id, kind: "job_failed", at, run, job, summary, since: group.map(({ since }) => since).sort()[0]!, runs: group.reduce((sum, { runs }) => sum + runs, 0),
-        ...(others.length && { others: others.map(({ jobId }) => jobs.get(jobId)!.job) }), ...(signIn && { signIn }),
+        ...(others.length && { others: others.map(({ jobId }) => jobs.get(jobId)!.job) }), ...(signIn && { signIn }), ...(problems && { problems }),
       });
     }
     return { notices: [...notices, ...lates.values()], held };

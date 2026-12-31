@@ -82,6 +82,12 @@ describe('the topics of Help', () => {
 })
 
 describe('the Help window', () => {
+  it('names only what a screen still has', () => {
+    const screens = Object.entries(import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.*', '!./help.ts', '!./i18n/locales/*'], { query: '?raw', import: 'default', eager: true })).map(([, text]) => text.replaceAll("\\'", "'")).join('\n')
+    const names = helpTopics.flatMap(({ id, text }) => text.flatMap(part => [...part.matchAll(/“([^”]+)”/g)].map(([, name]) => [id, name!] as const)))
+    expect(names.length).toBeGreaterThan(5)
+    expect(names.filter(([, name]) => !screens.includes(name))).toEqual([])
+  })
   it('opens on the topic of each view, closes with Escape and gives the focus back', async () => {
     await open()
     for (const { label } of [...navigation, { label: 'Dashboard' }]) {
