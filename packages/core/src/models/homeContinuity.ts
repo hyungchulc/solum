@@ -123,8 +123,9 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
   const after=cached?.through_id??0;
   const pending=count(after,bottom);
   // When a turn is about to fall out, those behind it that go along for now are put in too, except for the newer half. Else each message
-  // of a long conversation would push out one more, and so ask a model twice for years.
-  const until=pending?Math.max(bottom,packRecent(all,{...budget,recent:Math.floor(budget.recent/2)}).bottom):0;
+  // of a long conversation would push out one more, and so ask a model twice for years. Half of the size, and half of the turns, because
+  // short ones reach the most turns that go along long before the size.
+  const until=pending?Math.max(bottom,packRecent(all.slice(0,MAX_ROWS/2),{...budget,recent:Math.floor(budget.recent/2)}).bottom):0;
   const older=pending?rows(db,id,localOnly,after,until,true):[],olderVersion=digest(older),source=packOlder(older,budget),sourceIds=source.map(row=>row.id);
   const current=()=>!!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)&&
     // A Task that ends meanwhile adds its results behind these. That changes nothing of what went along.

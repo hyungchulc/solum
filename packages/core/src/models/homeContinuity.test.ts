@@ -65,6 +65,24 @@ describe("single Home history continuity",()=>{
       expect(asked).toBeGreaterThan(8);expect(asked).toBeLessThan(20);
     }finally{db.close();await rm(dir,{recursive:true,force:true});}
   });
+  // The window of a large model has room for more than the most turns that go along, and so have very short messages in any.
+  it.each([["short",60,400,200_000],["very short",2,4,undefined]] as const)("asks for one only now and then where the messages are %s too, and leaves no turn out",async(_name,question,answer,window)=>{
+    const dir=await mkdtemp(join(tmpdir(),"solum-short-synopsis-")),db=new OneDb({workspaceDir:dir});
+    try{
+      const chats=new Conversations(db);let id:string|undefined;const asked:number[]=[],covered=new Set<number>();
+      for(let i=0;i<400;i++){
+        id=chats.add(id,{message:`Q${i}. ${"x".repeat(question)}`,reply:"y".repeat(answer),modelUsed:"claude",onDevice:false,context:[],files:[]})!.id;
+        const now=prepareHomeContinuity(db,id,false,window)!;
+        if(now.compact){asked.push(i);for(const one of now.compact.sourceIds)covered.add(one);expect(now.save(`Up to ${i}`,"claude")?.text).toContain("0 older turn(s) still awaiting");}
+        // Those that go along as they are begin right behind the last one of the synopsis, or before it.
+        const next=prepareHomeContinuity(db,id,false,window)!;
+        expect(next.pending).toBe(0);expect(next.compact).toBeUndefined();expect(covered.size+next.recent.length/2).toBeGreaterThanOrEqual(i+1);
+      }
+      // 304 of the 400 no longer go along as they are. Without a limit in turns that was a call for each of them.
+      expect(asked.length).toBeGreaterThan(5);expect(asked.length).toBeLessThan(12);
+      asked.slice(1).forEach((at,index)=>expect(at-asked[index]!).toBeGreaterThan(20));
+    }finally{db.close();await rm(dir,{recursive:true,force:true});}
+  },60_000);
   it("follows the window of the model, and keeps a synopsis through a larger one",async()=>{
     const dir=await mkdtemp(join(tmpdir(),"solum-window-context-")),db=new OneDb({workspaceDir:dir});
     try{
