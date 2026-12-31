@@ -742,6 +742,9 @@ export class OneDb {
     addColumn(this, "agent_history_records", "project", "TEXT NOT NULL DEFAULT ''");
     addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // Only a widget of the user's own has both, see widgets/store.ts.
+    addColumn(this, "dashboards", "version", "INTEGER");
+    addColumn(this, "dashboards", "size", "TEXT");
     // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
     addColumn(this, "imported_notes", "written", "TEXT");
     addColumn(this, "trash", "imported", "TEXT");
@@ -1167,15 +1170,16 @@ export class OneDb {
     return this.getDashboard(id)!;
   }
 
+  /** Without the widgets of the user's own, which are `MadeWidgets`. */
   listDashboards(): LiveDashboardSpec[] {
     return this.sqlite
-      .prepare("SELECT * FROM dashboards ORDER BY updated_at DESC, rowid DESC")
+      .prepare("SELECT * FROM dashboards WHERE version IS NULL ORDER BY updated_at DESC, rowid DESC")
       .all()
       .map(toDashboard);
   }
 
   getDashboard(id: string): LiveDashboardSpec | null {
-    const row = this.sqlite.prepare("SELECT * FROM dashboards WHERE id = ?").get(id);
+    const row = this.sqlite.prepare("SELECT * FROM dashboards WHERE id = ? AND version IS NULL").get(id);
     return row ? toDashboard(row) : null;
   }
 
