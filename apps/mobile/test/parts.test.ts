@@ -74,7 +74,7 @@ describe("a request", () => {
 
 describe("the language of the phone", () => {
   it("is found by an engine that has no Intl.Locale, as Hermes, as by one that has it", () => {
-    const tags = [["ko-KR"], ["ko"], ["ja-JP"], ["zh-Hant-TW"], ["zh-TW"], ["zh-Hans-CN"], ["zh-CN"], ["zh"], ["zh-Hans-HK"], ["zh-HK"], ["pt-PT"], ["de-AT"], ["sv-SE", "ko-KR"], ["sv-SE"], ["en-GB"], []];
+    const tags = [["ko-KR"], ["ko"], ["ja-JP"], ["zh-Hant-TW"], ["zh-TW"], ["zh-Hans-CN"], ["zh-CN"], ["zh"], ["zh-Hans-HK"], ["zh-HK"], ["pt-PT"], ["de-AT"], ["fi-FI", "ko-KR"], ["fi-FI"], ["en-GB"], []];
     const found = () => tags.map((all) => resolveLocale("system", all)), usual = found();
     expect(usual).toEqual(["ko", "ko", "ja", "zh-Hant", "zh-Hant", "zh-Hans", "zh-Hans", "zh-Hans", "zh-Hans", "zh-Hant", "pt-BR", "de", "ko", "en", "en", "en"]);
     vi.stubGlobal("Intl", { ...Object.fromEntries(Object.getOwnPropertyNames(Intl).map((name) => [name, (Intl as unknown as Record<string, unknown>)[name]])), Locale: undefined });
