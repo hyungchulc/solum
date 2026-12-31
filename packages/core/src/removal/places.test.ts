@@ -599,7 +599,7 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
-      // Not on Windows. libc reads the effective account name only (getpwuid_r/geteuid).
+      // Not on Windows. libc reads the effective account name (getpwuid_r/geteuid), and on a Mac which program has started this one (getppid/proc_pidpath).
       "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
@@ -618,7 +618,10 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["autostart.rs", [
+    })).toEqual([["apple_calendar.rs", [
+      // Only a test: a made-up bundle in the temp folder, for who gets an answer. Production resolves two paths and asks whether one is a file.
+      "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all",
+    ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
       "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
@@ -677,7 +680,8 @@ describe("what this list goes by", () => {
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      // For Calendar and Reminders of a Mac: solumd is told in its environment which program it can ask. A stand-in command in the test, and the number of the process in its folder.
+      "apple_calendar.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

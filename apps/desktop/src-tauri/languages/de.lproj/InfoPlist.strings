@@ -1,9 +1,9 @@
 /* Why Solum asks for a permission, in the words of Info.plist. Machine translated. */
 "NSContactsUsageDescription" = "Solum sucht in deinen Kontakten nur dann nach Personen, wenn du es verlangst. Es ändert dort nichts und behält und sendet nichts davon.";
-"NSCalendarsUsageDescription" = "Solum kann eine lokale Verbindung zu Kalender vorbereiten, wenn du das wählst. Dieser Schritt der Einrichtung liest und sendet keine Ereignisse.";
-"NSCalendarsFullAccessUsageDescription" = "Apple verlangt den vollen Zugriff auf Kalender, um Ereignisse zu lesen. Dieser Schritt der Einrichtung liest, ändert und sendet keine Ereignisse.";
-"NSRemindersUsageDescription" = "Solum kann eine lokale Verbindung zu Erinnerungen vorbereiten, wenn du das wählst. Dieser Schritt der Einrichtung liest und sendet keine Erinnerungen.";
-"NSRemindersFullAccessUsageDescription" = "Apple verlangt den vollen Zugriff auf Erinnerungen. Dieser Schritt der Einrichtung liest, ändert und sendet keine Erinnerungen.";
+"NSCalendarsUsageDescription" = "Solum liest die Kalender, die du auswählst, damit ihre Ereignisse neben deinen Aufgaben stehen. Es ändert ein Ereignis nur dort, wo du das einschaltest.";
+"NSCalendarsFullAccessUsageDescription" = "Solum liest die Kalender, die du auswählst, damit ihre Ereignisse neben deinen Aufgaben stehen. Es ändert ein Ereignis nur dort, wo du das einschaltest. Apple hat für beides nur eine Berechtigung.";
+"NSRemindersUsageDescription" = "Solum liest die Listen, die du auswählst, damit deine Erinnerungen neben deinen Aufgaben stehen. Es ändert eine Erinnerung nur dort, wo du das einschaltest.";
+"NSRemindersFullAccessUsageDescription" = "Solum liest die Listen, die du auswählst, damit deine Erinnerungen neben deinen Aufgaben stehen. Es ändert eine Erinnerung nur dort, wo du das einschaltest. Apple hat für beides nur eine Berechtigung.";
 "NSLocationUsageDescription" = "Solum sieht einmal nach, wo du bist, wenn du die Taste dafür drückst oder wenn ein Chat mit einer KI es braucht und du das eingeschaltet hast. Der Standort wird nicht behalten, und keine KI bekommt ihn, bevor du zu dieser Nachricht Ja sagst.";
 "NSLocationWhenInUseUsageDescription" = "Solum sieht einmal nach, wo du bist, wenn du die Taste dafür drückst oder wenn ein Chat mit einer KI es braucht und du das eingeschaltet hast. Der Standort wird nicht behalten, und keine KI bekommt ihn, bevor du zu dieser Nachricht Ja sagst.";
 "NSPhotoLibraryUsageDescription" = "Solum kann eine optionale Verbindung zu Fotos vorbereiten, wenn du das wählst. Dieser Schritt der Einrichtung liest, ändert und sendet keine Fotos.";

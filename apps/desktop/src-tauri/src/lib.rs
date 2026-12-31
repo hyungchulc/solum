@@ -2,6 +2,7 @@
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod app_menu;
+mod apple_calendar;
 #[cfg(target_os = "macos")]
 mod apple_connections;
 #[cfg(target_os = "macos")]
@@ -176,6 +177,10 @@ mod tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // solumd asks for the calendar of this Mac. No window opens for that.
+    if apple_calendar::answered() {
+        return;
+    }
     // Development has no solumd of its own, so more than one window may be there.
     #[cfg(target_os = "linux")]
     let instance = if tauri::is_dev() {

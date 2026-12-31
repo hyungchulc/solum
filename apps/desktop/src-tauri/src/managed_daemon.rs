@@ -811,6 +811,7 @@ fn launch(
         command.env(crate::mac_language::PASSED_AS, language);
     }
     configure_bundled_speech(&mut command, root);
+    crate::apple_calendar::configure(&mut command, std::env::current_exe().ok());
     if let Some(address) = ollama_host(std::env::var_os("OLLAMA_HOST")) {
         command.env("OLLAMA_HOST", address);
     }

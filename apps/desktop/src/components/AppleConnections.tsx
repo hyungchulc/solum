@@ -1,15 +1,20 @@
 import {useEffect,useRef,useState} from 'react'
 import {useI18n,type MessageKey} from '../i18n'
 import {appleConnectionClient,appleServices,type AppleConnectionClient,type ApplePermissionRow,type AppleService,type MailReadPreflight} from '../appleConnections'
-import {StatusPill} from './ui'
+import {StatusPill,useAction} from './ui'
 
 const names:Record<AppleService,MessageKey>={contacts:'Contacts',calendar:'Calendar',reminders:'Reminders',location:'Location',photos:'Photos'}
 const descriptions:Record<AppleService,MessageKey>={
   contacts:'Prepare local Contacts access. Apple may allow reading and writing; Solum does not read contact items or write anything here.',
-  calendar:'Apple requires full Calendar access to read events. Solum does not read event items or write anything here.',
-  reminders:'Apple requires full Reminders access. Solum does not read reminder items or write anything here.',
+  calendar:'Solum reads only the calendars that you choose. Apple has one permission for reading and changing. Solum changes an event only where you switch that on.',
+  reminders:'Solum reads only the lists that you choose. Apple has one permission for reading and changing. Solum changes a reminder only where you switch that on.',
   location:'Prepare optional system Location permission. Solum does not obtain your location here.',
   photos:'Prepare optional Photos permission. Apple may allow reading and writing; Solum does not read photo assets or write anything here.',
+}
+/** Where to go on, once macOS allows it. */
+const next:Record<AppleService,MessageKey>={
+  contacts:'People are looked up under Apple Contacts, below.',calendar:'Once it is allowed, you choose the calendars under Calendars, above.',reminders:'Once it is allowed, you choose the lists under Calendars, above.',
+  location:'Where you are is looked up under Location, below.',photos:'Data connector not ready yet',
 }
 const states:Record<ApplePermissionRow['permission'],MessageKey>={
   'not-asked':'Not asked yet',restricted:'Restricted by system',denied:'Not allowed',allowed:'Permission allowed','write-only':'Write-only permission',limited:'Limited permission',unknown:'Unknown',
@@ -26,7 +31,7 @@ const deferred=[
   {name:'Messages',note:'macOS lets other apps send with Messages, but gives them no way to read it. Solum does not read its database, so nothing is connected here. iMessage works over BlueBubbles, under Messaging Channels above.'},
 ] as const satisfies readonly {name:MessageKey;note:MessageKey}[]
 const canVerify=(row:ApplePermissionRow)=>row.service!=='location'&&row.service!=='photos'&&!row.pending&&(row.permission==='allowed'||(row.service==='contacts'&&row.permission==='limited'))
-export function AppleConnections({client=appleConnectionClient}:{client?:AppleConnectionClient}) {
+export function AppleConnections({client=appleConnectionClient,openCalendars}:{client?:AppleConnectionClient; /** Looks which calendars and lists there are, and goes to where they are chosen. */ openCalendars?:()=>Promise<void>}) {
   const {t}=useI18n()
   const [rows,setRows]=useState<ApplePermissionRow[]>([])
   const [busy,setBusy]=useState<AppleService>()
@@ -34,6 +39,7 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
   const setOperation=(service?:AppleService)=>{busyRef.current=service;setBusy(service)}
   const [counts,setCounts]=useState<Partial<Record<AppleService,number>>>({})
   const [error,setError]=useState(false)
+  const choosing=useAction()
   const [available,setAvailable]=useState(client.here())
   const [mailStatus,setMailStatus]=useState<MailReadPreflight>()
   const [mailBusy,setMailBusy]=useState(false)
@@ -121,6 +127,7 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
     <h2>{t('Apple device connections')}</h2>
     <p className="muted">{t('Permission and a local access check are separate from a working data connector. Nothing is synchronized or sent to a model from this section.')}</p>
     {!available&&<p role="status">{t('Apple permission controls require the packaged macOS app.')}</p>}
+    {choosing.error&&<p role="alert">{choosing.error}</p>}
     {error&&<p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {appleServices.map(service=>{
@@ -133,10 +140,11 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
             <StatusPill tone="neutral">{t(row?states[row.permission]:'Unknown')}</StatusPill>
           </div>
           <p>{t(descriptions[service])}</p>
-          <p className="muted">{t(service==='contacts'?'People are looked up under Apple Contacts, below.':service==='location'?'Where you are is looked up under Location, below.':'Data connector not ready yet')}</p>
+          <p className="muted">{t(next[service])}</p>
           {row&&(row.permission==='denied'||row.permission==='restricted')&&<p className="muted">{t('Review this permission in System Settings under Privacy & Security.')}</p>}
           {available&&row&&<div className="actions">
             {requestable&&<button className="btn" disabled={!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}
+            {openCalendars&&(service==='calendar'||service==='reminders')&&row.permission==='allowed'&&!row.pending&&<button className="btn" disabled={!!busy||!!choosing.busy} onClick={()=>void choosing.run(service,openCalendars)}>{t(service==='calendar'?'Choose calendars':'Choose lists')}</button>}
             {canVerify(row)&&<button className="btn" disabled={!!busy||row.pending} onClick={()=>void verify(service)}>{t('Verify local access')}</button>}
             <button className="btn" disabled={!!busy} onClick={()=>void openSettings(service)}>{t('Open System Settings')}</button>
           </div>}
