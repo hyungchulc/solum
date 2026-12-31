@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
+import { isPausedForSpace } from "../db/diskSpace.js";
 import { INCOGNITO_KEY, isIncognito } from "../incognito/session.js";
 import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
@@ -169,7 +170,7 @@ export class NativeCaptureWriter {
     if (!source) return null;
     this.pending = this.db.transaction(() => {
       // First of all, so that not even a number is written.
-      if (isIncognito(this.db)) return null;
+      if (isIncognito(this.db) || isPausedForSpace(this.db)) return null;
       const settings = getSettings(this.db);
       if (this.meetsSecureField(context, settings) || !allows(context, settings)) return null;
       return { ticket: randomUUID(), generation: this.generation(), fingerprint: source,
@@ -207,7 +208,7 @@ export class NativeCaptureWriter {
         capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
 
     return this.db.transaction(() => {
-      if (isIncognito(this.db)) return null;
+      if (isIncognito(this.db) || isPausedForSpace(this.db)) return null;
       const settings = getSettings(this.db);
       if (this.meetsSecureField(sample.context, settings) || this.generation() !== pending.generation || !this.permission() ||
           !allows(sample.context, settings, sample.text)) return null;

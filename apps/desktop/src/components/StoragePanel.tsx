@@ -1,13 +1,31 @@
 import { useEffect, useState } from 'react'
-import { type CleanupPlan, type StorageAudit } from '../api'
+import { sizeText } from '../../../../packages/core/src/texts'
+import { type CleanupPlan, type SpaceUse, type StorageAudit } from '../api'
 import { useApi } from '../workspace'
-import { intlLocale, formatDate, formatNumber, useI18n, type SupportedLocale } from '../i18n'
+import { intlLocale, formatDate, formatNumber, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorMessage, useAction } from './ui'
 
-export function formatBytes(locale:SupportedLocale,bytes:number) {
-  const units = ['byte','kilobyte','megabyte','gigabyte','terabyte']
-  const step = Math.min(units.length-1,Math.max(0,Math.floor(Math.log10(Math.max(1,bytes))/3)))
-  return new Intl.NumberFormat(intlLocale(locale),{style:'unit',unit:units[step],unitDisplay:step?'short':'long',maximumFractionDigits:step?1:0}).format(bytes/1000**step)
+export const formatBytes = (locale:SupportedLocale,bytes:number) => sizeText(bytes,intlLocale(locale))
+
+const KINDS = {database:'Texts and the database',pictures:'Pictures of captures',sound:'Sound of meetings',files:'Other files',memory:'Memory',earlier:'The workspace from before a restore',backups:'Backups',other:'Other'} as const satisfies Record<SpaceUse['uses'][number]['kind'],MessageKey>
+
+/** What Solum has on the disk of the workspace, by kind. It is worked out when this is shown, because every file is looked at for it. */
+export function SpaceUsed() {
+  const api = useApi()
+  const {t,locale} = useI18n()
+  const [use,setUse] = useState<SpaceUse>()
+  const [failure,setFailure] = useState('')
+  useEffect(()=>{
+    let live = true
+    api.spaceUse().then(found=>{ if (live) setUse(found) },e=>{ if (live) setFailure(errorMessage(e)) })
+    return ()=>{ live = false }
+  },[api])
+  if (failure) return <p role="alert">{failure}</p>
+  if (!use) return <p className="muted" role="status">{t('Working out what Solum uses…')}</p>
+  return <div>
+    <p className="muted">{t('Solum uses {size} on this disk.',{size:formatBytes(locale,use.uses.reduce((sum,{bytes})=>sum+bytes,0))})}{use.room && ' '+t('{size} are free.',{size:formatBytes(locale,use.room.free)})}</p>
+    <ul aria-label={t('What Solum uses, by kind')}>{use.uses.map(({kind,bytes})=><li key={kind} className="flex gap-2"><span className="flex-1 break-words">{t(KINDS[kind])}</span><span className="muted">{formatBytes(locale,bytes)}</span></li>)}</ul>
+  </div>
 }
 
 const MAX_DAYS = 36_500
@@ -33,7 +51,7 @@ export function StoragePanel({removed}:{removed:()=>Promise<void>}) {
     {!audit ? !failure && <p role="status">{t('Loading…')}</p> : <>
       <p>{t('Captures: {count}, with {size} of text. Bookmarked: {bookmarked}.',{count:count(audit.captures),size:bytes(audit.textBytes),bookmarked:count(audit.bookmarked)})}
         {audit.oldest && ' '+t('The oldest is from {date}.',{date:formatDate(locale,audit.oldest)})}</p>
-      <p className="muted">{t('The whole workspace takes {size} on disk.',{size:bytes(audit.disk.reduce((sum,item)=>sum+item.bytes,0))})}</p>
+      <SpaceUsed key={done}/>
       {!!audit.sound.meetings && <p>{t('Meetings with sound: {count}, {size}.',{count:count(audit.sound.meetings),size:bytes(audit.sound.bytes)})}
         {audit.sound.oldest && ' '+t('The oldest is from {date}.',{date:formatDate(locale,audit.sound.oldest)})} <span className="muted">{t('Settings, Advanced says how long it is kept.')}</span></p>}
       {!!(audit.trash.records||audit.historyBytes) && <p className="muted">{t('Records in the trash: {count}, {size} with their files. Earlier versions of records take {history}.',{count:count(audit.trash.records),size:bytes(audit.trash.bytes),history:bytes(audit.historyBytes)})}</p>}

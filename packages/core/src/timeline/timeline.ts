@@ -32,12 +32,21 @@ export interface TimelineLines {
   later?: LinePlace;
 }
 
+/** When Solum captured nothing because the disk was almost full. */
+export interface SpacePause {
+  from: number;
+  /** Missing while it goes on. */
+  until?: number;
+}
+
 /** A part of the history, oldest first. */
 export interface TimelineWindow {
   frames: TimelineFrame[];
   /** Whether there is more before and after it. */
   older: boolean;
   newer: boolean;
+  /** From its first frame until its last one, or until now. Missing when there was none. */
+  pauses?: SpacePause[];
 }
 
 /** The frame that is nearest to a moment, or -1. The earlier one of two. */
@@ -64,12 +73,18 @@ export interface StripSizes {
   /** How much further the next one is when nothing was captured for `gapMs`. */
   gap: number;
   gapMs: number;
+  /** Between two frames, each of these is a gap too, however short it was. */
+  pauses?: readonly SpacePause[];
 }
 
-export type StripItem = { kind: "frame"; index: number; x: number } | { kind: "gap"; after: number; x: number; ms: number };
+export type StripItem = { kind: "frame"; index: number; x: number } | { kind: "gap"; after: number; x: number; ms: number; /** Why, when Solum knows it. */ pause?: SpacePause };
 
-const between = (frames: readonly Pick<TimelineFrame, "at">[], index: number, { step, gap, gapMs }: StripSizes) =>
-  step + (frames[index + 1]!.at - frames[index]!.at > gapMs ? gap : 0);
+/** The pause after a frame. After the last one, that is what is going on now. */
+const pauseAfter = (frames: readonly Pick<TimelineFrame, "at">[], index: number, { pauses }: StripSizes) =>
+  pauses?.find(({ from, until = Infinity }) => until > frames[index]!.at && from < (frames[index + 1]?.at ?? Infinity));
+const isGap = (frames: readonly Pick<TimelineFrame, "at">[], index: number, sizes: StripSizes) =>
+  frames[index + 1]!.at - frames[index]!.at > sizes.gapMs || pauseAfter(frames, index, sizes) !== undefined;
+const between = (frames: readonly Pick<TimelineFrame, "at">[], index: number, sizes: StripSizes) => sizes.step + (isGap(frames, index, sizes) ? sizes.gap : 0);
 
 /**
  * What is on the screen of a strip with `index` in its middle, moved by `shift`. It looks at nothing else, so it costs the same for
@@ -79,8 +94,8 @@ export function stripAround(frames: readonly Pick<TimelineFrame, "at">[], index:
   if (!frames[index]) return [];
   const items: StripItem[] = [{ kind: "frame", index, x: 0 - shift }], reach = half + sizes.step;
   const gapAt = (after: number, x: number) => {
-    const ms = frames[after + 1]!.at - frames[after]!.at;
-    if (ms > sizes.gapMs) items.push({ kind: "gap", after, x, ms });
+    const pause = pauseAfter(frames, after, sizes);
+    if (isGap(frames, after, sizes)) items.push({ kind: "gap", after, x, ms: frames[after + 1]!.at - frames[after]!.at, ...(pause && { pause }) });
   };
   for (let i = index, x = -shift; i + 1 < frames.length && x < reach; i++) {
     const next = x + between(frames, i, sizes);
