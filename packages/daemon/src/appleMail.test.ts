@@ -24,7 +24,7 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route = "", body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }, signal?: AbortSignal) {

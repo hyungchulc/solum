@@ -221,7 +221,8 @@ jobs:
     name: Windows build and tests (${{ matrix.part }})
     needs: changes
     runs-on: windows-latest
-    timeout-minutes: 20
+    # The part with core and daemon takes 13 to 18 minutes, and a slow runner took more than 20.
+    timeout-minutes: 30
     # In two parts, because one after the other they take over 20 minutes. The first one has core and daemon, and the second one the rest.
     strategy:
       fail-fast: false

@@ -50,7 +50,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => { server.close(() => resolve()); });
   ctx.db.close();
   vi.restoreAllMocks(); vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("keeps a summary of 3,400 characters shortened, has it in the answer, and does not pay for the same turns again", async () => {

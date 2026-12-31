@@ -45,7 +45,7 @@ beforeEach(() => {
   signedIn(join(home, ".codex"), { email: "me@example.com" });
   db = new OneDb({ workspaceDir: join(base, "workspace") });
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(base, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(base, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("a user with one account", () => {
   it("has everything as before: the same ids, the same arguments, and no folder is given", async () => {

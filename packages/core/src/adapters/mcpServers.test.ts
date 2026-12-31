@@ -15,7 +15,7 @@ beforeEach(() => {
   script = join(dir, "server.mjs");
   vi.stubEnv("SOLUM_OTHER_KEY", "not for it");
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** Its tools are in a file, so that they can change. */
 const tools = (...list: object[]) => writeFileSync(join(dir, "tools.json"), JSON.stringify(list));
