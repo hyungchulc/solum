@@ -8,6 +8,10 @@ jobs:
   look:
     runs-on: macos-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,15 +27,18 @@ jobs:
         shell: bash
         run: |
           cd native/managed-launch
-          for round in $(seq 1 40); do
-            bash --noprofile --norc -e -o pipefail -c 'cargo test --locked 2>&1 | tee /tmp/out.txt; echo closed' &
+          for round in $(seq 1 25); do
+            cargo clean -p solum-managed-launch 2>/dev/null
+            bash --noprofile --norc -e -o pipefail -c 'cargo test --locked 2>&1 | tee /tmp/out.txt >/dev/null; echo closed' &
             pid=$!
-            for second in $(seq 1 75); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            for second in $(seq 1 100); do kill -0 $pid 2>/dev/null || break; sleep 1; done
             if kill -0 $pid 2>/dev/null; then
-              echo "== round $round hangs"; tail -60 /tmp/out.txt
-              ps -axo pid,ppid,pgid,stat,etime,command | grep -v grep | grep -E "managed|owned|earlier|synthetic|cargo"
-              for p in $(pgrep -f "target/debug/deps/"); do echo "== sample $p"; sample $p 1 2>/dev/null | sed -n 1,90p; lsof -p $p 2>/dev/null | grep -E "PIPE|unix" ; done
+              echo "HANGS in round $round"; tail -45 /tmp/out.txt
+              ps -axo pid,ppid,pgid,stat,etime,command | grep -v grep | grep -E "managed|owned|earlier|synthetic|cargo|tee"
+              for p in $(pgrep -f "/out/(owned|earlier)-"); do echo "SAMPLE $p"; sudo sample $p 1 2>/dev/null | sed -n 1,120p; sudo lsof -p $p 2>/dev/null | grep -E "PIPE|unix" ; done
               exit 1
             fi
-            wait $pid; echo "round $round: $? after about $second s"
+            wait $pid && code=0 || code=$?
+            echo "ROUND $round: $code after about $second s"
+            [ $code = 0 ] || grep -E "FAILED|panicked" -A2 /tmp/out.txt
           done
