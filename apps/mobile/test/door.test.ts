@@ -55,10 +55,11 @@ beforeEach(async () => {
   for (const name of ["log", "warn", "error"] as const) vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); });
   folder = await mkdtemp(path.join(os.tmpdir(), "solum-phone-"));
   await mkdir(path.join(folder, "workspace"));
-  port = await freePort();
   ctx = await createSolumContext({ workspaceDir: path.join(folder, "workspace"), port: 0, seedDemo: false });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // Only now, or solumd itself could get the port that was found.
+  port = await freePort();
   await app("PATCH", "devices", { enabled: true, port, address: ADDRESS });
   handset = new Handset(path.join(folder, "phone.sqlite"), over);
   await handset.start();
