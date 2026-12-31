@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Keyboard, StyleSheet, View } from "react-native";
 import type { MessageKey } from "../../../desktop/src/i18n";
 import { canSave, NOTE_LIMIT, titleOf, type Note, type PhoneState, type Right, type Trouble } from "../phone/phone";
@@ -11,11 +11,21 @@ export const TROUBLE: Record<Exclude<Trouble, "not_allowed" | "ended">, MessageK
   later: "Your computer asks to wait a moment. Try again soon.",
 };
 
+/** A text that is being written. The system can end the app at any time, and another page can come in between. */
+function useDraft(name: string | undefined, start: string): [string, (text: string) => void] {
+  const [text, setText] = useState(() => (name && phone.draft(name)) || start), kept = useRef(text), last = useRef(text);
+  const keep = () => { if (name && kept.current !== last.current) { phone.keepDraft(name, last.current); kept.current = last.current; } };
+  useEffect(() => { const soon = setTimeout(keep, 400); return () => clearTimeout(soon); }, [text]);
+  useEffect(() => keep, []);
+  // What was saved or taken away is gone at once, or it would be there twice after a break.
+  return [text, (next) => { last.current = next; setText(next); if (!next) keep(); }];
+}
+
 /** A note that is written here, comes from another app, or is changed while it waits. */
-export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus }: { start?: string; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
-  const [text, setText] = useState(start), long = text.length > NOTE_LIMIT;
+export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus, draft, onWrites }: { /** Under this name, what is half written is kept until it is saved. */ draft?: string; /** Whether the keyboard is for this. */ onWrites?(now: boolean): void; start?: string; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
+  const [text, setText] = useDraft(draft, start), long = text.length > NOTE_LIMIT;
   return <>
-    <Field testID="note" multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
+    <Field testID="note" onFocus={() => onWrites?.(true)} onBlur={() => onWrites?.(false)} multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
     {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
     <Row>
       <Button main label={t("Save")} disabled={!canSave(text)} onPress={() => { Keyboard.dismiss(); onSave(text); setText(""); }} />
@@ -24,12 +34,12 @@ export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focu
   </>;
 }
 
-export function NewNote({ state, texts }: { state: PhoneState; texts: Texts }) {
+export function NewNote({ state, texts, onWrites }: { state: PhoneState; texts: Texts; onWrites(now: boolean): void }) {
   const { t } = texts, [last, setLast] = useState<string>(), waits = last !== undefined && state.notes.some(({ key }) => key === last);
   return (
     <Box>
       <Words look="head">{t("Write a note")}</Words>
-      <Editor label={t("Write a note")} texts={texts} onSave={(text) => setLast(phone.write(text) ?? undefined)} />
+      <Editor draft="note" onWrites={onWrites} label={t("Write a note")} texts={texts} onSave={(text) => setLast(phone.write(text) ?? undefined)} />
       {last !== undefined && !(waits && state.sending) && <Words look="small" live>{waits ? t("Saved on this phone. It goes to your computer when that can be reached.") : t("Saved on your computer.")}</Words>}
     </Box>
   );
