@@ -21,7 +21,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -2767,13 +2767,25 @@ async function summarize({ ctx, params, body, signal }: RouteCall) {
   const seen = asObject(body.seen, "seen");
   if (record.title !== seen.title || record.body !== seen.body) throw new StaleRecordError(record);
   const lines = transcriptOf(record.body);
-  return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }) };
+  return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice"), day: dayOfMeeting(ctx.db, record) }, { signal }) };
 }
 
 /** Only those that the user has ticked, and only in words that are in the summary now. */
 function meetingTasks({ ctx, params, body }: RouteCall) {
   assertNotIncognito(ctx.db);
-  return found(makeMeetingTasks(ctx.db, params[0]!, optStrings(body, "todos") ?? []), "Meeting");
+  return found(makeMeetingTasks(ctx.db, params[0]!, optStrings(body, "todos") ?? [], todoDetails(body)), "Meeting");
+}
+
+/** What the user has written for a to-do in place of what the summary says. */
+function todoDetails(body: Input): TodoDetails[] {
+  if (body.details === undefined) return [];
+  if (!Array.isArray(body.details) || body.details.length > 50) throw new InputError("details must be a list of at most 50.");
+  return body.details.map((item) => {
+    const input = asObject(item, "details"), title = optString(input, "title"), who = optString(input, "who"), due = optString(input, "due");
+    if ((title?.length ?? 0) > 2000 || (who?.length ?? 0) > 80) throw new InputError("title or who is too long.");
+    if (due && !isWholeDay(due)) throw told(InputError, "The due date must be a day, such as 2026-12-31.");
+    return { key: reqString(input, "key"), ...(title !== undefined && { title }), ...(who !== undefined && { who }), ...(due !== undefined && { due }) };
+  });
 }
 
 function undoTasks({ ctx, params, body }: RouteCall) {

@@ -5,6 +5,8 @@ export * from "./nativeRecorder.js";
 export * from "./soundStorage.js";
 export * from "./summary.js";
 export * from "./transcript.js";
+export * from "./notes.js";
+export * from "./spokenDay.js";
 export * from "./todos.js";
 export * from "./meetingTasks.js";
 
