@@ -117,7 +117,7 @@ importers: {
 - `id` is what this record is called in its source. Solum knows it again by that, so a second import of the same file adds only what is new. A record that is here stays as it is, also when the file has other words for it now, and one that the user has deleted does not come back. Do not use the number of a row, which changes. It is the same name as the `key` of `records.create`.
 - Each record says which plugin (`plugin`), which of its ids (`pluginKey`) and which file (`pluginFile`) it is from. It counts as text from elsewhere, not as written by the user.
 - The last import can be taken back as one on the card, also when the plugin is off. The records go to the trash. One that was changed or used since stays, and the app says how many. After that, the same file can be imported again. When there was another import since, or the plugin was removed, each record can still be taken back in its own history.
-- `records.create` and `fetch` fail while an importer or an exporter is asked. So nothing comes in that the user has not seen.
+- `records.create` and `fetch` fail while an importer or an exporter is asked. So nothing comes in that the user has not seen. A job or a command of the same plugin that runs at that moment is held to it as well.
 
 ## Exporters
 
@@ -166,6 +166,7 @@ connectors: {
 
 - `hosts` are 1 to 5 names of servers, each written out: `example.org` does not cover `www.example.org`. The question before the plugin is added names them. `solum.fetch` gets something from these and from nowhere else, with `https`, at the usual port and with `GET`. It works only while this connector is asked, 5 times for one question, and gives `{ status, type, text, location }` of up to 1 MB. A redirect is not followed: `location` says where it leads. A name that leads to this computer or into the network of the user is refused.
 - **What that holds, and what it does not.** solumd fetches, so the limit to these servers holds for everything that goes through `solum.fetch`. When the Node.js of this computer keeps plugins from the network, that is the only way out. When it does not, as with Node.js 22 and 24, a plugin could open a connection itself, and nothing sees that. The app says which of the two it is before the yes, as for every plugin.
+- What a plugin asks for stands in the address, so a connector can tell its servers whatever the plugin knows: also what it got from a search in Solum or for a file before and has kept in its `storage`. Each permission that such a plugin asks for has to be looked at together with the others.
 - Solum sends no name, password or key along, and there is no place for one yet. So a connector is for what everybody can read.
 - `items` are up to 20. `title` and `about` are shown as one line each. `link` has to lead to one of the `hosts`. `read` gets the `id` of one of them and gives up to 50,000 characters.
 - The user searches on the card. The words go to the plugin and to its servers. A search with a word that the user excludes does not go out, and an answer with one is not shown. While Solum is incognito, nothing is looked up. Solum keeps nothing of a search: no record, and no word of it in the audit log. The plugin can keep something in its `storage`.
