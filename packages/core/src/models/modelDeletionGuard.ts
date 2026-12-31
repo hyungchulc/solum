@@ -242,6 +242,14 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
     } catch { unread.add("home_conversation"); }
   }
 
+  // What was sent during an answer and goes out by itself. A held one asks the user first.
+  if (tableExists(db.sqlite, "home_next")) {
+    try {
+      const count = (db.sqlite.prepare("SELECT chosen FROM home_next WHERE state = 'waiting'").all() as Row[]).filter(({ chosen }) => typeof chosen === "string" && matches(chosen, target)).length;
+      if (count) add("home_conversation", "next_message", count);
+    } catch { unread.add("home_next.chosen"); }
+  }
+
   // Any ordinary chat whose next message would go to the selected model. Historical turn text is never read.
   if (tableExists(db.sqlite, "conversations")) {
     try {
