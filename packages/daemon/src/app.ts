@@ -109,7 +109,7 @@ import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery, seeStop }
 import { VERSION } from "./version.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { keepFilesTidy } from "./tidyFiles.js";
-import { finishedActivity, liveActivity } from "./activity.js";
+import { chatsNow, finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { WaitingNotices } from "./waitingNotices.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
@@ -467,6 +467,7 @@ export async function createSolumContext(
     scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
     scheduler.reachFor(ownJobReach(ctx));
+    scheduler.chatsFrom(() => chatsNow(ctx));
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     ctx.deviceServer.chat = new DeviceChat(ctx, homeHands(ctx));
     ctx.spokenNotes = new SpokenNotes(ctx, devices.files);
@@ -4495,7 +4496,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
   if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
-  if(managed&&!ctx.recoveryOnly)ctx.taskLifecycle??=new TaskLifecycle(ctx.db);
+  if(managed&&!ctx.recoveryOnly)ctx.taskLifecycle??=new TaskLifecycle(ctx.db,undefined,{chats:()=>chatsNow(ctx)});
   server.on("request", (req, res) => {
     if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx, !!managed, !!managed).catch((reason: unknown) => {
