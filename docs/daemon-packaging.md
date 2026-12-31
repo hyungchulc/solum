@@ -305,7 +305,7 @@ the selected arm64/x86-64 macOS 14 target. The thin Mach-O executable is
 staged as `Contents/Resources/speech/bin/solum-local-speech-file`; the
 SwiftPM scratch tree is not bundled. Even `--skip-build` builds this helper.
 It is inert: staging does not invoke it, ask for speech/microphone permission
-or transcribe anything. See [the native helper contract](../native/macos-speech/README.md).
+or transcribe anything. It also reads single frames of the movies of Reprise. See [the native helper contract](../native/macos-speech/README.md).
 
 The staged runtime, daemon and speech resource trees are compared byte-for-byte with
 the regular canonical files in the resulting `.app` and with those in the

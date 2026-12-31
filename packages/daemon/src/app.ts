@@ -2983,6 +2983,17 @@ function startRepriseImport({ ctx, body }: RouteCall) {
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
 }
 
+/** For the full-size pictures that Reprise has moved into movies. Both unseal movies for a while, so neither in incognito. */
+function framesRequest({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  return { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), rules: () => exclusionRules(ctx.db) };
+}
+async function startRepriseFrames(call: RouteCall) {
+  const { atMost } = call.body;
+  if (typeof atMost !== "number" || !Number.isSafeInteger(atMost) || atMost <= 0) throw new InputError("atMost must be the number of bytes that was shown.");
+  return { import: await call.ctx.repriseImport.startFrames({ ...framesRequest(call), atMost }) };
+}
+
 /** What a sample is in until it is read, as it came. */
 const SAMPLE = /^\.reprise-sample-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$/;
 
@@ -4172,6 +4183,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/import", startRepriseImport),
   // It only looks: nothing is stored, and no key goes along.
   route("POST", "/api/reprise/size", async ({ ctx, body, signal }) => ({ size: await measureRepriseLibrary({ source: repriseSource(body), db: ctx.db, signal }) })),
+  route("GET", "/api/reprise/frames", ({ ctx }) => ({ frames: ctx.repriseImport.frames() })),
+  route("POST", "/api/reprise/frames/size", startsPrograms(async (call) => ({ size: await call.ctx.repriseImport.lookAtFrames({ ...framesRequest(call), signal: call.signal }) }))),
+  route("POST", "/api/reprise/frames", startsPrograms(startRepriseFrames)),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
