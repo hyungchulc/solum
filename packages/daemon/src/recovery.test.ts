@@ -114,7 +114,7 @@ describe("crash recovery endpoints", () => {
   });
 
   it("uses the notes folder of the user with the plugin that comes with Solum, and names that folder and never its own", async () => {
-    const notes = path.join(workspaceDir, "..", "My notes"), source = `solum:memory-plugin-markdown#${notes}`;
+    const notes = path.join(workspaceDir, "My notes"), source = `solum:memory-plugin-markdown#${notes}`;
     const { data: { included } } = await call("GET", "/api/memory/plugins");
     expect(included).toEqual([{ source: "solum:memory-plugin-markdown", id: "markdown-folder", name: "Markdown folder" }]);
     // A folder that is not there is a typing mistake, and nothing is made.
