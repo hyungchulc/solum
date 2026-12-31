@@ -50,15 +50,28 @@ export function partsOfTranscript(lines: readonly SpokenLine[], most = PART): Sp
 }
 
 const DECIDED = /\b(?:decided?|decision|agreed?|approved?|settled|we(?:'ll| will) go with|concluded)\b|결정|합의|승인|결론|하기로 (?:했|하)|決定|決め|合意|承認/i;
-const TO_DO = /\b(?:action items?|to-?dos?|follow(?:ing)? up|(?:i|we|you|he|she|they)(?:'ll| will)|needs? to|has to|have to|due|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|by tomorrow)\b|해야|하겠|할게|까지|담당|부탁|맡|までに|します|お願い|担当/i;
+// Not every "todo", which is "all" in Spanish and Portuguese.
+const TO_DO = /\b(?:action items?|to-dos?|(?:the|my|your|our) todos?|todo lists?|follow(?:ing)? up|(?:i|we|you|he|she|they)(?:'ll| will)|needs? to|has to|have to|due|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|by tomorrow)\b|해야|하겠|할게|까지|담당|부탁|맡|までに|します|お願い|担当/i;
 const NOTABLE = /\b(?:important|problem|issue|risk|goal|result|deadline|budget|launch|\d+ ?%)\b|중요|문제|위험|목표|결과|마감|예산|출시|重要|問題|目標|結果|締め切り|予算/i;
+
+/** The same in the other languages of the app. No native speaker has read these yet. `*` stands for any ending. */
+const heard = (words: string, chinese: string) => new RegExp(`(?<!\\p{L})(?:${words.replaceAll("*", "\\p{L}*")})(?!\\p{L})|${chinese}`, "iu");
+const ALSO_DECIDED = heard("beschlossen|beschluss|entschieden|entscheidung*|vereinbart|geeinigt|genehmigt"
+  + "|decidimos|decidido*|decisi[óo]n|acordamos|acordado|acuerdo|aprobamos|aprobad*|quedamos en|decis[ãa]o|combinamos|combinado|acordo|aprovamos|aprovad*"
+  + "|décid[ée]*|décidons|décision*|convenu*|approuv*|validé*", "决定|同意|批准|达成一致|達成共識|确定|確定");
+const ALSO_TO_DO = heard("muss|musst|müssen|müsst|ich werde|wir werden|kümmere|kümmert|kümmern|zuständig|zu erledigen|bis (?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|morgen)"
+  + "|(?:tengo|tienes|tiene|tenemos|tienen|hay) que|debe|deben|debemos|voy a|vamos a|me encargo|se encarga|para el (?:lunes|martes|miércoles|jueves|viernes|sábado|domingo)"
+  + "|(?:tenho|tem|temos|têm) que|preciso|precisa|precisam|precisamos|vou|responsável|até (?:segunda|terça|quarta|quinta|sexta|sábado|domingo|amanhã)"
+  + "|dois|doit|doivent|devons|il faut|je vais|on va|nous allons|s[’']occupe|à faire|(?:d[’']ici|avant) (?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|demain)", "需要|必须|必須|负责|負責|跟进|跟進|待办|待辦|我会|我會|我们会|我們會");
+const ALSO_NOTABLE = heard("wichtig*|problem*|risik*|ziel|ziele|ergebnis*|frist*|importante*|problema*|riesgo*|objetivo*|resultado*|plazo*|presupuesto*|lanzamiento*|risco*|prazo*|orçamento*|lançamento*"
+  + "|problème*|risque*|objectif*|résultat*|échéance*|délai*|lancement*", "问题|风险|風險|目标|结果|結果|截止|预算|預算|发布|發布");
 
 /** Without a model: sentences that sound like a decision or something to do. Nothing in it was not said, but it can miss things. */
 export function pickedNotes(lines: readonly SpokenLine[]): MeetingNotes {
   const notes: MeetingNotes = { decisions: [], todos: [], points: [] };
   for (const { speaker, text } of lines) {
     for (const sentence of text.split(/(?<=[.!?。！？])\s*(?=\S)/u)) {
-      const list = DECIDED.test(sentence) ? notes.decisions : TO_DO.test(sentence) ? notes.todos : NOTABLE.test(sentence) ? notes.points : undefined;
+      const list = DECIDED.test(sentence) || ALSO_DECIDED.test(sentence) ? notes.decisions : TO_DO.test(sentence) || ALSO_TO_DO.test(sentence) ? notes.todos : NOTABLE.test(sentence) || ALSO_NOTABLE.test(sentence) ? notes.points : undefined;
       if (list && list.length < MOST.items) list.push((speaker && `${speaker}: `) + sentence.trim().slice(0, MOST.length));
     }
   }

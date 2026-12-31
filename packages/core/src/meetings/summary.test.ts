@@ -75,3 +75,14 @@ describe("a summary", () => {
     expect([withSummary("", "New", "Summary"), withSummary("My notes\n", "New", "Summary"), summaryOf("x")]).toEqual(["## Summary\n\nNew\n", "My notes\n\n## Summary\n\nNew\n", ""]);
   });
 });
+
+it.each([
+  ["de", "Wir haben beschlossen, am Freitag zu liefern.", "Anna muss die Folien bis Montag schicken.", "Das Budget ist ein großes Problem.", "Guten Morgen zusammen."],
+  ["es", "Decidimos entregar el viernes.", "Ana tiene que enviar las diapositivas.", "El presupuesto es un riesgo.", "Buenos días a todos."],
+  ["pt-BR", "Ficou decidido entregar na sexta.", "A Ana precisa enviar os slides até segunda.", "O orçamento é um risco.", "Bom dia a todos."],
+  ["fr", "On a décidé de livrer vendredi.", "Anna doit envoyer les diapositives.", "Le délai est un problème.", "Bonjour à tous."],
+  ["zh-Hans", "我们决定周五交付。", "小王负责发送幻灯片。", "预算有风险。", "大家早上好。"],
+  ["zh-Hant", "我們決定週五交付。", "小王負責寄出投影片。", "預算有風險。", "大家早安。"],
+])("picks what was decided and what is to do without a model: %s", (_, decided, todo, point, rest) => {
+  expect(pickedNotes([{ ms: 0, speaker: "", text: [rest, decided, todo, point].join(" ") }])).toEqual({ decisions: [decided], todos: [todo], points: [point] });
+});
