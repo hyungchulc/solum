@@ -14,7 +14,7 @@ const basics = {
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
-    'When you ask Claude, Codex, Grok, Gemini or OpenCode, it gets your message, rules, and matching notes and records. With “Only on this computer”, no model elsewhere is asked.',
+    'When you ask Claude, Codex, Grok, Gemini or OpenCode, it gets your message, rules, and matching notes and records. With the preset “Only on this computer”, Auto asks no model elsewhere.',
     'These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage, Telegram and Slack, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists what went to a model, a tool, a messenger or an agent.',
     'Solum sends no problem reports. You make one, read it, and save or copy it.',
