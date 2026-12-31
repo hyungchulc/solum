@@ -487,7 +487,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (24)
+### 3.10 App plugins, devices & agent inbox (30)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
@@ -501,6 +501,12 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
+| POST | `/api/app-plugins/:id/importers/:importer` | yes | read | — | #194 | Gives a file to an importer and shows what it would add. Needs the current `X-Solum-Workspace`, like the next five |
+| POST | `/api/app-plugins/:id/import` | yes | write | — | #194 | Writes what the preview with this `receipt` has shown |
+| POST | `/api/app-plugins/:id/import/undo` | yes | write | — | #194 | Moves the records of the last import to the trash, but none that was changed or used since |
+| POST | `/api/app-plugins/:id/exporters/:exporter` | yes | read | — | #194 | Gives the records in `ids` to an exporter, without what is excluded, and answers with its file |
+| POST | `/api/app-plugins/:id/connectors/:connector/search` | yes | read | — | #194 | Asks a connector. The words leave this computer |
+| POST | `/api/app-plugins/:id/connectors/:connector/read` | yes | read | — | #194 | The text of one that was found |
 | GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
@@ -598,7 +604,7 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
 | POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (63)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (66)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -669,6 +675,9 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/reprise/import` | — | read | — | — | Reprise import progress |
 | POST | `/api/reprise/import` | — | write | — | — | Starts a Reprise import |
 | POST | `/api/reprise/size` | — | read | — | — | How much a Reprise import would bring, and the free space |
+| GET | `/api/reprise/frames` | — | read | — | — | Whether old screens may have only a small picture, and whether this Mac app can read the movies with the full-size ones |
+| POST | `/api/reprise/frames/size` | yes | read | — | no | What these pictures would take, from a few that are read and not kept |
+| POST | `/api/reprise/frames` | yes | write | — | no | Brings them up to `atMost` bytes, the size that was shown. Progress and stop as for an import |
 | DELETE | `/api/reprise/import/:id` | — | write | — | — | Stops a Reprise import |
 
 ---

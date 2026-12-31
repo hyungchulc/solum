@@ -33,7 +33,7 @@ import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMe
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport, RepriseSize,
+  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseFramesSize, RepriseImportState, RepriseMigrationReport, RepriseSize,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { WidgetSpec } from '../../../packages/core/src/types'
@@ -94,7 +94,7 @@ import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
-import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
@@ -195,7 +195,8 @@ export type HiddenKind = OutboundKind
 export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
-export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
+export interface PluginExportFile { name: string; contentBase64: string; records: number; keptBack: number }
+export type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -996,6 +997,13 @@ export const api = {
   switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
   allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
   removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
+  /** The content and the name of the file. The app does not know where it is, and nobody else does. */
+  previewPluginImport: (key:string,importer:string,name:string,contentBase64:string) => request<{preview:PluginImportPreview}>('app-plugins/'+id(key)+'/importers/'+id(importer),'POST',{name,contentBase64},undefined,ASKED),
+  writePluginImport: (key:string,receipt:string) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key)+'/import','POST',{receipt},undefined,ASKED),
+  undoPluginImport: (key:string) => request<{undone:number;kept:number;plugin:AppPluginInfo}>('app-plugins/'+id(key)+'/import/undo','POST',{},undefined,ASKED),
+  exportWithPlugin: (key:string,exporter:string,ids:string[]) => request<{file:PluginExportFile}>('app-plugins/'+id(key)+'/exporters/'+id(exporter),'POST',{ids},undefined,ASKED),
+  searchPluginConnector: (key:string,connector:string,query:string) => request<{hits:PluginConnectorHits}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/search','POST',{query},undefined,ASKED),
+  readPluginConnector: (key:string,connector:string,item:string) => request<{read:{text:string;more:boolean}}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/read','POST',{item},undefined,ASKED),
   runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
   /** With an action, what was pressed or sent in it. */
   openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
@@ -1292,6 +1300,10 @@ export const api = {
   /** How much an import would bring. No key goes along. */
   repriseSize:async(sourcePath:string) => (await post<{size:RepriseSize}>('reprise/size',{sourcePath})).size,
   startRepriseImport:async(input:{sourcePath:string;recoveryKey?:string;withFiles:boolean;language:Language}) => (await post<{import:RepriseImportState}>('reprise/import',input)).import,
+  /** Whether old screens may have only a small picture, and whether this solumd can read the movies with the large ones. */
+  repriseFrames:async() => (await request<{frames:{left:boolean;here:boolean}}>('reprise/frames')).frames,
+  repriseFramesSize:async(input:{sourcePath:string;recoveryKey?:string}) => (await request<{size:RepriseFramesSize}>('reprise/frames/size','POST',input,undefined,ASKED)).size,
+  startRepriseFrames:async(input:{sourcePath:string;recoveryKey?:string;atMost:number}) => (await request<{import:RepriseImportState}>('reprise/frames','POST',input,undefined,ASKED)).import,
   stopRepriseImport:async(which:string) => (await request<{import:RepriseImportState|null}>('reprise/import/'+id(which),'DELETE')).import,
 }
 

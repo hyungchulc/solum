@@ -87,6 +87,7 @@ export const deviceNoteId = (device: string, key: string, text: string) => `devi
 const NO_TEXT: Record<Language, string> = {
   en: "(There is no text of “{name}” yet.)", ko: "(“{name}”의 글이 아직 없습니다.)", ja: "（「{name}」の文字はまだありません。）", "zh-Hans": "（“{name}”还没有文字。）", "zh-Hant": "（「{name}」還沒有文字。）",
   es: "(Todavía no hay texto de «{name}».)", "pt-BR": "(Ainda não há texto de “{name}”.)", fr: "(Il n’y a pas encore de texte de « {name} ».)", de: "(Von „{name}“ gibt es noch keinen Text.)",
+  sv: "(Det finns ingen text av ”{name}” ännu.)",
 };
 const gone = () => new DeviceFileRefusal("gone", "There is no such file on its way. Start it again.");
 const noRoom = () => new DeviceFileRefusal("no_room", "There is not enough free space on the computer.");

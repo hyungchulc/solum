@@ -13,13 +13,13 @@ export interface SpokenLine {
 
 /** The heading that the transcript stands under, in each language of the app. Under any other one, it is ordinary text. */
 export const TRANSCRIPT_HEADINGS = {
-  en: "Transcript", ko: "대화 내용", ja: "文字起こし", "zh-Hans": "文字稿", "zh-Hant": "逐字稿", es: "Transcripción", "pt-BR": "Transcrição", fr: "Transcription", de: "Transkript",
+  en: "Transcript", ko: "대화 내용", ja: "文字起こし", "zh-Hans": "文字稿", "zh-Hant": "逐字稿", es: "Transcripción", "pt-BR": "Transcrição", fr: "Transcription", de: "Transkript", sv: "Transkription",
 } as const satisfies Record<Language, string>;
 /** Stands in a transcript where a part of the recording gave no text. */
 export const MISSING_PARTS: Record<Language, string> = {
   en: "(This part could not be transcribed.)", ko: "(이 부분은 받아쓰지 못했습니다.)", ja: "（この部分は文字に起こせませんでした。）",
   "zh-Hans": "（这一部分无法转写。）", "zh-Hant": "（這一段無法轉成文字。）", es: "(Esta parte no se pudo transcribir.)", "pt-BR": "(Não foi possível transcrever esta parte.)",
-  fr: "(Cette partie n’a pas pu être transcrite.)", de: "(Dieser Teil konnte nicht transkribiert werden.)",
+  fr: "(Cette partie n’a pas pu être transcrite.)", de: "(Dieser Teil konnte nicht transkribiert werden.)", sv: "(Den här delen kunde inte transkriberas.)",
 };
 export const TRANSCRIPT_LIMITS = { characters: 2_000_000, lines: 20_000 };
 
@@ -123,7 +123,7 @@ export function withTranscript(body: string, lines: readonly SpokenLine[], headi
 
 /** The summary of a meeting stands above its transcript, under its own heading. */
 export const SUMMARY_HEADINGS = {
-  en: "Summary", ko: "요약", ja: "要約", "zh-Hans": "摘要", "zh-Hant": "摘要", es: "Resumen", "pt-BR": "Resumo", fr: "Résumé", de: "Zusammenfassung",
+  en: "Summary", ko: "요약", ja: "要約", "zh-Hans": "摘要", "zh-Hant": "摘要", es: "Resumen", "pt-BR": "Resumo", fr: "Résumé", de: "Zusammenfassung", sv: "Sammanfattning",
 } as const satisfies Record<Language, string>;
 
 /** The summary, and where its first letter is in the text of the record. */
