@@ -1,17 +1,27 @@
 #!/usr/bin/env node
 // Local headless macOS .app + .dmg builder without Finder AppleScript.
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { constants, existsSync, realpathSync } from 'node:fs';
-import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { constants, realpathSync } from 'node:fs';
+import { link, mkdir, mkdtemp, open, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NODE_RELEASE } from './stage-node.mjs';
 import { captureStageConfig, signCaptureCopy, stageCaptureVerifier, verifyMachO } from './capture-signed-stage.mjs';
+import {
+  assertManifest, buildProjects, canonicalDir, exactVersion, infoOf, installedTauri, nodeArchiveUrl as archiveUrl, PARTS,
+  partsManifest, partsOverlay, regularHash, same, selectedArchive, stageParts, unchanged, verifyCli, withStage,
+} from './package-parts.mjs';
+export { resolveTauriCommand } from './package-parts.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+// The two small Swift programs of the Mac app, which solumd starts itself.
+const helpers = {
+  speech: { product: 'solum-local-speech-file', source: 'native/macos-speech' },
+  capture: { product: 'solum-native-capture', source: 'native/macos-capture' },
+};
+const helperMaxBytes = 64 * 1024 * 1024;
+const macParts = [...PARTS, ...Object.keys(helpers)];
 
 export function macTargetForArch(arch = process.arch) {
   if (arch === 'arm64') return 'darwin-arm64';
@@ -25,10 +35,10 @@ export function dmgArchLabel(arch = process.arch) {
 }
 export function nodeArchiveUrl(target) {
   if (!target.startsWith('darwin-') || !Object.hasOwn(NODE_RELEASE.targets, target)) throw new Error(`Unknown Node target: ${target}`);
-  return `https://nodejs.org/dist/v${NODE_RELEASE.version}/node-v${NODE_RELEASE.version}-${target}.tar.gz`;
+  return archiveUrl(target);
 }
 export function bundleOverlayConfig(stagedRelDir) {
-  return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon', [`${stagedRelDir}/speech`]: 'speech', [`${stagedRelDir}/capture`]: 'capture' } } };
+  return partsOverlay(stagedRelDir, macParts);
 }
 /**
  * Pure preflight for the build with a team signature. It does not search the
@@ -55,11 +65,6 @@ export function captureSigningPlan(env = process.env) {
     ],
   };
 }
-export function resolveTauriCommand({ localBin, hasCargoTauri = false } = {}) {
-  if (localBin) return { bin: localBin, args: [] };
-  if (hasCargoTauri) return { bin: 'cargo', args: ['tauri'] };
-  throw new Error('Install the exact Tauri CLI version locally before building (no automatic download).');
-}
 export function buildHdiutilArgs({ volumeName = 'Solum', stagingDir, dmgPath }) {
   if (!stagingDir || !dmgPath) throw new Error('stagingDir and dmgPath are required');
   return ['create', '-volname', volumeName, '-srcfolder', stagingDir, '-format', 'UDZO', dmgPath];
@@ -78,33 +83,6 @@ export function parseArgs(argv, env = process.env) {
   return opts;
 }
 
-const infoOf = async path => lstat(path, { bigint: true }).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-const same = (a, b) => a && b && a.dev === b.dev && a.ino === b.ino;
-const unchanged = (a, b) => same(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
-async function canonicalDir(path) {
-  const info = await infoOf(path);
-  if (!info?.isDirectory() || await realpath(path) !== path) throw new Error(`Expected a canonical directory: ${path}`);
-  return info;
-}
-async function regularHash(path, withIdentity = false) {
-  const before = await infoOf(path);
-  if (!before?.isFile() || await realpath(path) !== path) throw new Error(`Expected a canonical regular file: ${path}`);
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const opened = await file.stat({ bigint: true });
-    if (!opened.isFile() || !unchanged(before, opened)) throw new Error(`File changed: ${path}`);
-    const hash = createHash('sha256');
-    for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk);
-    if (!unchanged(opened, await file.stat({ bigint: true })) || !unchanged(opened, await infoOf(path))) throw new Error(`File changed: ${path}`);
-    return { sha256: hash.digest('hex'), size: Number(opened.size), executable: (opened.mode & 0o111n) !== 0n, ...(withIdentity && { identity: opened }) };
-  } finally { await file.close(); }
-}
-// The two small Swift programs of the Mac app, which solumd starts itself.
-const helpers = {
-  speech: { product: 'solum-local-speech-file', source: 'native/macos-speech' },
-  capture: { product: 'solum-native-capture', source: 'native/macos-capture' },
-};
-const helperMaxBytes = 64 * 1024 * 1024;
 
 // SwiftPM's dependency-free helper is built inside the owned staging root.
 // A thin 64-bit executable for the selected architecture is required; no
@@ -138,45 +116,14 @@ async function stageHelper(name, { repoDir, stagedDir, arch, run, env }) {
   await writeFile(join(dest, product), bytes, { flag: 'wx', mode: 0o755 });
 }
 
-/** Compare every staged file and directory, not only two sentinel filenames. */
+/** The parts of every system, and the two helpers. */
 async function resourceManifest(root) {
-  const entries = new Map();
-  async function walk(path, name) {
-    await canonicalDir(path);
-    entries.set(name, { directory: true });
-    for (const entry of (await readdir(path)).sort()) {
-      const child = join(path, entry), childName = `${name}/${entry}`, info = await infoOf(child);
-      if (info?.isDirectory()) await walk(child, childName);
-      else entries.set(childName, await regularHash(child));
-    }
-  }
-  for (const name of ['runtime', 'daemon', ...Object.keys(helpers)]) await walk(join(root, name), name);
-  const executable = entries.get('runtime/bin/node');
+  const entries = await partsManifest(root, 'darwin', macParts);
   for (const [name, { product }] of Object.entries(helpers)) {
     const helper = entries.get(`${name}/bin/${product}`);
     if (!helper?.size || !helper.executable) throw new Error(`Required staged ${name} helper is missing or invalid.`);
   }
-  if (!executable?.size || !executable.executable || !entries.get('runtime/LICENSE')?.size || !entries.get('runtime/runtime.json')?.size || !entries.get('daemon/daemon/dist/server.js')?.size) throw new Error('Required staged runtime or daemon resources are missing or invalid.');
   return entries;
-}
-function assertManifest(expected, actual) {
-  if (expected.size !== actual.size) throw new Error('Bundled resource manifest does not match staging.');
-  for (const [name, value] of expected) if (JSON.stringify(value) !== JSON.stringify(actual.get(name))) throw new Error(`Bundled resource does not match staging: ${name}`);
-}
-async function removeOwned(path, identity) {
-  if (identity && same(identity, await infoOf(path))) await rm(path, { recursive: identity.isDirectory(), force: true });
-}
-async function selectedArchive(target, explicitArchive) {
-  const archive = explicitArchive ? resolve(explicitArchive) : join(tmpdir(), 'solum-node-cache', `node-v${NODE_RELEASE.version}-${target}.tar.gz`);
-  if (!(await infoOf(archive))?.isFile()) throw new Error(`Supply the pinned Node archive with --node-archive (or place it in the cache). ${nodeArchiveUrl(target)}`);
-  // stage-node validates the pinned size and SHA-256 of one no-follow snapshot.
-  return archive;
-}
-function verifyCli(command, version, run, cwd) {
-  if (!version || !exactVersion.test(version)) throw new Error('Set --tauri-cli-version to the exact installed CLI version (for example X.Y.Z).');
-  const output = String(run(command.bin, [...command.args, '--version'], { cwd, encoding: 'utf8' })).trim();
-  const found = /^(?:tauri-cli|tauri)\s+(\S+)$/.exec(output)?.[1];
-  if (found !== version) throw new Error(`Tauri CLI version mismatch: expected ${version}.`);
 }
 
 /** The command seam is for synthetic tests; production uses the real local tools. */
@@ -196,38 +143,18 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
   // Refuse existing output, even a dangling link. Do not make the parent until needed.
   if (await infoOf(requested)) throw new Error(`Output already exists: ${requested}`);
   if (!opts.tauriVersion || !exactVersion.test(opts.tauriVersion)) throw new Error('Set --tauri-cli-version to the exact installed CLI version.');
-  const lock = join(tauriDir, '.solum-local-build.lock');
-  try { await mkdir(lock, { mode: 0o700 }); } // exclusive; another build or stale lock is never removed
-  catch (error) { if (error.code === 'EEXIST') throw new Error(`Another local build or stale lock exists: ${lock}`); throw error; }
-  const lockId = await infoOf(lock);
-  let stagedDir, stagedId, overlayPath, overlayId, dmgStageDir, dmgStageId, temporaryDir, temporaryId;
-  try {
-    const localBin = join(desktop, 'node_modules', '.bin', 'tauri');
-    let hasCargoTauri = false;
-    if (!existsSync(localBin)) try { run('cargo', ['tauri', '--version'], { cwd: desktop, stdio: 'ignore' }); hasCargoTauri = true; } catch { /* no installed CLI */ }
-    const tauriCmd = resolveTauriCommand({ localBin: existsSync(localBin) ? localBin : undefined, hasCargoTauri });
-    verifyCli(tauriCmd, opts.tauriVersion, run, desktop);
+  return withStage(tauriDir, async ({ own, stage, overlay }) => {
+    const tauriCmd = installedTauri(desktop, opts.tauriVersion, run);
     const archivePath = await selectedArchive(target, opts.nodeArchive);
-    // The website is not bundled by this command. Keep the initial build limited to
-    // the desktop and daemon graph; pnpm's workspace lock verification is unchanged.
-    if (!opts.skipBuild) run('pnpm', [
-      '--recursive', '--filter', '@solum/core', '--filter', '@solum/daemon', '--filter', '@solum/desktop', 'build',
-    ], { cwd: repoDir, stdio: 'inherit' });
-    stagedDir = await mkdtemp(join(tauriDir, '.solum-local-stage-')); stagedId = await infoOf(stagedDir);
-    const stageNode = join(repoDir, 'scripts', 'stage-node.mjs'), stageDaemon = join(repoDir, 'scripts', 'stage-daemon.mjs');
-    run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime')], { cwd: repoDir, stdio: 'inherit' });
-    run(process.execPath, [stageDaemon, join(stagedDir, 'daemon')], { cwd: repoDir, stdio: 'inherit' });
+    if (!opts.skipBuild) buildProjects(repoDir, run);
+    const { dir: stagedDir, name: stagedName } = await stage();
+    stageParts({ repoDir, target, archive: archivePath, into: stagedDir, run });
     for (const name of Object.keys(helpers)) await stageHelper(name, { repoDir, stagedDir, arch, run, env: buildEnv });
     const captureStage = capture ? await stageCaptureVerifier({repoDir:await realpath(repoDir),stagedDir,arch,run,env:buildEnv}) : null;
     const expected = await resourceManifest(stagedDir);
-    overlayPath = `${stagedDir}.json`;
-    const overlayFile = await open(overlayPath, 'wx', 0o600);
-    try {
-      overlayId = await overlayFile.stat({ bigint: true });
-      const overlay=bundleOverlayConfig(basename(stagedDir));
-      if(capture) overlay.bundle.macOS={signingIdentity:'-'};
-      await overlayFile.writeFile(JSON.stringify(overlay, null, 2) + '\n');
-    } finally { await overlayFile.close(); }
+    const overlayConfig=bundleOverlayConfig(stagedName);
+    if(capture) overlayConfig.bundle.macOS={signingIdentity:'-'};
+    const overlayPath = await overlay(stagedDir, overlayConfig);
     // Tauri build only .app, not Finder DMG scripting. No mutable dlx fallback.
     verifyCli(tauriCmd, opts.tauriVersion, run, desktop);
     run(tauriCmd.bin, [...tauriCmd.args, 'build', '--bundles', 'app', '--config', overlayPath], { cwd: desktop, env:buildEnv, stdio: 'inherit' });
@@ -237,7 +164,7 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     // Never modify the original built bundle after verification. An explicit
     // capture profile signs only the private DMG staging copy.
     const tempRoot = await realpath(tmpdir());
-    dmgStageDir = await mkdtemp(join(tempRoot, 'solum-dmg-stage-')); dmgStageId = await infoOf(dmgStageDir);
+    const dmgStageDir = await mkdtemp(join(tempRoot, 'solum-dmg-stage-')); own(dmgStageDir, await infoOf(dmgStageDir));
     const stagedApp = join(dmgStageDir, 'Solum.app');
     run('ditto', [appPath, stagedApp], { stdio: 'inherit' });
     await canonicalDir(stagedApp);
@@ -254,7 +181,7 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     await mkdir(dirname(requested), { recursive: true });
     const parent = await realpath(dirname(requested)), parentId = await canonicalDir(parent), dmgPath = join(parent, basename(requested));
     if (await infoOf(dmgPath)) throw new Error(`Output already exists: ${requested}`);
-    temporaryDir = await mkdtemp(join(parent, '.solum-dmg-')); temporaryId = await infoOf(temporaryDir);
+    const temporaryDir = await mkdtemp(join(parent, '.solum-dmg-')); own(temporaryDir, await infoOf(temporaryDir));
     const temporary = join(temporaryDir, 'image.dmg');
     run('hdiutil', buildHdiutilArgs({ volumeName: 'Solum', stagingDir: dmgStageDir, dmgPath: temporary }), { stdio: 'inherit' });
     // Confirm the completed image before any public name is created.
@@ -276,15 +203,7 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     const parentHandle = await open(parent, constants.O_RDONLY);
     try { await parentHandle.sync(); } finally { await parentHandle.close(); }
     return { appPath, ...(capture&&{appPathIsUnsignedBuild:true,capturePackage:'team-signed'}), dmgPath, sizeBytes: verified.size, sha256: verified.sha256 };
-  } finally {
-    // Attempt each owned cleanup even if another removal fails. The lock is
-    // released last, after the private build resources have been handled.
-    let cleanupError;
-    for (const [path, identity] of [[temporaryDir, temporaryId], [dmgStageDir, dmgStageId], [overlayPath, overlayId], [stagedDir, stagedId], [lock, lockId]]) {
-      try { await removeOwned(path, identity); } catch (error) { cleanupError ??= error; }
-    }
-    if (cleanupError) throw cleanupError;
-  }
+  });
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

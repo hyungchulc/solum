@@ -20,7 +20,7 @@ async function stop() {
 }
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-tidy-"));
-  vi.stubEnv("HOME", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("SOLUM_CREDENTIALS", "file");
+  vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("SOLUM_CREDENTIALS", "file");
   await start();
 });
 afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });

@@ -355,7 +355,58 @@ pnpm build:linux:local --output /absolute/path/to/new-folder \
 This needs Rust and the packages that Tauri names for Linux, but no Tauri CLI. The folder has the
 places of a Linux package: the app looks for `runtime` and `daemon` in `../lib/Solum` beside its own
 folder. It can be moved. The computer that runs it needs `libwebkit2gtk-4.1-0` and `libgtk-3-0`.
-Installers are [#762](https://github.com/hyungchulc/solum/issues/762).
+
+### Packages for Linux
+
+```sh
+cargo install tauri-cli --version 2.13.1 --locked
+pnpm build:linux:package --tauri-cli-version 2.13.1 \
+  --node-archive /absolute/path/to/node-v24.24.0-linux-x64.tar.gz \
+  --kinds deb,appimage,rpm --output /absolute/path/to/new-folder
+```
+
+This makes unsigned packages with Tauri's own bundler ([#762](https://github.com/hyungchulc/solum/issues/762)): the `.deb` and
+the AppImage, and the `.rpm` when it is named. At the end it prints for each file its kind, size and SHA-256, as
+[the feed](updates.md#linux) needs them. It publishes nothing.
+
+- **Build on the oldest Ubuntu that Solum supports, 22.04.** A program that was built on a newer one asks for a newer
+  glibc and does not start on the older. It needs what CI installs
+  (`.github/workflows/linux-packages.yml`), and `rpm` and `cpio` to look into a `.rpm`.
+- **One place for all systems.** `scripts/package-parts.mjs` has what the builds for a Mac and for Linux share: the check of
+  the Tauri CLI, the archive of Node, the staging, the comparison of every file, the lock, and the search for traces. A build
+  for Windows can use the same. It needs `win-x64` in `stage-node.mjs`, which comes with #757.
+- **Each finished file is opened again.** Every file of `runtime` and `daemon` has to be there with the same bytes and nothing
+  more, Node has to start, the `.deb` has to ask for the packages below and to have no script of its own, and everybody
+  has to be able to read what is in it. In the AppImage, Node may differ from the staged one, because the tool that makes the
+  AppImage may write into programs. It has to start there too.
+- **Nothing of the computer that built it** ([release checklist](release-checklist.md)): no path of its home folder, of the
+  checkout or of Cargo and no name of the computer is anywhere in a package, and no other home folder and no key in
+  what is Solum's own. Rust would write such paths into the program, so the build gives them other names
+  (`--remap-path-prefix`). The page is searched before it is packed, because it is compressed in the program.
+- **What the build downloads:** the bundler gets its tools for the AppImage from the internet, and nobody here checks them
+  against a checksum. That is good enough for a test, and has to be settled before an AppImage is released.
+- When two builds run in one checkout, the second one stops.
+
+**What a computer needs to run Solum:**
+
+| | On Ubuntu | Without it |
+| --- | --- | --- |
+| WebKitGTK and GTK | `libwebkit2gtk-4.1-0` (2.38 or newer), `libgtk-3-0` | Solum does not start. The `.deb` brings them, the AppImage has them in it |
+| The library of the tray | `libayatana-appindicator3-1` | No icon ([below](#linux-tray)). The `.deb` brings it. GNOME needs an extension as well, which Ubuntu has |
+| The program that reaches the keyring | `libsecret-tools` (`secret-tool`) | Solum keeps passwords in a file that only you can read. The `.deb` brings it. With the AppImage you install it yourself |
+| A keyring | GNOME Keyring, KWallet or KeePassXC. A desktop has one already, so the `.deb` does not ask for one | As above |
+| FUSE 2, only for the AppImage | `libfuse2`, since 24.04 `libfuse2t64` | It does not start. `--appimage-extract-and-run` does without |
+
+**Test packages from CI.** On GitHub under Actions, *Linux test packages*, **Run workflow** builds all three and keeps them for five
+days. Then it tries the `.deb` and the AppImage on Ubuntu 22.04 and 24.04, with a virtual screen and a home folder with a
+space and Korean letters (`scripts/try-linux-package.mjs`): install, start, wait until the service is ready, close the
+window, see that no process is left, start again with a record there. The `.deb` is put over an older one while Solum runs, and
+is removed at the end. `~/.solum` has to be there after that. The service of the app answers nobody but the app, so the
+solumd of the package writes the record and reads it while the app is closed. The `.rpm` is only built and opened.
+The workflow is new and **has not run yet**, so no package was started before this was written.
+
+**An update while Solum runs** changes nothing in the running one. The next start is the new version, with the same
+workspace. There is no script in the package that ends anything.
 
 **What solumd gets of the session.** It starts with an empty environment, as on a Mac, and gets in
 addition the settings that `linux_session.rs` lists: the bus of the session (without it the keyring
@@ -370,7 +421,7 @@ home folder asks it to show its window and ends. While the first is ending, the 
 `kill -9`. On Wayland the window comes to the front only when the desktop gave the second start a
 token for that, which starts from a terminal do not have.
 
-**The tray.** Solum asks for the library of the icons (`libayatana-appindicator3` or
+<a id="linux-tray"></a>**The tray.** Solum asks for the library of the icons (`libayatana-appindicator3` or
 `libappindicator3`) before it makes one, because the crate for them ends the program when it is
 missing. Without it Solum runs without an icon. When the window is closed, Solum asks the desktop
 whether anything shows such icons (`IsStatusNotifierHostRegistered`). If so, the window hides. If

@@ -46,6 +46,8 @@ test('the header of a helper must match the selected architecture and file type'
   assert.throws(() => verifyMachO(library, 'arm64'), /Mach-O/);
 });
 
+// The package is made on a Mac alone. What it is made of here has links and modes that Windows does not have.
+const onUnix = { skip: process.platform === 'win32' && 'Only a Mac makes the package' };
 function fixture(t, variant = '') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'solum-release-fixture-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -150,7 +152,7 @@ test('capture signing plan is exact, local/production mutually exclusive and req
   for (const value of ['', 'adhoc', 'AAAAA1234"', 'AAAAA1234\n', 'aaaaa12345'])
     assert.throws(() => captureSigningPlan({ SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: value }), /exactly one/);
 });
-test('capture signing profiles are never used without the exact certificate', async t => {
+test('capture signing profiles are never used without the exact certificate', onUnix, async t => {
   const f = fixture(t);
   for (const env of [
     { SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: 'ABCDE12345' },
@@ -163,7 +165,7 @@ test('capture signing profiles are never used without the exact certificate', as
   }
 });
 
-test('fake success: verifies staged resources, stages image privately, publishes without overwrite', async t => {
+test('fake success: verifies staged resources, stages image privately, publishes without overwrite', onUnix, async t => {
   const f = fixture(t), receipt = await f.build();
   assert.equal(readFileSync(f.output, 'utf8'), 'synthetic image'); assert.equal(receipt.dmgPath, f.output); assert.equal(receipt.sizeBytes, 15); assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
   assert.ok(f.commands.some(([bin, op]) => bin === 'hdiutil' && op === 'verify'));
@@ -171,7 +173,7 @@ test('fake success: verifies staged resources, stages image privately, publishes
   assert.equal(statSync(join(f.tauri, 'target/release/bundle/macos/Solum.app/Contents/Resources/capture/bin/solum-native-capture')).mode & 0o777, 0o755);
   f.preserved();
 });
-test('initial local app build selects only bundled desktop/core/daemon projects', async t => {
+test('initial local app build selects only bundled desktop/core/daemon projects', onUnix, async t => {
   const f = fixture(t);
   await f.build(false);
   assert.deepEqual(f.commands.filter(([bin]) => bin === "pnpm"), [
@@ -181,25 +183,25 @@ test('initial local app build selects only bundled desktop/core/daemon projects'
   f.preserved();
 });
 for (const [variant, pattern] of [ ['speech-build', /fake Swift failure/], ['speech-escape', /escaped private staging/], ['speech-missing', /canonical executable/], ['speech-arch', /selected architecture/], ['speech-bundle', /speech helper is missing or invalid/], ['capture-build', /fake Swift failure/], ['capture-escape', /escaped private staging/], ['capture-missing', /canonical executable capture/], ['capture-arch', /selected architecture/], ['capture-bundle', /capture helper is missing or invalid/], ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {
-  test(`fake failure: ${variant} preserves existing work and never publishes a partial image`, async t => {
+  test(`fake failure: ${variant} preserves existing work and never publishes a partial image`, onUnix, async t => {
     const f = fixture(t, variant); await assert.rejects(f.build(), pattern);
     if (variant === 'output-race') assert.equal(readFileSync(f.output, 'utf8'), 'other writer'); else assert.equal(existsSync(f.output), false);
     f.preserved();
   });
 }
-test('existing output (including dangling link) and pre-existing build lock refuse before commands', async t => {
+test('existing output (including dangling link) and pre-existing build lock refuse before commands', onUnix, async t => {
   const f = fixture(t); f.put(f.output, 'existing'); await assert.rejects(f.build(), /already exists/); assert.equal(readFileSync(f.output, 'utf8'), 'existing');
   rmSync(f.output); symlinkSync(join(f.root, 'missing'), f.output); await assert.rejects(f.build(), /already exists/); rmSync(f.output);
   const lock = join(f.tauri, '.solum-local-build.lock'); f.put(join(lock, 'owner'), 'prior owner'); await assert.rejects(f.build(), /stale lock/);
   assert.equal(readFileSync(join(lock, 'owner'), 'utf8'), 'prior owner'); assert.equal(f.commands.length, 0);
 });
-test('cleanup does not remove a replaced staging directory', async t => {
+test('cleanup does not remove a replaced staging directory', onUnix, async t => {
   const f = fixture(t, 'stage-replaced'); await assert.rejects(f.build(), /fake staging replacement/);
   const paths = readdirSync(f.tauri).filter(name => name.startsWith('.solum-local-stage-'));
   assert.equal(paths.length, 1); assert.equal(readFileSync(join(f.tauri, paths[0], 'other-owner'), 'utf8'), 'not ours');
   assert.equal(existsSync(join(f.tauri, '.solum-local-build.lock')), false); assert.equal(existsSync(f.output), false);
 });
-test('entry guard follows an invocation alias instead of silently succeeding', t => {
+test('entry guard follows an invocation alias instead of silently succeeding', onUnix, t => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'solum-entry-alias-'))); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const alias = join(dir, 'alias.mjs'); symlinkSync(fileURLToPath(new URL('./build-mac-local.mjs', import.meta.url)), alias);
   const result = spawnSync(process.execPath, [alias, '--unknown'], { encoding: 'utf8' });
@@ -208,7 +210,7 @@ test('entry guard follows an invocation alias instead of silently succeeding', t
 
 const signedEnv={SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID:'ABCDE12345',APPLE_SIGNING_IDENTITY:'not selected'};
 const signedArgs=['--capture-identity','A'.repeat(40)];
-test('explicit signed package fake: exact nested roles, outer last, verified before image',async t=>{
+test('explicit signed package fake: exact nested roles, outer last, verified before image',onUnix, async t=>{
   const f=fixture(t), receipt=await f.build(false,signedEnv,signedArgs);
   assert.equal(receipt.capturePackage,'team-signed');
   assert.equal(receipt.appPathIsUnsignedBuild,true);
@@ -219,11 +221,11 @@ test('explicit signed package fake: exact nested roles, outer last, verified bef
   assert.equal(f.commands.filter(c=>c[0].endsWith('/verify-signature')).length,7);
   f.preserved();
 });
-for(const variant of ['capture-sign-failure','capture-static-refusal'])test('signed package refusal '+variant,async t=>{
+for(const variant of ['capture-sign-failure','capture-static-refusal'])test('signed package refusal '+variant,onUnix, async t=>{
   const f=fixture(t,variant);await assert.rejects(f.build(false,signedEnv,signedArgs));
   assert.equal(existsSync(f.output),false);assert.ok(!f.commands.some(c=>c[0]==='hdiutil'));f.preserved();
 });
-test('explicit certificate required, no skip-build or identity-only selection',async t=>{
+test('explicit certificate required, no skip-build or identity-only selection',onUnix, async t=>{
   const f=fixture(t);
   await assert.rejects(f.build(true,signedEnv,signedArgs),/fresh build/);
   await assert.rejects(f.build(false,{},signedArgs),/explicit capture signing profile/);

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
-import { BRIDGE_PORT, DEVICE_RIGHTS, DeviceFileRefusal, reasonOf, textOf, told, type DeviceDoor, type DeviceFileWhy, type DeviceRight, type Devices, type SolumText } from "@solum/core";
+import { BRIDGE_PORT, DEVICE_KINDS, DEVICE_RIGHTS, DeviceFileRefusal, DeviceRecordRefusal, reasonOf, textOf, told, type DeviceDoor, type DeviceFileWhy, type DeviceRecordChange, type DeviceRecordWhy, type DeviceRight, type Devices, type SolumText } from "@solum/core";
 import { ChatRefused, type DeviceChat } from "./deviceChat.js";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
 import type { DevicesAwake } from "./devicesAwake.js";
-import { asObject, InputError, optBoolean, optString, optStrings, reqString, type Input } from "./validate.js";
+import { asObject, InputError, optBoolean, optCount, optEnum, optString, optStrings, reqString, type Input } from "./validate.js";
 
 /** Connections, times and tries are those of the inbox for agents. */
 const { connections: MOST, headersMs, requestMs, connectionMs, wrong, requests } = INBOX_SERVER_LIMITS;
@@ -24,7 +24,7 @@ const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(d
     method: "POST", right: "files", run: (devices, device, body) => {
       const { size } = body;
       if (typeof size !== "number") throw new InputError("size must be a number.");
-      return devices.startFile(device, { key: reqString(body, "key"), name: reqString(body, "name"), size, text: optString(body, "text"), note: optString(body, "note"), keepPlace: optBoolean(body, "keepPlace") });
+      return devices.startFile(device, { key: reqString(body, "key"), name: reqString(body, "name"), size, text: optString(body, "text"), note: optString(body, "note"), keepPlace: optBoolean(body, "keepPlace"), spoken: optBoolean(body, "spoken") });
     },
   },
   "/v1/done": {
@@ -39,6 +39,10 @@ const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(d
 /** One file that is on its way: how far it is, the next part of it, its end, or that it is not to come any more. */
 const FILE = /^\/v1\/files\/([0-9a-f]{32})(\/done)?$/;
 const FILE_STATUS: Record<DeviceFileWhy, number> = { gone: 404, offset: 409, damaged: 409, too_large: 413, place: 415, too_many: 429, day_full: 429, no_room: 507 };
+
+/** One record. What stands there is only an id, whatever it is. */
+const RECORD = /^\/v1\/records\/([^/]+)$/;
+const RECORD_STATUS: Record<DeviceRecordWhy, number> = { gone: 404, not_now: 409, changed: 409, read_only: 409, not_whole: 409, tag: 409 };
 
 /** An app that is newer than this Solum hears what it can ask for. */
 class UnknownRight extends InputError {}
@@ -193,7 +197,10 @@ export class DeviceServer {
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse, server: http.Server) {
     let status = 200, body: object, headers: http.OutgoingHttpHeaders = {};
-    const clocks = this.clocks.get(req.socket)!, over = setTimeout(() => req.socket.end("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n", () => req.socket.destroy()), requestMs);
+    const clocks = this.clocks.get(req.socket)!, over = setTimeout(() => {
+      if (res.headersSent) req.socket.destroy();
+      else req.socket.end("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n", () => req.socket.destroy());
+    }, requestMs);
     clocks.asked = over;
     req.once("end", () => clearTimeout(over));
     try {
@@ -204,17 +211,22 @@ export class DeviceServer {
       else if (error instanceof DeviceFileRefusal) {
         status = FILE_STATUS[error.why];
         if (error.more.again !== undefined) headers = { "Retry-After": `${Math.ceil(error.more.again / 1000)}` };
-      } else if (error instanceof InputError || error instanceof TypeError) status = 400;
+      } else if (error instanceof DeviceRecordRefusal) status = RECORD_STATUS[error.why];
+      else if (error instanceof InputError || error instanceof TypeError) status = 400;
       else { console.error(error); status = 500; }
       body = { error: status === 500 ? "Internal error." : (error as Error).message, ...(error instanceof UnknownRight && { knows: DEVICE_RIGHTS }),
-        ...(error instanceof DeviceFileRefusal && { why: error.why, ...(error.more.at !== undefined && { at: error.more.at }) }), ...(error instanceof ChatRefused && error.said) };
+        ...(error instanceof DeviceFileRefusal && { why: error.why, ...(error.more.at !== undefined && { at: error.more.at }) }), ...(error instanceof ChatRefused && error.said),
+        ...(error instanceof DeviceRecordRefusal && { why: error.why, ...error.more }) };
     }
     const text = JSON.stringify(body), always = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" };
     // The device has kept the answer with this mark, so it need not come again over a phone line when nothing is different.
     const mark = status === 200 && req.method === "GET" ? `"${createHash("sha256").update(text).digest("base64url")}"` : undefined, same = mark !== undefined && marksOf(req).includes(mark);
-    if (same) res.writeHead(304, { ...always, ETag: mark }).end();
-    else res.writeHead(status, { ...headers, ...(mark && { ETag: mark }), ...always, "Content-Type": "application/json; charset=utf-8" }).end(text);
-    // What is still coming is not kept, but read, so that the other side gets the answer.
+    if (same) res.writeHead(304, { ...always, ETag: mark });
+    else res.writeHead(status, { ...headers, ...(mark && { ETag: mark }), ...always, "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text) }).write(text);
+    // What is still coming is not kept, but read before the connection ends. A system that ends one with something unread takes the answer away
+    // from the other side, and Windows always does.
+    const end = () => res.end();
+    if (req.complete) end(); else req.once("end", end).once("close", end);
     req.resume();
   }
 
@@ -245,6 +257,7 @@ export class DeviceServer {
     const file = FILE.exec(path);
     if (file) return this.file(req, server, token!, device, file[1]!, !!file[2]);
     if (path === "/v1/chat" || path.startsWith("/v1/chat/")) return this.talk(req, server, token!, device, path);
+    if (path === "/v1/records" || path.startsWith("/v1/records/")) return this.records(req, server, token!, device, path);
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined, wishes = path === "/v1/rights";
     if (!route && !wishes) throw new Refused(404, "There is nothing here.");
     only(req, route?.method ?? "POST");
@@ -272,6 +285,25 @@ export class DeviceServer {
       const query = Object.fromEntries(new URL(`http://127.0.0.1${req.url}`).searchParams);
       return await this.chat.answer({ method: req.method!, path, query, body, still: () => this.isStill(server, token, device, "chat", false), gone: gone.signal });
     } finally { req.socket.off("close", left); }
+  }
+
+  private async records(req: http.IncomingMessage, server: http.Server, token: string, device: Known, path: string): Promise<object> {
+    const { records } = this.devices, given = RECORD.exec(path)?.[1], still = (right: DeviceRight) => this.isStill(server, token, device, right, false);
+    if (path !== "/v1/records" && given === undefined) throw new Refused(404, "There is nothing here.");
+    only(req, ...(given === undefined ? ["GET"] : ["GET", "POST"]));
+    const body = req.method === "POST" ? jsonOf(await readBody(req)) : undefined, now = still("records");
+    // To change something, a device has to be allowed to read it as well.
+    if (body) still("change");
+    this.devices.seen(now.id, 60_000);
+    if (given === undefined) {
+      const query = Object.fromEntries(new URL(`http://127.0.0.1${req.url}`).searchParams);
+      return records.list(now, { words: optString(query, "q"), kind: optEnum(query, "kind", DEVICE_KINDS), after: optString(query, "after"), limit: optCount(query, "limit") }, () => still("records"));
+    }
+    let id = given;
+    // One that is not written well is no record either.
+    try { id = decodeURIComponent(given); } catch { /* As it came. */ }
+    if (!body) return records.one(now, id);
+    return { state: "changed", record: this.devices.changeRecord(now, { id, version: reqString(body, "version"), change: changeOf(body), key: reqString(body, "key") }) };
   }
 
   private async file(req: http.IncomingMessage, server: http.Server, token: string, device: Known, id: string, done: boolean): Promise<object> {
@@ -334,6 +366,15 @@ export class DeviceServer {
 
 function only({ method: used }: http.IncomingMessage, ...methods: string[]) {
   if (!methods.includes(used!)) throw new Refused(405, `Use ${methods.join(" or ")}.`, { Allow: methods.join(", ") });
+}
+
+/** Null for `dueAt` is no day. What each field can be, `DeviceRecords` says. */
+function changeOf(body: Input): DeviceRecordChange {
+  const change = asObject(body.change, "change");
+  for (const [name, value] of Object.entries(change)) if (value === null && name !== "dueAt") throw new InputError(`${name} cannot be null.`);
+  for (const name of ["title", "body", "status", "priority", "dueAt"]) optString(change, name);
+  optStrings(change, "tags");
+  return change as DeviceRecordChange;
 }
 
 /** A proxy on the way that packs answers marks an ETag as weak. */

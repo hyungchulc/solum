@@ -11,6 +11,8 @@ import { NODE_RELEASE, stageNodeRelease } from './stage-node.mjs';
 
 const script = fileURLToPath(new URL('./stage-node.mjs', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+// Only the packages for a Mac and for Linux take their Node from here, with the tar of the system and with modes.
+const onUnix={skip:process.platform==='win32'&&'Only the packages for a Mac and for Linux need it'};
 async function fixture(root, {license = true} = {}) {
   const version = '0.0.0', target = 'darwin-arm64', prefix = `node-v${version}-${target}`;
   const source = join(root, prefix);
@@ -28,7 +30,7 @@ async function within(fn) {
   const root = await mkdtemp(join(tmpdir(),'solum-stage-node-test-'));
   try { await fn(root); } finally { await rm(root,{recursive:true,force:true}); }
 }
-test('verified archive stages only the runtime, license and provenance',()=>within(async root=>{
+test('verified archive stages only the runtime, license and provenance',onUnix,()=>within(async root=>{
   const {archive,spec}=await fixture(root), output=join(root,'new runtime');
   await stageNodeRelease(archive, output, spec);
   assert.deepEqual((await readdir(output)).sort(),['LICENSE','bin','runtime.json']);
@@ -38,7 +40,7 @@ test('verified archive stages only the runtime, license and provenance',()=>with
   assert.equal((await lstat(join(output,'bin','node'))).mode & 0o777,0o755);
   assert.equal(JSON.parse(await readFile(join(output,'runtime.json'),'utf8')).sha256,spec.sha256);
 }));
-test('refuses changed bytes, wrong target length and linked archive without output',()=>within(async root=>{
+test('refuses changed bytes, wrong target length and linked archive without output',onUnix,()=>within(async root=>{
   const {archive,spec}=await fixture(root), output=join(root,'new runtime');
   const bytes=await readFile(archive); bytes[0]^=1; await writeFile(archive,bytes);
   await assert.rejects(stageNodeRelease(archive,output,spec),/SHA-256/);
@@ -47,7 +49,7 @@ test('refuses changed bytes, wrong target length and linked archive without outp
   await assert.rejects(stageNodeRelease(join(root,'link'),output,spec));
   await assert.rejects(lstat(output),/ENOENT/);
 }));
-test('never overwrites an existing output; removes partial output if a required member is missing',()=>within(async root=>{
+test('never overwrites an existing output; removes partial output if a required member is missing',onUnix,()=>within(async root=>{
   const {archive,spec}=await fixture(root,{license:false});
   const existing=join(root,'existing'), output=join(root,'new runtime');
   await mkdir(existing);await writeFile(join(existing,'keep'),'keep');
@@ -56,7 +58,7 @@ test('never overwrites an existing output; removes partial output if a required 
   await assert.rejects(stageNodeRelease(archive,output,spec),/LICENSE/);
   await assert.rejects(lstat(output),/ENOENT/);
 }));
-test('CLI only accepts the pinned release targets',()=>within(async root=>{
+test('CLI only accepts the pinned release targets',onUnix,()=>within(async root=>{
   const {archive}=await fixture(root),output=join(root,'new runtime');
   for(const target of ['linux-arm64','../bad','darwin-arm64','linux-x64']){
     const result=spawnSync(process.execPath,[script,target,archive,output],{encoding:'utf8'});

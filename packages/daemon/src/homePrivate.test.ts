@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { inPrivatePlace, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { homeConversation } from "./homeConversation.js";
 import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const MAIL = "minsu.kim@example.com", PHONE = "010-1234-5678";
 /** It plans work for a message that begins with WORK, in a project when the message names one with "in <title>:". Else it says what it was asked. */
@@ -61,7 +62,7 @@ const rules = (id: string, body: object) => call("PUT", `/api/projects/${id}/rul
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-home-private-")); mkdirSync(join(dir, "bin")); mkdirSync(join(dir, "codex-home"));
-  writeFileSync(join(dir, "bin", "claude"), MODEL(dir)); chmodSync(join(dir, "bin", "claude"), 0o755);
+  runnable(join(dir, "bin", "claude"), MODEL(dir));
   vi.stubEnv("PATH", join(dir, "bin")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("CODEX_HOME", join(dir, "codex-home"));
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0 });
   const challenge = randomBytes(32).toString("hex");

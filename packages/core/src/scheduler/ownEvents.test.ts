@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import { updateSettings } from "../settings/settings.js";
 import type { OwnJobChat } from "./ownJobs.js";
 import type { OwnJobReach } from "./ownRun.js";
 import { SchedulerEngine } from "./scheduler.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, bin: string, db: OneDb, engine: SchedulerEngine, hub: MemoryHub;
 
@@ -37,7 +38,7 @@ beforeEach(async () => {
 const fs = require("node:fs"), text = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, text + "\\0");
 console.log(JSON.stringify({ type: "result", is_error: false, result: fs.readFileSync(${JSON.stringify(join(bin, "answer"))}, "utf8") }));`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
   answers("THE ANSWER");
   vi.stubEnv("PATH", bin);
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
@@ -393,7 +394,8 @@ describe("a chat as the place of the answer", () => {
     expect([asked(), sent]).toEqual([[], []]);
   });
 
-  it("says after a crash in the middle of sending that nobody knows, and sends nothing again", async () => {
+  // A crash is played by taking the lock away from under the first Solum. Windows takes no file away that is open.
+  it.skipIf(process.platform === "win32")("says after a crash in the middle of sending that nobody knows, and sends nothing again", async () => {
     const id = make("0 8 * * *", more);
     send = () => new Promise(() => {});
     at("2026-12-31T08:00:10");

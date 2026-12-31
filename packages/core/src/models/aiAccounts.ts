@@ -1,9 +1,10 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
 import { told, type SolumText } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
 import { accountIn, accountOfFolder, bindAccountChanges, isAccountProgram, OWN_LOGIN, withoutAccount, type AccountProgram } from "./accountIds.js";
 import { ACCOUNT_KINDS } from "./accountPrograms.js";
 
@@ -56,7 +57,7 @@ function write(path: string, value: object): void {
   const beside = `${path}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     writeFileSync(beside, JSON.stringify(value), { mode: 0o600, flag: "wx" });
-    renameSync(beside, path);
+    replaceFileSync(beside, path);
   } catch (error) { rmSync(beside, { force: true }); throw error; }
 }
 
@@ -198,7 +199,7 @@ export async function removeAccount(id: string, signOut: (run: AccountRun) => Pr
     const signedOut = await signOut(run).catch(() => false);
     if (chosenAccount(found.program) === accountIn(id)!.account) write(choicePath(found.program), { account: OWN_LOGIN });
     // First out of sight in one step. What a crash leaves then belongs to no account, and goes with `tidyAccounts`.
-    renameSync(folderOf(id), `${folderOf(id)}${GONE}`);
+    replaceFileSync(folderOf(id), `${folderOf(id)}${GONE}`);
     rmSync(seenPath(id), { force: true });
     tidyAccounts();
     return { signedOut };

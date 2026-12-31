@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { installHomePolicy, homePolicy, requireHomePolicy } from "./homePolicy.j
 import { updateSettings } from "../settings/settings.js";
 import { Harness } from "./harness.js";
 import { SentLog } from "./sentLog.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import type { ToolReach } from "./toolFit.js";
 
 let dir: string, db: OneDb, list: McpServerInfo[];
@@ -38,7 +39,7 @@ beforeEach(() => {
   live = (id) => servers.get(id)!.tools; reply = async (name) => ({ text: `${name} says hello`, failed: false });
   opening = () => {}; calls.length = closed.length = 0; authorize.mockReset();
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** Claude gives one of these after the other, and keeps what it was asked. */
 function plans(...replies: unknown[]) {
@@ -49,7 +50,7 @@ function plans(...replies: unknown[]) {
     fs.writeFileSync(at("asked.json"), JSON.stringify([...asked, fs.readFileSync(0, "utf8") + JSON.stringify(process.argv) + (fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "")]));
     if (plan === undefined) { console.error("Nothing planned"); process.exit(1); }
     console.log(JSON.stringify({ type: "result", is_error: false, result: plan }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 const asked = () => JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[];
 const use = (name: string, input: object = {}) => ({ call: { tool: name, input } }), done = { done: true };

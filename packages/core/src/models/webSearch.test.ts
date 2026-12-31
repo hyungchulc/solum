@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,13 +7,14 @@ import { Harness } from "./harness.js";
 import { askModel } from "./providers.js";
 import { UsageLog } from "./usage.js";
 import { searchWeb } from "./webSearch.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-web-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
   vi.stubEnv("PATH", dir);
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** A stand-in that records how it was called and prints `events`, one to a line. */
 function install(command: string, ...events: unknown[]) {
@@ -22,7 +23,7 @@ function install(command: string, ...events: unknown[]) {
     fs.writeFileSync(${JSON.stringify(join(dir, "call.json"))}, JSON.stringify({ args: process.argv.slice(2), input: fs.readFileSync(0, "utf8"),
       system: fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "" }));
     console.log(${JSON.stringify(events.map((event) => JSON.stringify(event)).join("\n"))});`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const call = () => (existsSync(join(dir, "call.json")) ? JSON.parse(readFileSync(join(dir, "call.json"), "utf8")) as { args: string[]; input: string; system: string } : undefined);
 const claude = (reply: unknown, ...tools: { name: string; input: object }[]) => install("claude", { type: "system", subtype: "init" },

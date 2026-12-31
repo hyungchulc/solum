@@ -6,6 +6,7 @@ import { createServer as createHttpServer } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "@solum/core";
 import { diagnose, formatDoctorReport, doctorExitCode } from "./doctor.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let root: string;
 let workspace: string;
@@ -23,7 +24,7 @@ beforeEach(async () => {
   const db = new OneDb({ workspaceDir: workspace });
   db.close();
 });
-afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("doctor (offline workspace)", () => {
   it("reports a healthy workspace and missing optional CLIs without changing the database", async () => {
@@ -132,8 +133,7 @@ describe("doctor (offline workspace)", () => {
     await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
   it("uses only the CLI auth status, discards output, and fails a configured missing CLI", async () => {
-    if (process.platform === "win32") return;
-    await writeFile(join(bin, "codex"), '#!/bin/sh\n[ "$1 $2" = "login status" ] || exit 7\necho SUPER_SECRET\nexit 0\n', { mode: 0o700 });
+    runnable(join(bin, "codex"), `#!${process.execPath}\nif (process.argv.slice(2, 4).join(" ") !== "login status") process.exit(7);\nconsole.log("SUPER_SECRET");\n`);
     const db = new OneDb({ workspaceDir: workspace });
     db.setSetting("models.defaultProvider", "claude");
     db.close();
@@ -143,7 +143,6 @@ describe("doctor (offline workspace)", () => {
     expect(JSON.stringify(result)).not.toContain("SUPER_SECRET");
   });
   it("has one line for a program with several models, and says that OpenCode needs no account", async () => {
-    if (process.platform === "win32") return;
     const about = (result: Awaited<ReturnType<typeof run>>) => result.checks.filter(({ id }) => id.startsWith("cli.opencode"));
     expect(about(await run())).toMatchObject([{ id: "cli.opencode", status: "warn" }]);
     const db = new OneDb({ workspaceDir: workspace });
@@ -151,7 +150,8 @@ describe("doctor (offline workspace)", () => {
     db.close();
     expect(about(await run())).toMatchObject([{ id: "cli.opencode", status: "fail" }]);
     const marker = join(root, "started");
-    await writeFile(join(bin, "opencode"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o700 });
+    // Its version is asked, and nothing else.
+    runnable(join(bin, "opencode"), `#!${process.execPath}\nif (process.argv[2] !== "--version") require("node:fs").writeFileSync(${JSON.stringify(marker)}, "");\n`);
     expect(about(await run())).toEqual([{ id: "cli.opencode", status: "pass", message: "CLI needs no account for the models that Solum asks. No model was asked." }]);
     await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
   });

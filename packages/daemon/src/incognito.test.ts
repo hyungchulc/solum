@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import { forestGrantsOf } from "./forestGrants.js";
 import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { handleMcpRequest } from "./mcp.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 /** Made up, and looked for everywhere afterwards. */
 const SECRET = "zanzibar-heron-4417";
@@ -30,10 +31,10 @@ async function shut() {
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-incognito-")); workspaceDir = join(dir, "workspace");
   mkdirSync(join(dir, "bin")); mkdirSync(join(dir, "tmp"));
-  vi.stubEnv("PATH", join(dir, "bin")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("TMPDIR", join(dir, "tmp"));
+  vi.stubEnv("PATH", join(dir, "bin")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("TMPDIR", join(dir, "tmp")); vi.stubEnv("TEMP", join(dir, "tmp"));
   await open();
 });
-afterEach(async () => { await shut(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await shut(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -52,7 +53,7 @@ function installClaude({ wait = false, fail = false } = {}) {
     if (process.argv.includes("WebSearch")) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "${SECRET}" } }] } }));
     const say = () => { console.log(JSON.stringify({ type: "result", is_error: ${fail}, result: process.argv.includes("WebSearch") ? JSON.stringify({ answer: "Found", pages: [] }) : "Heard: " + input, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.02 })); process.exit(0); };
     ${wait} ? setInterval(() => { if (fs.existsSync(dir + "/go")) say(); }, 20) : say();`);
-  chmodSync(join(dir, "bin", "claude"), 0o755);
+  runnable(join(dir, "bin", "claude"));
 }
 const asked = () => JSON.parse(readFileSync(join(dir, "asked"), "utf8")) as { args: string[]; env: Record<string, string>; input: string };
 const until = (what: () => unknown) => vi.waitFor(() => { if (!what()) throw new Error("not yet"); }, { timeout: 5000, interval: 20 });
@@ -314,7 +315,7 @@ describe("an incognito session", () => {
     installClaude();
     for (const name of ["grok", "agy"]) {
       writeFileSync(join(dir, "bin", name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(dir, "kept"))}, "started");`);
-      chmodSync(join(dir, "bin", name), 0o755);
+      runnable(join(dir, "bin", name));
     }
     const reason = "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito.";
     await enter();
@@ -342,7 +343,7 @@ describe("an incognito session", () => {
       if (args[0] === "--help") console.log("  --model     Model for the current CLI session\\n  models          List available models");
       else if (args[0] === "models") console.log("gemini-3-pro\\tGemini 3 Pro");
       else { ${got("agy")} console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Kept" } })); }`);
-    for (const name of ["opencode", "agy"]) chmodSync(join(dir, "bin", name), 0o755);
+    for (const name of ["opencode", "agy"]) runnable(join(dir, "bin", name));
     const ids = ["opencode/deepseek-v4.1-flash-free", "agy/gemini-3-pro"], kept = () => existsSync(join(dir, "kept")) ? readFileSync(join(dir, "kept"), "utf8") : "";
     // Without a session, both do get a message, so the stand-ins work.
     for (const modelId of ids) await chat("Hello", { modelId });
