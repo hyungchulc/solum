@@ -94,7 +94,7 @@ jobs:
           out="$(mktemp -d "$RUNNER_TEMP/solum-package-check.XXXXXX")"
           trap 'rm -rf -- "$out"' EXIT
           dmg="$out/Solum-qa-arm64.dmg"
-          # The existing builder compares the complete staged daemon/runtime/speech
+          # The existing builder compares the complete staged daemon/runtime/helper
           # resource manifest to both app copies, checks DMG, and verifies identity.
           pnpm release:mac:local --tauri-cli-version 2.13.1 --node-archive "$SOLUM_NODE_ARCHIVE" --output "$dmg"
           git diff --exit-code -- pnpm-lock.yaml apps/desktop/src-tauri/Cargo.lock
@@ -110,15 +110,16 @@ jobs:
           test -z "$links"
           test -z "$foreign"
           test -z "$writable"
-          for path in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/runtime/bin/node" "$app/Contents/Resources/speech/bin/solum-local-speech-file"; do
+          for path in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/runtime/bin/node" "$app/Contents/Resources/speech/bin/solum-local-speech-file" "$app/Contents/Resources/capture/bin/solum-native-capture"; do
             test -f "$path"
             test -x "$path"
             test "$(lipo -archs "$path")" = arm64
           done
           test -f "$app/Contents/Resources/daemon/daemon/dist/server.js"
-          # Default build must not silently contain dormant team-signed capture code.
-          test ! -e "$app/Contents/Helpers/solum-native-capture"
-          test ! -e "$app/Contents/Frameworks/solum-capture-attestation.node"
+          # The helper refuses to run for anything but Solum's own service: from this shell it must end with 3.
+          code=0
+          "$app/Contents/Resources/capture/bin/solum-native-capture" --owned-capture-v3 </dev/null || code=$?
+          test "$code" = 3
           codesign --verify --deep --strict "$app"
           codesign -d --verbose=4 "$app" 2>&1 | grep -Fx 'Signature=adhoc'
           hdiutil verify "$dmg"
@@ -127,6 +128,6 @@ jobs:
             printf '## Build-only package verification\n\n'
             printf 'commit: `%s`\n\ntree: `%s`\n\n' "$EXPECTED_SHA" "$(git rev-parse HEAD^{tree})"
             printf 'DMG SHA-256: `%s`\n\n' "$(shasum -a 256 "$dmg" | awk '{print $1}')"
-            printf 'ARM64 / ad-hoc / complete staged resource manifest verified / no launch / no upload / not notarized.\n'
-            printf 'Native capture helper: absent by design without team signing. Runtime QA is separate.\n'
+            printf 'ARM64 / ad-hoc / complete staged resource manifest verified / app not launched / no upload / not notarized.\n'
+            printf 'Screen helper: present, and refuses a stranger. No screen was read. Runtime QA is separate.\n'
           } >> "$GITHUB_STEP_SUMMARY"
