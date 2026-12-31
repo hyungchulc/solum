@@ -147,6 +147,8 @@ export interface SolumContext {
   notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
+  /** This solumd has the lock of the workspace, so no other one works in it. A context without a server has none. */
+  holdsWorkspace?: boolean;
   /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
   keepAwake?: KeepAwake;
   /** Where this Solum has something, on this computer. */
