@@ -33,7 +33,7 @@ export function ProjectOverview({ record, records, open, goOn }: {
   const start = async () => {
     setBusy(true); setFailure('')
     try {
-      const { draft } = await api.homeConversation(), text = t('Let us go on with the project “{title}”: ', { title: record.title })
+      const { draft } = await api.homeConversation({ last: 0 }), text = t('Let us go on with the project “{title}”: ', { title: record.title })
       await api.saveHomeDraft(draft.value.trim() ? draft.value.trimEnd() + '\n' + text : text, draft.onDevice, draft.attachmentIds, draft.revision)
       goOn?.()
     } catch (error) { setFailure(errorMessage(error)) } finally { setBusy(false) }

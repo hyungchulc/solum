@@ -5,7 +5,7 @@ import {useApi} from '../workspace'
 import {useI18n,type MessageKey} from '../i18n'
 import {ForestPanel} from './ForestPanel'
 import {MemoryAbout} from './MemoryAbout'
-import {Disclosure,StatusPill,memoryNames,useAction,type ViewProps} from './ui'
+import {Disclosure,GuideLink,StatusPill,memoryNames,useAction,type ViewProps} from './ui'
 
 type Notice = {key: MessageKey; params: Record<string,string|number>}
 
@@ -19,7 +19,7 @@ export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:s
   const change=(next:string)=>{latest.current=next.trim();setPath(next);setAsked(undefined);clear()}
   return <form className="card space-y-3" onSubmit={e=>{e.preventDefault();const dirPath=path.trim();void run('look',async()=>{const plugin=await api.lookAtMemoryPlugin(dirPath);if(latest.current===dirPath)setAsked({path:dirPath,plugin})})}}>
     <h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>
-    <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file. The guide is docs/memory-plugins.md.')}</p>
+    <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file.')} <GuideLink file="memory-plugins.md"/></p>
     <div className="flex gap-2">
       <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>change(e.target.value)}/>
       <button className="btn" disabled={busy||!!looking||!path.trim()||!!asked}>{t(looking?'Looking…':'Add')}</button>

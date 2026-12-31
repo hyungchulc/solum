@@ -42,7 +42,15 @@ it("gates the not-ready listener and redacts the capability from every parsed re
       const allowed = await call("/health", { [MANAGED_HTTP_HEADER]: token });
       expect(allowed.status).toBe(503); expect(dispatched).toBe(1); expect(tokenVisible).toBe(false);
       expect(JSON.parse(allowed.text)).toEqual({ error: "Solum is starting." });
-    } finally { agent.destroy(); }
+      // Between the two solumd can be at one long step, such as a large import. The app waits for it, so the proof has to last as well.
+      const proofAt = performance.now(), clock = vi.spyOn(performance, "now");
+      for (const [later, status] of [[20_000, 503], [61_000, 401]] as const) {
+        clock.mockReturnValue(proofAt);
+        expect((await call("/api/managed-proof", { [MANAGED_NONCE_HEADER]: randomBytes(32).toString("hex") })).status).toBe(204);
+        clock.mockReturnValue(proofAt + later);
+        expect((await call("/health", { [MANAGED_HTTP_HEADER]: token })).status, String(later)).toBe(status);
+      }
+    } finally { vi.restoreAllMocks(); agent.destroy(); }
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 

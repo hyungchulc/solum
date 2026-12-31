@@ -31,6 +31,13 @@ describe("canonical home conversation",()=>{
   second.finish(reply.id,false);
  });
 
+ it("gives a window only the end of a conversation that has gone on for years, and says what is before it",()=>{
+  const conv=new Conversations(db);let id:string|undefined;
+  for(let i=0;i<200;i++)id=conv.add(id,turn("Q"+i,i===3))!.id;
+  const store=new HomeConversationStore(db,"workspace"),end=store.state(queue,undefined,undefined,undefined,{last:50});
+  expect([end.turns.length,end.turns[0]!.message,end.earlier]).toEqual([50,"Q150",{count:150,here:true}]);
+  const all=store.state(queue);expect([all.turns.length,all.earlier]).toEqual([200,undefined]);
+ });
  it("shares next-model selection via the same CAS and does not reset it on send",()=>{
   const one=new HomeConversationStore(db,"workspace"),another=new HomeConversationStore(other,"workspace");
   const old=one.saveDraft("draft",false,[],0,{modelId:"first"});

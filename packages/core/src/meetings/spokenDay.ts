@@ -57,8 +57,10 @@ const NEXT_WEEK = /다음\s*주|담주|来週|來週|下周|下週|下星期|下
 const THIS_WEEK = /이번\s*주|今週|这周|這週|本周|本週|(?<!\p{L})this(?!\p{L})/u, LATER_WEEK = /다다음\s*주|再来週|下下|(?<!\p{L})after next(?!\p{L})/u;
 const PAST = /지난|저번|先週|前の|上周|上週|上个|上個|(?<!\p{L})(?:last|letzte\p{L}*|vorige\p{L}*|pasad[ao]|passad[ao]|derni(?:er|ère))(?!\p{L})/u;
 const NEXT_MONTH = /다음\s*달|来月|來月|下个?月|下個月|next month|kommenden? monat|nächsten? monat|mes que viene|próximo mês|mois prochain/u;
+const LATER_MONTH = /다다음\s*달|다음\s*다음\s*달|再来月|再來月|下下个?月|下下個月|month after next/u;
+const THIS_MONTH = /(?:이번|요번)\s*달|이달|当月|今月|这个?月|這個?月|本月|(?<!\p{L})this month(?!\p{L})/u;
 const MONTH_END = /월말|(?:이번|이|다음)?\s*달\s*말|月末|月底|end of (?:the |this |next )?month|fin(?:al)? de(?:l)? (?:este |mes)|fim do mês|fin du mois|ende des monats|monatsende/u;
-const OF_MONTH = /(?<![\p{L}\d])the (\d{1,2})(?:st|nd|rd|th)(?![\p{L}\d])|(?<![\d월月년年]\s*)(?<!\d)(\d{1,2})\s*(?:일(?!\s*(?:간|안|이내|내|후|뒤|동안|정도))|日(?!\s*(?:間|以内|後|内|之内|后)))/gu;
+const OF_MONTH = /(?<![\p{L}\d])the (\d{1,2})(?:st|nd|rd|th)(?![\p{L}\d])|(?<!(?:\d|월|년|年|(?<![来來今当個个本这這])月)\s*)(?<!\d)(\d{1,2})\s*(?:일(?!\s*(?:간|안|이내|내|후|뒤|동안|정도))|日(?!\s*(?:間|以内|後|内|之内|后)))/gu;
 
 const lastOf = (year: number, month: number) => Date.UTC(year, month + 1, 0);
 function dayOf(year: number, month: number, date: number): number | undefined {
@@ -105,13 +107,17 @@ export function daySaid(words: string, meeting: string): SpokenDay | undefined {
   if (near) return only([today + near[1] * DAY], false);
   const count = IN_DAYS.exec(text) ?? IN_DAYS_CJK.exec(text);
   if (count) return only([today + (NUMBERS[count[1]!] ?? Number(count[1])) * (/^(?:day|일|日|天)$/.test(count[2]!) ? 1 : 7) * DAY], true);
-  if (MONTH_END.test(text)) return only([lastOf(year, from.getUTCMonth() + (NEXT_MONTH.test(text) ? 1 : 0))], true);
+  // "Next month" is in the words for the one after it too.
+  const later = LATER_MONTH.test(text) ? 2 : NEXT_MONTH.test(text) ? 1 : 0;
+  if (MONTH_END.test(text)) return only([lastOf(year, from.getUTCMonth() + later)], true);
   const dates = [...text.matchAll(OF_MONTH)].map((found) => Number(found[1] ?? found[2]));
   if (!dates.length) return undefined;
-  const month = from.getUTCMonth() + 1, later = NEXT_MONTH.test(text);
+  const month = from.getUTCMonth() + 1, on = (away: number, date: number) => dayOf(year + Math.floor((month - 1 + away) / 12), (month - 1 + away) % 12 + 1, date);
   return only(dates.map((date) => {
-    const now = later ? undefined : dayOf(year, month, date);
-    return now !== undefined && now >= today ? now : month === 12 ? dayOf(year + 1, 1, date) : dayOf(year, month + 1, date);
+    if (later) return on(later, date);
+    const now = on(0, date);
+    if (now !== undefined && now >= today) return now;
+    return THIS_MONTH.test(text) ? undefined : on(1, date);
   }), true);
 }
 
