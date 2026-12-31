@@ -509,6 +509,25 @@ describe("exporting", () => {
     }
   });
 
+  it("brings a task that repeats up to date in the other workspace, with one open task", async () => {
+    const there = new OneDb({ workspaceDir: path.join(dir, "there") }), again = async () => { const { files } = await exportNotes(db, { records: true }); return bring({ files: [{ path: "solum.zip", contentBase64: writeZip(files).toString("base64") }] }, RECORDS, there); }, openOnes = () => there.listRecords({ type: "task" }).filter(({ status }) => status === "todo");
+    try {
+      const { id } = db.createRecord({ type: "task", title: "Rent", status: "todo", provenance: "user_direct", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" } });
+      await again();
+      db.updateRecord(id, { status: "done" });
+      await again();
+      expect(openOnes().map(({ dueAt }) => dueAt)).toEqual(["2030-02-05"]);
+      // And once more, now that the first one is closed on both sides.
+      db.updateRecord(db.listRecords().find(({ status }) => status === "todo")!.id, { status: "done" });
+      await again();
+      expect(openOnes().map(({ dueAt }) => dueAt)).toEqual(["2030-03-05"]);
+      expect(new Set(there.listRecords().map(({ repeat }) => repeat!.series)).size).toBe(1);
+      // One that is opened again there takes back what came after it.
+      there.updateRecord(there.listRecords().find(({ dueAt }) => dueAt === "2030-02-05")!.id, { status: "todo" });
+      expect(openOnes().map(({ dueAt }) => dueAt)).toEqual(["2030-02-05"]);
+    } finally { there.close(); }
+  });
+
   it("takes along how a task repeats, and lets a copy here be a series of its own", async () => {
     const first = db.createRecord({ type: "task", title: "Rent", provenance: "user_direct", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" }, properties: { repeat: "by hand" } });
     db.updateRecord(first.id, { title: "Rent and repair" }, "desktop_ui", "one");

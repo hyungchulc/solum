@@ -150,6 +150,13 @@ function writtenBy(note: ReadNote, named: string, body: string, partOf: string[]
   return { title, named, body: sha256(body), type, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat }), tags, properties, partOf, files: files.map((file) => file.sha256) };
 }
 
+/** How a task repeats, without what names other records. Those have ids of their own here. */
+const ruleOnly = (repeat: TaskRepeat | undefined) => {
+  if (!repeat) return null;
+  const { elsewhere: _, next: __, series: ___, ...rest } = repeat;
+  return rest;
+};
+
 /**
  * What the source has changed since the last import goes into the record, unless the user has changed the same there. Tags, files and
  * what it is a part of are taken one by one, and nothing that the user has added goes away.
@@ -167,7 +174,8 @@ function compare(record: OneDbRecord, note: ReadNote, before: Written, body: str
   if (note.title !== before.title && record.title !== note.title) take("title", before.named, note.title, record.title, () => { patch.title = note.title; });
   take("body", before.body, now.body, sha256(record.body), () => { patch.body = body; });
   for (const field of ["type", "status", "priority"] as const) take<unknown>(field, before[field], now[field], record[field], () => Object.assign(patch, { [field]: now[field] }));
-  for (const field of ["dueAt", "startAt", "endAt", "repeat"] as const) take<unknown>(field, before[field] ?? null, now[field] ?? null, record[field] ?? null, () => Object.assign(patch, { [field]: now[field] ?? null }));
+  for (const field of ["dueAt", "startAt", "endAt"] as const) take<unknown>(field, before[field] ?? null, now[field] ?? null, record[field] ?? null, () => Object.assign(patch, { [field]: now[field] ?? null }));
+  take<unknown>("repeat", ruleOnly(before.repeat), ruleOnly(now.repeat), ruleOnly(record.repeat), () => { patch.repeat = now.repeat ?? null; });
 
   const merged = (was: string[], source: string[], here: string[]) => [...here.filter((item) => !was.includes(item) || source.includes(item)), ...source.filter((item) => !was.includes(item) && !here.includes(item))];
   const tags = merged(before.tags, now.tags, record.tags);
@@ -204,6 +212,12 @@ interface Known {
   written: string | null;
 }
 
+/** The series here of each one in the source that an earlier import has brought. What comes next in it belongs there. */
+function seriesHere(db: OneDb, notes: readonly ReadNote[]): Map<string, string> {
+  const find = db.sqlite.prepare("SELECT json_extract(repeats, '$.series') AS series FROM imported_notes JOIN records ON id = record_id WHERE identity = ? AND repeats IS NOT NULL ORDER BY record_id LIMIT 1");
+  return new Map(notes.flatMap(({ identity, repeat }) => { const here = repeat && find.get(identity)?.series; return here ? [[repeat.series, here as string] as const] : []; }));
+}
+
 function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: ConflictChoice): Plan[] {
   const titles = new Set<string>(), apart = new Set<string>(), ids = new Set<string>();
   for (const { id, title, type, notion } of db.sqlite.prepare("SELECT id, title, type, identity LIKE 'notion:%' AS notion FROM records LEFT JOIN imported_notes ON record_id = id").all()) {
@@ -222,7 +236,7 @@ function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: Co
     titles.add(lower(target));
     return { note, action: "copy", target, because };
   };
-  const again = new Map<ReadNote, Known[]>();
+  const again = new Map<ReadNote, Known[]>(), continued = seriesHere(db, notes);
   const plans = notes.map((note): Plan => {
     let before = known.all(note.identity, note.source, note.hash) as unknown as Known[];
     if (!before.length && note.formerly) before = known.all(note.formerly, note.source, note.hash) as unknown as Known[];
@@ -240,7 +254,8 @@ function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: Co
     const exported = note.recordId !== undefined && ids.has(note.recordId) ? note.recordId : undefined;
     // Several notes of the same title in one folder are several notes. One that is here already may be the same. Notion gives each
     // page an id, so another page that came from there is another one, whatever it is called.
-    const because = exported ? "record" : (note.identity.startsWith("notion:") ? apart : titles).has(lower(note.title)) ? "title" : undefined;
+    // The next one of a task that repeats is called like the one before it.
+    const because = exported ? "record" : note.repeat && continued.has(note.repeat.series) ? undefined : (note.identity.startsWith("notion:") ? apart : titles).has(lower(note.title)) ? "title" : undefined;
     return because ? copyOf(note, because, exported) : { note, action: "create", target: note.title };
   });
   // Only now it is known which notes have a record to link to. New ones have none yet, but whatever it is, it is another one.
@@ -425,10 +440,11 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
       // A copy of a task that repeats here already is a series of its own. No list outside repeats what came from a file.
       const known = db.sqlite.prepare("SELECT 1 FROM records WHERE json_extract(repeats, '$.series') = ?"), series = new Map<string, string>();
       for (const { note } of made) if (note.repeat && !series.has(note.repeat.series)) series.set(note.repeat.series, known.get(note.repeat.series) ? randomUUID() : note.repeat.series);
-      const repeatOf = ({ elsewhere: _, next, ...repeat }: TaskRepeat): TaskRepeat => ({ ...repeat, series: series.get(repeat.series)!, ...(next && exported.has(next) && { next: exported.get(next)! }) });
+      const repeatOf = ({ elsewhere: _, next, ...repeat }: TaskRepeat, own: string): TaskRepeat => ({ ...repeat, series: own, ...(next && exported.has(next) && { next: exported.get(next)! }) });
+      const continued = seriesHere(db, plans.map(({ note }) => note)), seriesOf = ({ action, note: { repeat } }: Plan) => action === "create" && continued.get(repeat!.series) || series.get(repeat!.series)!;
       for (const item of made) {
         const id = ids.get(item)!, body = bodyOf(bundle, item.note, idOf), { status, priority, dueAt, startAt, endAt, repeat, tags, properties } = item.note;
-        db.createRecord({ id, type: item.note.type ?? "note", title: item.target, body, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat: repeatOf(repeat) }), tags, properties, provenance: "file" });
+        db.createRecord({ id, type: item.note.type ?? "note", title: item.target, body, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat: repeatOf(repeat, seriesOf(item)) }), tags, properties, provenance: "file" });
         for (const file of stored.get(item)!) db.listFile(file, id);
         note(id, item, body);
       }
@@ -438,7 +454,8 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
       for (const item of changed) {
         const id = item.existing!, partOf = wholesOf(item.note, idOf), body = bodyOf(bundle, item.note, idOf);
         const before = JSON.parse(db.sqlite.prepare("SELECT written FROM imported_notes WHERE record_id = ?").get(id)!.written as string) as Written;
-        const { update, fields } = compare(db.getRecord(id)!, item.note, before, body, partOf);
+        const record = db.getRecord(id)!, { update, fields } = compare(record, item.note, before, body, partOf);
+        if (item.note.repeat && update.patch.repeat) update.patch.repeat = repeatOf(item.note.repeat, record.repeat?.series ?? item.note.repeat.series);
         if (Object.keys(update.patch).length) db.editRecord(id, update.patch, ACTOR);
         for (const file of stored.get(item)!) db.listFile(file, id);
         for (const whole of update.unlink) db.sqlite.prepare("DELETE FROM record_links WHERE part_id = ? AND whole_id = ?").run(id, whole);
