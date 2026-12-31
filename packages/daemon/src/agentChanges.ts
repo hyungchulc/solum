@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, PermissionStore, putSettings, recoveryStatus, repeatFor, settingPaths, told,
-  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
+  AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
+  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
 } from "@solum/core";
 import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
@@ -67,6 +67,27 @@ function eventChange({ db }: Pick<SolumContext, "db">, { id, scope, ...wish }: E
   return { record, place, patch, changes, ...(place?.asks && { scope: scope! }) };
 }
 
+/** What an agent wants of a task: another date, or none, and whether it is done. */
+export interface TaskWish { id: string; dueAt?: string | null; done?: boolean; scope?: RepeatScope }
+/** The task as it is and what would change. Throws for what the user could not do either. */
+function taskChange({ db }: Pick<SolumContext, "db">, { id, scope: asked, dueAt, done }: TaskWish) {
+  const record = db.getRecord(id), place = taskPlaceOf(db, id);
+  if (record?.type !== "task") throw new Error("There is no task with this id in One DB.");
+  const { repeat, status } = record, own = !!repeat && !repeat.elsewhere, over = status === "done" || status === "archived", moves = dueAt !== undefined && dueAt !== (record.dueAt ?? null);
+  if (moves && own) {
+    if (!dueAt) throw new Error("This task repeats, so it needs a due date.");
+    if (repeat.closed) throw new Error("This one of a task that repeats is over, and the next one is there already. Move that one.");
+    if (!asked) throw new Error('This task repeats. Give scope: "one" to move only this one, or "series" for this one and all that follow.');
+  }
+  const scope = moves && own ? asked! : undefined, next = done === undefined || done === over ? status : done ? "done" as const : "todo" as const;
+  const patch: UpdateRecordInput = { ...(moves && { dueAt }), ...(next !== status && { status: next }) };
+  // Refused here and not only after the yes, such as a rule that Solum cannot move.
+  if (scope) repeatPatch(record, patch, scope);
+  const changes = [...(moves ? [{ field: "dueAt" as const, from: record.dueAt ?? null, to: dueAt }] : []), ...(next !== status ? [{ field: "status" as const, from: status as string, to: next as string }] : [])];
+  const coming = next === "done" && next !== status ? nextDue(scope ? { repeat: repeatPatch(record, patch, scope).repeat as OneDbRecord["repeat"] ?? repeat } : record) : undefined;
+  return { record, place, patch, changes, ...(scope && { scope }), ...(coming && { next: coming }), ...(own && next === "todo" && next !== status && repeat.next && db.getRecord(repeat.next) && { takesNext: true as const }) };
+}
+
 const CHANGES: Record<string, Change> = {
   db_create_record: {
     action: "create_record", keepMs: DAY, target: () => "create_record",
@@ -100,6 +121,20 @@ const CHANGES: Record<string, Change> = {
     },
     idOf: ({ record, receipt = "" }: { record: OneDbRecord; receipt?: string }) => `${record.id} ${receipt}`,
     again: ({ db }, id, { id: own }: EventWish) => ({ record: seenBy(db, id?.split(" ")[0] ?? own) }),
+  },
+  db_change_task: {
+    action: "change_record", keepMs: DAY, target: () => "change_record",
+    shown: (ctx, wish: TaskWish) => {
+      const { record: { id, title, dueAt }, place, changes, scope, next, takesNext } = taskChange(ctx, wish);
+      return changes.length ? { kind: "task", task: { id, title, ...(dueAt && { dueAt }), ...(place && { list: place.list }) }, sends: !!place?.writes, ...(scope && { scope }), ...(next && { next }), ...(takesNext && { takesNext }), changes } : undefined;
+    },
+    // As the user does it in the app: a task that repeats goes on with the next one, and the list gets it with its next pass.
+    make: ({ db }, wish: TaskWish, { way, agent }) => {
+      const { record: { id }, patch, scope } = taskChange({ db }, wish), receipt = new ChangeReceipts(db).edit(id, patch, way, { by: "agent", way, ...(agent && { name: agent }) }, scope);
+      return { record: db.getRecord(id), receipt };
+    },
+    idOf: ({ record, receipt = "" }: { record: OneDbRecord; receipt?: string }) => `${record.id} ${receipt}`,
+    again: ({ db }, id, { id: own }: TaskWish) => ({ record: db.getRecord(id?.split(" ")[0] ?? own) }),
   },
   scheduler_run: {
     action: "run_job", keepMs: HOUR, target: ({ jobId }: { jobId: string }) => `run_job:${jobId}`,
@@ -184,7 +219,7 @@ function expiredAsk({ db, scheduler }: SolumContext, { id, at, way, agent, known
   return {
     id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(heard && { told: true }),
     // The job can be gone by now.
-    change: brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief.kind === "event" ? { kind: "event", ...expiredTitle(db.getRecord(brief.recordId)) } : brief,
+    change: brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief.kind === "event" || brief.kind === "task" ? { kind: brief.kind, ...expiredTitle(db.getRecord(brief.recordId)) } : brief,
   };
 }
 const expiredTitle = (record: OneDbRecord | null) => (record ? { title: record.title } : {});
@@ -199,7 +234,7 @@ function expiredAsks(ctx: SolumContext, rows: AgentAskRow[]): { expired?: Expire
   return { ...(shown.length && { expired: shown.map((row) => expiredAsk(ctx, row)) }), ...(more && { moreExpired: more }) };
 }
 
-/** A record that an agent added after a yes, or an event that it changed. `receiptId` is what Undo goes by. */
+/** A record that an agent added after a yes, or an event or a task that it changed. `receiptId` is what Undo goes by. */
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string; changed?: true }
 /** Of the last day, newest first. What came of an older one is in the history of its record. */
 function madeByAgents({ db }: SolumContext): AgentMade[] {
@@ -207,7 +242,7 @@ function madeByAgents({ db }: SolumContext): AgentMade[] {
     const [recordId, receiptId] = idsOf(row), { until, way, agent, known } = row, title = recordId && receiptId && receipts.look(recordId, receiptId).title;
     return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(changed && { changed }) }] : [];
   });
-  return [...of("db_create_record", ({ id, result }) => [result, id]), ...of("db_change_event", ({ result }) => result?.split(" ") ?? [], true)].sort((a, b) => b.at.localeCompare(a.at));
+  return [...of("db_create_record", ({ id, result }) => [result, id]), ...["db_change_event", "db_change_task"].flatMap((tool) => of(tool, ({ result }) => result?.split(" ") ?? [], true))].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 export function listAsks(ctx: SolumContext): { asks: AgentAsk[]; unclear: UnclearAsk[]; expired?: ExpiredAsk[]; moreExpired?: number; made?: AgentMade[] } {

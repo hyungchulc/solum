@@ -134,6 +134,56 @@ describe("update check", () => {
       .toThrow(/Unsupported platform/);
   });
 
+  describe("the packages of Linux", () => {
+    const page = "https://releases.solum.app/1.4.0/";
+    const pack = (kind: string, platform = "linux-x64", overrides: Partial<UpdateFile> = {}) =>
+      fileFor(platform, { package: kind as UpdateFile["package"], url: `https://releases.solum.app/1.4.0/solum.${kind}`, ...overrides });
+    const check = (files: UpdateFile[], kind?: string, more: { platform?: string; currentVersion?: string } = {}) => checkForUpdate({
+      currentVersion: more.currentVersion ?? "1.3.0", feedText: feedFor(release({ page, files })), publicKeyPem,
+      platform: (more.platform ?? "linux-x64") as "linux-x64", ...(kind && { package: kind as "deb" }),
+    });
+    const all = [fileFor("darwin-arm64"), pack("appimage"), pack("deb"), pack("rpm")];
+
+    it("says that there is a new version and opens only the page", () => {
+      for (const kind of ["appimage", "deb", "rpm"]) {
+        const found = check(all, kind);
+        expect(found).toMatchObject({ available: true, page });
+        // Nothing that anybody could download and put in the place of the installed one.
+        expect(found.file).toBeUndefined();
+        expect(check(all, kind, { currentVersion: "1.4.0" })).toMatchObject({ available: false, reason: "up-to-date" });
+      }
+    });
+
+    it("never offers another kind of package, or one that does not say what it is", () => {
+      for (const [kind, others] of [["deb", ["appimage", "rpm"]], ["rpm", ["appimage", "deb"]], ["appimage", ["deb", "rpm"]]] as const) {
+        const found = check([fileFor("linux-x64"), ...others.map((other) => pack(other)), pack(kind, "linux-arm64")], kind);
+        expect(found).toMatchObject({ available: false, reason: "no-file-for-platform" });
+        expect(found.page ?? found.file).toBeUndefined();
+      }
+      // The other way round: whoever does not know its kind gets none of the three.
+      expect(check(all)).toMatchObject({ available: false, reason: "no-file-for-platform" });
+    });
+
+    it("still reads a feed in the form from before, and knows the names for ARM", () => {
+      const before = checkForUpdate({ currentVersion: "1.3.0", feedText: feedFor(), publicKeyPem, platform: "linux-x64" });
+      expect(before).toMatchObject({ available: true, file: fileFor("linux-x64") });
+      expect(before.release).toEqual(release());
+      expect(check([pack("deb", "linux-arm64"), fileFor("win32-arm64")], "deb", { platform: "linux-arm64" }).available).toBe(true);
+      expect(check([pack("deb", "linux-arm64"), fileFor("win32-arm64")], undefined, { platform: "win32-arm64" }).file).toEqual(fileFor("win32-arm64"));
+    });
+
+    it("refuses a release whose packages are not clear", () => {
+      const wrong = (value: Partial<UpdateRelease>) => () => verifyUpdateFeed(feedFor(release({ page, ...value })), publicKeyPem);
+      expect(wrong({ files: [pack("deb"), pack("deb")] })).toThrow(/linux-x64 as deb more than once/);
+      expect(wrong({ files: [pack("snap")] })).toThrow(/must be one of: appimage, deb, rpm/);
+      expect(wrong({ files: [pack("deb", "darwin-arm64")] })).toThrow(/only for Linux/);
+      expect(wrong({ files: [pack("deb")], page: undefined })).toThrow(/needs a page/);
+      for (const bad of ["http://releases.solum.app/", "https://a:b@releases.solum.app/", "file:///etc", ""]) expect(wrong({ page: bad })).toThrow(/page of the release/);
+      expect(() => check(all, "snap")).toThrow(/Unsupported package/);
+      expect(() => check(all, "deb", { platform: "darwin-arm64" })).toThrow(/Unsupported package/);
+    });
+  });
+
   it("waits for a recording, a running job and a backup, requiring every blocker to be explicitly true or false", () => {
     const idle = { recording: false, jobRunning: false, backupRunning: false };
     expect(installBlockers(idle)).toEqual([]);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Eye, History, Pencil, Trash2 } from 'lucide-react'
-import { type CalendarChangeInfo, type CalendarEventFacts, type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
+import { type CalendarChangeInfo, type CalendarEventFacts, type CalendarTaskFacts, type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
@@ -17,12 +17,13 @@ import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/t
 import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
 import { atOfDue, movedSeries, planOf, ruleOf } from '../../../../packages/core/src/calendar/repeat'
 import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
+import { AlarmField, useRingTimes } from './AlarmField'
 import { CalendarAsk, CalendarResult, useChangeText, UndoChange } from './CalendarChange'
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
 import { dialogPart } from './Part'
-import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, stamp, statuses, useAction, type ViewProps } from './ui'
+import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 
@@ -103,15 +104,17 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   /** What waits for the user to say whom a change of a task that repeats is for. */
   const [asking,setAsking]=useState<{go:(scope:RepeatScope)=>void}>()
   const [facts,setFacts]=useState<CalendarEventFacts|null>()
+  const [listed,setListed]=useState<CalendarTaskFacts|null>()
+  const ringTimes=useRingTimes()
   /** A change of an event that waits for the user to say what it is for in the calendar, and what came of it. */
   const [calendar,setCalendar]=useState<{op:'edit';changes:UpdateRecordInput;seen:UpdateRecordInput;onlyHere:()=>void}>()
   const [heard,setHeard]=useState<CalendarChangeInfo>()
   const changeText=useChangeText()
   useEffect(()=>{
-    if(record?.type!=='event') return
+    if(record?.type!=='event'&&record?.type!=='task') return
     let here=true
     // Without an answer, everything stays in Solum as it does for any other record.
-    api.calendarEvent(record.id).then(({event})=>{if(here) setFacts(event)},()=>{})
+    api.calendarEvent(record.id).then(({event,task})=>{if(here) {setFacts(event);setListed(task)}},()=>{})
     return ()=>{here=false}
   },[record?.id])
   /** Solum never changes such an event in the calendar by itself, so the user is asked each time. */
@@ -173,9 +176,11 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   const [day,setDay]=useState(initialDay)
-  /** What rings in the calendar or list that it came from. Only shown, so it is no property to write in. */
-  const alarms=initial&&record?alarmsIn(record.properties.alarms):[]
-  const hidden=[...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length?['alarms']:[])]
+  /** What rings in the calendar or list that it came from. It is no property to write in. */
+  const alarms=initial&&record?alarmsIn(record.properties.alarms):[], outside=record&&(record.properties.calendarEvent??record.properties.calendarTask)!==undefined
+  /** Its alarm can be chosen where that goes to the calendar or list as well, and always for what is only in Solum. */
+  const rings=(type==='task'||type==='event')&&type===(record?.type??type)&&(!outside||(type==='task'?!!listed?.writes:!!facts?.writes&&(facts.open||!(facts.repeats||facts.guests>0))))
+  const hidden=[...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length||rings?['alarms']:[])]
   const initialTime=timeOf(initial)
   const [time,setTime]=useState(initialTime)
   /** The date in the form. One that had a time keeps it on another day. */
@@ -224,7 +229,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     let other=false
     // The user has seen what is stored now for the fields of a conflict. It is compared once more, because it can change again.
     const now=conflict?{...base,...pickFields(seenOf(conflict.stored),conflict.names)}:base
-    if(asks&&!onlyHere&&isEvent&&(mine.some(name=>IN_CALENDAR.includes(name))||(mine.includes('properties')&&(next.properties.location??null)!==(base.properties.location??null)))) {
+    if(asks&&!onlyHere&&isEvent&&(mine.some(name=>IN_CALENDAR.includes(name))||(mine.includes('properties')&&['location','alarms'].some(name=>(next.properties[name]??null)!==(base.properties[name]??null))))) {
       setLeaving(undefined);setCalendar({op:'edit',changes:pickFields(next,mine),seen:pickFields(now,mine),onlyHere:()=>{setCalendar(undefined);void save(form,undefined,true)}})
       return
     }
@@ -255,8 +260,10 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
         <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
         <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
+        {rings&&!!dateOn(day)&&<AlarmField value={properties.alarms} date={dateOn(day)!} own={type==='task'?!listed?.writes||!!listed.google:!facts?.writes} only={type==='task'?listed?.google&&'google-tasks':facts?.google&&'google'}
+          change={value=>{const {alarms:_,...others}=properties;setProperties({...others,...(value&&{alarms:value})});change()}}/>}
       </div>
-      {!!alarms.length&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:alarms.map(before=>stamp(new Date(dateOf(initial!).getTime()-before*60_000).toISOString(),locale)).join(' · ')})}</p>}
+      {!!alarms.length&&!rings&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:ringTimes(record!.properties.alarms,initial!)})}</p>}
       {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
       {facts?.change&&<div className="space-y-2"><p className="muted break-words">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}
       {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{setRepeats(next);change()}} busy={!!busy} blocked={changed}

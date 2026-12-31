@@ -43,7 +43,7 @@ export interface DueCandidate {
   /** When it is due or begins: a day, or a moment. */
   due: string;
   ends?: string;
-  /** The alarms that it has in its calendar or list, in minutes before that date, the last one first. */
+  /** The alarms that it has in its calendar or list, or that the user has given it here, in minutes before that date, the last one first. */
   alarms?: number[];
   /** When the date, or whether it is open, was changed last. Whoever does that knows of it. */
   changedAt: number;
@@ -151,7 +151,7 @@ export class DueReminders {
       // One from a calendar that is not connected any more is left to that calendar.
       const since = places.length ? places.flatMap((place) => sources.get(place) ?? []) : row.provenance === "web" && row.outside !== null ? [] : [sources.get(OWN)!];
       if (!since.length || row.answer === "declined" || Number.isNaN(toMillis(row.due as string))) return [];
-      const alarms = row.outside !== null || places.length ? alarmsIn(row.alarms) : [];
+      const alarms = alarmsIn(row.alarms);
       return [{ id, type: row.type as DueCandidate["type"], ...(alarms.length && { alarms }), due: row.due as string, ...(row.end_at && { ends: row.end_at as string }), changedAt: Math.max(Date.parse(row.created_at as string), row.changed_at ? Date.parse(row.changed_at as string) : 0), since: Math.min(...since) }];
     });
   }
