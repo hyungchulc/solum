@@ -1,0 +1,31 @@
+name: Windows probe
+on:
+  push:
+    branches: [claude/windows-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with: {version: 10}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @solum/core build
+      - shell: bash
+        working-directory: packages/daemon
+        run: |
+          (timeout 420 npx vitest run src/home*.test.ts src/task*.test.ts > /tmp/other.txt 2>&1 &)
+          for i in $(seq 12); do echo "ROUND $i"; timeout 90 npx vitest run src/deviceChat.test.ts -t "has a limit for a day" 2>&1 | grep -aE "STUCK|PROC|HANDLES|EPERM|Tests |left" ; done; tail -5 /tmp/other.txt

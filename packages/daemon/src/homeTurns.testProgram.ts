@@ -123,7 +123,13 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     this.ctx?.db.close();
     // A message that waited can have started its program at the last moment. Windows gives a folder away only when nobody has anything in it
     // open, and this process has to go on meanwhile, because it can be the one that has.
-    await rm(this.dir, { recursive: true, force: true, maxRetries: 20 });
+    try { await rm(this.dir, { recursive: true, force: true, maxRetries: 8 }); } catch (error) {
+      const { execFileSync } = await import("node:child_process"), { readdirSync } = await import("node:fs");
+      const left = readdirSync(this.dir, { recursive: true });
+      const all = execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate) $($_.CommandLine)\" }"], { encoding: "utf8", maxBuffer: 1 << 26 });
+      console.error("STUCK", String(error), "me", process.pid, "left", JSON.stringify(left), "runs", JSON.stringify(this.runs().map(({ pid, asked }) => [pid, asked])), "\n" + all.split("\n").filter((line) => /node|claude|solum/i.test(line)).map((line) => "PROC " + line.slice(0, 400)).join("\n"), "\nHANDLES", (process as any).getActiveResourcesInfo().join(" "));
+      throw error;
+    }
   }
 
   send(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {
