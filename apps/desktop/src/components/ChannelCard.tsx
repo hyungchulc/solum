@@ -118,22 +118,69 @@ function ConnectChat({channel,refresh,like,wanted,close}:{channel:Channel;like?:
   </form>
 }
 
+/** A connected chat of any messenger, named with it. */
+interface Named { chat: Chat; name: string }
+const connectedChats = (channels:Channel[]):Named[] => channels.flatMap(({name,chats = []})=>chats.map(chat=>({chat,name:`${name}: ${called(chat)}`})))
+const namesOf = (chats:Named[]) => chats.map(({name})=>name).join(', ')
+
+/** The user says that they are the same person in some of the connected chats. Solum never offers it for a chat that they have not connected with a yes. */
+function JoinChats({chat,all,refresh,close}:{chat:Chat;/** Those that can be put together, this one among them. */all:Named[];close:()=>void} & Pick<ViewProps,'refresh'>) {
+  const api = useApi()
+  const {t} = useI18n()
+  const {busy,error,run} = useAction(refresh)
+  const [more,setMore] = useState<string[]>([])
+  const fixed = (one:Chat) => one.id===chat.id||!!one.joined
+  const chosen = all.filter(({chat:one})=>fixed(one)||more.includes(one.id)), ids = chosen.map(({chat:one})=>one.id)
+  // On from the start only where each of them has its yes already. The answer counts for exactly the chats that stood beside it.
+  const [said,setSaid] = useState<{ids:string;on:boolean}>()
+  const records = said?.ids===ids.join() ? said.on : chosen.every(({chat:one})=>one.records)
+  return <div role="group" aria-label={t('Are you alone in each of these chats?')} className="warning rounded-lg p-3 space-y-2">
+    <p>{t('Are you alone in each of these chats?')}</p>
+    <div>{all.map(({chat:one,name})=><label key={one.id} className="flex items-start gap-2 py-1">
+      <input type="checkbox" checked={ids.includes(one.id)} disabled={!!busy||fixed(one)} onChange={e=>setMore(e.target.checked?[...more,one.id]:more.filter(id=>id!==one.id))}/><span className="min-w-0 break-words">{name}</span></label>)}</div>
+    <p>{t('Choose only chats where nobody but you reads and writes. Solum then remembers them as one: what was said in one can come up in an answer in another, and then that messenger has it too. That is the last 12 answers, for a day at most and only until Solum is closed. What was said before is forgotten.')}</p>
+    <p>{t('An answer still goes only to the chat where you asked. Each chat keeps its own switch, limits and pause.')}</p>
+    {ids.length>1 && <><label className="flex items-start gap-2"><input type="checkbox" checked={records} disabled={!!busy} onChange={e=>setSaid({ids:ids.join(),on:e.target.checked})}/>
+      <span className="min-w-0 break-words">{t('Look in your records too, in all of these: {names}',{names:namesOf(chosen)})}</span></label>
+    <p className="muted">{t('When this is off, no answer in any of them comes from your records.')}</p></>}
+    <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={close}>{t('Cancel')}</button>
+      <button type="button" className="btn primary" disabled={!!busy||ids.length<2} onClick={()=>void run('join',async()=>{await api.joinChats(ids,records);close()})}>{t('Yes, all of these are me')}</button></div>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
 /** What there is to say and do about one chat. With `alone`, its switch is the one of the whole card. */
-function ConnectedChat({channel,chat,alone,athome,refresh}:{channel:Channel;chat:Chat;alone:boolean;/** No records go into a messenger while that is so. */athome:boolean} & Pick<ViewProps,'refresh'>) {
+function ConnectedChat({channel,chat,alone,athome,all,refresh}:{channel:Channel;chat:Chat;alone:boolean;/** No records go into a messenger while that is so. */athome:boolean;/** The chats of all messengers. */all:Named[]} & Pick<ViewProps,'refresh'>) {
   const api = useApi()
   const {t,locale} = useI18n()
   const [leaving,setLeaving] = useState(false)
+  const [joining,setJoining] = useState(false)
   const {busy,error,run} = useAction(refresh)
+  // With a second address in it, somebody else can be there, so it is never offered.
+  const able = all.filter(({chat:one})=>one.people.length===1), mine = able.some(({chat:one})=>one.id===chat.id)
+  const together = chat.joined ? all.filter(({chat:one})=>one.joined) : [], others = together.filter(({chat:one})=>one.id!==chat.id)
+  // The user saw exactly these names when they switched it on, so another chat with them asks again.
+  const [asking,setAsking] = useState<string>()
+  const shown = together.map(({chat:one})=>one.id).join()
   const name = alone ? channel.name : called(chat), look = t('Look in your records too')
   return <div className={alone?'space-y-2':'space-y-2 py-2'}>
     <div className="flex items-start gap-2"><p className="min-w-0 break-words">{t('Solum answers in the chat {name}.',{name:alone?chat.name:name})}</p>
       {!alone && <span className="ml-auto"><Toggle label={t('Answer in {name}',{name})} checked={chat.enabled} disabled={!!busy} onChange={on=>void run('switch',()=>api.switchChannel(channel.id,on,chat.id))}/></span>}</div>
     {!!chat.names.length && <p className="break-words">{t('Only messages that start with {names}.',{names:chat.names.join(', ')})}</p>}
-    <label className="flex items-center gap-2"><Toggle label={alone?look:`${look}: ${name}`} checked={chat.records} disabled={!!busy} onChange={on=>void run('records',()=>api.letChannelRead(channel.id,on,chat.id))}/>{look}</label>
+    <label className="flex items-center gap-2"><Toggle label={alone?look:`${look}: ${name}`} checked={chat.records} disabled={!!busy} onChange={on=>on&&others.length?setAsking(shown):void run('records',()=>api.letChannelRead(channel.id,on,chat.id))}/>{look}</label>
+    {!!others.length&&asking===shown&&!chat.records && <div role="group" aria-label={look} className="warning rounded-lg p-3 space-y-2">
+      <p className="break-words">{t('May answers with your records go to all of these chats: {names}?',{names:namesOf(together)})}</p>
+      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(undefined)}>{t('Cancel')}</button>
+        <button type="button" className="btn primary" disabled={!!busy} onClick={()=>void run('records',async()=>{await api.letChannelRead(channel.id,true,chat.id,shown.split(','));setAsking(undefined)})}>{t('Yes, in all of them')}</button></div>
+    </div>}
     <p className="muted">{chat.records ? t('It also reads your tasks, events, notes, meetings and captured screens, as on Home, and changes nothing there.') : t('It does not read your tasks, events, notes, meetings and captured screens. Switch this on if answers with them may go to {name}.',{name:channel.name})}
       {chat.records && athome && ' '+t('Not at the moment, because you keep Home on this computer in the settings.')}</p>
     {chat.enabled && chat.problem && <p role="alert">{errorText(chat.problem,chat.problemText,locale)}</p>}
     {chat.enabled && chat.checkedAt && <p className="muted">{t('Last checked {time}',{time:stamp(chat.checkedAt,locale)})}</p>}
+    {!!others.length && <p className="break-words">{t('One person with {names}. They share what was said last and the switch for your records.',{names:namesOf(others)})}</p>}
+    {joining ? <JoinChats chat={chat} all={able} refresh={refresh} close={()=>setJoining(false)}/>
+      : others.length ? <button className="btn" disabled={!!busy} aria-label={`${t('Keep this chat apart again')}: ${name}`} onClick={()=>void run('part',()=>api.partChat(chat.id))}>{t('Keep this chat apart again')}</button>
+      : mine&&able.length>1 && <button className="btn" disabled={!!busy} aria-label={`${t('Put together with my other chats…')} ${name}`} onClick={()=>setJoining(true)}>{t('Put together with my other chats…')}</button>}
     {leaving ? <div role="group" aria-label={t('Disconnect {name}',{name})} className="space-y-2">
       <p>{t(alone?'Solum forgets this chat and the password. Messages that were sent stay where they are.':'Solum forgets this chat. Messages that were sent stay where they are.')}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setLeaving(false)}>{t('Cancel')}</button>
@@ -180,7 +227,7 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
     </div>
     <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
     {!channel.available ? <p className="muted">{t('Not available yet.')}</p> : !first ? <ConnectChat channel={channel} refresh={refresh}/> : <>
-      <div className="divide-y">{chats.map(chat=><ConnectedChat key={chat.id} channel={channel} chat={chat} alone={alone} athome={athome} refresh={refresh}/>)}</div>
+      <div className="divide-y">{chats.map(chat=><ConnectedChat key={chat.id} channel={channel} chat={chat} alone={alone} athome={athome} all={connectedChats(data.channels)} refresh={refresh}/>)}</div>
       <p className="muted">{t('{model} answers. It gets the message, the last ones before it, and what fits it in your memory.',{model})}</p>
       {!adding && others.map(other=><OtherChat key={other.id} channel={channel} other={other} refresh={refresh} add={()=>setAdding(other)}/>)}
       {adding ? <ConnectChat key={adding==='any'?adding:adding.id} channel={channel} refresh={refresh} like={first.id} wanted={adding==='any'?undefined:adding.chat} close={()=>setAdding(undefined)}/>
