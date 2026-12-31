@@ -193,10 +193,16 @@ it.each(["cancel","revoke","change"] as const)("stops and reaps second piece on 
   if(mode!=="cancel")expect(service.retry(record.id)).toBeNull();
 },20_000);
 it("begins once more by itself when the computer slept while it was transcribing, and not a second time",async()=>{
+  // On a Mac the steady clock goes on during sleep too, and with it every deadline of Node, which is over at once after it.
+  const steady=performance.now.bind(performance);let slept=0;
+  vi.spyOn(performance,"now").mockImplementation(()=>steady()+slept);
+  const deadlines:{at:number;stop:AbortController}[]=[];
+  vi.spyOn(AbortSignal,"timeout").mockImplementation(ms=>{const stop=new AbortController();deadlines.push({at:performance.now()+ms,stop});return stop.signal;});
+  const night=(ms=8*3600_000)=>{slept+=ms;vi.setSystemTime(Date.now()+ms);for(const {at,stop} of deadlines)if(performance.now()>=at)stop.abort();};
   const sleep=async(record:ReturnType<typeof finished>,runs:number)=>{
     await vi.waitFor(()=>expect(calls().length).toBe(runs),{timeout:10_000});
     // The lid was closed. Nothing of this program ran meanwhile, and then the window asks how it stands.
-    vi.setSystemTime(Date.now()+8*3600_000);
+    night();
     expect(new MeetingCompletion(db).status(record.id)).toMatchObject({state:"failed",reason:"timedOut"});
   };
   vi.useFakeTimers({toFake:["Date"]});
@@ -219,8 +225,21 @@ it("begins once more by itself when the computer slept while it was transcribing
     rmSync(history);const third=finished(130,"en-US");service.offer(third.id);
     const stopped=service.running()!;
     await vi.waitFor(()=>expect(calls().length).toBe(1),{timeout:10_000});
-    service.cancel(third.id);vi.setSystemTime(Date.now()+8*3600_000);
+    service.cancel(third.id);night();
     expect(await stopped).toMatchObject({state:"cancelled"});
+    expect(calls()).toHaveLength(1);
+    // Too short for the claim to run out, but the helper has given up over it.
+    await service.close();rmSync(history);writeFileSync(control,"hold");
+    const short=finished();service=new NativeSpeechService(db,owner(1500));service.offer(short.id);
+    const last=service.running()!;
+    await vi.waitFor(()=>expect(calls().length).toBe(1),{timeout:10_000});
+    night(130_000);writeFileSync(control,"success");
+    expect(await last).toMatchObject({state:"done"});
+    expect(calls()).toHaveLength(2);
+    // Without a sleep, one that takes too long is not begun again.
+    rmSync(history);writeFileSync(control,"hold");
+    const slow=finished();service.offer(slow.id);
+    expect(await service.running()).toMatchObject({state:"failed",reason:"timedOut"});
     expect(calls()).toHaveLength(1);
   }finally{vi.useRealTimers();}
 },60_000);
