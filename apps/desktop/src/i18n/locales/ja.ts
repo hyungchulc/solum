@@ -4951,7 +4951,7 @@ export const ja = {
   "The subject must be one line of at most {count} characters.": "件名は1行、{count} 文字までです。",
   "The text must have at most {count} characters.": "本文は {count} 文字までです。",
   "Write a subject or a text.": "件名か本文を書いてください。",
-  "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.": "このMacのメールアプリでメールを探します。見るのは選んだメールボックスだけです。ここでボタンを押したときと、ホームがここを調べることを許可したうえでホームで質問したときだけ探します。メールのコピーは残さず、エージェントにも渡しません。Solumがメールを送信することはありません。メールアプリに下書きを開くだけで、送信はそこで自分で行います。",
+  "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft or a reply there, and sending it is up to you.": "このMacのメールアプリでメールを探します。見るのは選んだメールボックスだけです。ここでボタンを押したときと、ホームがここを調べることを許可したうえでホームで質問したときだけ探します。メールのコピーは残さず、エージェントにも渡しません。Solumがメールを送信することはありません。メールアプリに下書きや返信を開くだけで、送信はそこで自分で行います。",
   "When you press Connect, Solum asks Apple Mail for the names of your mailboxes. macOS then asks you whether Solum may control Mail, and the Mail app may open. No mail is looked at before you have chosen mailboxes.": "「接続」を押すと、Appleメールにメールボックスの名前を尋ねます。そのときmacOSが、Solumにメールの制御を許可するか確認し、メールアプリが開くことがあります。メールボックスを選ぶまで、どのメールも見ません。",
   "This is how it was at {time}. Solum does not ask Apple Mail only to show it.": "{time} の時点の状態です。表示のためだけにAppleメールへ尋ねることはありません。",
   "Mailboxes that Solum may look in": "探せるメールボックス",
@@ -6005,4 +6005,9 @@ export const ja = {
   "Nobody came back from Google in time. Try again.": "時間内に Google から戻りませんでした。もう一度試してください。",
   "The files could not be added. Try again.": "ファイルを追加できませんでした。もう一度試してください。",
   "No file was chosen.": "ファイルは選ばれませんでした。",
+  "Reply in Mail": "メールアプリで返信",
+  "Look in Mail whether the reply is open before you try again.": "もう一度試す前に、メールアプリに返信が開いていないか確認してください。",
+  "The reply is open in Mail, to {names}. Write it there. Only you can send it.": "メールアプリに返信を開きました。宛先: {names}。本文はそこで書き、送信も自分で行います。",
+  "The reply is open in Mail. Mail did not say who gets it, so look at that there. Only you can send it.": "メールアプリに返信を開きました。宛先は取得できなかったので、そこで確認してください。送信も自分で行います。",
+  "This is not only the address that the mail came from. Look at who gets it before you send it.": "メールの差出人と違うか、ほかの人も入っています。送信する前に宛先を確認してください。",
 } satisfies Record<MessageKey, string>

@@ -1,10 +1,10 @@
 import { automation } from "./automation.js";
 
 /**
- * Of Mail it reads, and it can put one new draft there, which stays open for the user. It has no word that lets a mail go out, and none that
+ * Of Mail it reads, and it can put one new draft there, or have Mail open its own reply to one mail. Both stay open for the user. It has no word that lets a mail go out, and none that
  * moves, deletes, flags or marks one. Whatever Mail does by itself when it is asked for a text is looked at and said, not believed.
  */
-export const APPLE_MAIL_SCRIPT = automation("Mail", "mailboxes: mailboxes, find: find, read: read, draft: draft", String.raw`
+export const APPLE_MAIL_SCRIPT = automation("Mail", "mailboxes: mailboxes, find: find, read: read, draft: draft, answer: answer", String.raw`
 const away = error => error.errorNumber === GONE || error.errorNumber === -1719
 // Not allowed, too slow or not running: that is so for every mail. Anything else is only about this one, such as a text that is not on this Mac.
 const ends = error => [-1743, -1712, -600, -609].includes(error.errorNumber)
@@ -151,7 +151,26 @@ function draft(mail, wanted) {
   mail.outgoingMessages.push(one)
   for (const address of wanted.to) one.toRecipients.push(mail.ToRecipient({ address: address }))
   mail.activate()
+  return Object.assign(people(one), { subject: cut(one.subject()) })
+}
+const people = one => {
   const has = list => all(list, list => list.address()).map(cut)
-  return { to: has(one.toRecipients), copies: has(one.ccRecipients).concat(has(one.bccRecipients)), subject: cut(one.subject()) }
+  return { to: has(one.toRecipients), copies: has(one.ccRecipients).concat(has(one.bccRecipients)) }
+}
+// Mail makes it itself, so it stands in the thread of that mail, with the quote and the signature that Mail puts there. No text goes in from
+// here, because putting one in could take the quote away without anybody seeing it. It is for who has written the mail and nobody else, and
+// its window is open from the beginning.
+function answer(mail, wanted) {
+  const box = boxAt(mail, wanted.box)
+  if (!box) return { opened: null }
+  const one = box.messages.byId(wanted.id)
+  try { one.id() } catch (error) {
+    if (!away(error)) throw error
+    return { opened: null }
+  }
+  const made = mail.reply(one, { openingWindow: true, replyToAll: false })
+  mail.activate()
+  // It is open now, also when Mail does not say for whom.
+  try { return { opened: people(made) } } catch (error) { return { opened: { to: [], copies: [] } } }
 }
 `);

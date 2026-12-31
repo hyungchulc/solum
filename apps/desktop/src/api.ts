@@ -68,7 +68,7 @@ import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
 import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '../../../packages/core/src/connectors/appleContacts'
-import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
+import type { AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleHomeLook, GoogleHomeService } from '../../../packages/core/src/connectors/homeLooks'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
@@ -173,7 +173,7 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
@@ -890,6 +890,7 @@ export const api = {
   searchAppleMail: (query:string,signal?:AbortSignal) => request<{hits:AppleMailHits}>('apple-mail/search','POST',{query},signal,ASKED),
   openAppleMail: (mail:number,signal?:AbortSignal) => request<{mail:OpenAppleMail}>('apple-mail/open','POST',{id:mail},signal,ASKED),
   draftInAppleMail: (draft:AppleMailDraft,signal?:AbortSignal) => request<{draft:PutAppleMailDraft}>('apple-mail/draft','POST',draft,signal,ASKED),
+  replyInAppleMail: (mail:number,signal?:AbortSignal) => request<{reply:AppleMailReply}>('apple-mail/reply','POST',{id:mail},signal,ASKED),
   stopAppleMail: () => request<{status:AppleMailStatus}>('apple-mail/stop','POST',{},undefined,ASKED),
   disconnectAppleMail: () => request<{status:AppleMailStatus}>('apple-mail','DELETE',undefined,undefined,ASKED),
   /** Whether a model may ask where the user is. Only the window can find that out, see appleLocation.ts. */

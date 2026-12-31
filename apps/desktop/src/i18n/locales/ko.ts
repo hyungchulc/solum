@@ -4951,7 +4951,7 @@ export const ko = {
   "The subject must be one line of at most {count} characters.": "제목은 한 줄, {count}자까지 쓸 수 있습니다.",
   "The text must have at most {count} characters.": "본문은 {count}자까지 쓸 수 있습니다.",
   "Write a subject or a text.": "제목이나 본문을 쓰세요.",
-  "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.": "이 Mac의 메일 앱에서 메일을 찾습니다. 고른 메일함만 봅니다. 여기서 버튼을 누를 때, 그리고 홈이 여기를 찾아보도록 허용한 뒤 홈에서 질문할 때만 찾습니다. 메일을 복사해 두지 않고, 에이전트에도 전달하지 않습니다. Solum은 메일을 보내지 않습니다. 메일 앱에 초안을 열어 줄 뿐이고, 보내는 것은 거기서 직접 합니다.",
+  "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft or a reply there, and sending it is up to you.": "이 Mac의 메일 앱에서 메일을 찾습니다. 고른 메일함만 봅니다. 여기서 버튼을 누를 때, 그리고 홈이 여기를 찾아보도록 허용한 뒤 홈에서 질문할 때만 찾습니다. 메일을 복사해 두지 않고, 에이전트에도 전달하지 않습니다. Solum은 메일을 보내지 않습니다. 메일 앱에 초안이나 답장을 열어 줄 뿐이고, 보내는 것은 거기서 직접 합니다.",
   "When you press Connect, Solum asks Apple Mail for the names of your mailboxes. macOS then asks you whether Solum may control Mail, and the Mail app may open. No mail is looked at before you have chosen mailboxes.": "연결을 누르면 Apple 메일에 메일함 이름을 묻습니다. 그때 macOS가 Solum이 메일을 제어해도 되는지 묻고, 메일 앱이 열릴 수 있습니다. 메일함을 고르기 전에는 어떤 메일도 보지 않습니다.",
   "This is how it was at {time}. Solum does not ask Apple Mail only to show it.": "{time} 기준 상태입니다. 상태를 보여 주려고 Apple 메일에 다시 묻지는 않습니다.",
   "Mailboxes that Solum may look in": "찾아볼 수 있는 메일함",
@@ -6005,4 +6005,9 @@ export const ko = {
   "Nobody came back from Google in time. Try again.": "제한 시간 안에 Google에서 돌아오지 않았어요. 다시 해 보세요.",
   "The files could not be added. Try again.": "파일을 추가하지 못했어요. 다시 해 보세요.",
   "No file was chosen.": "고른 파일이 없어요.",
+  "Reply in Mail": "메일 앱에서 답장",
+  "Look in Mail whether the reply is open before you try again.": "다시 시도하기 전에 메일 앱에 답장 창이 열려 있는지 확인해 주세요.",
+  "The reply is open in Mail, to {names}. Write it there. Only you can send it.": "메일 앱에 답장을 열었습니다. 받는 사람: {names}. 내용은 거기서 쓰고, 보내는 것도 거기서 직접 합니다.",
+  "The reply is open in Mail. Mail did not say who gets it, so look at that there. Only you can send it.": "메일 앱에 답장을 열었습니다. 받는 사람은 메일 앱이 알려 주지 않았으니 거기서 확인해 주세요. 보내는 것도 거기서 직접 합니다.",
+  "This is not only the address that the mail came from. Look at who gets it before you send it.": "메일이 온 주소와 다르거나, 다른 사람도 들어 있습니다. 보내기 전에 받는 사람을 확인해 주세요.",
 } satisfies Record<MessageKey, string>

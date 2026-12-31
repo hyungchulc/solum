@@ -54,6 +54,9 @@ export interface OpenAppleMail {
 /** Whether what is open in Mail is what the user has seen here, and who else gets it by a setting of Mail. */
 export interface PutAppleMailDraft { same: boolean; copies: string[] }
 
+/** Who gets a reply that is open in Mail, as Mail says. `to` is empty when it did not say. */
+export interface AppleMailReply { to: string[]; copies: string[] }
+
 /** Apple Mail did not give what was asked for. */
 export class AppleMailError extends McpError {}
 
@@ -74,7 +77,7 @@ export function appleMailText(text: string): string {
 
 /**
  * The mail of the Mail app on this Mac, over its own scripting interface. Solum looks only in mailboxes that the user has chosen, only when
- * the user does, and keeps nothing of it. It can open a draft in Mail, and only the user can let that go out, there. Its files are never opened.
+ * the user does, and keeps nothing of it. It can open a draft or a reply in Mail, and only the user can let that go out, there. Its files are never opened.
  */
 export class AppleMail {
   /** The mailboxes as the user saw them last. Only one of these can be chosen. */
@@ -167,6 +170,17 @@ export class AppleMail {
       const draft = appleMailDraft(written), { to, copies, subject } = await this.app.ask<{ to: string[]; copies: string[]; subject: string }>({ what: "draft", ...draft }, signal);
       const lines = (list: readonly string[]) => list.map((address) => nfc(address).toLowerCase()).sort().join("\n");
       return { same: !copies.length && lines(to) === lines(draft.to) && nfc(subject) === draft.subject, copies: copies.map(nfc) };
+    });
+  }
+
+  /** Has Mail open its own reply to one mail that the last search on the screen has shown. The user writes it there. Nothing goes out. */
+  reply(id: number, signal: AbortSignal): Promise<AppleMailReply> {
+    return this.app.during(signal, async (signal) => {
+      const box = this.found.get(id);
+      if (!this.connected().chosen.some((mailbox) => mailbox.id === box)) throw told(TypeError, "Search Apple Mail again before you open this mail.");
+      const { opened } = await this.app.ask<{ opened: AppleMailReply | null }>({ what: "answer", box, id }, signal);
+      if (!opened) throw told(AppleMailError, "This mail is not in that mailbox any more. Search again.");
+      return { to: opened.to.map(nfc), copies: opened.copies.map(nfc) };
     });
   }
 

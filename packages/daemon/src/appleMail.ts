@@ -5,7 +5,7 @@ import { InputError, optCount, optString } from "./validate.js";
 
 /**
  * Mail of the Mail app on this Mac (#489), for the user in the app. No agent and no job gets here, and Home only over `homeConnected.ts`, and nothing of an answer is
- * kept. Each of these but the first needs the header of `startsPrograms`. What the user allows, and that a draft was put into Mail, is in the
+ * kept. Each of these but the first needs the header of `startsPrograms`. What the user allows, and that a draft or a reply was opened in Mail, is in the
  * audit log, without the name of a mailbox, an address or a word of a mail. None of these lets a mail go out: only the user can, in Mail.
  */
 export const appleMailOf = (ctx: SolumContext) => (ctx.appleMail ??= new AppleMail(ctx.db));
@@ -37,6 +37,13 @@ export async function draftInAppleMail(call: Call) {
   const { ctx, body } = call, written = appleMailDraft({ to: ids(body, "to"), subject: optString(body, "subject") ?? "", text: optString(body, "text") ?? "" });
   allow(ctx, "open one draft in Apple Mail, which only the user can send there");
   return { draft: await appleMailOf(ctx).draft(written, until(call)) };
+}
+
+export async function replyInAppleMail(call: Call) {
+  const id = optCount(call.body, "id");
+  if (id === undefined) throw new InputError("id is required.");
+  allow(call.ctx, "open one reply in Apple Mail, which only the user can write and send there");
+  return { reply: await appleMailOf(call.ctx).reply(id, until(call)) };
 }
 
 export async function stopAppleMail({ ctx }: Call) {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Mail } from 'lucide-react'
 import { addressOf, appleMailDraft, APPLE_MAIL_DRAFT_LIMITS } from '../../../../packages/core/src/connectors/appleMailDraft'
 import { textOf } from '../../../../packages/core/src/texts'
-import { type AppleMailbox, type AppleMailHits, type AppleMailStatus, type FoundAppleMail, type OpenAppleMail, type PutAppleMailDraft } from '../api'
+import { type AppleMailbox, type AppleMailHits, type AppleMailReply, type AppleMailStatus, type FoundAppleMail, type OpenAppleMail, type PutAppleMailDraft } from '../api'
 import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
@@ -19,7 +19,7 @@ export function AppleMail({ flag }: { flag: boolean }) {
   const api = useApi(), { t, locale } = useI18n(), { busy, error, run } = useAction()
   const [status, setStatus] = useState<AppleMailStatus>(), [failed, setFailed] = useState('')
   const [mailboxes, setMailboxes] = useState<AppleMailbox[]>(), [picked, setPicked] = useState<readonly string[]>([])
-  const [query, setQuery] = useState(''), [hits, setHits] = useState<AppleMailHits>(), [open, setOpen] = useState<OpenAppleMail & { from: string }>()
+  const [query, setQuery] = useState(''), [hits, setHits] = useState<AppleMailHits>(), [open, setOpen] = useState<OpenAppleMail & { id: number; from: string }>(), [reply, setReply] = useState<AppleMailReply | 'unsure'>()
   const [written, setWritten] = useState(EMPTY), [put, setPut] = useState<PutAppleMailDraft>(), [unsure, setUnsure] = useState(false)
   // What is being asked ends with this view.
   const here = useRef<AbortController>(undefined), to = useRef<HTMLInputElement>(null)
@@ -37,7 +37,9 @@ export function AppleMail({ flag }: { flag: boolean }) {
   const connect = () => ask('mailboxes', async signal => { const found = await api.appleMailboxes(signal); setMailboxes(found.mailboxes); setStatus(found.status); setPicked(found.status.chosen.map(({ id }) => id).filter(id => found.mailboxes.some(mailbox => mailbox.id === id))) })
   const choose = () => ask('choose', async () => { setStatus((await api.chooseAppleMailboxes([...picked])).status); clear() })
   const search = () => ask('search', async signal => { setOpen(undefined); setHits(undefined); setHits((await api.searchAppleMail(query.trim(), signal)).hits) })
-  const read = ({ id, mailbox }: FoundAppleMail) => ask('open', async signal => { setOpen(undefined); setOpen({ ...(await api.openAppleMail(id, signal)).mail, from: mailbox }) })
+  const read = ({ id, mailbox }: FoundAppleMail) => ask('open', async signal => { setOpen(undefined); setReply(undefined); setOpen({ ...(await api.openAppleMail(id, signal)).mail, id, from: mailbox }) })
+  // A failure says nothing about whether the window is open by now.
+  const answer = async (id: number) => { setReply(undefined); if (!await ask('reply', async signal => { setReply((await api.replyInAppleMail(id, signal)).reply) })) setReply('unsure') }
   // Neither is one of the actions above, because both end the one that is going on.
   const stop = () => void api.stopAppleMail().catch(failure => setFailed(errorMessage(failure)))
   const disconnect = () => void api.disconnectAppleMail().then(({ status }) => { setStatus(status); setQuery(''); clear() }, failure => setFailed(errorMessage(failure)))
@@ -57,7 +59,7 @@ export function AppleMail({ flag }: { flag: boolean }) {
   const waiting = !!busy && busy !== 'choose', chosen = status?.chosen ?? [], [state, tone] = appleStates[status?.state ?? 'unknown']
   return <section className="space-y-3">
     <h2>{t('Apple Mail')}</h2>
-    <p className="muted">{t('Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.')}</p>
+    <p className="muted">{t('Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft or a reply there, and sending it is up to you.')}</p>
     <article className="card space-y-3" aria-label={t('Apple Mail')}>
       <div className="flex items-center gap-2 flex-wrap"><Mail className="text-accent"/><h3>{t('Apple Mail')}</h3>
         {status && <StatusPill tone={!status.supported || waiting ? 'neutral' : tone}>{t(!status.supported ? 'Only on a Mac' : waiting ? 'Waiting' : state)}</StatusPill>}</div>
@@ -104,7 +106,12 @@ export function AppleMail({ flag }: { flag: boolean }) {
           {open.attachments ? !!open.attachments.length && <p className="muted break-words">{t('Attachments, which Solum does not open: {names}', { names: open.attachments.map(name => name || t('without a name')).join(', ') })}</p> : <p className="muted">{t('Mail did not say whether there are attachments.')}</p>}
           {open.marked && <p role="status" className="warning rounded-lg p-3">{t('Mail marked this mail as read when Solum asked for its text.')}</p>}
           <div className="actions"><button className="btn" onClick={() => setOpen(undefined)}>{t('Close')}</button>
+            <button className="btn" disabled={!!busy} onClick={() => void answer(open.id)}>{t('Reply in Mail')}</button>
             {sender && <button className="btn" disabled={busy === 'draft'} onClick={() => writeTo(sender)}>{t('Write to {address}', { address: sender })}</button>}</div>
+          {reply === 'unsure' ? <p role="status" className="muted">{t('Look in Mail whether the reply is open before you try again.')}</p>
+            : reply && <div role="status" className="space-y-1">
+              <p>{reply.to.length ? t('The reply is open in Mail, to {names}. Write it there. Only you can send it.', { names: [...reply.to, ...reply.copies].join(', ') }) : t('The reply is open in Mail. Mail did not say who gets it, so look at that there. Only you can send it.')}</p>
+              {!!sender && !!reply.to.length && (!reply.to.some(address => address.toLowerCase() === sender.toLowerCase()) || reply.to.length + reply.copies.length > 1) && <p className="warning rounded-lg p-3">{t('This is not only the address that the mail came from. Look at who gets it before you send it.')}</p>}</div>}
         </section>}
 
         {status.on && !mailboxes && <form className="space-y-2 border-t pt-3" aria-label={t('A draft for Mail')} onSubmit={event => { event.preventDefault(); if (!busy && draft) void putDraft() }}>

@@ -4949,7 +4949,7 @@ export const en = {
   "The subject must be one line of at most {count} characters.": "The subject must be one line of at most {count} characters.",
   "The text must have at most {count} characters.": "The text must have at most {count} characters.",
   "Write a subject or a text.": "Write a subject or a text.",
-  "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.": "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.",
+  "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft or a reply there, and sending it is up to you.": "Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft or a reply there, and sending it is up to you.",
   "When you press Connect, Solum asks Apple Mail for the names of your mailboxes. macOS then asks you whether Solum may control Mail, and the Mail app may open. No mail is looked at before you have chosen mailboxes.": "When you press Connect, Solum asks Apple Mail for the names of your mailboxes. macOS then asks you whether Solum may control Mail, and the Mail app may open. No mail is looked at before you have chosen mailboxes.",
   "This is how it was at {time}. Solum does not ask Apple Mail only to show it.": "This is how it was at {time}. Solum does not ask Apple Mail only to show it.",
   "Mailboxes that Solum may look in": "Mailboxes that Solum may look in",
@@ -6003,5 +6003,10 @@ export const en = {
   "Nobody came back from Google in time. Try again.": "Nobody came back from Google in time. Try again.",
   "The files could not be added. Try again.": "The files could not be added. Try again.",
   "No file was chosen.": "No file was chosen.",
+  "Reply in Mail": "Reply in Mail",
+  "Look in Mail whether the reply is open before you try again.": "Look in Mail whether the reply is open before you try again.",
+  "The reply is open in Mail, to {names}. Write it there. Only you can send it.": "The reply is open in Mail, to {names}. Write it there. Only you can send it.",
+  "The reply is open in Mail. Mail did not say who gets it, so look at that there. Only you can send it.": "The reply is open in Mail. Mail did not say who gets it, so look at that there. Only you can send it.",
+  "This is not only the address that the mail came from. Look at who gets it before you send it.": "This is not only the address that the mail came from. Look at who gets it before you send it.",
 } as const
 export type MessageKey = keyof typeof en

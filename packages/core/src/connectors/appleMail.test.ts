@@ -251,6 +251,24 @@ describe("a draft", () => {
     expect(asked()).toHaveLength(before);
   });
 
+  it("has Mail open its own reply to a mail that was shown, with no text from here, and says who gets it", async () => {
+    await connect(INBOX);
+    expect(await keyOf(mail.reply(12, never))).toBe("Search Apple Mail again before you open this mail.");
+    await mail.search("", never);
+    expect(await mail.reply(12, never)).toEqual({ to: ["somebody@example.com"], copies: [] });
+    expect(made()).toEqual([{ reply: 12, openingWindow: true, replyToAll: false }]);
+    fake.set({ ...world(), replyTo: "other@example.com", copies: ["me@example.com"] });
+    expect(await mail.reply(12, never)).toEqual({ to: ["other@example.com"], copies: ["me@example.com"] });
+    // It is open all the same.
+    fake.set({ ...world(), replyFails: true });
+    expect(await mail.reply(12, never)).toEqual({ to: [], copies: [] });
+    // One that is gone meanwhile opens nothing.
+    const opened = made().length;
+    fake.set({ ...world(), accounts: [] });
+    expect(await keyOf(mail.reply(12, never))).toBe("This mail is not in that mailbox any more. Search again.");
+    expect(made()).toHaveLength(opened);
+  });
+
   it("takes one address for each, and nothing hidden", () => {
     const keyFor = (draft: Partial<Parameters<typeof appleMailDraft>[0]>) => { try { appleMailDraft({ to: ["a@b.example"], subject: "x", text: "y", ...draft }); return ""; } catch (error) { return textOf(error)!.key; } };
     for (const address of ["a", "a@b", "a@@b.example", "a b@c.example", "a@b.example c@d.example", "a@b.example,c@d.example", "a@b.example;c@d.example", "A <a@b.example>", "a@b.example\nBcc: c@d.example", "a@b.exam\u200bple", "a\u3164@b.example", "a\u2800@b.example", "a@b.example/x", "a@\u202eb.example", "mailto:a@b.example", "a@b..example", `${"a".repeat(250)}@b.example`]) expect([address, keyFor({ to: [address] })]).toEqual([address, "This is not one whole address: {address}"]);
@@ -268,7 +286,9 @@ it("is a script that is always the same, and that has no word that lets a mail g
   expect(APPLE_MAIL_SCRIPT).not.toContain("${");
   // "sender" is who has written a mail. Nothing else with these letters is in it, in no case, not even in a comment.
   expect([...new Set(APPLE_MAIL_SCRIPT.match(/\w*send\w*/gi))]).toEqual(["sender"]);
-  expect(APPLE_MAIL_SCRIPT).not.toMatch(/\b(?:reply|replyTo|forward|redirect|bounce|resend|mailto|checkForNewMail|synchronize|GetURL|openLocation)\b/i);
+  expect(APPLE_MAIL_SCRIPT).not.toMatch(/\b(?:replyTo|forward|redirect|bounce|resend|mailto|checkForNewMail|synchronize|GetURL|openLocation)\b/i);
+  // The one reply is Mail's own, in a window that is open, for nobody but who has written the mail.
+  expect(APPLE_MAIL_SCRIPT.match(/.*\breply\b.*/gi)!.map((line) => line.trim())).toEqual(["const made = mail.reply(one, { openingWindow: true, replyToAll: false })"]);
   // Nothing in Mail is changed. The only things made are the draft and who is in it, and nobody is put into a copy.
   expect(APPLE_MAIL_SCRIPT).not.toMatch(/\.(?:make|delete|move|add|remove|duplicate|show|open|launch|quit|save|close|doShellScript|includeStandardAdditions)\b|\.(?:readStatus|flaggedStatus|junkMailStatus|deletedStatus|mailbox|subject|sender|content|visible|name)\s*=[^=]|sqlite|System Events|\.(?:source|allHeaders|messageId|properties)\b/);
   expect(APPLE_MAIL_SCRIPT.match(/\w+\.push\(.*/g)!.filter((line) => /outgoing|recipients/i.test(line))).toEqual(["outgoingMessages.push(one)", "toRecipients.push(mail.ToRecipient({ address: address }))"]);

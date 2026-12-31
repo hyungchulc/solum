@@ -415,6 +415,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/apple-mail/search` | yes | starts | senders, subjects | #489 | At most 20 mails of the chosen mailboxes, the newest or those with the words of `query`, and how many were not looked at. Stored and logged nowhere |
 | POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
 | POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
+| POST | `/api/apple-mail/reply` | yes | starts | addresses | #489 | Has Mail open its own reply to one mail (`id`) that the last search has shown, and says who gets it (`to`, `copies`). Takes no text and sends nothing |
 | POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
 | GET | `/api/apple-home` | — | read | — | #489, #490, #491 | In which of `apple-mail`, `apple-notes`, `apple-contacts` Home may look (`looks`) |
 | PUT | `/api/apple-home` | yes | write | — | #489, #490, #491 | Lets Home look in one of them (`look`, `on`), or takes that back. 409 while it is not connected |
