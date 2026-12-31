@@ -4625,7 +4625,6 @@ export const fr: LoadedTexts = {
   "Assignee": "Responsable",
   "Manual choice required": "Choix manuel nécessaire",
   "Current routing preview": "Aperçu du routage actuel",
-  "This saves a preference and preview only. It does not start or send the task.": "Enregistre seulement une préférence et un aperçu. La tâche n’est ni lancée ni envoyée.",
   "Save the other changes before changing the execution target.": "Enregistrez les autres modifications avant de changer la cible d’exécution.",
   "Save execution target": "Enregistrer la cible d’exécution",
   "Assigned to the named assignee.": "Attribuée au responsable indiqué.",

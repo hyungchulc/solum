@@ -4625,7 +4625,6 @@ export const ptBR: LoadedTexts = {
   "Assignee": "Responsável",
   "Manual choice required": "É preciso escolher manualmente",
   "Current routing preview": "Prévia do roteamento atual",
-  "This saves a preference and preview only. It does not start or send the task.": "Isto salva só uma preferência e uma prévia. Não inicia nem envia a tarefa.",
   "Save the other changes before changing the execution target.": "Salve as outras alterações antes de mudar o destino de execução.",
   "Save execution target": "Salvar destino de execução",
   "Assigned to the named assignee.": "Atribuída ao responsável indicado.",
