@@ -129,6 +129,9 @@ try {
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
+  // The program of the app itself, which can ask macOS for Calendar and Reminders. No other program is started with these words.
+  const macProgram = managed && path.isAbsolute(process.env.SOLUM_APPLE_CALENDAR ?? "") ? process.env.SOLUM_APPLE_CALENDAR : undefined;
+  delete process.env.SOLUM_APPLE_CALENDAR;
   const captureHint=managed?process.env.SOLUM_CAPTURE_HELPER:undefined;
   delete process.env.SOLUM_CAPTURE_HELPER;
   const captureHelper=installedCaptureHelper(captureHint);
@@ -149,7 +152,7 @@ try {
     progress!({ step: "open", quiet: REMOVING });
     await callOffRestore(workspace, calledOff);
   }
-  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
+  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress, ...(macProgram && { mac: { program: macProgram } }) });
   if (ctx) ctx.holdsWorkspace = true;
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
