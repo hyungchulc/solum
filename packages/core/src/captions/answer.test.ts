@@ -6,7 +6,7 @@ import { OneDb } from "../db/oneDb.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
 import { answerTurn, saidForTools } from "./answer.js";
-import { withheldLines } from "./withheld.js";
+import { excludedNow, withheldLines } from "./withheld.js";
 
 let dir: string, db: OneDb;
 beforeEach(() => {
@@ -52,6 +52,20 @@ it("keeps lines with excluded words here, and the code that comes after them", a
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird"] } });
   await expect(answerTurn(db, { lines: ["About project bluebird"], modelId: "claude" })).rejects.toThrow("nothing was sent");
   expect(asked()).toBeUndefined();
+});
+
+it("knows which lines of a written page stay here, with all that is under a heading", () => {
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird", "OTP"] } });
+  const held = (text: string) => [...excludedNow(db).written(text.split("\n"))].sort((a, b) => a - b);
+  // The next line that has something in it, however many are empty in between.
+  expect([held("a\nbluebird:\n\n\n1234\nb"), held("a\nb"), held("the footprint")]).toEqual([[1, 4], [], []]);
+  expect(held("# A\n## OTP\n1\n\n### B\n2\n## C\n3")).toEqual([1, 2, 3, 4, 5]);
+  // A comment in code is no heading.
+  expect(held("```\n# bluebird\nrun\nstop\n```\nend")).toEqual([1, 2]);
+  // A word that is cut in half between two lines of a transcript, with who said it in between.
+  expect(held("- [00:01] Ana: the blue\n- [00:02] Ben: bird is\n- [1:00:03] 1234\n- [1:00:04] end")).toEqual([0, 1, 2]);
+  const now = excludedNow(db);
+  expect([now.in("blue\nbird"), now.in("blue\n\n"), now.has({ bluebird: "x" }), now.has({ a: ["x", { b: "Bluebird" }] })]).toEqual([true, false, false, true]);
 });
 
 it("answers with what tools of the user found, and says what they did", async () => {

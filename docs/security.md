@@ -7,7 +7,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | Caller | How Solum knows | What it may do |
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory, and adding or changing a plugin are written to the audit log. |
-| An agent | `/mcp` over HTTP, or the stdio program | Read records; and read memory pages, or propose changes to them, only after the user's yes for that agent and within what it covers ([below](#which-agent-may-read-the-memory)). After a yes of the user for exactly that, each time: add a record, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
+| An agent | `/mcp` over HTTP, or the stdio program | Read records, without [what the user excludes](#what-the-user-excludes); and read memory pages, or propose changes to them, only after the user's yes for that agent and within what it covers ([below](#which-agent-may-read-the-memory)). After a yes of the user for exactly that, each time: add a record, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
 | An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer; and read Memory Forest pages, or propose a change that waits for the user's approval, only while the user has allowed Memory Forest access for that agent, within the scope it was given (#524). Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
 | A paired device of the user | A port of its own, off by default, with a token for each device after a yes on this computer | Write a quick note, see what is due today and in the next two weeks, check a task of today off, and send photos and files with a note, whichever of these the user allowed. Nothing else is on that port. See [below](#the-users-own-devices). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
@@ -26,6 +26,31 @@ An agent can ask to hear of changes (`subscriptions/listen` of MCP 2026-07-28, `
 - **Cancelling.** Over HTTP, closing the connection cancels a request of 2026-07-28, and over stdio `notifications/cancelled` does. One that has not begun is not carried out. A tool that has begun to change something is finished.
 
 `settings_get` gives an agent the settings without the names, words and apps that the user keeps from models. It says how many there are. What an agent reads goes to the model behind it, so the lists themselves would tell what they are there to keep.
+
+### What the user excludes
+
+What the user excludes by a word or an app under Privacy does not go to an agent. That goes by what is excluded **now**, so it also holds for what was saved before. Until this rule, an agent over MCP got transcripts, captures, records and memory pages with all of it. The code is `packages/daemon/src/agentView.ts`, and it is one place for MCP and the inbox:
+
+- **Captures and frames of the timeline:** nothing of one whose app, site, title or text is excluded.
+- **Records and meetings:** nothing of one whose title, tags or properties have an excluded word, or that is from an excluded app. Of the text of any other, not the lines with such a word, and not the next line that has something in it. A heading with such a word stands for all that is under it. The same goes for the summary and the transcript of `meeting_read`, and for the lines of `timeline_lines`, each of which is also a record.
+- **Memory pages:** the same lines, over `memory_read` and as a resource. A page with the word in its path gives no text. Hits and dated entries on such lines are left out.
+- **The runs of Solum's jobs:** the same lines, because the brief names what was due.
+- **Connected services through the inbox**, such as Gmail: a mail, an event or a contact with such a word stays here as a whole. Of a document or a table, only the lines do.
+
+An agent hears that something was kept back, never what. `keptBack` stands in the answer, and “(kept back by the user)” in place of a line, so that the others keep their numbers. The number of records in an answer does not count what was kept back. When more than 2,000 records match, `more` stands there instead of a number.
+
+**A search does not even say that something was kept back**, and neither do a tag, the subject of a timeline and a search in a connected service. The agent has chosen the words there, so it could try one after the other and learn what is on the lines that it does not get. The descriptions of the tools say so instead.
+
+An agent cannot replace a memory page of which it gets only a part, because the rest would be lost. It can propose to add to it.
+
+What this does not do:
+
+- It finds the words of the user's list. A code that nobody announced, a word that was misheard, or a summary that says the same in other words goes out.
+- The score of a hit in `db_search` weighs a word by all records, so it can hint at how common a word is.
+- Of the dated entries of a connected Agent Memory Forest, only the entries themselves are looked at, not the lines above them, because each page would start its program.
+- A task that the user writes for an agent, or gives it with a yes, goes out as it is written.
+- A [paired device](#the-users-own-devices) is the user's own, and no model is behind it. It gets titles of tasks and events as the app shows them.
+- A program that reads the files of the workspace or uses `/api` is not held up by this. See [known limits](#known-limits).
 
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 

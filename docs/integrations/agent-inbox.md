@@ -132,6 +132,8 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `POST /v1/memory/propose` | `{"path", "layer", "content", "mode"?, "authorModel"?, "session"?, "evidenceRefs"?}` | `{"proposal"}`: a pending proposal; nothing is written until you approve it |
 | `POST /mcp` | JSON-RPC | The same as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result`, `inbox_hello` — and `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write` |
 
+What the user excludes by a word is left out of memory pages, hits and what a connected service answers: `keptBack` and the line “(kept back by the user)” say that something is missing, not what, and a search does not even say that ([rules](../security.md#what-the-user-excludes)).
+
 The memory tools are the Memory Forest permission of #524: closed until you allow Memory Forest access for that inbox agent
 (the agent asks once, and the request appears in `GET /api/forest-grants`), with the same `all` / `folders` / `tags`
 scope as an agent over MCP. The agent is the inbox agent the token belongs to; an `agent` or `agentId` argument or a

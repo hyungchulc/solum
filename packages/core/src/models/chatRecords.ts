@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Outages } from "../connectors/outages.js";
-import { withheldLines } from "../captions/withheld.js";
+import { KEPT_BACK, withheldLines } from "../captions/withheld.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { RecordSearchHit } from "../db/recordSearch.js";
 import { transcriptPlaces } from "../meetings/transcript.js";
@@ -47,10 +47,9 @@ const appOf=({properties}:Pick<OneDbRecord,"properties">,key:string)=>typeof pro
  * Whether what the user excludes now lets a model have this. The writer of the captures asked the same, but by the rules of that day:
  * an app that was excluded since has older captures. Its title and text count too, as they do there.
  */
-export function mayAnswerFrom(db:OneDb,record:Pick<OneDbRecord,"type"|"title"|"body"|"properties">):boolean {
+export function mayAnswerFrom(db:OneDb,record:Pick<OneDbRecord,"type"|"title"|"body"|"properties">,rules=settingsToExclusionRules(getSettings(db))):boolean {
   const appName=appOf(record,"appName"),bundleId=appOf(record,"bundleId"),url=appOf(record,"url"),site=url&&(URL.canParse(url)?new URL(url).host:url);
   if(record.type!=="capture"&&!appName&&!bundleId)return true;
-  const rules=settingsToExclusionRules(getSettings(db));
   return evaluateIngestFilter({kind:"capture",appName,bundleId,site},rules).allowed&&(record.type!=="capture"||
     evaluateIngestFilter({kind:"capture",title:record.title},rules).allowed&&evaluateIngestFilter({kind:"notification",appName,bundleId,title:record.title,body:record.body},rules).allowed);
 }
@@ -91,7 +90,7 @@ export function recordReceipt(db:OneDb,hit:Pick<RecordSearchHit,"recordId"|"type
   if(!before)return;
   // Of what was said in a meeting, the lines with a word that the user excludes stay here, as they do in the live captions.
   const shown=text.split("\n"),held=new Set(places?withheldLines(db,shown,lines.slice(Math.max(0,startLine-3),startLine-1),lines[endLine]??""):[]);
-  const safe=held.size?shown.map((each,index)=>held.has(index)?"(kept back by the user)":each).join("\n"):text;
+  const safe=held.size?shown.map((each,index)=>held.has(index)?KEPT_BACK:each).join("\n"):text;
   const lastRead=new Outages(db).lastReads([row.id]).get(row.id);
   return {source,text:[safe,results()].filter(Boolean).join("\n\n"),startLine,endLine,totalLines:lines.length,...(lastRead&&{lastRead}),current:()=>hash()===before};
 }

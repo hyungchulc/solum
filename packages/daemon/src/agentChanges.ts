@@ -3,6 +3,7 @@ import {
   AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, repeatFor, settingPaths, told,
   type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk,
 } from "@solum/core";
+import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { reqEnum, reqString, type Input } from "./validate.js";
@@ -53,7 +54,8 @@ const CHANGES: Record<string, Change> = {
       return { record };
     },
     idOf: ({ record }: { record: OneDbRecord }) => record.id,
-    again: ({ db }, id) => ({ record: db.getRecord(id!) }),
+    // The user can have written something into it since.
+    again: ({ db }, id) => { const record = db.getRecord(id!); return { record: (record && new AgentView(db).record(record)) ?? null }; },
   },
   scheduler_run: {
     action: "run_job", keepMs: HOUR, target: ({ jobId }: { jobId: string }) => `run_job:${jobId}`,
@@ -66,7 +68,7 @@ const CHANGES: Record<string, Change> = {
     },
     start: async ({ scheduler, memoryHub }, { jobId }: { jobId: string }, take) => ({ run: await scheduler.runJobNow(jobId, memoryHub, take) }),
     idOf: ({ run }: { run: SchedulerRunRecord }) => run.id,
-    again: ({ scheduler }, id, { jobId }: { jobId: string }) => ({ run: scheduler.runDetail(jobId, id!)?.run ?? null }),
+    again: ({ db, scheduler }, id, { jobId }: { jobId: string }) => ({ run: new AgentView(db).texts(scheduler.runDetail(jobId, id!)?.run ?? null) }),
   },
   settings_update: {
     // Doing it twice is the same as once, and the same call says that it is so already.
