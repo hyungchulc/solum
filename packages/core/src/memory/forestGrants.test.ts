@@ -115,7 +115,7 @@ describe("scope all and read-only vs propose", () => {
 
   it("refuses an unknown action and an invalid mode or scope kind", () => {
     expect(() => store.authorize("pickle", page("02-ltm/a.md"), "write" as never)).toThrow(TypeError);
-    expect(() => store.grant("pickle", { scope: { kind: "layers" } as never })).toThrow(/scope kind/);
+    expect(() => store.grant("pickle", { scope: { kind: "pages" } as never })).toThrow(/scope kind/);
     expect(() => store.grant("pickle", { scope: all, mode: "write" as never })).toThrow(/mode/);
     expect(() => store.grant("pickle", null as never)).toThrow(/scope/);
   });
@@ -505,5 +505,30 @@ describe("what is asked about", () => {
     expect(store.listPrompts()).toEqual([]);
     store.declinePrompt("refused"); store.revoke("refused");
     expect(store.promptOf("refused")?.state).toBe("declined");
+  });
+});
+
+describe("layers", () => {
+  const layered = (path: string, layer?: "ltm" | "daily" | "wiki") => ({ path, ...(layer && { layer }) });
+
+  it("covers the pages of the chosen layers, and none whose layer is not known", () => {
+    expect(store.grant("pickle", { scope: { kind: "layers", layers: ["daily", "ltm", "ltm"] } }).scope).toEqual({ kind: "layers", layers: ["ltm", "daily"] });
+    expect([layered("02-ltm/a.md", "ltm"), layered("05-daily/a.md", "daily"), layered("topics/a.md", "wiki"), layered("02-ltm/a.md")].map((one) => store.canRead("pickle", one))).toEqual([true, true, false, false]);
+    expect(store.authorize("pickle", layered("topics/a.md", "wiki")).reason).toContain("outside the granted layers");
+    for (const layers of [[], ["ltm", "all"], "ltm"]) expect(() => store.grant("pickle", { scope: { kind: "layers", layers } as never })).toThrow(TypeError);
+  });
+
+  it("makes a table from before anew with all that is in it", () => {
+    // As it was made until now, with a grant that was revoked and one that is good.
+    db.sqlite.exec(`CREATE TABLE forest_read_grants (agent_id TEXT PRIMARY KEY, agent_name TEXT, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)), scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'folders', 'tags')),
+      scope_values TEXT NOT NULL, mode TEXT NOT NULL CHECK (mode IN ('read-only', 'propose')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT);
+      CREATE TABLE forest_read_prompts (agent_id TEXT PRIMARY KEY, agent_name TEXT, state TEXT NOT NULL CHECK (state IN ('asked', 'declined')), asked_at TEXT NOT NULL, declined_at TEXT);
+      INSERT INTO forest_read_grants VALUES ('a', 'A', 1, 'folders', '["02-ltm"]', 'propose', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', NULL, NULL), ('b', NULL, 0, 'all', '[]', 'read-only', '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z', NULL, '2026-12-02T00:00:00.000Z');`);
+    const before = store.list();
+    expect(before.map(({ agentId }) => agentId)).toEqual(["b", "a"]);
+    store.grant("c", { scope: { kind: "layers", layers: ["ltm"] } });
+    expect(store.list().filter(({ agentId }) => agentId !== "c")).toEqual(before);
+    expect([store.canRead("a", page("02-ltm/x.md")), store.canRead("b", page("02-ltm/x.md")), store.canRead("c", layered("02-ltm/x.md", "ltm"))]).toEqual([true, false, true]);
+    expect(db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'forest_read_grants%' AND type = 'table'").all()).toEqual([{ name: "forest_read_grants" }]);
   });
 });
