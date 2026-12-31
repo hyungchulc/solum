@@ -36,7 +36,15 @@ export class NativeSpeechCompletion {
   private readonly completion:MeetingCompletion;
   private readonly active=new Set<string>();
   constructor(db:OneDb,private readonly owner:NativeSpeechOwner) {this.completion=new MeetingCompletion(db);}
+  /**
+   * A claim is renewed before every piece, so in a program that goes on it runs out only when the computer slept, such as with the lid closed
+   * right after a meeting. Then the same recording is begun once more, by the same checks as when the user asks for it.
+   */
   async run(recordId:string,signal?:AbortSignal):Promise<MeetingCompletionStatus|null>{
+    const first={slept:false},status=await this.once(recordId,first,signal);
+    return first.slept&&!signal?.aborted&&this.completion.retry(recordId)?this.once(recordId,{slept:false},signal):status;
+  }
+  private async once(recordId:string,seen:{slept:boolean},signal?:AbortSignal):Promise<MeetingCompletionStatus|null>{
     if(this.active.size)return null;
     const source=this.completion.pendingSource(recordId);
     if(!source||signal?.aborted||!this.owner.authorized(source))return null;
@@ -61,7 +69,10 @@ export class NativeSpeechCompletion {
       catch{terminal={version:1,status:"failed",code:"recognitionFailed"};}
       if(!current()){
         if(deadline.aborted&&!signal?.aborted&&this.owner.authorized(source)&&input.current())return this.completion.complete(claim,{version:1,status:"timedOut"},true);
-        return this.completion.cancel(recordId);
+        const status=this.completion.cancel(recordId);
+        // Not cancelled by this, because its time was over before.
+        seen.slept=!stop.aborted&&status?.state==="failed"&&status.reason==="timedOut";
+        return status;
       }
       return this.completion.complete(claim,terminal,true);
     }catch{
