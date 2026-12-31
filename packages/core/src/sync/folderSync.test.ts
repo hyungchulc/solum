@@ -933,6 +933,14 @@ describe("the yes", () => {
     expect([a.status.files, a.status.filesThere, a.files(), a.body("one")]).toEqual([0, false, [], "one"]);
   });
 
+  it("finds a secret and an excluded word at the start of a later line of a field as well", async () => {
+    const a = await device("laptop", { rules: () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: ["OTP"] } }) }).join(), b = await device("desktop").join();
+    a.note("plain", "nothing", { properties: { remark: "first\nsecond" } }); a.note("key", "nothing", { properties: { remark: "The door\npassword: hunter22xx" } }); a.note("word", "nothing", { properties: { remark: "The bird\nOTP is Owl" } });
+    await settle(a, b);
+    expect([a.status.held, b.db.listRecords().map(({ id }) => id)]).toEqual([{ excluded: 1, secret: 1 }, ["plain"]]);
+    expect(await opened(a)).not.toMatch(/hunter22xx|Owl/);
+  });
+
   it("holds back what looks like a secret or is excluded, until it is not any more", async () => {
     let words: string[] = [];
     const a = await device("laptop", { rules: () => ({ excludeApps: ["Bank"], excludeNotifications: { apps: [], keywords: words } }) }).join(), b = await device("desktop").join();

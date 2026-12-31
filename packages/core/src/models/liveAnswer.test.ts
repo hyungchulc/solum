@@ -161,3 +161,11 @@ it("covers the pieces in private mode, takes back what another model wrote, and 
     expect(JSON.stringify(new SentLog(db).list())).not.toMatch(/Half an answer/);
   } finally { db.close(); }
 });
+
+it("takes no refusal for proof when pieces of an answer came before it", async () => {
+  const end = { type: "result", is_error: true, result: "Can't reach the API server — check your internet or DNS (ENOTFOUND)", total_cost_usd: 0 }, start = { type: "system", subtype: "init", tools: [] };
+  const unsent = async () => (await askModel("claude", request, { once: true, live: new Seen() }).catch((error: unknown) => error) as { unsent?: true }).unsent;
+  install("claude", [start, end]);
+  expect(await unsent()).toBe(true);
+  for (const before of [piece({ type: "message_start", message: {} }), delta("Half")]) { install("claude", [start, before, end]); expect(await unsent()).toBeUndefined(); }
+});

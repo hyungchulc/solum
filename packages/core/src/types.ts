@@ -4,7 +4,7 @@ import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
 import type { AccountRow } from "./models/accountIds.js";
-import type { MemoryPageOutline } from "./memory/links.js";
+import type { MemoryPageListing, MemoryPageOutline } from "./memory/links.js";
 import type { Forgotten, MemoryVersions } from "./memory/versions.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
@@ -43,7 +43,8 @@ export type ProtectedActionType =
   | "create_record"
   | "change_record"
   | "run_job"
-  | "team_search_preview";
+  | "team_search_preview"
+  | "team_search_member";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
@@ -400,6 +401,8 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /** The same without a wait for a large memory that was never read, for a screen that asks again as long as `reading` is there. */
+  outlinesSoon?(): Promise<MemoryPageListing>;
   /**
    * The names of the pages, where the memory gives out no list with titles. To read one can still be refused, because only its own
    * program knows who may.
@@ -465,6 +468,7 @@ export interface SchedulerJob {
   lastRunAt?: string;
   lastStatus?: SchedulerRunRecord["status"];
   lastSummary?: string;
+  lastProblems?: SchedulerRunRecord["problems"];
 }
 
 /** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
@@ -491,6 +495,8 @@ export interface SchedulerRunRecord {
   /** "stopped" by the user, which is no failure. */
   status: "ok" | "error" | "stopped";
   summary: string;
+  /** Of one that failed: what its first lines are, with the key of each that Solum wrote, so that the app can say it in its own language. None from before Solum kept them. */
+  problems?: (string | SolumText)[];
   metrics: Record<string, number | string>;
   /** How many steps it has, when the job has some. */
   steps?: number;

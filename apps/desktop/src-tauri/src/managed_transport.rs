@@ -26,6 +26,9 @@ pub const RESPONSE_LIMIT: usize = 128 * 1024 * 1024;
 pub const MEDIA_LIMIT: usize = 8 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROOF_TIMEOUT: Duration = Duration::from_secs(3);
+/// After the start, a proof that is late only means that solumd is at work: one long step, such as reading a large export of chats, holds up all of
+/// its answers for some seconds. Nothing is sent before the proof, however long it takes.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 const PROOF_PATH: &str = "/api/managed-proof";
 const PROOF_DOMAIN: &[u8] = b"solum-managed-proof-v1\0";
@@ -213,6 +216,7 @@ async fn exchange(
     limit: usize,
     health: bool,
 ) -> Result<Reply, TransportError> {
+    let patience = if health { PROOF_TIMEOUT } else { BUSY_TIMEOUT };
     let addr = SocketAddr::from(([127, 0, 0, 1], connection.port));
     let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
@@ -249,14 +253,14 @@ async fn exchange(
         .header(NONCE, nonce)
         .body(Full::new(Bytes::new()))
         .map_err(|_| TransportError::InvalidRequest)?;
-    let proof = timeout(PROOF_TIMEOUT, sender.send_request(challenge))
+    let proof = timeout(patience, sender.send_request(challenge))
         .await
         .map_err(|_| TransportError::ProofTimedOut)?
         .map_err(|_| TransportError::ProofFailed)?;
     if !proof_valid(&proof, &connection.token, nonce) {
         return Err(TransportError::ProofFailed);
     }
-    timeout(PROOF_TIMEOUT, bounded_body(proof.into_body(), 0))
+    timeout(patience, bounded_body(proof.into_body(), 0))
         .await
         .map_err(|_| TransportError::ProofTimedOut)?
         .map_err(|_| TransportError::ProofFailed)?;
@@ -465,7 +469,7 @@ async fn health_retry(
 
 pub enum TrayRequest {
     Status,
-    Capture { workspace: String, enabled: bool },
+    Capture { workspace: String, paused: bool },
 }
 /// The native tray needs no arbitrary API authority and never reads full workspace data.
 pub async fn tray_request(
@@ -477,20 +481,20 @@ pub async fn tray_request(
             .method("GET")
             .uri("/api/tray-status")
             .body(Full::new(Bytes::new())),
-        TrayRequest::Capture { workspace, enabled } => {
+        TrayRequest::Capture { workspace, paused } => {
             if !valid_workspace(&workspace) {
                 return Err(TransportError::InvalidRequest);
             }
             Request::builder()
-                .method("POST")
-                .uri("/api/reprise/toggle")
+                .method("PATCH")
+                .uri("/api/capture")
                 .header("X-Solum-Workspace", workspace)
                 .header("X-Solum-Request", "1")
                 .header(CONTENT_TYPE, "application/json")
-                .body(Full::new(Bytes::from(if enabled {
-                    r#"{"enabled":true}"#
+                .body(Full::new(Bytes::from(if paused {
+                    r#"{"paused":true}"#
                 } else {
-                    r#"{"enabled":false}"#
+                    r#"{"paused":false}"#
                 })))
         }
     }
@@ -1055,11 +1059,11 @@ mod tests {
             )
             .unwrap();
             let (next, body) = read_message(&mut reader);
-            assert!(next.starts_with("POST /api/reprise/toggle HTTP/1.1"));
+            assert!(next.starts_with("PATCH /api/capture HTTP/1.1"));
             assert_eq!(header(&next, TOKEN), Some(token.as_str()));
             assert_eq!(header(&next, "x-solum-workspace"), Some("shown-fixture"));
             assert_eq!(header(&next, "x-solum-request"), Some("1"));
-            assert_eq!(body, br#"{"enabled":false}"#);
+            assert_eq!(body, br#"{"paused":true}"#);
             stream.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
             listener.set_nonblocking(true).unwrap();
             thread::sleep(Duration::from_millis(100));
@@ -1069,12 +1073,43 @@ mod tests {
             connection,
             TrayRequest::Capture {
                 workspace: "shown-fixture".into(),
-                enabled: false,
+                paused: true,
             },
         ))
         .unwrap();
         assert_eq!(reply.status, 409);
         worker.join().unwrap();
+    }
+    #[test]
+    fn a_request_waits_while_solumd_is_at_one_long_step() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            // The system takes the connection, and solumd comes to it only now.
+            thread::sleep(PROOF_TIMEOUT + Duration::from_millis(500));
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (first, _) = read_message(&mut reader);
+            fixture_proof(&mut stream, &first, &token);
+            let (next, _) = read_message(&mut reader);
+            assert_eq!(header(&next, TOKEN), Some(token.as_str()));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        let reply = tauri::async_runtime::block_on(request(connection, input()))
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(reply.status, 200);
+        worker.join().unwrap();
+    }
+    #[test]
+    fn a_file_that_is_too_large_has_a_word_of_its_own_and_is_not_sent() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut large = input();
+        large.body = Some("a".repeat(BODY_LIMIT + 1));
+        let refused = tauri::async_runtime::block_on(request(mock_connection(&listener), large));
+        assert!(matches!(refused, Err(TransportError::TooLarge)));
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err(), "nothing is sent");
     }
     #[test]
     fn unrelated_listener_never_receives_token_or_body() {

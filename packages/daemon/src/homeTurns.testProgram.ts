@@ -8,7 +8,6 @@ import type { HomeConversationState, HomeLive } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import { existingHomeConversation } from "./homeConversation.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
 export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
@@ -119,15 +118,14 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     this.ctx?.closing?.abort();
     this.go();
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) await this.kill();
-    // An answer that has just begun comes to its end first. Its program would find nothing of this folder, and Windows removes no program that runs.
-    const turn = () => this.ctx && existingHomeConversation(this.ctx)?.attempt;
-    for (const end = Date.now() + 10_000; turn() && !turn()!.waiting && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 15));
     if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
     // A message that waited can have started its program at the last moment. It ends when what it plays is gone. Windows gives a folder away
     // only when nobody has anything in it open, and this process has to go on meanwhile, because it can be the one that has.
-    await rm(this.dir, { recursive: true, force: true, maxRetries: 20 });
+    // Windows can also hold a file of a program that has just ended for a moment. The folder is temporary, so a retry that still fails is no reason to fail the test.
+    try { await rm(this.dir, { recursive: true, force: true, maxRetries: 20 }); }
+    catch (error) { if (!["EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
   }
 
   send(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {

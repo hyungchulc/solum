@@ -8,6 +8,7 @@ import { STEP_TEXTS } from '../../../../packages/core/src/texts'
 import { describeSchedule } from '../schedule'
 import { BackupEncryption } from './BackupEncryption'
 import { formatBytes } from './StoragePanel'
+import { lastFailure } from '../runText'
 import { errorMessage, stamp, Toggle, useAction } from './ui'
 
 const JOB = 'backup'
@@ -21,8 +22,8 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
   'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'], 'models.autoTaskProposals':['Models','Automatically propose Tasks'],
   'memory.autoIndexCaptures':['Memory','Auto-index captures'], 'memory.homePlugin':['Memory','Let Home search this memory'], 'memory.activeSystem':['Memory','Active memory'],
-  'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Advanced','Reprise capture enabled'],
-  'connections.captureIntervalSec':['Advanced','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
+  'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Privacy & Security','Record the screen'],
+  'connections.captureIntervalSec':['Privacy & Security','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
   'scheduler.enabled':['Scheduler','Unified scheduler enabled'],'scheduler.briefModel':['Scheduler','Model for the morning brief'], 'scheduler.questionModel':['Scheduler','Who writes the questions'],
   'privacy.gateStrictness':['Privacy & Security','Execution Gate strictness'], 'privacy.agentAskWait':['Privacy & Security','How long an agent’s question waits'], 'privacy.flagSuspiciousDirectives':['Privacy & Security','Flag suspicious directives'],
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
@@ -103,7 +104,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
         {job && <label className="flex items-center gap-2"><Toggle label={t('Back up on a schedule')} checked={job.enabled} disabled={!!busy} onChange={enabled=>void run('job',async()=>{ await api.toggleJob(JOB,enabled); await changed() })}/>
           {t('Back up on a schedule')} <span className="muted">{describeSchedule(job.schedule,locale,t)}</span></label>}
       </div>
-      {job?.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}
+      {job?.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {lastFailure(job,locale)}</p>}
       {done && <p role="status">{done}</p>}
       {found && (found.backups.length ? <ul className="space-y-2" aria-label={t('Backups')}>{found.backups.map(item=><li key={item.name} className="flex flex-wrap items-center gap-2">
         {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{errorText(item.problem,item.text,locale)}</span></span> : <>

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { RecordSearch, checkedChatMemoryContext, type MemoryCitation, type RecordSearchFilters, type MemorySearchHit, type LocalSearchSnapshot } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { HttpError } from "./refuse.js";
+import { HttpError, refuse } from "./refuse.js";
 
 
 type Entry = {
@@ -15,7 +15,7 @@ type Entry = {
 const MAX_SESSIONS=16, TTL=15*60_000, MAX_BYTES=512*1024, MAX_RECORDS=50, MAX_MEMORY=12;
 const caches=new WeakMap<SolumContext,Map<string,Entry>>();
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const expired=()=>new HttpError(409,"This local search session has expired or its sources changed. Search again.");
+const expired=()=>refuse(409,"What was found has changed since. Search again.");
 function cache(ctx:SolumContext) {
   let map=caches.get(ctx);
   if(!map) { map=new Map(); caches.set(ctx,map); }
@@ -42,7 +42,7 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   let proof:Entry["memory"];
   const rec=new RecordSearch(ctx.db);
   const tasks=await Promise.allSettled([
-    rec.search(query,{...filters,limit:MAX_RECORDS}),
+    rec.searchSoon(query,{...filters,limit:MAX_RECORDS}),
     eligible ? (async()=>{
       const adapter=hub.active;
       const status=await adapter.status();
@@ -62,7 +62,7 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   ]);
   aborted(signal);
   if(ctx.workspaceKey!==workspaceKey || hub.changes!==changes || hub.instance()!==instance) throw expired();
-  const records=tasks[0].status==="fulfilled"?tasks[0].value:[];
+  const {hits:records,indexing}:Awaited<ReturnType<RecordSearch["searchSoon"]>>=tasks[0].status==="fulfilled"?tasks[0].value:{hits:[]};
   const fingerprints=new Map<string,string>();
   for(const hit of records) {
     const fingerprint=recordFingerprint(ctx,hit.recordId);
@@ -73,7 +73,7 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   else memory.problem=true;
   const snapshot:LocalSearchSnapshot={
     sessionId:randomUUID(),workspaceKey,query,filters,records,memory,
-    ...(tasks[0].status==="rejected"&&{recordProblem:true}),createdAt:new Date().toISOString(),
+    ...(tasks[0].status==="rejected"&&{recordProblem:true}),...(indexing&&{indexing}),createdAt:new Date().toISOString(),
   };
   if(Buffer.byteLength(JSON.stringify(snapshot))>MAX_BYTES)throw new HttpError(409,"The local search has too many results to keep together.");
   const map=cache(ctx);

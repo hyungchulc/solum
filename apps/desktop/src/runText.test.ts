@@ -1,0 +1,23 @@
+import { expect, it } from 'vitest'
+import { inEnglish, type SolumText } from '../../../packages/core/src/texts'
+import { failureText, lastFailure, summaryText } from './runText'
+
+const folder: SolumText = { key: 'Choose a folder for backups first.' }, summary = inEnglish(folder)
+
+it('says why a job failed in the language of the app, where Solum wrote it', () => {
+  expect(failureText({ summary, problems: [folder] }, 'ko')).toBe('먼저 백업 폴더를 정해 주세요.')
+  expect(failureText({ summary, problems: [folder] }, 'en')).toBe(summary)
+  expect(lastFailure({ lastSummary: summary, lastProblems: [folder] }, 'ko')).toBe('먼저 백업 폴더를 정해 주세요.')
+  // The words of a program stay as they came, also when they are those of Solum by chance. What Solum always says itself comes after them.
+  const cut = 'Solum was stopped in the middle of this run.'
+  expect(failureText({ summary: `EIO: made up\n${summary}\n${cut}`, problems: ['EIO: made up', folder] }, 'ko')).toMatch(/^EIO: made up\n먼저 백업 폴더를 정해 주세요\.\n[^a-z]*Solum[^a-z]*$/)
+  expect(failureText({ summary: cut, problems: [cut] }, 'ko')).toBe(cut)
+  expect(failureText({ summary: cut, problems: [] }, 'ko')).not.toBe(cut)
+})
+
+it('leaves what it cannot be sure of as it is', () => {
+  // From before Solum kept the keys, and words that do not fit them.
+  expect(summaryText({ status: 'error', jobType: 'backup', summary }, 'ko')).toBe(summary)
+  expect(failureText({ summary: 'Something else', problems: [folder] }, 'ko')).toBe('Something else')
+  expect(failureText({ summary: 'From a later version', problems: [{ key: 'From a later version' } as unknown as SolumText] }, 'ko')).toBe('From a later version')
+})

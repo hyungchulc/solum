@@ -279,7 +279,8 @@ it('is switched from the menu bar as from the palette, and leaving asks first', 
   await tray(false)
   expect(await screen.findByText('Leave incognito and discard what is in it?')).toBeTruthy()
   expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
-  expect(await session()).toBeTruthy()
+  // By now the late click is through as well.
+  expect(await session()).toMatchObject({ reads: false })
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Discard and leave' }).disabled).toBe(false))
   await press('Discard and leave')
   await waitFor(() => expect(bar()).toBeNull())
@@ -288,11 +289,29 @@ it('is switched from the menu bar as from the palette, and leaving asks first', 
   await tray(false)
   expect(screen.queryByText('Leave incognito and discard what is in it?')).toBeNull()
 
-  // The menu saw first that it began elsewhere, and wakes this window.
+  // The menu saw first that it began elsewhere, and wakes this window. A hidden one does not look by itself, so nothing else can have told it.
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   await solumd('incognito', 'PUT', { reads: true })
   await act(async () => { window.dispatchEvent(new Event('solum:tray-refresh')) })
-  await waitFor(() => expect(bar()?.textContent).toMatch(/^Incognito since/), { timeout: 2000 })
+  await waitFor(() => expect(bar()?.textContent).toMatch(/^Incognito since/))
 }, 30_000)
+
+it('loses no click in the menu bar while the one before still looks everything up again', async () => {
+  const tray = (on: boolean) => act(async () => { window.dispatchEvent(new CustomEvent('solum:tray-incognito', { detail: on })) })
+  await open()
+  // Going incognito has worked, and what all of the app shows comes late, as on a busy computer.
+  const real = globalThis.fetch, late: (() => void)[] = []
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => { if (path.startsWith('/api/bootstrap')) await new Promise<void>(resolve => late.push(resolve)); return real(path, init) })
+  await tray(true)
+  await waitFor(() => expect(bar()?.textContent).toMatch(/^Incognito since/))
+  await waitFor(() => expect(late).toHaveLength(1))
+  await tray(false)
+  await act(async () => { late.splice(0).forEach(go => go()) })
+  expect(await screen.findByText('Leave incognito and discard what is in it?')).toBeTruthy()
+  expect(screen.queryByText('This is still running.')).toBeNull()
+  // It only asks.
+  expect((await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.session).toMatchObject({ reads: true })
+}, 20_000)
 
 it('says so when the click in the menu bar did not reach solumd', async () => {
   await open()

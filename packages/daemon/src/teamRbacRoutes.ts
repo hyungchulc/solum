@@ -1,8 +1,8 @@
 import {
-  assertExecutionAllowed, canRetrieveItem, cleanRetrievalMemberships, RETRIEVAL_RBAC_LIMITS, RETRIEVAL_RBAC_REASONS, Team,
+  assertExecutionAllowed, canRetrieveItem, cleanRetrievalMemberships, MemberSessionStore, RETRIEVAL_RBAC_LIMITS, RETRIEVAL_RBAC_REASONS, Team,
   validateRetrievalItemMeta, validateRetrievalPolicy,
-  type MembershipKeys, type RetrievalAccessPolicy, type RetrievalDecision, type RetrievalItemMeta, type RetrievalPrincipal,
-  type StoredMembership, type StoredRetrievalPolicy, type TeamHit,
+  type MemberSessionRefusalReason, type MembershipKeys, type RetrievalAccessPolicy, type RetrievalDecision, type RetrievalItemMeta,
+  type RetrievalPrincipal, type ResolvedMemberIdentity, type StoredMembership, type StoredRetrievalPolicy, type TeamHit,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -43,24 +43,32 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
  *   `"provided"`, `"stored"`, or `"none"` when no policy is in effect); `principal` or `personId` names who is asking
  *   (`personId` reads that person's stored role and group keys, as a question does). It uses the same read-only probes
  *   as `GET /api/team/rbac` and installs no team schema on a legacy team workspace.
- * - `POST /api/team/search` — a local owner's **search-as preview** through the real `team.ask(caller)` search path
- *   (Slice 7): body `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) answers `{ hits, heldCount,
- *   policyId, policyRevision }`. Needs the header (403 without it); a personal workspace is 409 and an unknown
- *   `personId` is 404. The question is opened as one of the person's verified channel identities and marked in its log
- *   row with agent `team_search_preview`, so `team.ask` itself loads the stored policy and the person's keys, gates
- *   every candidate before any ranking and leaves its own `team_log` row — no model is called and no filter is copied
- *   here. `hits` (and the log's given ids) are bounded to `limit` in all; `heldCount` never names what was kept back.
- *   It takes `personId` from the body and is not a member-facing authenticated API. One `security_audit` entry is
- *   written with action `team_search_preview`, actor `workspace_owner`, the simulated person and the exact returned
- *   ids (never what was withheld); the question's `team_log` row stays the question record.
+ * - `POST /api/team/search` — one route with two identities (#607):
+ *   - **Owner preview** (managed owner request, no member session): body `{ personId, query, limit? }` (`limit` default
+ *     10, clamped to 1–50) answers `{ hits, heldCount, policyId, policyRevision }`. Needs `X-Solum-Request: 1` (403
+ *     without it); a personal workspace is 409 and an unknown `personId` is 404. The question is opened as one of the
+ *     person's verified channel identities and marked in its log row with agent `team_search_preview`, so `team.ask`
+ *     itself loads the stored policy and the person's keys, gates every candidate before any ranking and leaves its
+ *     own `team_log` row — no model is called and no filter is copied here. `hits` (and the log's given ids) are
+ *     bounded to `limit` in all; `heldCount` never names what was kept back. One `security_audit` entry is written
+ *     with action `team_search_preview`, actor `workspace_owner`, the simulated person and the exact returned ids
+ *     (never what was withheld); the question's `team_log` row stays the question record.
+ *   - **Member search** (a verified member session in the `X-Solum-Member-Session` header, resolved server-side): the
+ *     bound active person is the only identity the request can act as. A body `personId` naming anyone else is 403
+ *     (impersonation) before any lookup, log or audit; the question is opened as the session's verified channel
+ *     identity with agent `team_search_member` and audited as `team_search_member`, actor `team_member`. An invalid,
+ *     unknown, expired or revoked session is 401; a switched-off, ambiguous, unbound or unavailable identity is 403;
+ *     a personal workspace is 409. The token is never in a response, log or audit row.
  *
- * Every route here — the status read, the dry run, the writes and the search-as preview — needs the same managed,
+ * Every admin route here — the status read, the dry run and the policy and membership writes — needs the same managed,
  * exact-workspace owner authorization that sensitive Task and recovery routes require (#607): a verified managed
  * transport, `X-Solum-Request: 1`, the exact `X-Solum-Workspace` header of the managed workspace, and the workspace
  * of the open database. An unmanaged server, a browser page, another website, a stale workspace, a recovery-only
- * workspace or a shared caller is refused before any policy, person, content, log or schema is read or written.
- * The request has no member identity: a real shared transport must bind the verified member server-side instead of
- * trusting `personId` in the body.
+ * workspace or a shared caller is refused before any policy, person, content, log or schema is read or written. A
+ * member session is never an owner: presenting one on an admin route is 403, even with the managed owner proof, so a
+ * member cannot read or change the policy, the memberships or the dry run of someone else. This is not a real SSO or
+ * shared sign-in — sessions are issued only by server code after a front end verified the channel sender, and there
+ * is no sign-in route; a real shared transport stays future work.
  *
  * Every write needs a team in this workspace: in a personal workspace the reads answer `teamEnabled: false` and the
  * writes are 409. The local request boundary (another site's `Origin` 403, another workspace's `X-Solum-Workspace`
@@ -70,7 +78,11 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
 const UI_ACTOR = "desktop_ui";
 /** The authenticated workspace owner behind the managed transport — never the person a preview simulates. */
 const OWNER_ACTOR = "workspace_owner";
+/** The initiating actor of a member's own search through a server-bound member session. */
+const MEMBER_ACTOR = "team_member";
 const HEADER = "X-Solum-Request: 1";
+/** The header that carries a verified server-side member session token; the token is resolved server-side, never echoed. */
+export const MEMBER_SESSION_HEADER = "X-Solum-Member-Session";
 
 interface TeamRbacCall {
   ctx: SolumContext;
@@ -80,6 +92,8 @@ interface TeamRbacCall {
   asked: boolean;
   /** The managed, exact-workspace owner proof that sensitive Task and recovery routes require. */
   taskAuthorized?: boolean;
+  /** The raw value of `X-Solum-Member-Session` when the request carries the header; a session token, never a person id. */
+  memberSession?: string;
 }
 
 export interface TeamRbacStatus {
@@ -113,6 +127,39 @@ function requireAsked(asked: boolean, what: string): void {
  */
 function requireOwner(taskAuthorized: boolean | undefined, what: string): void {
   if (taskAuthorized !== true) throw new HttpError(403, `${what} needs the authenticated workspace owner request.`);
+}
+
+/** A member session is never an owner: it may not read or change the team policy, memberships or dry run. */
+function requireNoMemberSession(memberSession: string | undefined, what: string): void {
+  if (memberSession !== undefined) throw new HttpError(403, `A team member session cannot ${what}; only the authenticated workspace owner can.`);
+}
+
+const memberSessionStores = new WeakMap<SolumContext, MemberSessionStore>();
+
+/**
+ * The server-side member session store of one workspace (#607). Tokens are issued only by server code after a verified
+ * channel front end has resolved the sender to an active person (`MemberSessionStore.issue`); no HTTP route here hands
+ * out a session, so real SSO and a shared transport stay out of scope. The store lives in this daemon process and ends
+ * with it; a session issued in one workspace does not resolve against another workspace's database.
+ */
+export function teamMemberSessions(ctx: SolumContext): MemberSessionStore {
+  let store = memberSessionStores.get(ctx);
+  if (store === undefined) { store = new MemberSessionStore(); memberSessionStores.set(ctx, store); }
+  return store;
+}
+
+/** The HTTP status of a refused member identity: 401 for an unproven session, 409 without a team, 403 for a denied identity. */
+function memberRefusalStatus(reason: MemberSessionRefusalReason): number {
+  if (reason === "invalid_input" || reason === "unknown_session" || reason === "expired" || reason === "revoked") return 401;
+  if (reason === "no_team") return 409;
+  return 403;
+}
+
+/** Resolves the request's member session token server-side, or refuses before any lookup, retrieval, log or audit. */
+function requireMember(ctx: SolumContext, memberSession: string | undefined): ResolvedMemberIdentity {
+  const resolution = teamMemberSessions(ctx).resolve(ctx.db, memberSession);
+  if (resolution.ok) return resolution;
+  throw new HttpError(memberRefusalStatus(resolution.reason), `A verified team member session is required. ${resolution.detail}`);
 }
 
 /** Only the named fields are read; anything else in the body is refused rather than ignored. */
@@ -223,7 +270,8 @@ export function teamRbacStatus(ctx: SolumContext): TeamRbacStatus {
 }
 
 /** `GET /api/team/rbac`: reads the active policy, every stored policy and every person's keys. Writes nothing, audits nothing. Needs the managed owner request. */
-export function getTeamRbac({ ctx, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+export function getTeamRbac({ ctx, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacStatus {
+  requireNoMemberSession(memberSession, "read the team retrieval policy");
   requireOwner(taskAuthorized, "Reading the team retrieval policy");
   return teamRbacStatus(ctx);
 }
@@ -232,7 +280,8 @@ export function getTeamRbac({ ctx, taskAuthorized }: TeamRbacCall): TeamRbacStat
  * `PUT /api/team/rbac/policy`: saves `{ id, policy }` as the active policy. The policy is validated before anything
  * is audited or stored, and the audit target names only the policy id and the revision it gets — never the policy.
  */
-export function saveTeamRbacPolicy({ ctx, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+export function saveTeamRbacPolicy({ ctx, body, asked, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacStatus {
+  requireNoMemberSession(memberSession, "change the team retrieval policy");
   requireAsked(asked, "Saving a team retrieval policy");
   requireOwner(taskAuthorized, "Saving a team retrieval policy");
   onlyKeys(body, ["id", "policy"], "A team RBAC policy save");
@@ -253,7 +302,8 @@ export function saveTeamRbacPolicy({ ctx, body, asked, taskAuthorized }: TeamRba
  * `POST /api/team/rbac/policy/active`: switches the stored policy with this id on (the only active one) or off
  * (`active: false`). Audited with the policy id only.
  */
-export function setTeamRbacPolicyActive({ ctx, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+export function setTeamRbacPolicyActive({ ctx, body, asked, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacStatus {
+  requireNoMemberSession(memberSession, "switch the team retrieval policy");
   requireAsked(asked, "Switching a team retrieval policy on or off");
   requireOwner(taskAuthorized, "Switching a team retrieval policy on or off");
   onlyKeys(body, ["id", "active"], "A team RBAC policy switch");
@@ -267,7 +317,8 @@ export function setTeamRbacPolicyActive({ ctx, body, asked, taskAuthorized }: Te
 }
 
 /** `DELETE /api/team/rbac/policy/:id`: removes a stored policy. Audited with the policy id only. */
-export function deleteTeamRbacPolicy({ ctx, params, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+export function deleteTeamRbacPolicy({ ctx, params, asked, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacStatus {
+  requireNoMemberSession(memberSession, "remove the team retrieval policy");
   requireAsked(asked, "Removing a team retrieval policy");
   requireOwner(taskAuthorized, "Removing a team retrieval policy");
   const id = cleanPolicyId(params[0] ?? "");
@@ -283,7 +334,8 @@ export function deleteTeamRbacPolicy({ ctx, params, asked, taskAuthorized }: Tea
  * the retrieval filter reads them before anything is audited. Both empty removes the mapping. The audit target names
  * the person id only — never the role or group keys.
  */
-export function saveTeamRbacMemberships({ ctx, params, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+export function saveTeamRbacMemberships({ ctx, params, body, asked, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacStatus {
+  requireNoMemberSession(memberSession, "change the team role and group keys of a person");
   requireAsked(asked, "Saving the team role and group keys of a person");
   requireOwner(taskAuthorized, "Saving the team role and group keys of a person");
   onlyKeys(body, ["roles", "groups"], "A team RBAC membership save");
@@ -303,7 +355,8 @@ export function saveTeamRbacMemberships({ ctx, params, body, asked, taskAuthoriz
  * `DELETE /api/team/rbac/memberships/:personId`: removes the stored role and group keys of one person. Someone
  * without stored keys is a no-op that is not audited. The audit target names the person id only.
  */
-export function deleteTeamRbacMemberships({ ctx, params, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+export function deleteTeamRbacMemberships({ ctx, params, asked, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacStatus {
+  requireNoMemberSession(memberSession, "remove the team role and group keys of a person");
   requireAsked(asked, "Removing the team role and group keys of a person");
   requireOwner(taskAuthorized, "Removing the team role and group keys of a person");
   const personId = params[0] ?? "";
@@ -388,7 +441,8 @@ function metadataDecision(item: RetrievalItemMeta): RetrievalDecision {
  * decision of each candidate uses only the id, path and tags the caller passes. Needs the header `X-Solum-Request: 1`
  * and the managed owner request.
  */
-export function evaluateTeamRbac({ ctx, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacEvaluation {
+export function evaluateTeamRbac({ ctx, body, asked, taskAuthorized, memberSession }: TeamRbacCall): TeamRbacEvaluation {
+  requireNoMemberSession(memberSession, "evaluate a team retrieval policy");
   requireAsked(asked, "Evaluating a team retrieval policy");
   requireOwner(taskAuthorized, "Evaluating a team retrieval policy");
   onlyKeys(body, ["policy", "principal", "personId", "items"], "A team RBAC evaluation");
@@ -447,6 +501,8 @@ export function evaluateTeamRbac({ ctx, body, asked, taskAuthorized }: TeamRbacC
 const SEARCH_LIMIT_DEFAULT = 10, SEARCH_LIMIT_MAX = 50;
 /** The agent noted on the question's log row: a local "search as this person" preview of the workspace's owner, not a message from the person's channel. */
 const SEARCH_AGENT = "team_search_preview";
+/** The agent noted on the question's log row of a member's own search through their verified server-bound member session. */
+const MEMBER_SEARCH_AGENT = "team_search_member";
 
 /** What `POST /api/team/search` answers: the hits of the question, and as a number and ids only what it kept back and the stored policy that applied. */
 export interface TeamSearchResult {
@@ -462,20 +518,18 @@ export interface TeamSearchResult {
 
 /**
  * `POST /api/team/search`: one question of a person through the real `team.ask(caller)` search path (#159, Slice 7).
- * The caller is one of the person's verified channel identities (the first by channel and id), so the stored active
- * policy and the stored role and group keys of that person gate every candidate inside `team.ask` before anything is
- * ranked or counted, with no model call and no second filter here. This is the local owner's **search-as preview**
- * behind the daemon's local boundary and the app header — `personId` comes from the body, so it is not a member-facing
- * authenticated API and must not be put on a shared transport until a server binds the request's verified principal
- * itself. The log row names the simulated target as its person and marks the preview with `agent` `team_search_preview`.
- * The authenticated owner preview is also audited (`team_search_preview`, actor `workspace_owner`) with the simulated
- * person, the stored policy id and revision and the exact ids returned. A switched-off or unlinked person reads as
- * nobody and gets nothing (fail-closed). The answer carries the hits and, from the question's own `team_log` row, the
- * held count and the stored policy id and revision — never an id, title, path or text of what was kept back. Needs the
- * header `X-Solum-Request: 1` and the managed owner request (403 without them); a personal workspace is 409 and an
- * unknown person is 404.
+ * Without a member session this is the local owner's **search-as preview** (below, unchanged from #607's first
+ * slice); with the `X-Solum-Member-Session` header the request is a member's own search and the identity is the
+ * active person the server resolves from that session (`searchTeamAsMember`). A member session is never an owner
+ * request: the header wins even when the managed owner proof is also present.
  */
-export async function searchTeam({ ctx, body, asked, taskAuthorized }: TeamRbacCall): Promise<TeamSearchResult> {
+export async function searchTeam(call: TeamRbacCall): Promise<TeamSearchResult> {
+  if (call.memberSession !== undefined) return searchTeamAsMember(call);
+  return searchTeamAsOwnerPreview(call);
+}
+
+/** The local owner's search-as preview: the identity is the `personId` in the body, behind the managed owner proof. */
+async function searchTeamAsOwnerPreview({ ctx, body, asked, taskAuthorized }: TeamRbacCall): Promise<TeamSearchResult> {
   requireAsked(asked, "A team search");
   requireOwner(taskAuthorized, "A team search");
   onlyKeys(body, ["personId", "query", "limit"], "A team search");
@@ -512,6 +566,54 @@ export async function searchTeam({ ctx, body, asked, taskAuthorized }: TeamRbacC
     target: `team search-as preview as person ${personId} (${policyText})`,
     actor: OWNER_ACTOR,
     summary: `Simulated person ${personId}; ${policyText}; returned ${returned.length} entries: ${returned.join(", ") || "(none)"}`,
+    checkedAt: new Date().toISOString(),
+  });
+  return { hits, heldCount, policyId, policyRevision };
+}
+
+/**
+ * A member's own search through a verified server-bound member session (#607). The request's identity is the active
+ * person the server resolves from the `X-Solum-Member-Session` token — never a person id from the body. A body
+ * `personId` naming anyone other than the bound person is an impersonation attempt and is refused (403) before any
+ * team lookup, retrieval, question, log or audit entry; a body `personId` equal to the bound person is ignored and the
+ * server-bound identity is still the one used. The question is opened as the channel identity the session was verified
+ * for, with agent `team_search_member`, and the bound person's own `team_log` row is checked before anything is
+ * answered. One audit entry records the member (`team_search_member`, actor `team_member`), the session id, the
+ * person, the stored policy and only the exact returned ids — never the token and never what was kept back.
+ */
+async function searchTeamAsMember({ ctx, body, memberSession }: TeamRbacCall): Promise<TeamSearchResult> {
+  const member = requireMember(ctx, memberSession);
+  // The bound person is the only identity this request can act as: another personId in the body is impersonation.
+  if (body.personId !== undefined && body.personId !== member.personId) {
+    throw new HttpError(403, "A team member session cannot search as another person.");
+  }
+  onlyKeys(body, ["personId", "query", "limit"], "A team search");
+  const query = reqString(body, "query");
+  const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, optCount(body, "limit") ?? SEARCH_LIMIT_DEFAULT));
+  const team = teamOf(ctx);
+  if (!team) throw new HttpError(409, "This workspace has no team, so a team search cannot be run.");
+
+  // Opened as the session's verified channel identity — never a body personId; `team.ask` resolves that identity to the
+  // same active person server-side and loads the stored policy and the person's keys itself before any ranking.
+  const asking = await team.ask({ channel: member.channel, id: member.externalId, agent: MEMBER_SEARCH_AGENT });
+  const hits = await asking.search(query, { limit, total: limit });
+  const row = team.db.sqlite.prepare("SELECT person_id, held, policy_id, policy_revision FROM team_log WHERE id = ?").get(asking.logId) as
+    { person_id: string | null; held: number; policy_id: string | null; policy_revision: number | null } | undefined;
+  // Fail closed if the question was not logged as the bound person's own (the identity moved between resolution and ask).
+  if (!row || row.person_id !== member.personId) {
+    throw new HttpError(403, "A verified team member session is no longer bound to this person.");
+  }
+  const heldCount = row.held, policyId = row.policy_id, policyRevision = row.policy_revision;
+  const returned = hits.map(({ id }) => id).sort();
+  const policyText = policyId === null ? "no stored policy" : `policy ${policyId} revision ${policyRevision}`;
+  ctx.db.recordAudit({
+    allowed: true,
+    reason: `A verified team member session ran a team search through team.ask (${policyText}).`,
+    provenance: "user_direct",
+    action: "team_search_member",
+    target: `team search as person ${member.personId} (${policyText})`,
+    actor: MEMBER_ACTOR,
+    summary: `Member session ${member.sessionId}; person ${member.personId}; ${policyText}; returned ${returned.length} entries: ${returned.join(", ") || "(none)"}`,
     checkedAt: new Date().toISOString(),
   });
   return { hits, heldCount, policyId, policyRevision };

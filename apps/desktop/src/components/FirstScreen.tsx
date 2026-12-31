@@ -89,7 +89,8 @@ function Tasks({ data, card, open }: { data: Bootstrap; card: DashboardCard; ope
   const { t, locale } = useI18n()
   const board = card.boardId && data.evaluatedDashboards.find(({ dashboard }) => dashboard.id === card.boardId)
   const tasks = data.records.filter(record => record.type === 'task')
-  const groups = ([['in_progress', 'In Progress'], ['todo', 'To Do']] as const).map(([status, label]) => ({ label, items: tasks.filter(task => task.status === status) }))
+  // A new task is in the inbox until somebody sorts it, and it waits just the same.
+  const groups = ([['in_progress', 'In Progress'], ['todo', 'To Do'], ['inbox', 'Inbox']] as const).map(([status, label]) => ({ label, items: tasks.filter(task => task.status === status) }))
   if (board) return <DashboardPicker boards={[board]} records={data.records} onRecordSelect={record => open(record.id)}/>
   if (groups.every(({ items }) => !items.length)) return <p className="muted">{t('No open tasks.')}</p>
   return <>{groups.filter(({ items }) => items.length).map(({ label, items }) => <section key={label} aria-label={t(label)}>
