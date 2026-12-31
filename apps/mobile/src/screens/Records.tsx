@@ -8,7 +8,7 @@ import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Field, Row, useColors, Words } from "../ui";
 import { Markdown } from "./Chat";
-import { Missing, TROUBLE, useDraft } from "./Notes";
+import { Missing, TROUBLE, useDraft, way } from "./Notes";
 
 const { records } = phone;
 const KINDS: Record<Kind, MessageKey> = { task: "Tasks", event: "Events", note: "Notes", project: "Projects", artifact: "Artifacts", meeting: "Meetings", capture: "Screen captures" };
@@ -38,7 +38,7 @@ export function Records({ computer, texts }: { computer: Computer; texts: Texts 
         <Field testID="find" value={words} onChangeText={setWords} accessibilityLabel={t("Search records")} placeholder={t("Search records")} autoCorrect={false} returnKeyType="search" maxLength={200} />
         {kinds && kinds.length > 1 && <Row><Choice label={t("All kinds")} chosen={!kind} onPress={() => void records.look(words, undefined)} />{kinds.filter((one): one is Kind => one in KINDS).map((one) => <Choice key={one} label={t(KINDS[one])} chosen={kind === one} onPress={() => void records.look(words, one)} />)}</Row>}
         {changes.filter(({ now, why }) => now || why).map((one) => <Pressable key={one.id} accessibilityRole="button" onPress={() => void records.open(one.id)}><Words look="warning">{t(one.now ? "Changed on both sides: {title}" : "A change did not go through: {title}", { title: one.title })}</Words></Pressable>)}
-        {trouble && trouble !== "ended" && trouble !== "not_allowed" && <Words look="small" live>{t(WHY[trouble])}</Words>}
+        {trouble && trouble !== "ended" && trouble !== "not_allowed" && <Words look="small" live>{t(way(WHY[trouble]))}</Words>}
         {away && kept.length > 0 && <Words look="small">{t("These were opened on this phone before.")}</Words>}
         {kinds && !kinds.length && <Words>{t("Choose on your computer what this phone may read: under Connections, at this phone.")}</Words>}
         {kinds && kinds.length > 0 && !loading && !trouble && !shown.length && <Words>{t("Nothing found.")}</Words>}
@@ -87,7 +87,7 @@ function One({ computer, texts }: { computer: Computer; texts: Texts }) {
         {record.links.map((link) => <Pressable key={link.how + link.id} accessibilityRole="link" onPress={() => { page.current?.scrollTo({ y: 0, animated: false }); void records.open(link.id); }} style={styles.link}><Words>{link.title || "…"}</Words><Words look="small">{t(ONE[link.kind] ?? "Note")}</Words></Pressable>)}
       </Box>}
       {loading && !record && <ActivityIndicator accessibilityLabel={t("Loading…")} />}
-      {trouble && trouble !== "ended" && trouble !== "not_allowed" && <Words look="small" live>{t(WHY[trouble])}</Words>}
+      {trouble && trouble !== "ended" && trouble !== "not_allowed" && <Words look="small" live>{t(way(WHY[trouble]))}</Words>}
       {at !== undefined && record && <Words look="small">{t("As of {time}", { time: moment(at) })}</Words>}
     </ScrollView>
   );

@@ -1,7 +1,7 @@
 import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/quickCapture";
 import { Chat, type Line } from "./chat";
 import { addressOf, hostOf, readCode } from "./code";
-import { fetchAt, isHome, search, type HomeLine, type Reach } from "./home";
+import { fetchAt, isHome, PATIENT_MS, search, type HomeLine, type Reach } from "./home";
 import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingFile, WaitingNote } from "./keep";
 import { Records } from "./records";
@@ -129,7 +129,7 @@ export class Phone {
     if (!code) return "no_code";
     await this.begin();
     let answer: Answer;
-    try { answer = await this.reach(code, "POST", "/v1/pair", { body: { secret: code.secret, name, may: WISHES } }, true); } catch { return "unreachable"; }
+    try { answer = await this.reach(code, "POST", "/v1/pair", { body: { secret: code.secret, name, may: WISHES }, waitMs: 2 * PATIENT_MS }, true); } catch { return "unreachable"; }
     const { status, data: { id, token, check, until } } = answer;
     if (status !== 200) return status === 401 ? "used" : status === 403 ? "address" : "later";
     if (typeof id !== "string" || typeof token !== "string" || typeof check !== "string" || typeof until !== "string") return "address";
@@ -437,7 +437,7 @@ export class Phone {
     const { home: line, fetch, now } = this.world, { address, home = [], key } = way;
     let why = new Unreachable(true);
     const at = async (to: string) => {
-      try { const answer = await ask(fetchAt(line!, key!), `https://${to}`, method, path, more); this.away = 0; if (this.state.denied) this.show({ denied: false }); return answer; } catch (error) {
+      try { const answer = await ask(fetchAt(line!, key!, once ? PATIENT_MS : undefined), `https://${to}`, method, path, more); this.away = 0; if (this.state.denied) this.show({ denied: false }); return answer; } catch (error) {
         if (!(error instanceof Unreachable)) throw error;
         why = error;
         if (error.denied && !this.state.denied) this.show({ denied: true });

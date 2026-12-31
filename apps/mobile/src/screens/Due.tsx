@@ -4,7 +4,7 @@ import type { PhoneState } from "../phone/phone";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Check, Row, useColors, Words } from "../ui";
-import { Missing, TROUBLE } from "./Notes";
+import { Missing, TROUBLE, way } from "./Notes";
 
 type Shown = { state: PhoneState; /** So that midnight changes what is shown. */ now: number; texts: Texts };
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -17,7 +17,7 @@ export function Due({ state: { due, dueTrouble, looking, checked, checkTrouble, 
       <Words look="head">{!due || today ? t("Today") : day(due.day)}</Words>
       {due && !today && <Words look="warning">{t("This is the list of {day}. The one of today is not here yet.", { day: day(due.day) })}</Words>}
       {due && today && dayIn(zone(), now) !== due.day && <Words look="small">{t("Today is {day} on your computer.", { day: day(due.day) })}</Words>}
-      {dueTrouble === "not_allowed" ? <Missing right="today" texts={texts} /> : (dueTrouble === "unreachable" || dueTrouble === "later") && <Words look="small" live>{t(TROUBLE[dueTrouble])}</Words>}
+      {dueTrouble === "not_allowed" ? <Missing right="today" texts={texts} /> : (dueTrouble === "unreachable" || dueTrouble === "later") && <Words look="small" live>{t(way(TROUBLE[dueTrouble]))}</Words>}
       {!due && !dueTrouble && !looking && <Words look="small">{t("Nothing from your computer yet.")}</Words>}
       {due && today && !due.items.length && <Words>{t("Nothing is due today.")}</Words>}
       {due?.items.map((item) => {

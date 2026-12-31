@@ -20,8 +20,8 @@ const WHY: Record<PairTrouble, MessageKey> = {
 const NAME = (Platform.OS === "android" ? [Platform.constants.Manufacturer, Platform.constants.Model].join(" ") : Platform.OS === "ios" && Platform.isPad ? "iPad" : "iPhone").slice(0, 60);
 
 /** From the code to the yes at the computer. `link` is a code that another app has opened, so the person is asked before anything goes out. */
-export function Connect({ asked, computer, link, onLink, texts: { t } }: { asked?: Asked; computer?: Computer; link?: string; onLink(link?: string): void; texts: Texts }) {
-  const [way, setWay] = useState<"camera" | "paste">(), [pasted, setPasted] = useState(""), [trouble, setTrouble] = useState<PairTrouble>(), [busy, setBusy] = useState(false);
+export function Connect({ asked, computer, denied, link, onLink, texts: { t } }: { /** The phone does not let the app into the network at home. */ denied?: boolean; asked?: Asked; computer?: Computer; link?: string; onLink(link?: string): void; texts: Texts }) {
+  const [by, setBy] = useState<"camera" | "paste">(), [pasted, setPasted] = useState(""), [trouble, setTrouble] = useState<PairTrouble>(), [busy, setBusy] = useState(false);
   const [permission, askPermission] = useCameraPermissions(), seen = useRef("");
 
   const pair = async (text: string) => {
@@ -30,10 +30,13 @@ export function Connect({ asked, computer, link, onLink, texts: { t } }: { asked
     const why = await phone.pair(text, NAME);
     setBusy(false); setTrouble(why ?? undefined);
     // Another try with the same code is up to the person.
-    if (why === "unreachable" || why === "later") { onLink(text); setWay(undefined); return; }
+    if (why === "unreachable" || why === "later") { onLink(text); setBy(undefined); return; }
     onLink(undefined);
-    if (!why) { setWay(undefined); setPasted(""); seen.current = ""; }
+    if (!why) { setBy(undefined); setPasted(""); seen.current = ""; }
   };
+
+  // iOS asks about the network at home, and before that the person reads what it is for.
+  const take = (text: string) => { if (Platform.OS === "ios" && readCode(text)?.key) { setTrouble(undefined); onLink(text); setBy(undefined); } else void pair(text); };
 
   // Whether the person at the computer has said yes. Only while somebody looks.
   const id = asked?.id;
@@ -59,12 +62,15 @@ export function Connect({ asked, computer, link, onLink, texts: { t } }: { asked
     </Box>
   );
 
-  const code = link ? readCode(link) : null, problem = trouble && <Words look="bad" live>{t(WHY[trouble])}</Words>;
+  const code = link ? readCode(link) : null, near = !!code?.key && !code.address;
+  const problem = trouble && <Words look="bad" live>{t(trouble !== "unreachable" || !code?.key ? WHY[trouble] : denied ? "Solum may not look for your computer in this network. You can allow it in the settings of this phone, under Local Network." : near ? "Your computer cannot be reached. Both have to be in the same network, and your computer awake." : WHY.unreachable)}</Words>;
   if (link && code) return (
     <Box>
       <Words look="head">{t("Connect to {computer}?", { computer: hostOf(code) })}</Words>
       <Words look="small">{t("Go on only if you have just made this code in Solum on your own computer.")}</Words>
+      {code.key && Platform.OS === "ios" && <Words look="small">{t("The phone may ask whether Solum may find devices in your network. Allow it, so that it finds your computer.")}</Words>}
       {problem}
+      {denied && trouble === "unreachable" && <Row><Button label={t("Open the settings")} onPress={() => void Linking.openSettings()} /></Row>}
       <Row><Button main label={t("Connect")} disabled={busy} onPress={() => void pair(link)} /><Button label={t("Cancel")} onPress={() => { onLink(undefined); setTrouble(undefined); }} /></Row>
     </Box>
   );
@@ -73,22 +79,22 @@ export function Connect({ asked, computer, link, onLink, texts: { t } }: { asked
       <Words look="head">{t("Connect your computer")}</Words>
       <Words look="small">{computer?.ended ? t("This computer does not let this phone in any more. Connect again, and nothing is lost.") : t("Notes wait here until this phone is connected.")}</Words>
       <Words>{t("On your computer, open Solum, go to Connections and press “Pair a device”.")}</Words>
-      {way === "camera" && permission?.granted && <>
+      {by === "camera" && permission?.granted && <>
         <CameraView style={styles.camera} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} accessibilityLabel={t("Point the camera at the code on your computer.")}
-          onBarcodeScanned={busy ? undefined : ({ data }) => { if (data !== seen.current) { seen.current = data; void pair(data); } }} />
+          onBarcodeScanned={busy ? undefined : ({ data }) => { if (data !== seen.current) { seen.current = data; take(data); } }} />
         <Words look="small">{t("Point the camera at the code on your computer.")}</Words>
       </>}
-      {way === "camera" && permission && !permission.granted && !permission.canAskAgain && <>
+      {by === "camera" && permission && !permission.granted && !permission.canAskAgain && <>
         <Words look="warning" live>{t("Solum may not use the camera. You can allow it in the settings of the phone, or paste the code.")}</Words>
         <Row><Button label={t("Open the settings")} onPress={() => void Linking.openSettings()} /></Row>
       </>}
-      {way === "paste" && <Field multiline value={pasted} onChangeText={setPasted} accessibilityLabel={t("The code from your computer")} placeholder={t("The code from your computer")} autoCapitalize="none" autoCorrect={false} spellCheck={false} />}
+      {by === "paste" && <Field multiline value={pasted} onChangeText={setPasted} accessibilityLabel={t("The code from your computer")} placeholder={t("The code from your computer")} autoCapitalize="none" autoCorrect={false} spellCheck={false} />}
       {problem}
       <Row>
-        {way === "paste" && <Button main label={t("Connect")} disabled={busy || !pasted.trim()} onPress={() => void pair(pasted)} />}
-        {way !== "camera" && <Button main={!way} label={t("Scan the code")} onPress={() => { setTrouble(undefined); seen.current = ""; setWay("camera"); if (!permission?.granted) void askPermission(); }} />}
-        {way !== "paste" && <Button label={t("Paste the code")} onPress={() => { setTrouble(undefined); setWay("paste"); }} />}
-        {way && <Button label={t("Cancel")} onPress={() => { setTrouble(undefined); setPasted(""); setWay(undefined); }} />}
+        {by === "paste" && <Button main label={t("Connect")} disabled={busy || !pasted.trim()} onPress={() => take(pasted)} />}
+        {by !== "camera" && <Button main={!by} label={t("Scan the code")} onPress={() => { setTrouble(undefined); seen.current = ""; setBy("camera"); if (!permission?.granted) void askPermission(); }} />}
+        {by !== "paste" && <Button label={t("Paste the code")} onPress={() => { setTrouble(undefined); setBy("paste"); }} />}
+        {by && <Button label={t("Cancel")} onPress={() => { setTrouble(undefined); setPasted(""); setBy(undefined); }} />}
       </Row>
     </Box>
   );

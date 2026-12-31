@@ -7,7 +7,7 @@ import { blocksOf, piecesOf } from "../phone/words";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Field, Row, useColors, Words } from "../ui";
-import { Missing, TROUBLE, useDraft } from "./Notes";
+import { Missing, TROUBLE, useDraft, way } from "./Notes";
 
 const { chat } = phone;
 const WHY: Record<Exclude<ChatTrouble, "ended" | "not_allowed" | "who">, MessageKey> = {
@@ -40,7 +40,7 @@ export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) 
     <ScrollView ref={page} style={styles.all} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}
       onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => { end.current = contentOffset.y + layoutMeasurement.height > contentSize.height - 80; }}
       onContentSizeChange={() => { if (end.current) page.current?.scrollToEnd({ animated: false }); }}>
-      {trouble && trouble !== "ended" && trouble !== "not_allowed" && trouble !== "who" && <Words look="warning" live>{t(WHY[trouble])}</Words>}
+      {trouble && trouble !== "ended" && trouble !== "not_allowed" && trouble !== "who" && <Words look="warning" live>{t(way(WHY[trouble]))}</Words>}
       {!state.known && !trouble && <ActivityIndicator accessibilityLabel={t("Loading…")} />}
       {state.more && <Row><Button label={t("Show earlier messages")} onPress={() => void chat.older()} /></Row>}
       {state.known && !turns.length && !now && !mine.length && who && <Words look="small">{t("{name} answers here, through your computer. What you ask is also in Home there.", { name: who.may ?? who.name })}</Words>}
@@ -51,7 +51,7 @@ export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) 
         <Words look="small">{one.state === "held" ? one.reason ?? t("It did not go out by itself.") : t("Waits for the answer before it.")}</Words>
         <Row><Button label={t("Do not send")} hint={one.text.slice(0, 80)} onPress={() => void chat.stop(one.id)} /></Row></View>)}
       {mine.map((one) => <Unsent key={one.key} one={one} name={who?.name} texts={texts} />)}
-      {waits && waits !== "ended" && waits !== "not_allowed" && waits !== "who" && waits !== trouble && mine.length > 0 && <Words look="warning" live>{t(WHY[waits])}</Words>}
+      {waits && waits !== "ended" && waits !== "not_allowed" && waits !== "who" && waits !== trouble && mine.length > 0 && <Words look="warning" live>{t(way(WHY[waits]))}</Words>}
     </ScrollView>
     <Bar>
       {who && <Words look="small">{t("To {name}", { name: who.may ?? who.name })}{questions && questions.left < 10 ? ` · ${t("Questions left today: {count}", { count: questions.left })}` : ""}</Words>}
@@ -123,7 +123,7 @@ function Ask({ ask, texts }: { ask: Asks; texts: Texts }) {
     const got = await chat.decide(ask.id, allow, whole?.shown);
     setBusy(false);
     if (got === "changed") { setSaid("It has changed. Read it again."); void look(); }
-    else if (got !== "done") setSaid(got === "answered" ? "It was answered already." : got === "unreachable" ? TROUBLE.unreachable : "That did not work. Look at it on your computer.");
+    else if (got !== "done") setSaid(got === "answered" ? "It was answered already." : got === "unreachable" ? way(TROUBLE.unreachable) : "That did not work. Look at it on your computer.");
   };
   const { who, server, tool, input, description, readOnly, outside, workers, last, tokens, usd, onlyNo } = whole ?? {};
   return (

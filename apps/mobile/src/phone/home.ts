@@ -17,12 +17,14 @@ export interface HomeLine {
 
 /** As long as this the phone waits for a computer at home before it takes the other way. */
 const CONNECT_MS = 2_500;
+/** While the person looks, and may have to answer a question of the system first. */
+export const PATIENT_MS = 20_000;
 /** Which computer it is, the key says. This only keeps a code from sending the phone somewhere into the internet. */
 const PRIVATE = /^(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\./;
 export const isHome = (to: string) => /^(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}$/.test(to) && PRIVATE.test(to) && to.split(/[.:]/).every((part, index) => Number(part) <= (index < 4 ? 255 : 65_535));
 
 /** The same as `fetch`, for a computer in the network at home. */
-export function fetchAt(line: HomeLine, key: string): Fetch {
+export function fetchAt(line: HomeLine, key: string, connectMs = CONNECT_MS): Fetch {
   return async (url, { method, headers, body, signal, waitMs }) => {
     const [, to, path] = /^https:\/\/([^/]+)(\/.*)$/.exec(url)!, bytes = typeof body === "string" ? new TextEncoder().encode(body) : body ?? new Uint8Array(0);
     const all = { Host: to!, ...headers, Connection: "close", ...((method !== "GET" || bytes.length) && { "Content-Length": String(bytes.length) }) };
@@ -31,7 +33,7 @@ export function fetchAt(line: HomeLine, key: string): Fetch {
     const request = new Uint8Array(head.length + bytes.length);
     request.set(head); request.set(bytes, head.length);
     const over = new Promise<never>((_, reject) => { signal.addEventListener("abort", () => reject(new Unreachable())); });
-    try { return answerOf(await Promise.race([line.exchange(to!, key, request, CONNECT_MS, waitMs), over])); } catch (error) {
+    try { return answerOf(await Promise.race([line.exchange(to!, key, request, connectMs, waitMs), over])); } catch (error) {
       if (error instanceof Unreachable) throw error;
       const { code } = error as { code?: string };
       throw new Unreachable(code === "ERR_UNSENT" || code === "ERR_DENIED", code === "ERR_DENIED");

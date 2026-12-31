@@ -1,6 +1,7 @@
 {
   "ios": {
     "NSCameraUsageDescription": "컴퓨터에 나온 연결 코드를 읽거나 메모에 넣을 사진을 찍을 때 카메라를 씁니다.",
-    "NSMicrophoneUsageDescription": "말로 메모할 때 마이크를 씁니다."
+    "NSMicrophoneUsageDescription": "말로 메모할 때 마이크를 씁니다.",
+    "NSLocalNetworkUsageDescription": "집에서 서버를 거치지 않고 컴퓨터에 바로 연결할 때 씁니다."
   }
 }

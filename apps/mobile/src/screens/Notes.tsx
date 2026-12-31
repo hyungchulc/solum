@@ -13,6 +13,14 @@ export const TROUBLE: Record<Exclude<Trouble, "not_allowed" | "ended">, MessageK
   later: "Your computer asks to wait a moment. Try again soon.",
 };
 
+/** What to look at when the computer cannot be reached: it depends on the ways that this phone has to it. */
+export function way(why: MessageKey): MessageKey {
+  const { computer, asked, denied } = phone.state, { address, key } = asked ?? computer ?? {};
+  if (why !== TROUBLE.unreachable || !key) return why;
+  if (denied) return "Solum may not look for your computer in this network. You can allow it in the settings of this phone, under Local Network.";
+  return address ? "Your computer cannot be reached. It may be asleep. Away from home, Tailscale has to be on." : "Your computer cannot be reached. It may be asleep, or this phone is not in the network at home.";
+}
+
 /** A text that is being written. The system can end the app at any time, and another page can come in between. */
 export function useDraft(name: string | undefined, start: string): [string, (text: string) => void] {
   const [text, setText] = useState(() => (name && phone.draft(name)) || start), kept = useRef(text), last = useRef(text);
@@ -98,7 +106,7 @@ export function Missing({ right, texts: { t } }: { right: Right; texts: Texts })
     setBusy(true);
     const answer = await phone.askFor(right);
     setBusy(false);
-    setSaid(answer === "asked" ? "Now say yes on your computer." : answer === "lately" ? "You were asked about this on your computer less than an hour ago. You can switch it on there yourself." : answer === "unreachable" || answer === "later" ? TROUBLE[answer] : undefined);
+    setSaid(answer === "asked" ? "Now say yes on your computer." : answer === "lately" ? "You were asked about this on your computer less than an hour ago. You can switch it on there yourself." : answer === "unreachable" || answer === "later" ? way(TROUBLE[answer]) : undefined);
   };
   return <>
     <Words look="warning">{t(OFF[right])}</Words>
@@ -119,7 +127,7 @@ export function Waiting({ state: { notes, trouble, fileTrouble, computer, sendin
       <Words look="head">{t("Waiting on this phone: {count}", { count: notes.length })}</Words>
       {computer && !computer.ended && trouble === "not_allowed" ? <Missing right="note" texts={texts} />
         : (trouble === "unreachable" || trouble === "later") && <>
-          <Words look="small" live>{t(TROUBLE[trouble])} {t("The notes stay here until then.")}</Words>
+          <Words look="small" live>{t(way(TROUBLE[trouble]))} {t("The notes stay here until then.")}</Words>
           <Row><Button label={t("Try again")} disabled={sending} onPress={() => void phone.send()} /></Row>
         </>}
       {notes.some(({ files }) => files.length) && computer && !computer.ended && (fileTrouble === "not_allowed" ? <Missing right="files" texts={texts} /> : fileTrouble && fileTrouble in FULL && <Words look="small" live>{t(FULL[fileTrouble as keyof typeof FULL])}</Words>)}

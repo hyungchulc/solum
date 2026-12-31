@@ -65,7 +65,7 @@ function Main() {
           <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Row><Button main label={t("Chat")} onPress={() => setOther("chat")} /><Button label={t("Records")} onPress={() => setOther("records")} /><Button label={t("Settings")} onPress={() => setSettings(true)} /></Row>}</View>
           {shared !== "" && <Box><Words look="head">{t("Save in Solum")}</Words><Editor key={shared} start={shared} label={t("Save in Solum")} texts={texts} onCancel={done} onSave={(text) => { phone.write(text); done(); }} /></Box>}
           {connected && settings && <Settings computer={computer} remind={state.remind} texts={texts} onClose={() => setSettings(false)} />}
-          {(!connected || state.asked || link) && <Connect asked={state.asked} computer={computer} link={link} onLink={setLink} texts={texts} />}
+          {(!connected || state.asked || link) && <Connect denied={state.denied} asked={state.asked} computer={computer} link={link} onLink={setLink} texts={texts} />}
           {shared === "" && <View onLayout={({ nativeEvent: { layout } }) => { noteAt.current = layout.y; }}><NewNote state={state} texts={texts} onWrites={(now) => { writes.current = now; }} /></View>}
           <Waiting state={state} texts={texts} />
           {connected && <Due state={state} now={now} texts={texts} />}
