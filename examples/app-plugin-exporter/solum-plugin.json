@@ -1,0 +1,12 @@
+{
+  "apiVersion": 4,
+  "id": "csv-table",
+  "name": "Records as a table",
+  "version": "1.0.0",
+  "description": "Makes a CSV file for a spreadsheet, with one row for each record that you choose.",
+  "entry": "index.mjs",
+  "permissions": ["records.export"],
+  "contributes": {
+    "exporters": [{ "id": "table", "title": "A table", "file": ".csv" }]
+  }
+}

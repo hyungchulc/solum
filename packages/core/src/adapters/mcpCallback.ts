@@ -13,6 +13,7 @@ const PAGES: Record<Language, { done: string; failed: string; unknown: string }>
   "pt-BR": { done: "Você entrou na conta. Pode fechar esta página e voltar ao Solum.", failed: "O login não funcionou. O Solum explica o motivo em Conexões. Você pode fechar esta página.", unknown: "O Solum não está esperando este login." },
   fr: { done: "Vous êtes connecté. Vous pouvez fermer cette page et revenir à Solum.", failed: "La connexion au compte a échoué. Solum en donne la raison dans Connexions. Vous pouvez fermer cette page.", unknown: "Solum n’attend pas cette connexion." },
   de: { done: "Du bist angemeldet. Du kannst diese Seite schließen und zu Solum zurückkehren.", failed: "Die Anmeldung hat nicht geklappt. Den Grund zeigt Solum unter „Verbindungen“. Du kannst diese Seite schließen.", unknown: "Solum wartet nicht auf diese Anmeldung." },
+  sv: { done: "Du är inloggad. Du kan stänga sidan och gå tillbaka till Solum.", failed: "Inloggningen fungerade inte. Solum visar varför under Anslutningar. Du kan stänga sidan.", unknown: "Solum väntar inte på den här inloggningen." },
 };
 
 /** The same for the file picker of Google Drive (#521): nobody signs in there, they choose files. */
@@ -26,6 +27,7 @@ const PICK_PAGES: typeof PAGES = {
   "pt-BR": { done: "Seus arquivos estão no Solum. Pode fechar esta página e voltar ao Solum.", failed: "Nenhum arquivo foi adicionado. O Solum explica o motivo em Conexões. Você pode fechar esta página.", unknown: "O Solum não está esperando esta resposta." },
   fr: { done: "Vos fichiers sont dans Solum. Vous pouvez fermer cette page et revenir à Solum.", failed: "Aucun fichier n’a été ajouté. Solum en donne la raison dans Connexions. Vous pouvez fermer cette page.", unknown: "Solum n’attend pas cette réponse." },
   de: { done: "Deine Dateien sind in Solum. Du kannst diese Seite schließen und zu Solum zurückkehren.", failed: "Es wurde keine Datei hinzugefügt. Den Grund zeigt Solum unter „Verbindungen“. Du kannst diese Seite schließen.", unknown: "Solum wartet nicht auf diese Antwort." },
+  sv: { done: "Dina filer är i Solum. Du kan stänga sidan och gå tillbaka till Solum.", failed: "Ingen fil lades till. Solum visar varför under Anslutningar. Du kan stänga sidan.", unknown: "Solum väntar inte på det här svaret." },
 };
 
 export interface Callback {

@@ -240,9 +240,10 @@ impl TrayLabels {
             "pt-BR" => 6,
             "fr" => 7,
             "de" => 8,
+            "sv" => 9,
             _ => 0,
         };
-        let text = |texts: [&str; 9]| texts[at].to_string();
+        let text = |texts: [&str; 10]| texts[at].to_string();
         Self {
             status_idle: text([
                 "Idle",
@@ -254,6 +255,7 @@ impl TrayLabels {
                 "Inativo",
                 "Inactif",
                 "Bereit",
+                "Vilar",
             ]),
             status_recording: text([
                 "Recording",
@@ -265,6 +267,7 @@ impl TrayLabels {
                 "Gravando",
                 "Enregistrement",
                 "Aufzeichnung",
+                "Spelar in",
             ]),
             status_capturing: text([
                 "Recording the screen",
@@ -276,6 +279,7 @@ impl TrayLabels {
                 "Gravando a tela",
                 "Enregistrement de l’écran",
                 "Bildschirm wird aufgezeichnet",
+                "Spelar in skärmen",
             ]),
             status_agents: text([
                 "Running agents",
@@ -287,6 +291,7 @@ impl TrayLabels {
                 "Agentes em execução",
                 "Agents en cours",
                 "Laufende Agenten",
+                "Agenter som arbetar",
             ]),
             status_paused: text([
                 "Capture paused",
@@ -298,6 +303,7 @@ impl TrayLabels {
                 "Captura pausada",
                 "Capture en pause",
                 "Aufnahme pausiert",
+                "Inspelningen är pausad",
             ]),
             status_offline: text([
                 "Not connected",
@@ -309,6 +315,7 @@ impl TrayLabels {
                 "Não conectado",
                 "Non connecté",
                 "Nicht verbunden",
+                "Inte ansluten",
             ]),
             open: text([
                 "Open Solum",
@@ -320,6 +327,7 @@ impl TrayLabels {
                 "Abrir o Solum",
                 "Ouvrir Solum",
                 "Solum öffnen",
+                "Öppna Solum",
             ]),
             timeline: text([
                 "Open Timeline",
@@ -331,6 +339,7 @@ impl TrayLabels {
                 "Abrir a Linha do tempo",
                 "Ouvrir la chronologie",
                 "Zeitleiste öffnen",
+                "Öppna Tidslinje",
             ]),
             note: text([
                 "Write a note or a task",
@@ -342,6 +351,7 @@ impl TrayLabels {
                 "Escrever uma nota ou tarefa",
                 "Écrire une note ou une tâche",
                 "Notiz oder Aufgabe schreiben",
+                "Skriv en anteckning eller uppgift",
             ]),
             pause: text([
                 "Pause capture",
@@ -353,6 +363,7 @@ impl TrayLabels {
                 "Pausar captura",
                 "Mettre la capture en pause",
                 "Aufnahme pausieren",
+                "Pausa inspelningen",
             ]),
             resume: text([
                 "Resume capture",
@@ -364,6 +375,7 @@ impl TrayLabels {
                 "Retomar captura",
                 "Reprendre la capture",
                 "Aufnahme fortsetzen",
+                "Återuppta inspelningen",
             ]),
             incognito: text([
                 "Incognito",
@@ -374,6 +386,7 @@ impl TrayLabels {
                 "Incógnito",
                 "Anônimo",
                 "Incognito",
+                "Inkognito",
                 "Inkognito",
             ]),
             enter_incognito: text([
@@ -386,6 +399,7 @@ impl TrayLabels {
                 "Entrar no modo anônimo",
                 "Passer en mode incognito",
                 "Inkognito-Modus starten",
+                "Gå in i inkognitoläge",
             ]),
             leave_incognito: text([
                 "Leave incognito",
@@ -397,6 +411,7 @@ impl TrayLabels {
                 "Sair do modo anônimo",
                 "Quitter le mode incognito",
                 "Inkognito-Modus beenden",
+                "Lämna inkognitoläget",
             ]),
             quit: text([
                 "Quit Solum",
@@ -408,6 +423,7 @@ impl TrayLabels {
                 "Encerrar o Solum",
                 "Quitter Solum",
                 "Solum beenden",
+                "Avsluta Solum",
             ]),
         }
     }
@@ -599,6 +615,7 @@ fn locale_for(raw: &str) -> &'static str {
         "pt" => "pt-BR",
         "fr" => "fr",
         "de" => "de",
+        "sv" => "sv",
         _ => "en",
     }
 }
@@ -1321,7 +1338,8 @@ mod tests {
         assert_eq!(TrayLabels::fallback("pt-BR").quit, "Encerrar o Solum");
         assert_eq!(TrayLabels::fallback("fr").timeline, "Ouvrir la chronologie");
         assert_eq!(TrayLabels::fallback("de").pause, "Aufnahme pausieren");
-        assert_eq!(TrayLabels::fallback("sv").timeline, "Open Timeline");
+        assert_eq!(TrayLabels::fallback("sv").timeline, "Öppna Tidslinje");
+        assert_eq!(TrayLabels::fallback("it").timeline, "Open Timeline");
         assert_eq!(TrayLabels::fallback("en").pause, "Pause capture");
     }
 
@@ -1340,7 +1358,8 @@ mod tests {
             ("pt_PT.UTF-8", "pt-BR"),
             ("fr_CA", "fr"),
             ("de_AT@euro", "de"),
-            ("sv_SE.UTF-8", "en"),
+            ("sv_SE.UTF-8", "sv"),
+            ("it_IT.UTF-8", "en"),
             ("C", "en"),
             ("", "en"),
         ] {

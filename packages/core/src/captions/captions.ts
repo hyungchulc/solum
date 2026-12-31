@@ -3,11 +3,11 @@
 import type { Language } from "../languages.js";
 
 /** What speech can be in, and what captions can be translated to. The app names them in its own language. */
-export const CAPTION_LANGUAGES = ["en-US", "ko-KR", "ja-JP", "zh-CN", "zh-TW", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ru-RU", "vi-VN", "th-TH", "id-ID", "hi-IN", "ar-SA"] as const;
+export const CAPTION_LANGUAGES = ["en-US", "ko-KR", "ja-JP", "zh-CN", "zh-TW", "es-ES", "fr-FR", "de-DE", "sv-SE", "pt-BR", "it-IT", "ru-RU", "vi-VN", "th-TH", "id-ID", "hi-IN", "ar-SA"] as const;
 export type CaptionLanguage = typeof CAPTION_LANGUAGES[number];
 /** What is spoken, by the language of the app, as long as nobody has said. */
 export const SPOKEN = {
-  en: "en-US", ko: "ko-KR", ja: "ja-JP", "zh-Hans": "zh-CN", "zh-Hant": "zh-TW", es: "es-ES", "pt-BR": "pt-BR", fr: "fr-FR", de: "de-DE",
+  en: "en-US", ko: "ko-KR", ja: "ja-JP", "zh-Hans": "zh-CN", "zh-Hant": "zh-TW", es: "es-ES", "pt-BR": "pt-BR", fr: "fr-FR", de: "de-DE", sv: "sv-SE",
 } as const satisfies Record<Language, CaptionLanguage>;
 
 /** Of one request. What is said in a minute fits in it many times. */
