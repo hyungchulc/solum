@@ -251,3 +251,14 @@ it("is taken back as a whole, but for a page that somebody has changed since, an
   expect((await hub.read(path)).content).toContain("My own line");
   await expect(takeBackHistoryPages(db, hub, again)).rejects.toThrow("nothing here");
 });
+
+it("leaves a page whose earlier version the user has removed for good, and names it, instead of failing halfway", async () => {
+  const receipt = await start();
+  await make(receipt);
+  await approve();
+  const versions = hub.active.versions!, one = "03-mtm/earlier-work/app.md";
+  await versions.forget((await versions.forgetting(one)).digest, one);
+  const { removed, kept } = await takeBackHistoryPages(db, hub, receipt);
+  expect([removed, kept]).toEqual([1, [one]]);
+  expect((await hub.read(one)).content).toContain("Ship it in May");
+});

@@ -5,6 +5,7 @@ import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
 import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
+import type { Forgotten, MemoryVersions } from "./memory/versions.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -223,6 +224,7 @@ export interface MemoryProposal {
   status: "pending" | "committed" | "rejected";
   createdAt: string;
   committedAt?: string;
+  rejectedAt?: string;
   revisionId?: string;
   /** Set by listProposals on a pending proposal whose page has changed, so it can only be rejected. */
   stale?: boolean;
@@ -366,7 +368,15 @@ export interface MemoryAdapter {
     review?: ReviewedChange,
   ): Promise<{ revisionId: string; path: string }>;
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
-  rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
+  /**
+   * Gives a page the text from before a change. `seen` is the `pageHash` of the page as somebody has looked at it beside that text.
+   * Without it, a page that has changed since that change is refused.
+   */
+  rollback(revisionId: string, actor: string, provenance: ProvenanceTag, seen?: string): Promise<{ restoredRevision: string }>;
+  /** Missing for a memory that somebody else looks after: Solum neither keeps its earlier texts nor deletes its pages. */
+  readonly versions?: MemoryVersions;
+  /** Removes for good what is older. 0 days is never. A page counts from when it was deleted, a version from when it was replaced. `versions` are those of other pages than `pages`. */
+  forgetOld?(days: { versionDays: number; trashDays: number }, now?: Date): Promise<Forgotten & { pages: number }>;
   listProposals(): Promise<MemoryProposal[]>;
   /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
   damagedStates?(): Promise<{ file: string; at: string }[]>;
@@ -776,6 +786,8 @@ export interface SolumSettings {
     soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
+    /** Days until an earlier version of a memory page is removed for good. 0 keeps them all. */
+    versionRetentionDays: number;
     /** Where backups go. Empty until the user has chosen a folder. */
     backupDir: string;
     /** How many of the backups that the scheduler makes stay. */

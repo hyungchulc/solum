@@ -126,6 +126,7 @@ solum/
 - Deleting a record moves it, with its attachments, bookmark and history, into one row of `trash`. It is no longer in `records`, so no list, search, dashboard or cleanup has to leave it out. Its files stay until it is removed for good.
 - Removing for good, one record or all of the trash, asks in the app first and is audited as `delete_record`. "Empty Trash" removes only what the list held when the user saw it.
 - `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. Captures in the trash follow `dataRetentionDays` as well, by when they were taken, with the same rule as in One DB: one that was bookmarked or in use when it was deleted is left to `trashRetentionDays`.
+- The same step removes deleted memory pages by `trashRetentionDays`, and earlier versions of memory pages by `advanced.versionRetentionDays` (0 at first), see 3.4.
 - What a deleted record was part of, and what was part of it, waits in `trash_links`. When both records are in the trash, the link comes back with the later one.
 - `record_changes` keeps what the changed fields were before each change by the user, 200 per record. Going back to an earlier version is a change too. What an import does to its own captures is not noted, because that would keep every reading of a screen.
 
@@ -159,7 +160,9 @@ All adapters implement `MemoryAdapter`:
 - `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`; an agent also gives `agent` and `session`)
 - `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
 - `rejectWrite(proposalId, provenance)` (`user_direct` only)
-- `rollback(revisionId, actor)`
+- `rollback(revisionId, actor, provenance, seen?)` (`user_direct` only): the page gets the text from before that change, as a change of its own. Without `seen`, only a page that is as the change left it. With it, the page that the user has looked at beside the earlier text, compared inside the lock.
+- `versions` (`memory/versions.ts`, only where Solum keeps the pages): the history of a page, its texts, deleting with a way back, and `forgetting` / `forget`, which remove earlier texts for good, exactly what was listed under a digest. A deleted page is no copy anywhere: it is one whose last revision is its deletion, so the trash is read from the revisions.
+- `forgetOld({ versionDays, trashDays })`: the nightly run, for every memory in reach. A page in the trash keeps its last text for the days of the trash, whatever the days for versions are. The text of an addition that is all still on the page stays, because it says who wrote those lines.
 - Entries of a search and of the timeline have `authors` (`memory/authors.ts`). For Solum's own pages they are worked out from the proposals and their revisions: whoever has brought a line that was not there before. An Agent Memory Forest has them in its pages, and only names of its agents count. An empty name is somebody unknown.
 - `exportEntries()` / `importEntries()` (enables lossless migration between Memory Forest, LLM Wiki, and future adapters)
 
