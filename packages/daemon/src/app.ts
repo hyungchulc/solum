@@ -68,6 +68,7 @@ import { DevicesAwake } from "./devicesAwake.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import type { LocalSpeech } from "./localSpeech.js";
 import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, showHistoryMessages, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
@@ -133,6 +134,8 @@ export interface SolumContext {
   nativeCaptureRuntime?: NativeCaptureRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
+  /** Where the system itself does not turn speech into text for Solum. */
+  localSpeech?: LocalSpeech;
   /** Writes the text of what was spoken into a paired phone. */
   spokenNotes?: SpokenNotes;
   repriseImport: RepriseImport;
@@ -1121,7 +1124,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
-    computer: computerAbilities(process.platform, process.env),
+    computer: { ...computerAbilities(process.platform, process.env), ...(ctx.localSpeech && process.platform !== "darwin" && { speech: ctx.localSpeech.current() }) },
     // This Mac can write down a spoken message by itself. Which language is another question.
     ...(ctx.nativeSpeech?.hears && { speaksHere: true }),
     databaseIntegrity: ctx.databaseIntegrity,
@@ -1347,6 +1350,36 @@ function meetingSpeechStatus(ctx:SolumContext,id:string){
   return {completion,speech:{here:ctx.nativeSpeech?.available===true,canAsk:ctx.nativeSpeech?.canRetry(id)===true,...(progress&&{progress})}};
 }
 
+/**
+ * Who may have a recording turned into text: the app, for the workspace that it shows. The packaged app proves that it is it. A solumd that
+ * somebody has started from the source has nobody who could, so there the two headers have to do, which no website can send.
+ */
+const mayTranscribe = ({ ctx, asked, managed, taskAuthorized, workspaceSeen }: RouteCall) => !!taskAuthorized || !managed && asked && !ctx.recoveryOnly && workspaceSeen === ctx.workspaceKey && workspaceKey(ctx.db) === ctx.workspaceKey;
+
+/** What is needed for that on a computer whose system does not do it. `null` where it does. */
+const speechSetup: Handler = async (call) => {
+  if (!mayTranscribe(call)) throw new HttpError(403, "Authenticated workspace speech request required.");
+  return { setup: await call.ctx.localSpeech?.setup() ?? null };
+};
+const withLocalSpeech = (work: (speech: LocalSpeech, call: RouteCall) => Promise<void>): Handler => async (call) => {
+  const speech = call.ctx.localSpeech;
+  if (!mayTranscribe(call) || !speech) throw new HttpError(403, "Authenticated workspace speech request required.");
+  await work(speech, call);
+  return { setup: await speech.state() };
+};
+/** With the size that the user has seen. It is the yes to exactly that. */
+const getSpeechModel = withLocalSpeech(async (speech, { ctx, body }) => {
+  await speech.start(reqString(body, "model"), optCount(body, "bytes") ?? -1, ({ file, bytes }) => authorizeUserAction(ctx, "http_post", `get the speech model ${file} from huggingface.co, ${bytes} bytes`));
+});
+const stopSpeechModel = withLocalSpeech((speech) => speech.stop());
+const removeSpeechModel = withLocalSpeech(async (speech, { ctx, params }) => {
+  const model = speech.modelOf(params[0]!);
+  if (!model) throw new HttpError(404, "Model not found.");
+  if (ctx.nativeSpeech?.running()) throw refuse(409, "A recording is being transcribed with it now. Wait until that is done, or stop it.");
+  authorizeUserAction(ctx, "delete_record", `the speech model ${model.file}, ${model.bytes} bytes`);
+  await speech.remove(model.id);
+});
+
 /** Only the app itself, for the workspace that it shows, as for a recording that is transcribed. Nothing of it while Solum is incognito, because the sound needs a file. */
 const spoken = (handler: (speech: NativeSpeechService, language: string, call: RouteCall) => Promise<unknown>, ...allowed: string[]): Handler => (call) => {
   const { ctx, body, taskAuthorized } = call, language = optString(body, "language");
@@ -1369,7 +1402,8 @@ const checkSpoken = spoken(async (speech, language) => { const reason = await sp
 const ROOM_AGE_MS = 5000;
 
 /** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
-function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
+function endRecording(call: RouteCall) {
+  const { ctx, body, asked } = call;
   const recordings = new Recordings(ctx.db), lease = optString(body, "lease");
   const requestedComplete=optBoolean(body,"completed")===true, complete=requestedComplete&&asked;
   // Only the exact owning window can attest a normal completed manual stop.
@@ -1379,7 +1413,7 @@ function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
   const language=optString(body,"language");
   if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
   const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
-  if(record&&complete&&taskAuthorized)ctx.nativeSpeech?.offer(record.id);
+  if(record&&complete&&mayTranscribe(call))ctx.nativeSpeech?.offer(record.id);
   return {record};
 }
 
@@ -3736,8 +3770,9 @@ const ROUTES: Route[] = [
     const id=params[0]!;(ctx.nativeSpeech??new MeetingCompletion(ctx.db)).cancel(id);
     return meetingSpeechStatus(ctx,id);
   }),
-  route("POST", "/api/records/:id/auto-summary/retry", ({ctx,params,body,taskAuthorized})=>{
-    if(!taskAuthorized||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
+  route("POST", "/api/records/:id/auto-summary/retry", (call)=>{
+    const {ctx,params,body}=call;
+    if(!mayTranscribe(call)||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
     if(Object.keys(body).some(key=>key!=="language"))throw new InputError("Speech retry accepts only spoken language.");
     const language=optString(body,"language");
     if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
@@ -3746,6 +3781,10 @@ const ROUTES: Route[] = [
     return meetingSpeechStatus(ctx,params[0]!);
   }),
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
+  route("GET", "/api/speech/setup", speechSetup),
+  route("POST", "/api/speech/models", getSpeechModel),
+  route("POST", "/api/speech/models/stop", stopSpeechModel),
+  route("DELETE", "/api/speech/models/:id", removeSpeechModel),
   route("POST", "/api/speech", recognizeSpoken),
   route("POST", "/api/speech/language", checkSpoken),
   route("POST", "/api/captions/translate", translateLines),

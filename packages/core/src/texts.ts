@@ -508,6 +508,9 @@ export const ERROR_TEXTS = [
   // models/localModels.ts and the downloads of solumd
   "What answers at {address} is not Ollama, or a version that Solum does not know.",
   "There is not enough free space for this model.",
+  "What {maker} sent is not the model that Solum expects, so it was thrown away. Try again.",
+  "Solum is incognito, so it gets no model now. Leave that first.",
+  "A recording is being transcribed with it now. Wait until that is done, or stop it.",
   "This model needs a newer version of Ollama. Update Ollama, then try again.",
   "{host} has no model \"{model}\". Check the name and what stands behind the colon.",
   "Ollama could not reach {host}. Check the internet connection, then go on.",

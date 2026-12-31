@@ -9,6 +9,8 @@ export { mediaType } from "./mediaType.js";
 export * from "./notices.js";
 export * from "./doctorReport.js";
 export * from "./problemReport.js";
+export { openPlain, openPlainSync, READ_NOW } from "./openPlain.js";
+export { endTree, inGroup } from "./processTree.js";
 
 export * from "./activity/index.js";
 export * from "./adapters/index.js";
