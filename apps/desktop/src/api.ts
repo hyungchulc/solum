@@ -67,7 +67,7 @@ import type { ErrorEntry } from '../../../packages/core/src/recovery/errorLog'
 import type { StopNotice, StoppedWork } from '../../../packages/core/src/recovery/stopped'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
-import type { OwnJob, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
+import type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
@@ -220,7 +220,7 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { Brief, BriefItem }
-export type { OwnJob, OwnJobPreview, OwnJobSettings }
+export type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
 /** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
@@ -1114,6 +1114,8 @@ export const api = {
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
   ownJobs: async () => (await request<{jobs:OwnJob[]}>('scheduler/own')).jobs,
+  /** The chats that an answer can go to, and whether this program has Tasks. */
+  ownJobPlaces: async () => (await request<{places:{chats:OwnJobChat[];pages:boolean;tasks:boolean}}>('scheduler/own')).places,
   /** Saves nothing. `yes` of it goes back with the job when the user agrees. */
   previewOwnJob: async (job:OwnJobSettings) => (await request<{preview:OwnJobPreview}>('scheduler/own/preview','POST',{job})).preview,
   saveOwnJob: ({job,yes}:OwnJobPreview,as:{of?:OwnJob;proposalId?:string}={}) => as.of

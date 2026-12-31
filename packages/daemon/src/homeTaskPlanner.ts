@@ -6,12 +6,12 @@ import { projectChoices } from "./homeProjects.js";
 
 /** The local proposal limit is intentionally small and does not grant any provider spend.
  * A separate exact review/start must pass the configured real monthly/token reservation gate. */
-const MAIN={maxTokens:1000,maxCostMicros:5000};
+export const MAIN={maxTokens:1000,maxCostMicros:5000};
 export const WORKER={maxTokens:8000,maxCostMicros:25_000};
 /** To put the results of several workers together, with what they returned as input. The user sees and approves it with the workers. */
 const ANSWER={budget:{maxTokens:24_000,maxCostMicros:75_000},deadlineMs:300_000};
 const TOTAL={maxTokens:56_000,maxCostMicros:175_000};
-const SUPPORTED:Readonly<Record<string,string>>={claude:"Claude",codex:"Codex"};
+export const SUPPORTED:Readonly<Record<string,string>>={claude:"Claude",codex:"Codex"};
 
 export interface HomeTaskProposal {
   raw: unknown;

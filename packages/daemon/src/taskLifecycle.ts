@@ -163,6 +163,12 @@ export class TaskLifecycle {
     return {...(waits&&{proposal:{runId:String(waits.id),model:(JSON.parse(String(waits.plan)) as TaskPlan).workers[0]!.destination.model}}),
       ...(last&&state&&{run:{runId:String(last.id),state,startedAt:String(last.started_at)}})};
   }
+  /** Whether one of these still waits to be looked at and could be started. One from before a change of the settings cannot any more. */
+  waits(submissions:string):boolean {
+    const {workspace,policyRevision}=this.policy();
+    return !!this.db.sqlite.prepare(`SELECT 1 FROM task_admissions a WHERE substr(a.submission_id,1,?)=? AND a.state='admitted' AND a.workspace_key=? AND a.policy_revision=?
+      AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id=a.id)`).get(submissions.length,submissions,workspace,policyRevision);
+  }
   /** Trusted selected-LLM tool handler; not a REST or MCP endpoint. Only opt-in current direct turns can create
    * this inert Task. The scope and current-turn check are host-owned, never copied from tool output. */
   admitPlanned(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope) {
