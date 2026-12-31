@@ -604,7 +604,26 @@ export interface RepriseMigrationReport {
   bytes?: number;
   /** The user stopped it. Another import goes on from there. */
   stopped?: true;
+  /** Of the full-size pictures in movies: their movie is not in the folder of Reprise, or it gave no picture. */
+  gone?: number;
+  unread?: number;
+  /** It stopped at the size that the user has seen and agreed to. */
+  atLimit?: true;
   errors: string[];
+}
+
+/** What the full-size pictures of old screens would take, before they come. */
+export interface RepriseFramesSize {
+  /** Old screens that have only a small picture, or none. Those whose movie is not there are not in it. */
+  count: number;
+  gone: number;
+  movies: { count: number; bytes: number };
+  /** They come up to this size and not beyond. Worked out from a few that were read. */
+  bytes: number;
+  /** With what the largest movie takes for a while. */
+  needs: number;
+  /** Null when it is not known. */
+  freeBytes: number | null;
 }
 
 /** How much an import from Reprise would bring, before it begins. */
@@ -633,6 +652,8 @@ export interface RepriseSize {
 export interface RepriseImportState {
   id: string;
   running: boolean;
+  /** "frames" brings the full-size pictures of old screens out of the movies of Reprise, and nothing else. */
+  what: "library" | "frames";
   /** The first makes a copy that Solum can read, and the last makes what came over ready for the search. */
   step: "opening" | "reading" | "finishing";
   withFiles: boolean;

@@ -265,7 +265,7 @@ it('ends when nobody is there any more', async () => {
   const ends: [string, () => Promise<void>][] = [
     ['You went somewhere else.', () => page.show({ visible: false })],
     ['Nobody has looked at Solum for a minute.', async () => { hidden.mockReturnValue('hidden'); fireEvent(document, new Event('visibilitychange')); await pass(59_000); expect(microphone.used()).toBe(true); await pass(1000); hidden.mockReturnValue('visible') }],
-    ['solumd does not answer.', async () => { vi.mocked(api.incognito).mockRejectedValueOnce(new Error('gone')); await pass(3000) }],
+    ['Solum\'s background service does not answer.', async () => { vi.mocked(api.incognito).mockRejectedValueOnce(new Error('gone')); await pass(3000) }],
     ['The microphone is gone', async () => { act(() => tracks.at(-1)!.onended!()) }],
     ['Another workspace was opened', async () => { act(() => showWorkspace('other')); await pass(0); act(() => showWorkspace('key')) }],
   ]

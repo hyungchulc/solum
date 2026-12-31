@@ -53,6 +53,20 @@ export function readRecoveryKey(text: string): Buffer {
 /** Reprise has another key for each use, all from the one of the library. */
 const keyFor = (master: Buffer, use: "database" | "media") => Buffer.from(hkdfSync("sha256", master, "Reprise vault", use, 32));
 
+const macKeyOf = (key: Buffer, first: Buffer) => pbkdf2Sync(key, first.subarray(0, SALT).map((byte) => byte ^ 0x3a), 2, 32, "sha512");
+
+/** Whether this is page `number` as it was written, with this key. */
+function isWhole(macKey: Buffer, page: Buffer, number: number): boolean {
+  const place = Buffer.alloc(4);
+  place.writeUInt32LE(number);
+  const mac = createHmac("sha512", macKey).update(page.subarray(number === 1 ? SALT : 0, PAGE - MAC)).update(place).digest();
+  return timingSafeEqual(mac, page.subarray(PAGE - MAC));
+}
+
+const damaged = () => told(TypeError, "This library of Reprise is damaged, or it is not one.");
+const wrongKey = () => told(TypeError, "This recovery key does not open this library.");
+const notFound = () => told(TypeError, "No library of Reprise was found there.");
+
 /** The state of the files, to see whether Reprise wrote to them meanwhile. */
 async function stateOf(source: string) {
   const { size, mtimeMs, ino } = await stat(source);
@@ -67,7 +81,6 @@ async function stateOf(source: string) {
 
 async function decrypt(source: string, target: string, key: Buffer, signal?: AbortSignal): Promise<void> {
   const before = await stateOf(source);
-  const damaged = () => told(TypeError, "This library of Reprise is damaged, or it is not one.");
   if (!before.size || before.size % PAGE) throw damaged();
   const { bavail, bsize } = await statfs(join(target, "..")), needed = Math.ceil(before.size * COPY_ROOM);
   if (bavail * bsize < needed) throw told(TypeError, "This needs {neededBytes}, and {freeBytes} are free.", { neededBytes: needed, freeBytes: bavail * bsize });
@@ -84,17 +97,12 @@ async function decrypt(source: string, target: string, key: Buffer, signal?: Abo
         if (!bytesRead) throw damaged();
         read += bytesRead;
       }
-      macKey ??= pbkdf2Sync(key, chunk.subarray(0, SALT).map((byte) => byte ^ 0x3a), 2, 32, "sha512");
+      macKey ??= macKeyOf(key, chunk);
       for (let at = 0; at < length; at += PAGE, number++) {
         const page = chunk.subarray(at, at + PAGE);
         if (number === EMPTY_PAGE) { page.fill(0); continue; }
         const start = number === 1 ? SALT : 0, end = PAGE - RESERVED;
-        const place = Buffer.alloc(4);
-        place.writeUInt32LE(number);
-        const mac = createHmac("sha512", macKey).update(page.subarray(start, end + IV)).update(place).digest();
-        if (!timingSafeEqual(mac, page.subarray(end + IV))) {
-          throw number === 1 ? told(TypeError, "This recovery key does not open this library.") : damaged();
-        }
+        if (!isWhole(macKey, page, number)) throw number === 1 ? wrongKey() : damaged();
         const cipher = createDecipheriv("aes-256-cbc", key, page.subarray(end, end + IV)).setAutoPadding(false);
         const plain = Buffer.concat([cipher.update(page.subarray(start, end)), cipher.final()]);
         plain.copy(page, start);
@@ -136,6 +144,27 @@ async function isPlain(library: string): Promise<boolean> {
 }
 
 /**
+ * The folder of a library with the key of the files in it. It reads one page of the library, so that a wrong recovery key is said once,
+ * and not taken for damage in every file.
+ */
+export async function repriseFilesOf(source: string, recoveryKey?: string): Promise<RepriseFiles> {
+  const master = recoveryKey ? readRecoveryKey(recoveryKey) : undefined, library = await repriseLibraryAt(source);
+  if (!(await stat(library).then((found) => found.isFile(), () => false))) throw notFound();
+  const files = { root: dirname(library), ...(master && { key: keyFor(master, "media") }) };
+  if (await isPlain(library)) return files;
+  if (!master) throw told(TypeError, "This library of Reprise is encrypted. Enter its recovery key.");
+  const file = await open(library, "r");
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(PAGE), 0, PAGE, 0);
+    if (bytesRead < PAGE) throw damaged();
+    if (!isWhole(macKeyOf(keyFor(master, "database"), buffer), buffer, 1)) throw wrongKey();
+  } finally {
+    await file.close();
+  }
+  return files;
+}
+
+/**
  * Runs `use` with the path of a copy without encryption, because Node's SQLite cannot open the other one. The copy is in a folder
  * that only the user's account can open, and is removed afterwards. A library from before version 0.6 is read as it is.
  */
@@ -145,7 +174,7 @@ export async function withRepriseLibrary<T>(
 ): Promise<T> {
   const master = readRecoveryKey(recoveryKey);
   const library = await repriseLibraryAt(source);
-  if (!(await stat(library).then((found) => found.isFile(), () => false))) throw told(TypeError, "No library of Reprise was found there.");
+  if (!(await stat(library).then((found) => found.isFile(), () => false))) throw notFound();
   const files = { root: dirname(library), key: keyFor(master, "media") };
   if (await isPlain(library)) return use(library, files);
   const staging = await openStaging(db);

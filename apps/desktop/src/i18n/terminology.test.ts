@@ -65,6 +65,14 @@ describe('terminology consistency', () => {
     }
   })
 
+  it('speaks to a person: one way of asking in Korean, and no name of a program behind Solum', () => {
+    // What an answer in the chat says, and what a person says with a button, may be less formal.
+    expect(Object.entries(ko).filter(([, value]) => /십시오/.test(value)).map(([key]) => key)).toEqual([])
+    // Two texts for somebody who runs Solum from its source.
+    const developer = new Set(['Check that solumd is running at {endpoint}.', 'To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.'])
+    for (const catalog of [en, ko, ja] as Catalog[]) expect(Object.entries(catalog).filter(([key, value]) => /solumd|daemon|데몬|デーモン/i.test(value) && !developer.has(key)).map(([key]) => key)).toEqual([])
+  })
+
   it('sends nobody to a file of the repository or to a variable that the packaged app does not read', () => {
     // The one text is shown only where Solum runs from its source, and the other is of the check that `solum doctor` makes too.
     const source = ['To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.', "Workspace is on a network filesystem. SQLite's WAL mode can be corrupted there; move the workspace to a local disk, or set SOLUM_ALLOW_NETWORK_WORKSPACE=1 to accept the risk.", 'It is on by the variable SOLUM_SAFE_MODE, so it cannot be switched off here.']
