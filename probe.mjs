@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 const json = async (url) => { const r = await fetch(url, { redirect: "error" }); if (!r.ok) throw new Error(url + " " + r.status); return r.json(); };
-const sign = (file) => console.log(file, execFileSync("powershell.exe", ["-NoProfile", "-Command", `$s = Get-AuthenticodeSignature -LiteralPath '${resolve(file)}'; "$($s.Status) | $($s.SignerCertificate.Subject) | $($s.SignerCertificate.Issuer) | $($s.StatusMessage)"`], { encoding: "utf8" }).trim());
+const sign = (file) => console.log(file, execFileSync("powershell.exe", ["-NoProfile", "-Command", `$s = Get-AuthenticodeSignature -LiteralPath '${resolve(file)}'; "$($s.Status) | $($s.SignerCertificate.Subject) | $($s.SignerCertificate.Issuer) | $($s.StatusMessage)"`], { encoding: "utf8", env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "psmodulepath")) }).trim());
 const get = async (url, sum, algorithm, encoding, name) => {
   const r = await fetch(url, { redirect: "error" }), bytes = Buffer.from(await r.arrayBuffer());
   const own = createHash(algorithm).update(bytes).digest(encoding); console.log(url, r.status, bytes.length, "checksum", own === sum ? "is right" : `is ${own} and not ${sum}`); writeFileSync(name, bytes);
