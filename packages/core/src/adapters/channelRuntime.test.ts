@@ -247,6 +247,40 @@ it("takes lines that come one after the other as one turn, which counts once", a
   expect(new Set(chat.texts().join("\n").split("\n")).size).toBe(43);
 });
 
+/** A group in which whoever writes begins the line with their name. */
+async function group(chat: ReturnType<typeof talk>, names: string[]) {
+  const people = [PERSON, ...names.map((name) => `${name}@example.com`)], { receive } = chat.connector;
+  chat.connector.chats = async () => [{ id: "chat", name: "Family", people }];
+  chat.connector.people = async () => people;
+  chat.connector.receive = async (...args) => { const page = await receive(...args); return { ...page, messages: page.messages.map((message) => ({ ...message, sender: people.find((one) => one.startsWith(`${message.text.split(":")[0]}@`)) ?? PERSON })) }; };
+  await chat.runtime.connect("imessage", { url: "", password: "x" }, "chat", people);
+  now++;
+}
+
+it("does not pause in a group whose people go on writing in turn, and does for a program in it that answers whatever it hears", async () => {
+  for (const [count, gap] of [[2, 20], [4, 15], [3, 5]] as const) {
+    const chat = talk({ id: "imessage", model: 3000 }), names = ["me", "sis", "dad", "ann"].slice(0, count);
+    await group(chat, names.slice(1));
+    const lines = Array.from({ length: 600 / gap }, (_, i) => `${names[i % count]}: line ${i}`);
+    lines.forEach((line, i) => chat.write(line, i * gap * 1000));
+    await chat.live(11 * 60_000);
+    expect(chat.sent.length).toBeGreaterThan(12);
+    expect(chat.sent.filter((text) => PAUSED.test(text))).toEqual([]);
+    expect(lines.filter((line) => !chat.texts().join("\n").split("\n").includes(line))).toEqual([]);
+    await chat.runtime.disconnect("imessage");
+  }
+  // One of a program that answers, and two that go on together, each at once.
+  for (const others of [["bot"], ["bot", "bat"]]) {
+    const loop = talk({ id: "imessage", model: 3000, reacts: (_text, turn) => others.map((name) => ({ text: `${name}: ok ${turn}`, after: 1000 })) });
+    await group(loop, others);
+    loop.write("Hello");
+    await loop.live(10 * 60_000);
+    expect(loop.sent.filter((text) => PAUSED.test(text))).toHaveLength(1);
+    expect(loop.sent.length).toBeLessThanOrEqual(13);
+    await loop.runtime.disconnect("imessage");
+  }
+});
+
 it("answers two people of a group each by themselves, also when they write at the same moment", async () => {
   const chat = talk({ id: "imessage", model: 5000 }), other = "sister@example.com", { receive } = chat.connector;
   chat.connector.chats = async () => [{ id: "chat", name: "Family", people: [PERSON, other] }];

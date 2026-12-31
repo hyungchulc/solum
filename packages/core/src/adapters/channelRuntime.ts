@@ -704,7 +704,7 @@ export class ChannelRuntime {
           }
           return take();
         };
-        if (await this.reply(id, connection, connector, talk, turn, more, patient, signal) === "watching") return;
+        if (await this.reply(id, connection, connector, talk, turn, more, waiting.filter(({ thread: other }) => other === thread), patient, signal) === "watching") return;
       } catch (error) {
         // Nothing was sent yet, so the next check tries again.
         if (!(error instanceof ChannelError) || signal.aborted || this.state(id, turn.at(-1)!) === "received") throw error;
@@ -808,10 +808,10 @@ export class ChannelRuntime {
   }
 
   /**
-   * One answer to all of `turn`. `more` adds what was written since and says whether there was something. Watching means that nothing was
-   * done, because it is not clear yet whether a person writes there.
+   * One answer to all of `turn`. `more` adds what was written since and says whether there was something. `others` are what
+   * other people of a group wait with in the same thread. Watching means that nothing was done, because it is not clear yet whether a person writes there.
    */
-  private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, talk: ChannelTalk, turn: ChannelMessage[], more: () => Promise<boolean>, patient: boolean, signal: AbortSignal): Promise<"watching" | void> {
+  private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, talk: ChannelTalk, turn: ChannelMessage[], more: () => Promise<boolean>, others: ChannelMessage[], patient: boolean, signal: AbortSignal): Promise<"watching" | void> {
     const { sqlite } = this.db, set = sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?");
     // The last one stands for the turn, so that it counts once.
     const mark = (state: "sending" | "answered" | "failed" | "unsure" | "noted") => this.db.transaction(() => {
@@ -830,10 +830,12 @@ export class ChannelRuntime {
     const from = [connection.since, arrived - ANSWERS_MS].map((at) => new Date(at).toISOString()).concat(over ?? []).sort().at(-1)!;
     const { count } = sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE connection = ? AND state IN ('answered', 'failed', 'unsure', 'sending') AND received_at >= ?").get(connection.id, from) as { count: number };
     if (signs >= PROGRAM_TURNS || count >= MOST_ANSWERS) {
-      if (signs < PROGRAM_TURNS && talk.ownPace(turn, talk.lastWords(turn), this.now())) {
+      // In a group, anybody who goes on while Solum says nothing shows that people write there.
+      const written = [...turn, ...others];
+      if (signs < PROGRAM_TURNS && talk.ownPace(written, talk.lastWords(turn), this.now())) {
         sqlite.prepare("INSERT INTO channel_messages (channel, message_id, received_at, state, connection) VALUES (?, ?, ?, 'over', ?)").run(id, `pace:${randomUUID()}`, new Date(arrived).toISOString(), connection.id);
         talk.freed(this.now());
-      } else if (patient && signs < PROGRAM_TURNS && this.now() - newest() < WATCH_MS) return "watching";
+      } else if (patient && signs < PROGRAM_TURNS && this.now() - Math.max(...written.map(({ sentAt }) => sentAt)) < WATCH_MS) return "watching";
       else return this.pause(id, connection, connector, talk, turn, signal);
     }
 
