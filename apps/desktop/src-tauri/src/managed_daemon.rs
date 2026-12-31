@@ -781,6 +781,10 @@ fn launch(
         .ok_or(Reason::StartupFailed)?;
     #[cfg(target_os = "linux")]
     crate::linux_session::pass_on(&mut command);
+    #[cfg(target_os = "macos")]
+    if let Some(language) = crate::mac_language::preferred() {
+        command.env(crate::mac_language::PASSED_AS, language);
+    }
     configure_bundled_speech(&mut command, root);
     if let Some(id) = orders.cancel_restore {
         // solumd calls it off before anything else, or does not start.

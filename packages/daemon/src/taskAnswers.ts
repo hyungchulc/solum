@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  Conversations, TaskWorkerNotSent, askTaskAnswer, getSettings, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
+  Conversations, TaskWorkerNotSent, appLanguage, askTaskAnswer, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
   type AssistantReply, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskOutcome, type OneDb,
 } from "@solum/core";
 import { countTurnOfSolum } from "./homeConversation.js";
@@ -187,7 +187,7 @@ const WORDS: Record<"en" | "ko" | "ja", Words> = {
 
 /** One answer that no model wrote. What a worker returned stands as a quotation, so it never looks like words of Solum. */
 function plainAnswer(db: OneDb, title: string, parts: readonly Part[], why: TaskAnswerWhy | undefined): string {
-  const { language } = getSettings(db).general, locale = language === "system" ? new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0] : language;
+  const locale = appLanguage(db);
   const words = locale === "ko" || locale === "ja" ? WORDS[locale] : WORDS.en, done = parts.filter(({ outcome }) => outcome === "done").length;
   const line = (text: string) => text.replace(/\s+/g, " ").trim();
   return [

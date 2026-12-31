@@ -194,6 +194,16 @@ describe("the first lines by a model", () => {
     expect(readFileSync(join(bin, "rules"), "utf8")).toContain(`in ${language}, what matters most today`);
   });
 
+  // macOS gives solumd no locale, and then Node has English.
+  it("are asked for in the language that the app names, and in the chosen one before that", async () => {
+    plan(); updateSettings(db, { scheduler: { briefModel: "claude" } }); vi.stubEnv("SOLUM_LANGUAGE", "ko-KR");
+    await brief(5);
+    expect(readFileSync(join(bin, "rules"), "utf8")).toContain("in Korean, what matters most today");
+    updateSettings(db, { general: { language: "fr" } });
+    await brief(5);
+    expect(readFileSync(join(bin, "rules"), "utf8")).toContain("in French, what matters most today");
+  });
+
   it("get nothing that the user keeps out, and nothing at all goes to a service in a workspace that stays here", async () => {
     plan(); add({ type: "task", title: "Call about Project Heron", dueAt: "2027-01-05" });
     updateSettings(db, { scheduler: { briefModel: "claude" }, privacy: { excludeNotificationKeywords: ["Project Heron"] } });

@@ -18,7 +18,7 @@ import {
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -2166,7 +2166,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       if(run.state!=="admitted"||!run.plan)throw new HttpError(409,"Task proposal is no longer current.");
       const title=ctx.db.getRecord(run.recordId)?.title;
       if(!title)throw new HttpError(409,"Task proposal record is unavailable.");
-      const reply=TASK_PROPOSED[languageOf(ctx)];
+      const reply=TASK_PROPOSED[appLanguage(ctx.db)];
       const receipt={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted" as const,start:"not_started" as const};
       const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
@@ -2273,7 +2273,7 @@ const CHAT_NOTICES: Record<Language, { failed: string; notes: string; none: stri
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
 async function answerMessage(ctx: SolumContext, message: AskedInChat, signal: AbortSignal): ReturnType<AnswerMessage> {
   // Nobody wrote anything whose language could be followed, so it is the one of the app.
-  if (!message.text) return { reply: ONLY_TEXT_HERE[languageOf(ctx)] };
+  if (!message.text) return { reply: ONLY_TEXT_HERE[appLanguage(ctx.db)] };
   const id = ctx.live.begin({ kind: "channel", agent: "Solum", task: message.text, status: "running" });
   try {
     const result = await answerChannel(ctx, message, signal);
@@ -2285,15 +2285,9 @@ async function answerMessage(ctx: SolumContext, message: AskedInChat, signal: Ab
   }
 }
 
-/** The one that the user chose, or that of the system when Solum has it. */
-function languageOf({ db }: SolumContext): Language {
-  const { language } = getSettings(db).general;
-  return language === "system" ? languageFor(new Intl.DateTimeFormat().resolvedOptions().locale) ?? "en" : language;
-}
-
 async function answerChannel(ctx: SolumContext, { text, lines, attachments, earlier, records, now }: AskedInChat, signal: AbortSignal): ReturnType<AnswerMessage> {
   await ctx.followSettings();
-  const notices = CHAT_NOTICES[languageOfMessage(text, languageOf(ctx))];
+  const notices = CHAT_NOTICES[languageOfMessage(text, appLanguage(ctx.db))];
   try {
     // What a model here has said may not go to one elsewhere because the user has changed the model since.
     const chosen = chosenNow(ctx.db), here = await answersHere(ctx.db, chosen), readOnly = records && recordsMayLeave(ctx.db);

@@ -213,7 +213,9 @@ The app shuts down only its retained direct child on final exit (three-second
 grace and force/reap fallback). One more process it may end, on the user's press:
 a daemon of an earlier app that is gone, when it is proved to be that. With
 `SOLUM_CANCEL_RESTORE=<id>` in a managed launch, the daemon first calls off that
-restore if it still waits. It constructs a bounded PATH of normal system
+restore if it still waits. On a Mac, `SOLUM_LANGUAGE` is the first language in
+the System Settings, such as `ko-KR`, for what solumd writes by itself while the
+language of the app follows the computer. It constructs a bounded PATH of normal system
 and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
 it does not execute login shell startup scripts. solumd adds, after these, the
 folders in the home folder where nvm (its default version), fnm, asdf, mise,

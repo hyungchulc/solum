@@ -1,6 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
-import { languageFor, languageOfMessage, type Language } from "../languages.js";
-import { getSettings } from "../settings/settings.js";
+import { languageOfMessage, type Language } from "../languages.js";
+import { computerLanguage, getSettings } from "../settings/settings.js";
 
 /** What Solum itself writes into a connected chat, without a model. The app shows none of it, so it is not among its texts. No native speaker has read the ones after Japanese yet. */
 const WORDS: Record<Language, { paused: string; left: (count: number) => string }> = {
@@ -47,5 +47,5 @@ export const PAUSED_SENTENCES = Object.values(WORDS).map(({ paused }) => paused)
 /** In the language that the user chose for the app. While that follows the computer, the message decides first. */
 export function channelWords(db: OneDb, message: string) {
   const chosen = getSettings(db).general.language;
-  return WORDS[chosen === "system" ? languageOfMessage(message, languageFor(new Intl.DateTimeFormat().resolvedOptions().locale) ?? "en") : chosen];
+  return WORDS[chosen === "system" ? languageOfMessage(message, computerLanguage()) : chosen];
 }
