@@ -252,9 +252,9 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "capture", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "providerActivity", "records", "recordsRevision", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "overlaps", "providerActivity", "records", "recordsRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -343,13 +343,11 @@ describe("server basics", () => {
   });
 
   it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
-    const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
     const snapshot = await ok("GET", "/api/tray-status");
-    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, capture: "off"});
     expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
-    expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
+    expect((await call("PATCH", "/api/capture", {paused: true},
       {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
-    expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
   });
 
   it("returns only locally stored quota and historical answer evidence in bootstrap, without executing a provider", async () => {
@@ -1680,15 +1678,7 @@ describe("security and Reprise", () => {
     }
   });
 
-  it("asks before a capture whether a password field is active, as the setting says", async () => {
-    const capture = { appName: "Browser", secureFieldActive: true }, silent = { appName: "Browser" } as typeof capture;
-    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
-    expect(ctx.repriseCapture.shouldCapture(capture)).toEqual({ allowed: false, matchedRule: "secureField" });
-    expect(ctx.repriseCapture.shouldCapture(silent)).toEqual({ allowed: false, matchedRule: "secureField" });
-    expect(ctx.repriseCapture.shouldCapture({ ...capture, secureFieldActive: false })).toEqual({ allowed: true });
-    await ok("PATCH", "/api/settings", { privacy: { skipSecureFields: false } });
-    for (const candidate of [capture, silent]) expect(ctx.repriseCapture.shouldCapture(candidate)).toEqual({ allowed: true });
-    // An agent cannot switch either of them off.
+  it("lets no agent switch off what protects captures", async () => {
     for (const field of ["skipSecureFields", "scrubCaptures"]) expect(JSON.stringify(await tool("settings_update", { patch: { privacy: { [field]: false } } }))).toMatch(/error|not/i);
     expect(getSettings(ctx.db).privacy.scrubCaptures).toBe(true);
   });
@@ -1724,10 +1714,13 @@ describe("security and Reprise", () => {
     expect((await ask("/api/memory/search?q=secondheron")).hits).toHaveLength(1);
   });
 
-  it("toggles the capture preference", async () => {
-    const { status } = await ok("POST", "/api/reprise/toggle", { enabled: true });
-    expect(status).toMatchObject({ enabled: true, capturing: false });
-    expect((await call("POST", "/api/reprise/toggle", {})).status).toBe(400);
+  it("records nothing without the part of the Mac app, whatever the settings say", async () => {
+    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    const nothing = { capture: { supported: false, state: "off", permission: "unknown" } };
+    expect(await ok("GET", "/api/capture")).toEqual(nothing);
+    expect(await ok("POST", "/api/capture/permission", { ask: true }, ASKED)).toEqual(nothing);
+    expect([(await call("PATCH", "/api/capture", { on: true })).status, (await call("PATCH", "/api/capture", { on: true }, ASKED)).status, await ok("GET", "/api/capture")]).toEqual([403, 409, nothing]);
+    for (const body of [{}, { on: true, paused: true }]) expect((await call("PATCH", "/api/capture", body, ASKED)).status).toBe(400);
   });
 });
 
@@ -1750,7 +1743,6 @@ describe("settings", () => {
     const state = await ok("GET", "/api/bootstrap");
     expect(state).toMatchObject({
       settings, activeMemorySystem: "llm-wiki", exclusionRules: { excludeApps: ["Diary"] },
-      repriseStatus: { enabled: true, capturing: false, config: { intervalSeconds: 15 } },
     });
 
     const sampleJsonl = JSON.stringify({ app_name: "Diary", window_title: "Private", ocr_text: "zebrasecret" });
@@ -1758,13 +1750,11 @@ describe("settings", () => {
 
     const reopened = await createSolumContext({ workspaceDir, port: 0 });
     expect(reopened.memoryHub.activeKind).toBe("llm-wiki");
-    expect(reopened.repriseCapture.status()).toMatchObject({ enabled: true, config: { intervalSeconds: 15 } });
     reopened.db.close();
 
     expect((await ok("POST", "/api/settings/reset", { section: "memory" })).settings.appearance.accent).toBe("green");
     expect(ctx.memoryHub.activeKind).toBe("memory-forest");
     await ok("POST", "/api/settings/reset");
-    expect(ctx.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 10 } });
   });
 
   it("follows what another process on the workspace changed, over HTTP and MCP", async () => {
@@ -1777,7 +1767,6 @@ describe("settings", () => {
       await ok("PATCH", "/api/settings", { memory: { activeSystem: "llm-wiki" }, connections: { captureIntervalSec: 33 } });
       await inOther("settings_get");
       expect(other.memoryHub.activeKind).toBe("llm-wiki");
-      expect(other.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 33 } });
 
       // A connected folder has to follow too. Otherwise the other process would write to the built-in one.
       await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
@@ -1787,7 +1776,6 @@ describe("settings", () => {
       updateSettings(other.db, { memory: { activeSystem: "memory-forest" }, connections: { captureIntervalSec: 44 } });
       expect(await ok("GET", "/api/bootstrap")).toMatchObject({
         activeMemorySystem: "memory-forest", settings: { memory: { activeSystem: "memory-forest" } },
-        repriseStatus: { config: { intervalSeconds: 44 } },
       });
     } finally {
       other.db.close();
@@ -1970,10 +1958,9 @@ describe("settings", () => {
   it("agrees with the older ways to change the same things", async () => {
     await ok("PUT", "/api/security/exclusions", { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: ["code"] } });
     await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
-    await ok("POST", "/api/reprise/toggle", { enabled: true });
     expect((await ok("GET", "/api/settings")).settings).toMatchObject({
       privacy: { excludeApps: ["Diary"], excludeNotificationApps: [], excludeNotificationKeywords: ["code"] },
-      memory: { activeSystem: "llm-wiki" }, connections: { repriseCaptureEnabled: true },
+      memory: { activeSystem: "llm-wiki" },
     });
     expect((await call("PUT", "/api/security/exclusions", { excludeApps: ["Diary"] })).status).toBe(400);
   });

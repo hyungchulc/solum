@@ -1,162 +1,178 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { isAbsolute,join } from "node:path";
-import { lstatSync,realpathSync } from "node:fs";
-import {
-  getSettings, NativeCaptureWriter, type OneDb, type NativeCaptureContext, type NativeCaptureSample,
-} from "@solum/core";
+import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type OneDb, type NativeCaptureContext, type NativeCaptureSample } from "@solum/core";
+import type { TrustedHelper } from "./nativeSpeechOwner.js";
 
-type Child = ChildProcessByStdio<Writable, Readable, null>;
+export type CaptureChild = ChildProcessByStdio<Writable, Readable, null>;
 type Packet = Record<string, unknown>;
-const WIRE_BYTES=7*1024*1024; // JSON escaping of writer's byte-bound text + inventory, not a pixel transport.
-const STATUS_MS=10_000, CAPTURE_MS=120_000;
-const packet=(value:unknown):Packet|undefined=>value&&typeof value==="object"&&!Array.isArray(value)?value as Packet:undefined;
-const privacy=(db:OneDb)=>{
-  const {connections,privacy:p}=getSettings(db);
-  return { enabled:connections.repriseCaptureEnabled, excludedApps:p.excludeApps, excludedTitles:p.excludeApps,
-    excludedNotificationApps:p.excludeNotificationApps, excludedNotificationKeywords:p.excludeNotificationKeywords,skipSecureFields:true };
+/** One picture in Base64, its text and the window. */
+const REPLY_BYTES = 12 * 1024 * 1024;
+const STATUS_MS = 10_000, CAPTURE_MS = 120_000;
+const packet = (value: unknown): Packet | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Packet : undefined;
+const rulesOf = (db: OneDb) => {
+  const { connections, privacy } = getSettings(db);
+  return {
+    enabled: connections.repriseCaptureEnabled, excludedApps: privacy.excludeApps, excludedTitles: privacy.excludeApps,
+    excludedNotificationApps: privacy.excludeNotificationApps, excludedNotificationKeywords: privacy.excludeNotificationKeywords, skipSecureFields: true,
+  };
 };
 
-/** Only a daemon-owned process may supply these claims: inherited anonymous pipes, never an HTTP/MCP handler.
- * The constructor seam is internal code/test dependency injection; it must never take an executable from user input. */
-export class NativeCaptureOwner {
-  private child?:Child;
-  private permitted=false;
-  private busy=false;
-  private serial=0;
-  private writer:NativeCaptureWriter;
-  private pending?:{
-    id:number;type:string;resolve:(result:Packet|undefined)=>void;timer:ReturnType<typeof setTimeout>;
-    grant?:{ticket:string;checked:boolean;allowed:boolean};
+export type CaptureOutcome = "stored" | "unchanged" | "skipped";
+export interface NativeCapturePort {
+  /** Whether macOS allows it, as the helper of this moment says. Undefined when it does not answer. */
+  readonly permitted: boolean | undefined;
+  readonly alive: boolean;
+  /** Starts the helper and asks it for the permission. It looks at nothing else and asks the user nothing. */
+  open(): Promise<boolean | undefined>;
+  /** Lets macOS ask the user. */
+  ask(): Promise<boolean | undefined>;
+  capture(): Promise<CaptureOutcome>;
+  close(): void;
+}
+
+/**
+ * The one helper that looks at the screen, over the pipes that solumd made for it. No route, port or other program gets to them. For each
+ * picture the helper first says which window is in front, the writer answers for exactly that one, and only then macOS is asked for pixels.
+ */
+export class NativeCaptureOwner implements NativeCapturePort {
+  permitted: boolean | undefined;
+  private child?: CaptureChild;
+  private busy = false;
+  private serial = 0;
+  private epoch = 0;
+  /** Whether what the helper remembers of the screen is what is stored. */
+  private kept = false;
+  private readonly writer: NativeCaptureWriter;
+  private pending?: {
+    id: number; type: string; resolve: (result: Packet | undefined) => void; timer: ReturnType<typeof setTimeout>;
+    grant?: { ticket: string; checked: boolean; allowed: boolean };
   };
-  private input=Buffer.alloc(0);
-  private epoch=0;
+  private input: Buffer[] = [];
+  private inputBytes = 0;
 
-  constructor(private readonly db:OneDb, private readonly launchOwned:()=>Child, private readonly stillAuthorized:()=>boolean=()=>true) {
-    this.writer=new NativeCaptureWriter(db,()=>this.authorized()&&this.permitted&&!!this.child&&this.child.exitCode===null&&this.child.signalCode===null,true);
+  constructor(private readonly db: OneDb, private readonly launch: () => CaptureChild, private readonly stillAuthorized: () => boolean) {
+    this.writer = new NativeCaptureWriter(db, () => this.authorized() && this.permitted === true && this.alive, true);
   }
 
-  private authorized():boolean{try{return this.stillAuthorized()===true;}catch{return false;}}
+  private authorized(): boolean { try { return this.stillAuthorized() === true; } catch { return false; } }
+  get alive(): boolean { return !!this.child && this.child.exitCode === null && this.child.signalCode === null; }
 
-  /** Explicit internal arm. Does not capture, request OS permissions, or launch when saved preference is OFF. */
-  async arm():Promise<boolean> {
-    this.pause();
-    if(!this.authorized()||!privacy(this.db).enabled)return false;
-    let child:Child;
-    try{child=this.launchOwned();}catch{return false;}
-    this.child=child;
-    child.stdout.on("data",(chunk:Buffer)=>{if(this.child===child)this.consume(chunk);});
-    child.on("error",()=>{if(this.child===child)this.pause();});
-    child.on("close",()=>{if(this.child===child)this.pause();});
-    child.stdin.on("error",()=>{if(this.child===child)this.pause();});
-    const answer=await this.exchange("status",{},STATUS_MS);
-    if(this.child!==child || answer?.permitted!==true || !this.authorized()){if(this.child===child)this.pause();return false;}
-    this.permitted=true;
-    if(!this.writer.arm()){this.pause();return false;}
-    return true;
+  async open(): Promise<boolean | undefined> {
+    this.close();
+    let child: CaptureChild;
+    try { child = this.launch(); } catch { return undefined; }
+    this.child = child;
+    const ended = () => { if (this.child === child) this.close(); };
+    child.stdout.on("data", (chunk: Buffer) => { if (this.child === child) this.consume(chunk); });
+    child.on("error", ended); child.on("close", ended); child.stdin.on("error", ended);
+    return this.permission("status");
+  }
+  ask(): Promise<boolean | undefined> { return this.permission("ask"); }
+  private async permission(type: "status" | "ask"): Promise<boolean | undefined> {
+    const answer = await this.exchange(type, {}, STATUS_MS);
+    return this.permitted = answer?.permitted as boolean | undefined;
   }
 
-  /** Invalidate immediately; terminate only the child this owner launched, never another application. */
-  pause():void {
+  /** Nothing more can be stored after this call, whatever still comes. Ends only the helper that was started here. */
+  close(): void {
     ++this.epoch;
-    this.permitted=false;this.writer.pause();this.busy=false;this.input=Buffer.alloc(0);
-    const pending=this.pending;this.pending=undefined;
-    if(pending){clearTimeout(pending.timer);pending.resolve(undefined);}
-    const child=this.child;this.child=undefined;
-    if(child){child.stdin.destroy();child.stdout.destroy();if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
+    this.writer.pause(); this.busy = false; this.kept = false; this.input = []; this.inputBytes = 0;
+    const { pending, child } = this;
+    this.pending = undefined; this.child = undefined;
+    if (pending) { clearTimeout(pending.timer); pending.resolve(undefined); }
+    if (!child) return;
+    child.stdin.destroy(); child.stdout.destroy();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
 
-  /** Current owned process authorized by the status/capture protocol. */
-  isArmed():boolean {return this.authorized()&&this.permitted&&!!this.child&&this.child.exitCode===null&&this.child.signalCode===null;}
-
-  /** One attempt only. Scheduling is the trusted owner runtime, not this pipe reader. */
-  async captureOnce():Promise<boolean> {
-    if(!this.child||!this.permitted||this.busy)return false;
-    if(!this.authorized()||!privacy(this.db).enabled){this.pause();return false;}
-    this.busy=true;
-    const token=this.epoch;
-    let ticket:string|null=null;
-    try{
-      const prepared=await this.exchange("prepare",{privacy:privacy(this.db)},STATUS_MS);
-      if(this.epoch!==token||!prepared)return false;
-      this.permitted=prepared.permitted===true;
-      if(!this.permitted){this.pause();return false;}
-      if(!packet(prepared.context))return false;
-      ticket=this.writer.begin(prepared.context as unknown as NativeCaptureContext);
-      if(!ticket)return false;
-      const grant={ticket,checked:false,allowed:false};
-      const final=await this.exchange("capture",{privacy:privacy(this.db)},CAPTURE_MS,grant);
-      if(this.epoch!==token||!final)return false;
-      this.permitted=final.permitted===true;
-      if(!this.permitted){this.pause();return false;}
-      if(!grant.checked||!grant.allowed||!packet(final.sample))return false;
-      const sample=final.sample as unknown as NativeCaptureSample;
-      if(!packet(sample.context))return false;
-      return !!this.writer.commit(ticket,sample);
-    }catch{
-      if(this.epoch===token)this.pause();
+  /** One picture at most. Without the permission, or when the helper says something else than it should, it is ended. */
+  async capture(): Promise<CaptureOutcome> {
+    if (!this.alive || this.busy || !this.authorized() || !this.writer.arm()) return "skipped";
+    this.busy = true;
+    const epoch = this.epoch, fresh = !this.kept;
+    this.kept = false;
+    let ticket: string | null = null;
+    const allowed = (answer: Packet | undefined): answer is Packet => {
+      if (this.epoch !== epoch || !answer) return false;
+      if ((this.permitted = answer.permitted as boolean)) return true;
+      this.close();
       return false;
-    }finally{
-      if(this.epoch===token){if(ticket)this.writer.cancel(ticket);this.busy=false;}
+    };
+    try {
+      const prepared = await this.exchange("prepare", { privacy: rulesOf(this.db) }, STATUS_MS);
+      if (!allowed(prepared) || !packet(prepared.context)) return "skipped";
+      if (!(ticket = this.writer.begin(prepared.context as unknown as NativeCaptureContext))) return "skipped";
+      const grant = { ticket, checked: false, allowed: false };
+      const final = await this.exchange("capture", { privacy: rulesOf(this.db), fresh }, CAPTURE_MS, grant);
+      if (!allowed(final) || !grant.allowed) return "skipped";
+      if (final.unchanged === true) { this.kept = true; return "unchanged"; }
+      const sample = sampleOf(final.sample);
+      if (!sample) return "skipped";
+      this.kept = !!this.writer.commit(ticket, sample);
+      return this.kept ? "stored" : "skipped";
+    } catch {
+      // Such as a full disk. The next try begins with a new helper.
+      if (this.epoch === epoch) this.close();
+      return "skipped";
+    } finally {
+      if (this.epoch === epoch) { if (ticket) this.writer.cancel(ticket); this.busy = false; }
     }
   }
 
-  private send(value:Packet) {
-    if(!this.child)throw new Error("Native capture unavailable");
-    const line=JSON.stringify(value)+"\n";
-    if(Buffer.byteLength(line)>WIRE_BYTES)throw new Error("Native capture message too large");
-    this.child.stdin.write(line);
-  }
-  private exchange(type:string,fields:Packet,ms:number,grant?:{ticket:string;checked:boolean;allowed:boolean}):Promise<Packet|undefined>{
-    if(!this.child||this.pending)return Promise.resolve(undefined);
-    const id=++this.serial;
-    return new Promise(resolve=>{
-      const timer=setTimeout(()=>this.pause(),ms);timer.unref();
-      this.pending={id,type,resolve,timer,grant};
-      try{this.send({type,id,...fields});}catch{this.pause();}
+  private exchange(type: string, fields: Packet, ms: number, grant?: { ticket: string; checked: boolean; allowed: boolean }): Promise<Packet | undefined> {
+    if (!this.child || this.pending) return Promise.resolve(undefined);
+    const id = ++this.serial;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.close(), ms);
+      timer.unref();
+      this.pending = { id, type, resolve, timer, grant };
+      this.child!.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n");
     });
   }
-  private consume(chunk:Buffer) {
-    if(this.input.length+chunk.length>WIRE_BYTES){this.pause();return;}
-    this.input=Buffer.concat([this.input,chunk]);
-    let newline:number;
-    while((newline=this.input.indexOf(10))>=0){
-      const line=this.input.subarray(0,newline);this.input=this.input.subarray(newline+1);
-      let value:Packet|undefined;
-      try{value=packet(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(line)));}catch{this.pause();return;}
-      if(!value||!this.handle(value)){this.pause();return;}
+  private consume(chunk: Buffer) {
+    for (let rest = chunk; rest.length;) {
+      const end = rest.indexOf(10), part = end < 0 ? rest : rest.subarray(0, end);
+      this.input.push(part); this.inputBytes += part.length;
+      if (this.inputBytes > REPLY_BYTES) { this.close(); return; }
+      if (end < 0) return;
+      const line = Buffer.concat(this.input);
+      this.input = []; this.inputBytes = 0;
+      rest = rest.subarray(end + 1);
+      let value: Packet | undefined;
+      try { value = packet(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line))); } catch { /* Not one of ours. */ }
+      if (!value || !this.handle(value)) { this.close(); return; }
     }
   }
-  private handle(value:Packet):boolean {
-    const pending=this.pending;
-    if(!pending||value.id!==pending.id||typeof value.permitted!=="boolean")return false;
-    if(value.type==="revalidate"){
-      const grant=pending.grant;
-      if(pending.type!=="capture"||!grant||grant.checked||!packet(value.context))return false;
-      grant.checked=true;
-      this.permitted=value.permitted;
-      try {
-        grant.allowed=this.permitted&&this.writer.revalidate(grant.ticket,value.context as unknown as NativeCaptureContext);
-        this.send({type:"grant",id:pending.id,allowed:grant.allowed});
-      } catch { return false; }
+  private handle(value: Packet): boolean {
+    const { pending } = this;
+    if (!pending || value.id !== pending.id || typeof value.permitted !== "boolean") return false;
+    if (value.type === "revalidate") {
+      const { grant } = pending;
+      if (pending.type !== "capture" || !grant || grant.checked || !packet(value.context)) return false;
+      grant.checked = true;
+      this.permitted = value.permitted;
+      try { grant.allowed = this.permitted && this.writer.revalidate(grant.ticket, value.context as unknown as NativeCaptureContext); } catch { return false; }
+      this.child!.stdin.write(JSON.stringify({ type: "grant", id: pending.id, allowed: grant.allowed }) + "\n");
       return true;
     }
-    const expected=pending.type==="prepare"?"prepared":pending.type==="capture"?"sample":"status";
-    if(value.type!==expected)return false;
-    // A child may decline before any pixels (therefore no revalidation), but it cannot return a sample before a grant.
-    if(expected==="sample"&&value.sample!==null&&value.sample!==undefined&&(!pending.grant?.checked||!pending.grant.allowed))return false;
-    clearTimeout(pending.timer);this.pending=undefined;pending.resolve(value);return true;
+    if (value.type !== { status: "status", ask: "asked", prepare: "prepared", capture: "sample" }[pending.type]) return false;
+    // It may decline before any pixels, but nothing of the screen comes without a yes to exactly this window.
+    if (pending.type === "capture" && (value.sample != null || value.unchanged === true) && !pending.grant?.allowed) return false;
+    clearTimeout(pending.timer); this.pending = undefined; pending.resolve(value);
+    return true;
   }
 }
 
-/** Caller supplies only its own verified bundle resource directory (product packaging/signature wiring is separate).
- * Fixed filename, no symlink, shell, PATH lookup, user arguments, inherited API credentials or renderer access. */
-export function bundledNativeCaptureOwner(db:OneDb,bundleResourceDir:string,stillAuthorized:()=>boolean):NativeCaptureOwner {
-  return new NativeCaptureOwner(db,()=>{
-    if(process.platform!=="darwin"||!isAbsolute(bundleResourceDir))throw new Error("Native helper unavailable");
-    const resources=realpathSync(bundleResourceDir),helperPath=join(resources,"solum-native-capture");
-    if(!lstatSync(helperPath).isFile()||realpathSync(helperPath)!==helperPath)throw new Error("Native helper unavailable");
-    return spawn(helperPath,["--owned-capture-v1"],{stdio:["pipe","pipe","ignore"],shell:false,
-      env:{PATH:"/usr/bin:/bin",LANG:"en_US.UTF-8"},windowsHide:true});
-  },stillAuthorized);
+function sampleOf(value: unknown): NativeCaptureSample | undefined {
+  const sample = packet(value);
+  if (!sample || !packet(sample.context)) return undefined;
+  const { context, text, capturedAt, picture } = sample;
+  if (picture !== undefined && (typeof picture !== "string" || picture.length > Math.ceil(MAX_CAPTURE_PICTURE_BYTES / 3) * 4)) return undefined;
+  return { context, text, capturedAt, ...(picture !== undefined && { picture: Buffer.from(picture as string, "base64") }) } as NativeCaptureSample;
 }
+
+/** Exactly the file of the app, looked at again before each start. It gets no key, no folder of the workspace and no search path of the user. */
+export const startCaptureHelper = (helper: TrustedHelper) => (): CaptureChild => {
+  if (!helper.current()) throw new Error("Native helper unavailable");
+  return spawn(helper.path, ["--owned-capture-v3"], { stdio: ["pipe", "pipe", "ignore"], shell: false, env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" } });
+};

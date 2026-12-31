@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
+import { CAPTURE_CONSENT_KEY } from "../capture/captureConsent.js";
 import { isPausedForSpace } from "../db/diskSpace.js";
 import { INCOGNITO_KEY, isIncognito } from "../incognito/session.js";
 import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
@@ -32,11 +33,13 @@ export interface NativeCaptureSample {
   text: string;
   /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
   capturedAt: string;
+  /** The same window as JPEG. */
+  picture?: Buffer;
 }
 
 /** With the session, so that a ticket from before one is worth nothing in it, and one from before its end nothing after it. */
 const POLICY_KEYS = [
-  INCOGNITO_KEY,
+  INCOGNITO_KEY, CAPTURE_CONSENT_KEY,
   "connections.repriseCaptureEnabled", "connections.captureIntervalSec", "workspace.generation", "privacy.excludeApps",
   "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
 ].map(key => `'${key}'`).join(",");
@@ -64,6 +67,8 @@ WHEN old.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
 const TICKET_MS = 5 * 60_000;
 const MAX_TEXT_BYTES = 1024 * 1024; // Combined persisted title and body.
 const MAX_METADATA_BYTES = 64 * 1024;
+export const MAX_CAPTURE_PICTURE_BYTES = 4 * 1024 * 1024;
+const isPicture = (bytes: Buffer) => bytes.length > 3 && bytes.length <= MAX_CAPTURE_PICTURE_BYTES && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 /** How many attempts met a password field. Nothing is kept of when, where or what. */
 export const SECURE_SKIPS_KEY = "capture.skippedSecureFields";
 const isNonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -109,12 +114,12 @@ interface PendingCapture {
 }
 
 /**
- * Internal, text-only persistence boundary. The native owner must preflight the OS permission and policy
+ * Internal persistence boundary. The native owner must preflight the OS permission and policy
  * before reading pixels and recheck identity and permission after capture/OCR. This is the final DB check,
  * not a capture backend, a permission requester or an authority offered to external callers.
  *
- * No image bytes, rejected metadata/text, memory pages, or model calls are written by this class.
- * A later native transport must keep this instance and tickets private to the local capture owner.
+ * Nothing of a rejected capture, no memory page and no model call comes from this class. This instance and its tickets stay with the
+ * local capture owner.
  */
 export class NativeCaptureWriter {
   private armed = false;
@@ -202,25 +207,41 @@ export class NativeCaptureWriter {
     if (!this.armed || !sample || !this.permission() ||
         performance.now() - pending.startedMonotonic > TICKET_MS ||
         pending.fingerprint !== fingerprint(sample.context) ||
-        !isNonempty(sample.text) || Buffer.byteLength(sample.text, "utf8") + Buffer.byteLength(sample.context.windowTitle, "utf8") > MAX_TEXT_BYTES) return null;
+        typeof sample.text !== "string" || !isNonempty(sample.text) && !sample.picture || sample.picture && !isPicture(sample.picture) ||
+        Buffer.byteLength(sample.text, "utf8") + Buffer.byteLength(sample.context.windowTitle, "utf8") > MAX_TEXT_BYTES) return null;
     const capturedAt = typeof sample.capturedAt === "string" ? Date.parse(sample.capturedAt) : NaN;
     if (!Number.isFinite(capturedAt) || sample.capturedAt !== new Date(capturedAt).toISOString() ||
         capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
 
-    return this.db.transaction(() => {
+    /** The settings when it may be stored now. */
+    const allowed = () => {
       if (isIncognito(this.db) || isPausedForSpace(this.db)) return null;
       const settings = getSettings(this.db);
-      if (this.meetsSecureField(sample.context, settings) || this.generation() !== pending.generation || !this.permission() ||
-          !allows(sample.context, settings, sample.text)) return null;
-      const timestamp = new Date(capturedAt).toISOString();
-      const clean = (text: string) => (settings.privacy.scrubCaptures ? removeSecrets(text) : { text, removed: 0 });
-      const title = clean(sample.context.windowTitle), body = clean(sample.text), secretsRemoved = title.removed + body.removed;
-      return this.db.createRecord({
-        type: "capture", provenance: "ocr", title: title.text, body: body.text,
-        startAt: timestamp, tags: ["native-screen"],
-        properties: { source: "solum-native-screen", appName: sample.context.activeApp.name,
-          bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp, ...(secretsRemoved && { secretsRemoved }) },
+      return this.meetsSecureField(sample.context, settings) || this.generation() !== pending.generation || !this.permission() ||
+        !allows(sample.context, settings, sample.text) ? null : settings;
+    };
+    // Not a byte of the picture is on the disk before the rules have said yes. They are asked again in the step that lists it.
+    if (sample.picture && !this.db.transaction(allowed)) return null;
+    const file = sample.picture && this.db.storeFile({ name: "screen.jpg", mimeType: "image/jpeg", bytes: sample.picture, kind: "image" });
+    let record: OneDbRecord | null = null;
+    try {
+      return record = this.db.transaction(() => {
+        const settings = allowed();
+        if (!settings) return null;
+        const timestamp = new Date(capturedAt).toISOString();
+        const clean = (text: string) => (settings.privacy.scrubCaptures ? removeSecrets(text) : { text, removed: 0 });
+        const title = clean(sample.context.windowTitle), body = clean(sample.text), secretsRemoved = title.removed + body.removed;
+        const { id } = this.db.createRecord({
+          type: "capture", provenance: "ocr", title: title.text, body: body.text,
+          startAt: timestamp, tags: ["native-screen"],
+          properties: { source: "solum-native-screen", appName: sample.context.activeApp.name,
+            bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp, ...(secretsRemoved && { secretsRemoved }) },
+        });
+        if (file) this.db.listFile(file, id);
+        return this.db.getRecord(id);
       });
-    });
+    } finally {
+      if (file && !record) this.db.dropFile(file);
+    }
   }
 }

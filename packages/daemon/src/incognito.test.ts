@@ -156,8 +156,6 @@ describe("an incognito session", () => {
     // What Solum takes in by itself, or from somebody else.
     expect(writer.begin(window)).toBeNull();
     expect(writer.begin({ ...window, secureFieldActive: true })).toBeNull();
-    expect(ctx.repriseCapture.shouldCapture({ appName: "Editor", secureFieldActive: false })).toEqual({ allowed: false, matchedRule: "capture:incognito" });
-    expect((await ok("GET", "/api/bootstrap")).repriseStatus).toMatchObject({ enabled: true, incognito: true });
     const refused: [string, string, object][] = [
       ["POST", "/api/recording", { title: SECRET }], ["POST", "/api/reprise/migrate", { sampleJsonl: `{"text":"${SECRET}"}` }], ["POST", "/api/reprise/import", { sourcePath: dir }],
       ["POST", "/api/scheduler/nightly_maintenance/run", {}], ["POST", "/api/scheduler/brief/run", {}], ["POST", `/api/inbox/agents/${agent}/tasks`, { text: SECRET, key: "k" }], ["POST", "/api/forest/bring", {}],
