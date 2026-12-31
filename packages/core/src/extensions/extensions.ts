@@ -170,7 +170,7 @@ type OneCli = { action: "remove"; id: string; targets: [CliId] };
 export interface ChatServers {
   list(): McpServerInfo[];
   add(server: NewMcpServer): Promise<McpServerInfo>;
-  remove(id: string): boolean;
+  remove(id: string): Promise<boolean>;
 }
 
 const CHOICES_KEY = "extensions.choices";
@@ -488,7 +488,7 @@ export class Extensions {
       if (!mine) return void step.notes.push(note("It is not there any more."));
       step.change = "remove";
       step.notes.push(note("Solum forgets this server, its secrets and what you allowed its tools."));
-      step.run = async () => { servers.remove(mine.id); };
+      step.run = async () => { await servers.remove(mine.id); };
       return;
     }
     if (mine) return void step.notes.push(note("It is there already."));

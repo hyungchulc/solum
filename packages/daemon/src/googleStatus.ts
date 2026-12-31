@@ -62,7 +62,7 @@ export interface GoogleStatusView {
   picker: {
     /** Both the Picker app ID and its API key are stored. The API key itself is never part of this answer. */
     configured: boolean;
-    /** The stored Google Cloud project number, or null when none is stored. */
+    /** The stored Google Cloud project number. Null when none is stored, or when nobody has needed it since Solum started: a look at the state reads nothing of the keychain. */
     appId: string | null;
     /** How many files were picked in the Google Drive Picker. The count only: never a name, a body or an id. */
     pickedCount: number;
@@ -92,7 +92,7 @@ export function googleStatus({ ctx }: { ctx: SolumContext }): GoogleStatusView {
   const google = googleConnectionOf(ctx.db), evidence = google.accountEvidence();
   const account = google.currentAccount(evidence);
   const services = (connectorDefinition("google")?.services ?? []).map((service) => serviceStatusOf(service, google.currentService(service.id, evidence)!));
-  const picker = drivePickerConfigOf(ctx.db).view();
+  const picker = drivePickerConfigOf(ctx.db).state();
   const address = account?.state !== "revoked" ? account?.account?.trim() : undefined;
   return {
     connected: account !== undefined && CONNECTED_STATES.includes(account.state),

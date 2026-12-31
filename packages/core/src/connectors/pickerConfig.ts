@@ -103,6 +103,8 @@ export function pickerConfigInputOf(input: unknown): DrivePickerConfigInput {
  */
 export class DrivePickerConfigStore {
   private readonly credentials: Credentials;
+  /** The app ID is no secret. It is here after the first time that somebody needed it. */
+  private seen: DrivePickerConfigView | undefined;
 
   constructor(db: OneDb, credentials: Credentials = new Credentials(db.workspaceDir, CONNECTOR_CREDENTIALS_FOLDER), readonly accountId: string = LEGACY_CONNECTOR_ACCOUNT_ID) {
     assertConnectorAccountId(accountId);
@@ -113,34 +115,40 @@ export class DrivePickerConfigStore {
   private key(name:string):string { return connectorCredentialName(this.accountId,name); }
 
   /** Whether the app ID and the API key are both stored; the view carries the app ID only, never the key. */
-  view(): DrivePickerConfigView {
-    const appId = this.storedAppId();
-    const apiKey = this.credentials.get(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
+  async view(): Promise<DrivePickerConfigView> {
+    const appId = await this.storedAppId();
+    const apiKey = await this.credentials.get(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
     const key = typeof apiKey === "string" ? apiKey.trim() : "";
-    return { configured: appId !== null && API_KEY.test(key), appId };
+    return this.seen = { configured: appId !== null && API_KEY.test(key), appId };
+  }
+
+  /** For a look at the state, such as on the dashboard. It reads nothing, so at first it knows only whether both are there. */
+  state(): DrivePickerConfigView {
+    return this.seen ?? { configured: this.credentials.saved(this.key(DRIVE_PICKER_CONFIG.appIdName)) && this.credentials.saved(this.key(DRIVE_PICKER_CONFIG.apiKeyName)), appId: null };
   }
 
   /** Saves the app ID, the API key or both. A value left out keeps what is already stored. */
-  save(input: DrivePickerConfigInput): DrivePickerConfigView {
-    if (input.appId !== undefined) this.credentials.add(this.key(DRIVE_PICKER_CONFIG.appIdName), input.appId);
-    if (input.apiKey !== undefined) this.credentials.add(this.key(DRIVE_PICKER_CONFIG.apiKeyName), input.apiKey);
+  async save(input: DrivePickerConfigInput): Promise<DrivePickerConfigView> {
+    if (input.appId !== undefined) await this.credentials.add(this.key(DRIVE_PICKER_CONFIG.appIdName), input.appId);
+    if (input.apiKey !== undefined) await this.credentials.add(this.key(DRIVE_PICKER_CONFIG.apiKeyName), input.apiKey);
     return this.view();
   }
 
   /** True when an app ID or an API key is stored, even an incomplete pair. */
   hasStored(): boolean {
-    return this.credentials.get(this.key(DRIVE_PICKER_CONFIG.appIdName)) !== undefined || this.credentials.get(this.key(DRIVE_PICKER_CONFIG.apiKeyName)) !== undefined;
+    return this.credentials.saved(this.key(DRIVE_PICKER_CONFIG.appIdName)) || this.credentials.saved(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
   }
 
   /** Removes the stored app ID and API key. Calling it with nothing stored changes nothing. */
-  clear(): void {
-    this.credentials.delete(this.key(DRIVE_PICKER_CONFIG.appIdName));
-    this.credentials.delete(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
+  async clear(): Promise<void> {
+    this.seen = undefined;
+    await this.credentials.delete(this.key(DRIVE_PICKER_CONFIG.appIdName));
+    await this.credentials.delete(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
   }
 
   /** A stored app ID that is still a valid project number; anything else is treated as not stored. */
-  private storedAppId(): string | null {
-    const text = this.credentials.get(this.key(DRIVE_PICKER_CONFIG.appIdName));
+  private async storedAppId(): Promise<string | null> {
+    const text = await this.credentials.get(this.key(DRIVE_PICKER_CONFIG.appIdName));
     if (typeof text !== "string") return null;
     const appId = text.trim();
     return APP_ID.test(appId) ? appId : null;

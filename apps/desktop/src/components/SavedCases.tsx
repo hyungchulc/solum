@@ -11,13 +11,14 @@ import { Disclosure, errorMessage, StatusPill, stamp, useAction, type StatusTone
 const OUTCOMES: Record<SavedEvalCase['results'][number]['outcome'], { text: MessageKey; tone: StatusTone }> = {
   pass: { text: 'Passed', tone: 'success' }, fail: { text: 'Failed', tone: 'destructive' }, error: { text: 'No answer', tone: 'warning' },
 }
-const wanted = (expectation: AnswerEvalExpectation) => expectation.kind === 'cites' ? expectation.pageIds.join(', ') : expectation.kind === 'expected-answer' ? expectation.text : ''
+const wanted = (expectation: AnswerEvalExpectation, records: Record<string, string>, gone: string) => expectation.kind === 'cites' ? [...expectation.pageIds, ...expectation.recordIds.map(id => records[id] ?? gone)].join(', ') : expectation.kind === 'expected-answer' ? expectation.text : ''
 
 /** The questions that the user has saved from rated answers, and how each of them went. `latest` changes when a run has finished. */
 export function SavedCases({ models, latest }: { models: Bootstrap['models']; latest?: string }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [cases, setCases] = useState<SavedEvalCase[]>()
+  const [records, setRecords] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState('')
   const [editing, setEditing] = useState<string>()
   const [deleting, setDeleting] = useState<string>()
@@ -25,7 +26,7 @@ export function SavedCases({ models, latest }: { models: Bootstrap['models']; la
   const { busy, error, run } = useAction()
   useEffect(() => {
     let current = true
-    api.evalCases().then(({ cases }) => { if (current) { setCases(cases); setFailure('') } }, e => { if (current) setFailure(errorMessage(e)) })
+    api.evalCases().then(({ cases, records }) => { if (current) { setCases(cases); setRecords(records); setFailure('') } }, e => { if (current) setFailure(errorMessage(e)) })
     return () => { current = false }
   }, [api, latest])
   const nameOf = (id: string) => models.find(model => model.id === id)?.name ?? id
@@ -43,10 +44,10 @@ export function SavedCases({ models, latest }: { models: Bootstrap['models']; la
           <button type="button" className="icon" disabled={!!busy} title={t('Edit')} aria-label={t('Change {item}', { item: one.question })} onClick={() => { setEditing(one.id); setDeleting(undefined) }}><Pencil/></button>
           <button type="button" className="icon" disabled={!!busy} title={t('Delete')} aria-label={t('Delete {item}', { item: one.question })} onClick={() => { setDeleting(one.id); setEditing(undefined) }}><Trash2/></button>
         </div>
-        <p className="muted break-words">{t(EXPECTS[one.expectation.kind])}{wanted(one.expectation) && `: ${wanted(one.expectation)}`} · {nameOf(one.runWith)}{last && ` · ${stamp(last.at, locale)}`}</p>
+        <p className="muted break-words">{t(EXPECTS[one.expectation.kind])}{wanted(one.expectation, records, t('A record that is gone')) && `: ${wanted(one.expectation, records, t('A record that is gone'))}`} · {nameOf(one.runWith)}{last && ` · ${stamp(last.at, locale)}`}</p>
         {deleting === one.id && <div role="group" aria-label={t('Delete {item}', { item: one.question })} className="actions"><button type="button" className="btn" autoFocus onClick={() => setDeleting(undefined)}>{t('Cancel')}</button>
           <button type="button" className="btn danger" disabled={!!busy} onClick={() => void run(one.id, async () => { await api.deleteEvalCase(one.id); setCases(list => list?.filter(({ id }) => id !== one.id)); setDeleting(undefined) })}>{t('Delete')}</button></div>}
-        {editing === one.id && <EvalCaseForm question={one.question} pages={one.cited.pageIds} onDevice={one.onDevice} models={models} expectation={one.expectation} runWith={one.runWith} close={() => setEditing(undefined)}
+        {editing === one.id && <EvalCaseForm question={one.question} pages={one.cited.pageIds} records={Object.fromEntries([...one.cited.recordIds, ...(one.expectation.kind === 'cites' ? one.expectation.recordIds : [])].flatMap(id => records[id] ? [[id, records[id]]] : []))} onDevice={one.onDevice} models={models} expectation={one.expectation} runWith={one.runWith} close={() => setEditing(undefined)}
           save={async made => { const { case: changed } = await api.changeEvalCase(one.id, made); setCases(list => list?.map(other => other.id === one.id ? changed : other)); setEditing(undefined) }}/>}
         {!!one.results.length && <Disclosure title={t('Results ({count})', { count: one.results.length })}><ul className="space-y-2">{one.results.map((result, index) => <li key={index}>
           <p className="muted">{t(OUTCOMES[result.outcome].text)} · {nameOf(result.model)} · {stamp(result.at, locale)}</p><p className="whitespace-pre-line break-words">{result.problem ? errorText(result.answer, result.problem, locale) : result.answer}</p></li>)}</ul></Disclosure>}

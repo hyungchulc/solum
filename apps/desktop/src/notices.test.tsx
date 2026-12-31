@@ -483,6 +483,31 @@ it('tells of new models by name, together when one check has found several, and 
   expect([openedModels.take(),openedModels.take()]).toEqual([true,false])
 })
 
+it('asks the keychain again only for a press on Try again, says when it still gives no answer, and lets the notice go when it does',async()=>{
+  const locked:Notice={id:'passwords:1',at,seen:false,kind:'passwords_locked'}, text=/^Solum cannot read its saved passwordsThe keychain is locked, or the system is asking you in a window that may be behind this one\. What needs a password waits\. Everything else goes on\./
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'onTap')
+  let answer!:(list:NoticeList&{answered:boolean})=>void
+  const ask=vi.spyOn(api,'askKeychainAgain').mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[locked],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  get.mockResolvedValue({notices:[locked],unchecked:[]}); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('status').textContent).toMatch(text)
+  // A tap on the message of the system only shows it.
+  act(()=>native.mock.calls[0]![0](['passwords:1'])); await settle()
+  expect([ask.mock.calls.length,screen.getByRole('listitem').textContent]).toEqual([0,expect.stringMatching(text)])
+  fireEvent.click(button('Try again')); await settle()
+  expect((button('Try again') as HTMLButtonElement).disabled).toBe(true)
+  await act(async()=>answer({answered:false,notices:[locked],unchecked:[]}))
+  expect(screen.getByRole('alert').textContent).toBe('There is still no answer, so nothing has changed. Unlock the keychain and try again.')
+  fireEvent.click(button('Try again')); await settle()
+  await act(async()=>answer({answered:true,notices:[],unchecked:[]}))
+  expect([screen.queryByRole('alert'),screen.queryByRole('listitem'),ask.mock.calls.length]).toEqual([null,null,2])
+  expect(go).not.toHaveBeenCalled()
+  // Windows has no keychain to unlock.
+  get.mockResolvedValue({notices:[{...locked,id:'passwords:2',windows:true}],unchecked:[]}); rerender(<NoticeCenter fresh={3} popups={false} memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('listitem').textContent).toMatch(/Windows does not hand them over now\./)
+})
+
 it('says how full the disk is and what has stopped, with what Solum uses only once it is looked at',async()=>{
   const disk=(paused:boolean):Notice=>({id:'disk:'+paused,at,seen:false,kind:'disk_space',paused,freeBytes:paused?1_000_000_000:8_000_000_000})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[disk(false)],unchecked:[]}), see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
