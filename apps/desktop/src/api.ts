@@ -1144,7 +1144,11 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names,records:true}),
   /** `chat` is the ID of a connected chat, not the one that the messenger has for it. */
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{enabled}),
-  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{records}),
+  /** `together` are all chats that were named on the screen, when this one shares its switch with them. */
+  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean,chat:string,together?:string[]) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{records,...(together&&{with:together})}),
+  /** The user is the one person in all of these, also of different messengers. `chats` are all that were shown to them. */
+  joinChats:(chats:string[],records:boolean) => post<{channels:ChannelAdapterInfo[]}>('channels/together',{chats,records}),
+  partChat:(chat:string) => request<{channels:ChannelAdapterInfo[]}>('channels/together/'+id(chat),'DELETE'),
   disconnectChannel:(channel:ChannelAdapterInfo['id'],chat:string) => request<{disconnected:string}>('channels/'+channel+'/chats/'+id(chat),'DELETE'),
   /** A no to somebody who has written in a chat where Solum does not answer. */
   leaveOtherChat:(channel:ChannelAdapterInfo['id'],other:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/others/'+id(other),'DELETE'),

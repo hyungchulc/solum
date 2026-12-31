@@ -2453,7 +2453,8 @@ async function switchChannel(call: RouteCall) {
   if (records !== undefined) {
     if (on !== undefined) throw new InputError("Change one thing at a time: enabled or records.");
     authorizeUserAction(ctx, "settings_change", `${records ? "let" : "stop"} the chat of ${id} read records`);
-    ctx.channels.setRecords(id, records, chat);
+    // `with` are the chats that the user saw beside this switch, because those that they have put together have one.
+    ctx.channels.setRecords(id, records, chat, optStrings(body, "with"));
     return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
   }
   if (on === undefined) throw new InputError("enabled must be true or false.");
@@ -2468,6 +2469,21 @@ async function disconnectChannel(call: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
   await ctx.channels.disconnect(id, chat);
   return { disconnected: id };
+}
+
+/** The user says that they are the one person in these chats, also of different messengers. `chats` are all that they saw, and `records` is the one switch. */
+function joinChats({ ctx, body }: RouteCall) {
+  const chats = optStrings(body, "chats") ?? [], records = optBoolean(body, "records");
+  if (records === undefined) throw new InputError("records must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `put ${chats.length} chats together as one person${records ? " that may read records" : ""}`);
+  ctx.channels.join(chats, records);
+  return { channels: channelStatus(ctx) };
+}
+
+function partChats({ ctx, params }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "take a chat out of those that are together");
+  if (!ctx.channels.part(params[0]!)) throw new HttpError(404, "Connected chat not found.");
+  return { channels: channelStatus(ctx) };
 }
 
 /** A no to somebody who has written. Nothing goes out, and Solum does not ask about them again. */
@@ -3724,6 +3740,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/versions/forget", forgetPageVersions),
   route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
   route("POST", "/api/memory/pages/delete", deleteMemoryPage),
+  route("POST", "/api/channels/together", joinChats),
+  route("DELETE", "/api/channels/together/:chat", partChats),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),

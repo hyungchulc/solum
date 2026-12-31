@@ -296,7 +296,7 @@ describe("an export of everything", () => {
     put(join(workspace, "credentials/channel"), "SECRET-channel");
     put(join(workspace, "credentials-mcp/tool"), "SECRET-mcp");
     put(join(workspace, "uploads/stray"), "SECRET-stray");
-    db.sqlite.prepare("INSERT INTO channel_connections VALUES ('imessage', 'SECRET-id', 'SECRET-consent', 1, 5, 'SECRET-cursor', 'https://me:SECRET-url@bubbles.example/SECRET?password=SECRET', '{\"id\":\"chat\",\"name\":\"Me\"}', '[\"Me\"]')").run();
+    db.sqlite.prepare("INSERT INTO channel_connections VALUES ('imessage', 'SECRET-id', 'SECRET-consent', 1, 5, 'SECRET-cursor', 'https://me:SECRET-url@bubbles.example/SECRET?password=SECRET', '{\"id\":\"chat\",\"name\":\"Me\",\"joined\":true}', '[\"Me\"]')").run();
     const server = db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, last_check, offs) VALUES (?, ?, ?, ?, ?, 'SECRET-file', 1, ?, ?, 0)");
     const tools = JSON.stringify([{ name: "find", mode: "ask", description: "SECRET-description", digest: "SECRET-digest" }]);
     server.run("1", "Mail", "https://tools.example/s/SECRET-path/mcp?key=SECRET", null, '["Authorization"]', tools, '{"ok":false,"error":"SECRET-error","checkedAt":""}');
@@ -330,7 +330,7 @@ describe("an export of everything", () => {
     ]);
     expect(json(out, "data/calendar-writing.json")).toMatchObject([{ calendarId: "d", writes: true, readonly: false, newSince: null }]);
     expect([json(out, "data/calendar-task-lists.json")[0], json(out, "data/calendar-tasks.json")]).toMatchObject([{ name: "Errands", chosen: true, writes: false }, [{ uid: "u", recordId: "m" }]]);
-    expect(json(out, "data/messengers.json")).toEqual([{ channel: "imessage", since: 5, enabled: true, chat: { id: "chat", name: "Me" }, names: ["Me"], server: "https://bubbles.example" }]);
+    expect(json(out, "data/messengers.json")).toEqual([{ channel: "imessage", since: 5, enabled: true, chat: { id: "chat", name: "Me", joined: true }, names: ["Me"], server: "https://bubbles.example" }]);
     expect(json(out, "data/audit-log.json").map(({ target }: any) => target)).toEqual(["add the MCP server Mail: …", "add the MCP server Files: …"]);
     expect(json(out, "data/settings.json").memoryForest).toEqual({ folder: "/forest", name: "Solum", main: true, conversations: "all", keeper: "other" });
   });

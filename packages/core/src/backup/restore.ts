@@ -584,7 +584,10 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     writeState(workspaceDir, state);
 
     sqlite.exec("BEGIN IMMEDIATE");
-    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) {
+      // The backup can be from before the user took two chats apart, so they say again which of them are theirs together.
+      sqlite.exec("UPDATE channel_connections SET enabled = 0, chat = CASE WHEN json_valid(chat) THEN json_remove(chat, '$.joined') ELSE chat END");
+    }
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) {
       const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
       for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
