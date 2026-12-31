@@ -159,6 +159,15 @@ describe("the morning brief", () => {
     expect([await lines(), (await briefNow(db, hub))!.day]).toEqual([["today Late call"], "2027-01-04"]);
   });
 
+  it("has no news of the next one of a task that the user has finished", async () => {
+    await brief(5);
+    vi.setSystemTime(morning(5).getTime() + 3_600_000);
+    const { id } = add({ type: "task", title: "Rent", provenance: "file", dueAt: "2027-01-05", repeat: { rule: "FREQ=MONTHLY" } as never });
+    add({ type: "task", title: "Water", provenance: "file", dueAt: "2027-01-25", repeat: { rule: "FREQ=MONTHLY" } as never });
+    db.updateRecord(id, { status: "done" });
+    expect(await brief(6)).toEqual(["news Water"]);
+  });
+
   it("works while the memory is away", async () => {
     add({ type: "task", title: "Call", dueAt: "2027-01-05" });
     await hub.markUnavailable("memory-forest", "/gone");

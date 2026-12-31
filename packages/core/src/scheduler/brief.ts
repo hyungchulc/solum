@@ -99,7 +99,8 @@ async function findAll(db: OneDb, hub: MemoryHub, { now, timeZone }: BriefWhen, 
   const { notices } = await new Notices(db, hub).list(now), after = new Date(Math.min(since.getTime(), start)).toISOString();
   const noticed = (kinds: Notice["kind"][], part: BriefPart) => notices.filter(({ kind, at }) => kinds.includes(kind) && (part === "waits" || at >= after)).map((notice): Found => ({ item: `notice:${notice.id}`, part, notice, said: "" }));
   // What a calendar, an agent or an import has brought. What the user has written is no news to them, and what a job made has its notice.
-  const brought = of("type IN ('event', 'task', 'note', 'project', 'artifact') AND status NOT IN ('done', 'archived') AND provenance <> 'user_direct' AND created_at > ? ORDER BY created_at DESC LIMIT 50", since.toISOString())
+  // The next one of a task that repeats is there because the one before it is done.
+  const brought = of("type IN ('event', 'task', 'note', 'project', 'artifact') AND status NOT IN ('done', 'archived') AND provenance <> 'user_direct' AND created_at > ? AND NOT (repeats IS NOT NULL AND EXISTS (SELECT 1 FROM records before WHERE before.repeats IS NOT NULL AND json_extract(before.repeats, '$.next') = records.id)) ORDER BY created_at DESC LIMIT 50", since.toISOString())
     .filter((record) => record.properties.job === undefined && !(record.type === "event" && (dayOf(record.endAt ?? record.startAt ?? "") ?? today) < today)).map((record) => recordItem(record, "news", "new"));
   const all = [...events, ...tasks, ...noticed(WAITS, "waits"), ...noticed(NEWS, "news"), ...brought];
   // One thing stands in one place, the first of these.
