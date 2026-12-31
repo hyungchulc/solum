@@ -5,6 +5,7 @@ import { isIncognito } from "../incognito/session.js";
 import type { Destination } from "../models/providers.js";
 import { TaskAdmissions, type TaskAdmissionAuthority, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
 import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
+import { taskRoom } from "./lanes.js";
 import { afterWorking, sinceStart, type Sleep, type WorkTime } from "./workTime.js";
 
 /** One attempt per worker. Claimed-before-launch survives a crash. Only what certainly went to nobody because the computer was
@@ -62,6 +63,8 @@ export interface DispatchTimes {
   driven?: (runId: string) => boolean;
   /** The network needs a moment after the computer has woken up. */
   restMs?: number;
+  /** How many programs of models this computer may have at work, for Tasks and the nightly run together. */
+  programs?: number;
   /** Stopping a program takes up to five seconds, and it can have answered by then. */
   graceMs?: number;
 }
@@ -155,7 +158,7 @@ export class TaskDispatch {
       this.initialize(runId,run.plan.workers);this.settle(runId);
       const rows=this.rows(runId);
       if(rows.some(row=>row.over_budget===1)) return [];
-      const queue=this.queue(runId,run.plan.workers,run.plan.maxConcurrent), found:Claim[]=[];
+      const queue=this.queue(runId,run.plan.workers,taskRoom(this.db,run.plan.maxConcurrent,this.times.programs)), found:Claim[]=[];
       // Keep the main model's budget aside even though this coordinator does not execute it.
       let tokens=run.plan.main.budget.maxTokens+rows.reduce((n,row)=>n+Math.max(row.reserved_tokens as number,(row.usage_tokens as number|null)??0),0);
       let cost=run.plan.main.budget.maxCostMicros+rows.reduce((n,row)=>n+Math.max(row.reserved_cost_micros as number,(row.usage_cost_micros as number|null)??0),0);

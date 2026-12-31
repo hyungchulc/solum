@@ -21,7 +21,9 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Storage'|'Stop'|'Log'|'Dashboard'
-const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
+/** Something is held up until the user says yes or no. These stand together, before all news. */
+const waitsForYes = (notice:Notice) => notice.kind==='proposal'||notice.kind==='forest_ask'||notice.kind==='task_waiting'||notice.kind==='job_done'&&!!notice.waits||notice.kind==='agent_change'&&!notice.expired&&!notice.unclear
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]
 const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
@@ -67,6 +69,7 @@ function useWords(memory:MemorySystemKind) {
       }
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+      case 'task_waiting': return {title:t('A task waits for your yes'),detail:notice.title+' · '+t('Nothing of it begins before that. Open it to see what goes to which model.')}
       case 'job_failed': {
         const all=[notice.job,...notice.others??[]].map(({id,type,name})=>jobName(id,type,name,t))
         // What to do comes first, because long words of a program are cut off.
@@ -173,7 +176,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     const before = known.current
     known.current = new Set([...before??[],...list.map(notice=>notice.id)])
     // While the user has these messages off, none is kept for later. The bell counts them all the same.
-    const newlyFound = before ? list.filter(notice=>notice.kind!=='meeting_summary'&&notice.kind!=='due'&&!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    const newlyFound = before ? list.filter(notice=>notice.kind!=='meeting_summary'&&notice.kind!=='due'&&notice.kind!=='task_waiting'&&!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
     unread.current = new Set(list.filter(notice=>!notice.seen).map(notice=>notice.id))
     // Keep an in-flight native delivery eligible across routine refreshes; only a removed/seen notice or unmount cancels it.
     void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)),newlyFound)
@@ -292,7 +295,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       recordId=notice.records[0]!.id
     }
     setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId)
-    else if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
+    else if(notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting')go(pages[notice.kind],notice.recordId)
     else if(notice.kind==='job_done'&&notice.taskId)go('One DB',notice.taskId)
     // One run is what the notice is about. Several are in the list of the Scheduler.
     else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
@@ -307,6 +310,17 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const action = (notice:Notice) => notice.kind==='passwords_locked' ? <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
     : <button className="btn" onClick={()=>follow(notice)}>{t(notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)])}</button>
   const unseen = notices.filter(notice=>!notice.seen)
+  const asks = notices.filter(waitsForYes), news = notices.filter(notice=>!waitsForYes(notice))
+  const list = (shown:Notice[]) => <ul>{shown.map(notice=>{
+    const {title,detail} = words(notice), several = notice.kind==='due'&&notice.records.length!==1&&notice.records
+    return <li key={notice.id} data-seen={notice.seen}>
+      <strong>{title}</strong>{several?<ul>{several.map(one=><li key={one.id}><button className="text-left hover:text-accent break-words" onClick={()=>follow(notice,one.id)}>{[one.title,dueTime(one.due,locale)].filter(Boolean).join(' · ')}</button></li>)}</ul>
+        :<p className="break-words line-clamp-3">{detail}</p>}{notice.kind==='disk_space'&&<SpaceUsed/>}
+      <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
+        {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
+        {!several && action(notice)}</div>
+    </li>
+  })}</ul>
   const first = popups&&!open ? notices.find(notice=>notice.id===popup[0]) : undefined
   return <div className="notices" ref={root}>
     <button className="icon" aria-expanded={open} title={t('Notices')} aria-label={unseen.length?t('Notices, {count} new',{count:unseen.length}):t('Notices')} onClick={()=>{setOpen(!open);setPopup([])}}>
@@ -318,16 +332,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       {!read && <p className="muted">{read===null ? t('Loading…') : notices.length ? t('Solum could not look again just now, so this can be out of date.')
         : t('Solum could not look for notices. It tries again in {minutes} min.',{minutes:Math.max(1,Math.round(wait/60_000))})}</p>}
       {!!unchecked.length && <p className="muted">{t('Not looked at, because it is out of reach: {memories}.',{memories:unchecked.map(kind=>memoryNames[kind]).join(', ')})}</p>}
-      {notices.length ? <ul>{notices.map(notice=>{
-        const {title,detail} = words(notice), several = notice.kind==='due'&&notice.records.length!==1&&notice.records
-        return <li key={notice.id} data-seen={notice.seen}>
-          <strong>{title}</strong>{several?<ul>{several.map(one=><li key={one.id}><button className="text-left hover:text-accent break-words" onClick={()=>follow(notice,one.id)}>{[one.title,dueTime(one.due,locale)].filter(Boolean).join(' · ')}</button></li>)}</ul>
-            :<p className="break-words line-clamp-3">{detail}</p>}{notice.kind==='disk_space'&&<SpaceUsed/>}
-          <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
-            {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
-            {!several && action(notice)}</div>
-        </li>
-      })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
+      {asks.length>0 && <><h3>{t('Waits for your yes')}</h3>{list(asks)}{news.length>0 && <h3>{t('News')}</h3>}</>}
+      {notices.length ? news.length>0&&list(news) : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
     {createPortal(<div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>

@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {useApi} from './workspace'
 import type {Api,Effort,HomeLive,HomeNext} from './api'
-import {homeDecision,type Decision} from './components/ChatTools'
+import {homeDecision,isAlways,type Decision} from './components/ChatTools'
 import type {HomeSnapshot,SharedHomeDraft,useCanonicalHome} from './useCanonicalHome'
 import {useI18n,type MessageKey} from './i18n'
 import {errorMessage} from './components/ui'
@@ -151,7 +151,7 @@ export function useDecision({snapshot,look}:Canonical,setError:(error:string)=>v
     if(!call||going.current===call.id)return
     going.current=call.id;setDeciding(call.id);setError('')
     const soon=setTimeout(()=>void look(),150)
-    try{await api.decideHomeCall(...homeDecision(call,decision));if(decision==='always')always?.()}
+    try{await api.decideHomeCall(...homeDecision(call,decision));if(isAlways(decision))always?.()}
     catch(problem){setError(errorMessage(problem))}
     finally{clearTimeout(soon);await look();if(going.current===call.id){going.current=undefined;setDeciding(undefined)}}
   }}
