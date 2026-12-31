@@ -88,7 +88,7 @@ const command = async (name: string) => {
 }
 const bar = () => screen.queryByRole('region', { name: 'Incognito' })
 /** Home is the incognito chat now. */
-const inIncognitoHome = () => screen.findByText(/only in the memory of solumd until you leave incognito/)
+const inIncognitoHome = () => screen.findByText(/not stored\. It is gone when you leave incognito/)
 const titles = async () => (await solumd<{ conversations: { title: string }[] }>('conversations')).conversations.map(({ title }) => title)
 const refocus = () => act(async () => { window.dispatchEvent(new Event('focus')) })
 const draft = () => localStorage.getItem(CHAT_DRAFT_KEY + key)
