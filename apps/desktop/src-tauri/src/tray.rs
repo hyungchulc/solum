@@ -279,6 +279,7 @@ impl TrayLabels {
                 "Gravando a tela",
                 "Enregistrement de l’écran",
                 "Bildschirm wird aufgezeichnet",
+                "Spelar in skärmen",
             ]),
             status_agents: text([
                 "Running agents",
