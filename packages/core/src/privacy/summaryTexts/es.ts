@@ -56,6 +56,7 @@ export const es: SummaryTexts = {
   "leaves.inbox.closed": "La bandeja de entrada para agentes en la nube está cerrada: no sale ninguna tarea por ella.",
   "leaves.mcp.none": "No hay ningún servidor de herramientas MCP añadido y activado.",
   "leaves.mcp.some": "Servidores de herramientas MCP que Solum puede llamar: {servers} activados (programas en este equipo: {programs}; en una dirección de red: {remote}). Herramientas que preguntan antes de cada llamada: {ask}; herramientas que pueden ejecutarse sin preguntar: {free}. Una herramienta puede enviar a cualquier lugar lo que recibe.",
+  "leaves.home-looks": "Inicio puede buscar en los servicios y apps conectados que has permitido: {count}. Las palabras de la búsqueda van al servicio, y lo que encuentra, como un correo, va al modelo que responde.",
   "leaves.messengers.none": "No hay ninguna app de mensajería conectada.",
   "leaves.messenger.imessage": messenger("iMessage está conectado mediante BlueBubbles Server."),
   "leaves.messenger.telegram": messenger("Telegram está conectado."),

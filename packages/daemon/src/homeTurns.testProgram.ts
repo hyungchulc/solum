@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -121,8 +120,9 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
-    // Not `rmSync`: Windows keeps the file of a program that still runs, and to end that one needs this process.
-    await rm(this.dir, { recursive: true, force: true, maxRetries: 10 });
+    // Windows can hold a file of a program that has just ended for a moment. The folder is temporary, so a retry that still fails is no reason to fail the test.
+    try { rmSync(this.dir, { recursive: true, force: true, maxRetries: 10 }); }
+    catch (error) { if (!["EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
   }
 
   send(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {
