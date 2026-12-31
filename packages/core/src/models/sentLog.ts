@@ -37,7 +37,7 @@ export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool_
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop" | /** Of another app, which is named. */ "selection" | "window" | /** Where the user was, without the numbers. */ "position";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop" | /** Of another app, which is named. */ "selection" | "window" | /** The description of a widget, without anything that it shows. */ "widget" | /** Where the user was, without the numbers. */ "position";
   count?: number;
   names?: string[];
   /** Of "hidden": how many different values of each kind private mode has taken out. */
