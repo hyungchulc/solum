@@ -1,10 +1,11 @@
 import { createHash, createHmac, hkdfSync, randomUUID, timingSafeEqual } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { collect, decrypt, encrypt, lockTo, lockWithPassphrase, newIdentity, recipientOf, unlockWithIdentity, unlockWithPassphrase } from "../backup/age.js";
 import { newPassphrase } from "../backup/encryption.js";
 import { normalPassphrase } from "../backup/passphrase.js";
 import { told } from "../texts.js";
+import { replaceFile } from "../replaceFile.js";
 import type { SyncDoc, SyncKind } from "./contents.js";
 import type { Version } from "./versions.js";
 
@@ -160,7 +161,7 @@ async function put(folder: string, name: string, bytes: Buffer, may: () => void 
     }
     if (await infoOf(whole)) throw new Error(`${name} is there already.`);
     may();
-    await rename(half, whole);
+    await replaceFile(half, whole);
   } finally {
     await rm(half, { force: true });
   }

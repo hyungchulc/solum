@@ -14,7 +14,7 @@ import {
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -62,6 +62,7 @@ import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { afterWaiting, answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, waitsFor, writtenFor, type WrittenFor } from "./offline.js";
 import { DeviceServer } from "./deviceServer.js";
 import { DeviceChat, type HomeHands } from "./deviceChat.js";
+import { SpokenNotes } from "./spokenNotes.js";
 import { DevicesAwake } from "./devicesAwake.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -130,6 +131,8 @@ export interface SolumContext {
   nativeCaptureRuntime?: NativeCaptureRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
+  /** Writes the text of what was spoken into a paired phone. */
+  spokenNotes?: SpokenNotes;
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
@@ -463,6 +466,7 @@ export async function createSolumContext(
     scheduler.reachFor(ownJobReach(ctx));
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     ctx.deviceServer.chat = new DeviceChat(ctx, homeHands(ctx));
+    ctx.spokenNotes = new SpokenNotes(ctx, devices.files);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
       let activated=false;
@@ -3430,9 +3434,16 @@ function allowDeviceWish({ ctx, params, body }: RouteCall) {
   return deviceStatus(ctx);
 }
 
-/** One right of a device that is let in, on or off. What is off counts at once, also for a request that is on its way. */
+/** One right of a device that is let in, on or off, or which records it may see. What is off counts at once, also for a request that is on its way. */
 function changeDevice({ ctx, params, body }: RouteCall) {
-  const { id, name } = found(ctx.devices.get(params[0]!), "Device"), right = reqEnum(body, "right", DEVICE_RIGHTS), allowed = optBoolean(body, "allowed");
+  const { id, name } = found(ctx.devices.get(params[0]!), "Device");
+  if (body.reads !== undefined) {
+    const given = asObject(body.reads, "reads"), reads = readsOf({ kinds: optStrings(given, "kinds") ?? [], tags: given.tags === null ? null : optStrings(given, "tags") ?? [] });
+    authorizeUserAction(ctx, "settings_change", `let the device ${name} see these records: ${JSON.stringify(reads)}`);
+    ctx.devices.setReads(id, reads);
+    return deviceStatus(ctx);
+  }
+  const right = reqEnum(body, "right", DEVICE_RIGHTS), allowed = optBoolean(body, "allowed");
   if (allowed === undefined) throw new InputError("allowed is required.");
   authorizeUserAction(ctx, "settings_change", `${allowed ? "allow" : "take from"} the device ${name}: ${right}`);
   ctx.devices.setRight(id, right, allowed);

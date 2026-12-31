@@ -113,10 +113,12 @@ test("third-party license notices stay present and the license preserves their r
     "apps/desktop/public/licenses/EvilCharts.LICENSE",
     "apps/desktop/src/components/charts/EvilCharts.LICENSE",
     "docs/third-party/reprise-MIT.txt",
+    "docs/third-party/unicode-3.0.txt",
   ]) {
     assert.ok(existsSync(join(root, path)), `${path} is missing`);
   }
   assert.match(read("apps/website/public/fonts/OFL-Inter.txt"), /SIL OPEN FONT LICENSE Version 1\.1/);
   assert.match(read("docs/third-party/reprise-MIT.txt"), /MIT License/);
+  assert.match(read("docs/third-party/unicode-3.0.txt"), /UNICODE LICENSE V3/);
   assert.match(read("LICENSE"), /third-party software, libraries,\s+upstream components, and fonts that remain under their own respective\s+licenses/is);
 });

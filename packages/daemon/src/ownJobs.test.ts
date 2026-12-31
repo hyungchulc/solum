@@ -1,10 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 40_000 });
 
@@ -13,9 +16,9 @@ let dir: string, bin: string, url: string, port: number, daemon: ChildProcess | 
 /** The real solumd. Its clock is moved by the file `clock`, which is read each time that it looks. */
 async function start() {
   log = "";
-  daemon = spawn(process.execPath, ["--no-warnings", "--import", join(dir, "clock.mjs"), "--import", "tsx", "src/server.ts"], {
-    cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TZ: "Asia/Seoul", SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
+  daemon = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", pathToFileURL(join(dir, "clock.mjs")).href, "--import", "tsx", "src/server.ts"], {
+    cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe", ...stoppable.stdio],
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TZ: "Asia/Seoul", SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
   });
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
   await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 15_000, interval: 50 });
@@ -23,7 +26,7 @@ async function start() {
 async function end(signal: NodeJS.Signals) {
   if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) return;
   const gone = once(daemon, "exit");
-  daemon.kill(signal);
+  send(daemon, signal);
   await gone;
 }
 /** Local time in Seoul. */
@@ -57,7 +60,7 @@ if (data?.offer?.tool === "plan_job") say(fs.readFileSync(dir + "/plan", "utf8")
 else if (data?.question?.includes("SEARCH") && !data.results.length) say('{"tool":"search_records","query":"Page"}');
 else if (data?.question) say(data.question.includes("SEARCH") ? '{"tool":"consider_job"}' : data.capabilities.considerJob && !data.question.includes("ORDINARY") ? '{"tool":"consider_job"}' : '{"answer":"Fine."}');
 else say("# Today\\nNothing but the dentist.");`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
   put("plan", { tool: "plan_job", title: "오늘 일정 정리", prompt: "오늘 일정을 정리한다.", cron: "0 8 * * *", timeZone: "", reads: ["records"], result: ["note", "notice"] });
   const free = createServer().listen(0, "127.0.0.1");
   await once(free, "listening");
@@ -70,7 +73,7 @@ else say("# Today\\nNothing but the dentist.");`);
 afterEach(async () => {
   rmSync(join(bin, "hold"), { force: true });
   await end("SIGKILL");
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", ...(workspace && { "X-Solum-Workspace": workspace }) }) {

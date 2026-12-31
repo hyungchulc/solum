@@ -5,6 +5,7 @@ import path from "node:path";
 import { Conversations, getSettings, Harness, McpServers, RecordTrash, RecordSearch, REPORT_PARTS, SavedViews, updateSettings, workspaceKey } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 /** In every made-up name, path, address and secret, so that one of them in a report is found however it got there. */
 const MARK = "zqxsecret";
@@ -25,7 +26,7 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   vi.unstubAllEnvs();
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function ask(body: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
@@ -74,7 +75,7 @@ async function fill() {
   await writeFile(path.join(ctx.workspaceDir, "recovery", "errors.jsonl"), [{ ...entry, count: 2 }, { ...entry, count: 1, from: "app", place: "HomeView" }, { ...entry, count: 1, kind: `Of ${MARK}` }, { ...entry, count: 1, place: `/Users/${MARK}:1:2` }].map((line) => JSON.stringify(line)).join("\n"));
   await writeFile(path.join(ctx.workspaceDir, "recovery", "crashes.jsonl"), JSON.stringify({ at: entry.at, kind: "unclean_stop", title: MARK, reason: { ...entry, code: MARK } }) + "\n");
   // An installed command that says more than it should.
-  await writeFile(path.join(root, "bin", "codex"), `#!/bin/sh\necho "signed in as ${MARK}@example.com"\necho "token ${MARK}" >&2\nexit 3\n`, { mode: 0o755 });
+  runnable(path.join(root, "bin", "codex"), `#!${process.execPath}\nconsole.log("signed in as ${MARK}@example.com"); console.error("token ${MARK}"); process.exitCode = 3;\n`);
   return id;
 }
 
@@ -137,7 +138,7 @@ describe("the report about a problem", () => {
 
   it("has only the parts that were chosen, and names the others", async () => {
     const started = path.join(root, "started");
-    await writeFile(path.join(root, "bin", "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, process.argv.slice(2).join(" ") + "\\n");`, { mode: 0o755 });
+    runnable(path.join(root, "bin", "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, process.argv.slice(2).join(" ") + "\\n");`);
     const text = await report("It stopped.", ["counts"]);
     expect(text).toMatch(/^Solum problem report, made on [\dT:Z-]+\n\nWhat happened\nIt stopped\.\n\nCounts\nRecords, task: \d+\n/);
     expect(text).toMatch(/\n\nLeft out by the user\nVersions and system\nSetup health, as solum doctor gives it\nSettings\nFailed jobs, by kind\nStops and errors of Solum itself\n$/);
@@ -149,8 +150,8 @@ describe("the report about a problem", () => {
   });
 
   it("says where programs are only as far as every computer has that folder, and no name in a version", async () => {
-    const home = path.join(root, "home", MARK), put = async (folder: string, says: string) => { await mkdir(folder, { recursive: true }); await writeFile(path.join(folder, "codex"), `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 }); return folder; };
-    vi.spyOn(os, "homedir").mockReturnValue(home); vi.stubEnv("HOME", home);
+    const home = path.join(root, "home", MARK), put = async (folder: string, says: string) => { await mkdir(folder, { recursive: true }); runnable(path.join(folder, "codex"), `#!${process.execPath}\nconsole.log(${JSON.stringify(says)})\n`); return folder; };
+    vi.spyOn(os, "homedir").mockReturnValue(home); vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home);
     try {
       vi.stubEnv("PATH", [await put(path.join(home, ".local/bin"), "codex-cli 0.163.0-beta.2"), await put(path.join(home, MARK, "bin"), `codex-cli 0.150.0-${MARK}`), await put(path.join(root, "other"), `${MARK} 1`)].join(path.delimiter));
       const text = await report("", ["setup"]);

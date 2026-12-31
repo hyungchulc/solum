@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
 import { answerTurn, saidForTools } from "./answer.js";
 import { excludedNow, withheldLines } from "./withheld.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 beforeEach(() => {
@@ -16,9 +17,9 @@ beforeEach(() => {
     const fs = require("node:fs");
     fs.writeFileSync(${JSON.stringify(join(dir, "asked"))}, fs.readFileSync(0, "utf8"));
     console.log(JSON.stringify({ type: "result", is_error: false, result: " On Friday. ", usage: { input_tokens: 5, output_tokens: 1 } }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 const asked = () => (existsSync(join(dir, "asked")) ? readFileSync(join(dir, "asked"), "utf8") : undefined);
 
 it("gives the model what was said last, as data, and stores nothing of it", async () => {
@@ -131,7 +132,7 @@ describe("with sources", () => {
       fs.writeFileSync(${JSON.stringify(dir)} + (web ? "/looked" : "/asked"), input);
       if (web) for (const query of ${JSON.stringify(words)}) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query } }] } }));
       console.log(JSON.stringify({ type: "result", is_error: false, result: web ? ${JSON.stringify(JSON.stringify(web))} : ${JSON.stringify(reply)} }));`);
-    chmodSync(join(dir, "claude"), 0o755);
+    runnable(join(dir, "claude"));
   };
   const looked = () => (existsSync(join(dir, "looked")) ? readFileSync(join(dir, "looked"), "utf8") : undefined);
   const memory = vi.fn(async () => [{ path: "02-ltm/heron.md", title: "Heron page", layer: "ltm" as const, line: 1, excerpt: "Herons ship in spring.", score: 1, system: "memory-forest" as const }]);

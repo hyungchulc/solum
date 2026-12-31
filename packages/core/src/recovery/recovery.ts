@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { replaceFileSync } from "../replaceFile.js";
 
 /**
  * Crash recovery for the daemon of one workspace (#190).
@@ -128,7 +129,7 @@ export function writeAtomic(path: string, text: string) {
   try {
     writeFileSync(temporary, text, { mode: 0o600, flag: "w" });
     try { chmodSync(temporary, 0o600); } catch { /* Checked by the mode above where the drive has modes. */ }
-    renameSync(temporary, path);
+    replaceFileSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });
   }
