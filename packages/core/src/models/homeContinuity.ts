@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { replyFor, type EarlierMessage } from "../db/conversations.js";
+import { messageFor, replyFor, type EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { earlierBudget, tokensOf, type ModelWindow } from "./modelWindow.js";
@@ -37,9 +37,9 @@ function rows(db:OneDb,id:string,localOnly:boolean,after=0,before=Number.MAX_SAF
   // Bound materialization of oversized turns at the SQL boundary; keep the
   // ending as well as beginning (e.g. a question the user is answering).
   const short=(column:string)=>`CASE WHEN length(${column})>12000 THEN substr(${column},1,5980)||char(10)||'[earlier text clipped]'||char(10)||substr(${column},-5980) ELSE ${column} END AS ${column}`;
-  return (db.sqlite.prepare(`SELECT id,${short("message")},${short("reply")},model_used,created_at,imported,on_device,unfinished
+  return (db.sqlite.prepare(`SELECT id,${short("message")},${short("reply")},model_used,created_at,imported,on_device,unfinished,files
     FROM conversation_turns WHERE conversation_id=? AND (?=1 OR on_device=0) AND id>? AND id<? ORDER BY id ${ascending?"ASC":"DESC"} LIMIT ?`)
-    .all(id,Number(localOnly),after,before,MAX_ROWS) as unknown as Row[]).map(({unfinished,...row})=>({...row,reply:replyFor(row.reply,unfinished)}));
+    .all(id,Number(localOnly),after,before,MAX_ROWS) as unknown as (Row&{files:string})[]).map(({unfinished,files,...row})=>({...row,message:messageFor(row.message,JSON.parse(files) as {name:string}[]),reply:replyFor(row.reply,unfinished)}));
 }
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 /** In characters while the window of the model is not known, else in tokens of it. */

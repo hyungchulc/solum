@@ -79,6 +79,16 @@ it('shows an event on each of its days in the calendar, and one of a single day 
   } finally { vi.useRealTimers() }
 })
 
+it('names both years above the week of the calendar in which a year ends',()=>{
+  vi.useFakeTimers({now:new Date(2026,11,31,12),toFake:['Date']})
+  try {
+    show(); fireEvent.click(screen.getByRole('radio',{name:'Calendar'})); pick('Calendar range','Week')
+    const heading=()=>screen.getByRole('button',{name:'Previous'}).parentElement!.querySelector('h3')!.textContent
+    expect(heading()).toBe('Dec 28, 2026 – Jan 3, 2027')
+    fireEvent.click(button('Next')); expect(heading()).toBe('Jan 4 – Jan 10, 2027')
+  } finally { vi.useRealTimers() }
+})
+
 it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
   const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
     const made={id:'v',name,pinned:false,view}

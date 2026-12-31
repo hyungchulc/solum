@@ -346,6 +346,12 @@ export class Conversations {
 /** For a model, which would take half an answer for a whole one. */
 export const replyFor = (reply: string, unfinished?: unknown) => (unfinished ? `${reply}${reply && "\n"}[This answer was ${unfinished === "stopped" ? "stopped by the user" : "interrupted"} before it was complete.]` : reply);
 
+/**
+ * For a model that gets a message again as an earlier one. The text of its files went along only then, so it is told that there were
+ * some. Otherwise a question like "and in which clause is that?" is answered as if nobody had ever attached anything.
+ */
+export const messageFor = (message: string, files: readonly { name: string }[] = []) => (files.length ? `${message}\n[Attached to this message then: ${files.slice(0, 20).map(({ name }) => JSON.stringify(name)).join(", ")}. The text of it is not here any more. When the answer needs it, ask the user to attach it again, and do not guess.]` : message);
+
 /** `Conversations.history` of turns that are at hand. */
 export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): EarlierMessage[] {
   const turns = all.filter((turn) => onDevice || !turn.onDevice).reverse();
@@ -364,7 +370,7 @@ export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): 
     kept.push(turn);
     left -= size;
   }
-  return kept.reverse().flatMap(({ message, reply, imported, unfinished }) => ([{ from: "user", text: message }, { from: "assistant", text: replyFor(reply, unfinished) }] as const)
+  return kept.reverse().flatMap(({ message, reply, files, imported, unfinished }) => ([{ from: "user", text: messageFor(message, files) }, { from: "assistant", text: replyFor(reply, unfinished) }] as const)
     .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : said.from === "user" && !said.text ? [] : [said])));
 }
 

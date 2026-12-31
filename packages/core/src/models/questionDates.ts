@@ -28,20 +28,21 @@ const enMonth = (word: string) => EN_MONTHS.findIndex((name) => name.startsWith(
 
 /** How many weeks, months or years away, by the word in front. */
 const AWAY: Record<string, number> = {
-  지지난: -2, 저저번: -2, 재작: -2, 지난: -1, 저번: -1, 작: -1, 이번: 0, 올: 0, 다음: 1, 내: 1,
-  先々: -2, 先: -1, 今: 0, 来: 1, 再来: 2, 一昨: -2, 昨: -1, 去: -1,
+  지지난: -2, 저저번: -2, 재작: -2, 지난: -1, 저번: -1, 작: -1, 이번: 0, 올: 0, 다음: 1, 내: 1, 다다음: 2, 내후: 2,
+  先々: -2, 先: -1, 今: 0, 来: 1, 再来: 2, さ来: 2, 一昨: -2, 昨: -1, 去: -1,
   last: -1, previous: -1, this: 0, next: 1,
 };
 const away = (word: string) => AWAY[word.toLowerCase()]!;
 
 const EN_WEEKDAY = `(${EN_DAYS.join("|")})`, EN_MONTH = `(${EN_MONTHS.map((name) => name.slice(0, 3) + (name.length > 3 ? `(?:${name.slice(3)}|\\.)?` : "")).join("|")})`;
-const KO_WHEN = "(지지난|저저번|지난|저번|이번|다음)", JA_WHEN = "(先々|先|今|再来|来)", EN_WHEN = "(last|previous|this|next)";
+// The week after some other one, "그다음 주", is not counted from today.
+const KO_WHEN = "(?<!그\\s?)(지지난|저저번|지난|저번|이번|다다음|다음)", JA_WHEN = "(先々|先|今|再来|さ来|来)", EN_WHEN = "(last|previous|this|next)";
 
 type Range = readonly [Day, Day];
 /** What each way of saying a time means, the longer ones first: what one has taken, no later one reads again. */
 const WAYS: readonly (readonly [RegExp, (found: RegExpExecArray, now: Now) => Range | undefined])[] = [
   [/(?<!\d)(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/g, ([, y, m, d]) => one(real(+y!, +m!, +d!))],
-  [/(?:(\d{4})\s*[년年]\s*|(작년|재작년|올해|내년|去年|昨年|一昨年|今年|来年)\s*の?\s*)?(?<!\d)(\d{1,2})\s*[월月]\s*(\d{1,2})\s*[일日]/g, ([, y, word, m, d], now) => one(dated(now, y ? +y : word ? now.year + away(word.slice(0, -1)) : undefined, +m!, +d!))],
+  [/(?:(\d{4})\s*[년年]\s*|(작년|재작년|올해|내년|내후년|去年|昨年|一昨年|今年|来年|再来年)\s*の?\s*)?(?<!\d)(\d{1,2})\s*[월月]\s*(\d{1,2})\s*[일日]/g, ([, y, word, m, d], now) => one(dated(now, y ? +y : word ? now.year + away(word.slice(0, -1)) : undefined, +m!, +d!))],
   [new RegExp(String.raw`\b${EN_MONTH}\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b`, "gi"), ([, m, d, y], now) => one(dated(now, y ? +y : undefined, enMonth(m!), +d!))],
   [new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?${EN_MONTH}(?:,?\s+(\d{4}))?\b`, "gi"), ([, d, m, y], now) => one(dated(now, y ? +y : undefined, enMonth(m!), +d!))],
   // A day of a named week.
@@ -62,19 +63,20 @@ const WAYS: readonly (readonly [RegExp, (found: RegExpExecArray, now: Now) => Ra
   [new RegExp(`${KO_WHEN}\\s*달`, "g"), ([, when], now) => month(now.year, now.month + away(when!))],
   [new RegExp(`${JA_WHEN}月`, "g"), ([, when], now) => month(now.year, now.month + away(when!))],
   [new RegExp(String.raw`\b${EN_WHEN}\s+month\b`, "gi"), ([, when], now) => month(now.year, now.month + away(when!))],
-  // A month alone.
-  [/(?:(\d{4})\s*[년年]\s*|(작년|재작년|올해|내년|去年|昨年|一昨年|今年|来年)\s*の?\s*)?(?<!\d)(\d{1,2})\s*[월月](?!\s*\d)/g, ([, y, word, m], now) => named(now, y ? +y : word ? now.year + away(word.slice(0, -1)) : undefined, +m!)],
-  [new RegExp(String.raw`\b(?:in|during|since|last)\s+${EN_MONTH}(?:\s+(\d{4}))?\b`, "gi"), ([, m, y], now) => named(now, y ? +y : undefined, enMonth(m!))],
-  [/재작년|작년|올해|내년|一昨年|去年|昨年|今年|来年/g, ([word], now) => year(now.year + away(word.slice(0, -1)))],
+  // A month alone, by the word before it if there is one.
+  [/(?<!\d)(지난|저번|오는|다음)\s*(\d{1,2})\s*월(?!\s*\d)/g, ([, word, m], now) => named(now, undefined, +m!, /지난|저번/.test(word!) ? -1 : 1)],
+  [/(?:(\d{4})\s*[년年]\s*|(작년|재작년|올해|내년|내후년|去年|昨年|一昨年|今年|来年|再来年)\s*の?\s*)?(?<!\d)(\d{1,2})\s*[월月](?!\s*\d)/g, ([, y, word, m], now) => named(now, y ? +y : word ? now.year + away(word.slice(0, -1)) : undefined, +m!)],
+  [new RegExp(String.raw`\b(in|during|since|last)\s+${EN_MONTH}(?:\s+(\d{4}))?\b`, "gi"), ([, word, m, y], now) => named(now, y ? +y : undefined, enMonth(m!), /since|last/i.test(word!) ? -1 : undefined)],
+  [/재작년|작년|올해|내후년|내년|一昨年|去年|昨年|今年|再来年|来年/g, ([word], now) => year(now.year + away(word.slice(0, -1)))],
   [new RegExp(String.raw`\b${EN_WHEN}\s+year\b`, "gi"), ([, when], now) => year(now.year + away(when!))],
   // So long ago.
   [/(?<!\d)(\d{1,3})\s*(?:일\s*전|日前|days?\s+ago\b)/gi, ([, n], now) => one(now.today - +n! * DAY)],
   [/(?<!\d)(\d{1,2})\s*(?:주일?\s*전|週間?前|weeks?\s+ago\b)/gi, ([, n], now) => days(now.week(-+n!), 7)],
   [/(?<!\d)(\d{1,2})\s*(?:개월\s*전|달\s*전|[かカヶケ]月前|months?\s+ago\b)/gi, ([, n], now) => month(now.year, now.month - +n!)],
   [/그끄저께/g, (_, now) => one(now.today - 3 * DAY)],
-  [/그저께|그제|おととい|一昨日|\bthe day before yesterday\b/gi, (_, now) => one(now.today - 2 * DAY)],
+  [/그저께|그제|おととい|一昨日|\b(?:the )?day before yesterday\b/gi, (_, now) => one(now.today - 2 * DAY)],
   [/어제|어젯밤|昨日|きのう|昨夜|\byesterday\b|\blast night\b/gi, (_, now) => one(now.today - DAY)],
-  [/모레|明後日|あさって|\bthe day after tomorrow\b/gi, (_, now) => one(now.today + 2 * DAY)],
+  [/내일\s*모레|모레|明後日|あさって|\b(?:the )?day after tomorrow\b/gi, (_, now) => one(now.today + 2 * DAY)],
   [/내일|明日|あした|\btomorrow\b/gi, (_, now) => one(now.today + DAY)],
   [/오늘|今日|きょう|\btoday\b|\btonight\b/gi, (_, now) => one(now.today)],
 ];
@@ -90,9 +92,17 @@ function dated({ today, year }: Now, given: number | undefined, month: number, d
   if (given !== undefined) return real(given, month, day);
   return [year - 1, year, year + 1].map((each) => real(each, month, day)).filter((at) => at !== undefined).sort((a, b) => Math.abs(a - today) - Math.abs(b - today))[0];
 }
-function named(now: Now, given: number | undefined, which: number): Range | undefined {
+/**
+ * Without a year mostly the last one that has begun, because questions are about what was. One that comes in the next two months can as
+ * well be meant, "1월에 뭐 있어?" in December, so nothing is said of it, unless a word such as "지난" (-1) or "오는" (1) does.
+ */
+function named(now: Now, given: number | undefined, which: number, word?: -1 | 1): Range | undefined {
   if (which < 1 || which > 12) return undefined;
-  return month(given ?? (which > now.month ? now.year - 1 : now.year), which);
+  if (given !== undefined) return month(given, which);
+  const ahead = (which - now.month + 12) % 12;
+  if (word === 1) return month(which > now.month ? now.year : now.year + 1, which);
+  if (word === undefined && (ahead === 1 || ahead === 2)) return undefined;
+  return month(which > now.month ? now.year - 1 : now.year, which);
 }
 
 /**
