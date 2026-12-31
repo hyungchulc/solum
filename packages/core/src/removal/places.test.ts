@@ -659,7 +659,12 @@ describe("what this list goes by", () => {
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      "linux_instance.rs", "linux_session.rs",
+      // On a Mac: the one system command reads the chosen languages once, and starts nothing else (tested right above).
+      "mac_language.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
+    // The language of a Mac is read once with the fixed `defaults read`, and nothing else is started there.
+    const macLanguage = native.find((path) => basename(path) === "mac_language.rs")!;
+    expect([...readFileSync(macLanguage, "utf8").matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/defaults"]);
   });
 });
