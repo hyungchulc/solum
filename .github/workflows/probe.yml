@@ -1,0 +1,11 @@
+name: Who signs these for Windows (a look only, never merged)
+on: { push: { branches: [claude/ai-downloads-probe] } }
+permissions: { contents: read }
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: node probe.mjs
