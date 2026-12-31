@@ -62,8 +62,8 @@ function requireAsked(asked: boolean, what: string): void {
   if (!asked) throw new HttpError(403, `${what} needs the header ${HEADER}.`);
 }
 
-/** The Picker configuration as the app may see it: `{ configured, appId }` only, never the API key. */
-export function readDrivePickerConfig({ ctx }: { ctx: SolumContext }): DrivePickerConfigView {
+/** The Picker configuration as the app may see it: `{ configured, appId }` only, never the API key. For whoever sets it up, so it reads the app ID. */
+export function readDrivePickerConfig({ ctx }: { ctx: SolumContext }): Promise<DrivePickerConfigView> {
   return drivePickerConfigOf(ctx.db).view();
 }
 
@@ -72,7 +72,7 @@ export function readDrivePickerConfig({ ctx }: { ctx: SolumContext }): DrivePick
  * before anything is audited, so a refused body leaves no audit entry and stores nothing. The audit target
  * names the credential keys that were saved — never the API key or the app ID value.
  */
-export function saveDrivePickerConfig({ ctx, body, asked }: PickerConfigCall): DrivePickerConfigView {
+export async function saveDrivePickerConfig({ ctx, body, asked }: PickerConfigCall): Promise<DrivePickerConfigView> {
   requireAsked(asked, "Saving the Google Drive Picker configuration");
   const input: DrivePickerConfigInput = pickerConfigInputOf(body);
   const names: string[] = [];
@@ -86,12 +86,12 @@ export function saveDrivePickerConfig({ ctx, body, asked }: PickerConfigCall): D
  * Removes the stored app ID and API key. Without the header it does nothing; with nothing stored it changes
  * nothing and leaves no audit entry. Otherwise the removal is audited with fixed words only.
  */
-export function removeDrivePickerConfig({ ctx, asked }: PickerConfigCall): DrivePickerConfigView {
+export async function removeDrivePickerConfig({ ctx, asked }: PickerConfigCall): Promise<DrivePickerConfigView> {
   requireAsked(asked, "Removing the Google Drive Picker configuration");
   const store = drivePickerConfigOf(ctx.db);
   if (store.hasStored()) {
     authorize(ctx, "remove the Google Drive Picker configuration (google-picker-app-id, google-picker-api-key) for Google Workspace");
-    store.clear();
+    await store.clear();
   }
-  return store.view();
+  return store.state();
 }

@@ -24,7 +24,7 @@ const person = (resourceName: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: ContactsReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const peopleRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/people"));
 
 async function connect(): Promise<void> {
@@ -72,7 +72,7 @@ describe("Contacts reading before it is connected", () => {
     await visitCallback(address.searchParams.get("redirect_uri")!, { state: address.searchParams.get("state")!, code });
     await google.settled();
     expect(google.store.service("google", "contacts")).toMatchObject({ state: "authenticated", scopes: [CONTACTS_READ], enabled: { read: true, write: false, send: false } });
-    expect(tokensOf()!.scopes).toContain(CONTACTS_READ);
+    expect((await tokensOf())!.scopes).toContain(CONTACTS_READ);
 
     google.store.setEnabled("google", "contacts", "read", false);
     await expect(reader.search("ann")).rejects.toBeInstanceOf(ContactsError);
@@ -117,7 +117,7 @@ describe("Contacts reading", () => {
     expect(call.url.searchParams.get("query")).toBe("ann");
     expect(call.url.searchParams.get("pageSize")).toBe("5");
     expect(call.url.searchParams.get("readMask")).toBe("names,emailAddresses,phoneNumbers,organizations");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     expect(google.store.service("google", "contacts")?.state).toBe("connected");
     expect(google.store.account("google")?.state).toBe("connected");
@@ -287,20 +287,20 @@ describe("Contacts errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on(/^\/people\/v1\/people:searchContacts$/, (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: { results: [] } };
     });
     expect(await reader.search("ann")).toMatchObject({ contacts: [] });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "contacts")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.search("ann")).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "contacts")?.state).toBe("needs_reauth");
   });

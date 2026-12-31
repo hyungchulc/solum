@@ -583,7 +583,7 @@ describe("Slack", () => {
     await vi.waitFor(() => expect(slack.line.acks).toHaveLength(2));
     await check();
     expect(asked).toEqual(["While on"]);
-    channels.disconnect("slack");
+    await channels.disconnect("slack");
     await vi.waitFor(() => expect(slack.line.open).toBe(false));
     expect(readdirSync(join(dir, "credentials"))).toEqual([]);
   });

@@ -718,7 +718,7 @@ describe("iMessage", () => {
       mac.write("Three");
       mac.onPeople = async () => {
         mac.onPeople = async () => {};
-        other.channels.disconnect("imessage");
+        await other.channels.disconnect("imessage");
         await other.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER]);
       };
       await run(ctx);
@@ -749,7 +749,7 @@ describe("iMessage", () => {
     await writeFile(file("new"), "x");
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
     await Promise.all([utimes(file("left"), old, old), utimes(file(used!), old, old)]);
-    ctx.channels.removeUnusedPasswords();
+    await ctx.channels.removeUnusedPasswords();
     expect((await passwords()).sort()).toEqual([used, "new"].sort());
   });
 

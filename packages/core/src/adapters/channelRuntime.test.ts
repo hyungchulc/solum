@@ -88,7 +88,7 @@ it("stays paused for as long as nobody writes, whatever another chat does, and k
   mine.ask();
   await check();
   expect(count("channel_sent", "imessage")).toBe(1);
-  runtime.disconnect("imessage");
+  await runtime.disconnect("imessage");
   expect([count("channel_sent", "imessage"), count("channel_messages", "imessage")]).toEqual([0, 0]);
 });
 
@@ -395,7 +395,7 @@ describe("the pause", () => {
       const lines = new Set(chat.texts().join("\n").split("\n"));
       expect(gaps.every((_, i) => lines.has(`line ${i}`))).toBe(true);
       expect(chat.sent.some((text) => PAUSED.test(text))).toBe(false);
-      chat.runtime.disconnect("telegram");
+      await chat.runtime.disconnect("telegram");
     }
   });
 
@@ -507,11 +507,11 @@ describe("more than one chat of a messenger", () => {
     // Without a chat, it is about all of them.
     await runtime.setEnabled("imessage", false);
     expect(runtime.status("imessage")).toMatchObject({ enabled: false, chats: [{ enabled: false }, { enabled: false }] });
-    runtime.disconnect("imessage", first);
+    await runtime.disconnect("imessage", first);
     expect(runtime.status("imessage")).toMatchObject({ configured: true, chat: { name: ALEX }, chats: [{ id: second }] });
     expect(readdirSync(join(workspaceDir, "credentials"))).toEqual([second]);
     expect(db.sqlite.prepare("SELECT DISTINCT connection FROM channel_messages").all().map((row) => row.connection)).toEqual([second]);
-    runtime.disconnect("imessage");
+    await runtime.disconnect("imessage");
     expect([runtime.isConnected("imessage"), readdirSync(join(workspaceDir, "credentials"))]).toEqual([false, []]);
   });
 
@@ -671,7 +671,7 @@ describe("more than one chat of a messenger", () => {
     await check();
     expect([others(), sent]).toEqual([undefined, [["mail", "To now"]]]);
     // Whoever leaves that chat again is not asked about it with the next message.
-    runtime.disconnect("imessage", runtime.status("imessage").chats![1]!.id);
+    await runtime.disconnect("imessage", runtime.status("imessage").chats![1]!.id);
     ask("mail");
     await check();
     expect([others(), sent.length]).toEqual([undefined, 1]);
@@ -697,7 +697,7 @@ describe("more than one chat of a messenger", () => {
     ask("c1"); ask("c0");
     await check();
     expect(others().map(({ chat }) => chat.id)).toEqual(["c1"]);
-    runtime.disconnect("imessage");
+    await runtime.disconnect("imessage");
     expect(db.sqlite.prepare("SELECT * FROM channel_others").all()).toEqual([]);
   });
 

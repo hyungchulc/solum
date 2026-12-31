@@ -1,21 +1,23 @@
-import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { physicalPath } from "../paths.js";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ANSWER_MS, askProgram, StoreRefused, type StoreRun } from "./passwordGate.js";
 
 /** Where one folder of saved passwords keeps them, by name. */
 export interface SecretVault {
-  get(name: string): string | undefined;
-  set(name: string, value: string): void;
-  delete(name: string): void;
+  /** Undefined only when there surely is none. When the store does not say, this fails with `StoreRefused`. */
+  get(name: string): Promise<string | undefined>;
+  set(name: string, value: string): Promise<void>;
+  delete(name: string): Promise<void>;
   /** Removes items of this vault that are older than `cutoff` and that the caller no longer uses. */
-  tidy?(used: readonly string[], cutoff: Date): void;
+  tidy?(used: readonly string[], cutoff: Date): Promise<void>;
 }
 
 /** Runs `/usr/bin/security`. Injected in tests; it never goes through a shell and is fixed to the system binary. */
-export type SecurityRun = (args: string[], input?: string) => { status: number; stdout: string; stderr: string };
+export type SecurityRun = StoreRun;
 
 const SECURITY = "/usr/bin/security";
 /** What the items are called in Keychain Access. */
@@ -34,16 +36,19 @@ const LOCK = ".lock";
 const MAX_ENTRY = 64 * 1024;
 const ACCOUNT = /^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/;
 
-function runSecurity(args: string[], input?: string): { status: number; stdout: string; stderr: string } {
-  try {
-    const stdout = execFileSync(SECURITY, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, maxBuffer: 1024 * 1024 });
-    return { status: 0, stdout, stderr: "" };
-  } catch (error) {
-    const failure = error as { status?: number | null; stdout?: string | Buffer; stderr?: string | Buffer };
-    if (typeof failure.status === "number") return { status: failure.status, stdout: String(failure.stdout ?? ""), stderr: String(failure.stderr ?? "") };
-    throw new Error("The macOS keychain could not be reached.");
-  }
-}
+/** `errSecItemNotFound`. */
+const NOT_FOUND = 44;
+/** `errSecNoSuchKeychain`: the file of the keychain with this one item is away, and nobody was asked. */
+const NO_SUCH_KEYCHAIN = 50;
+/**
+ * `security` ends with the last byte of the `OSStatus`. These are the ones that say that the person was not asked, said no or wrote a
+ * wrong password: `errSecInteractionRequired` (-25315), `errSecInteractionNotAllowed` (-25308), `errSecAuthFailed` (-25293),
+ * `errSecNotAvailable` (-25291), `errSecUserCanceled` (-128), and of Authorization Services denied, canceled and interaction not
+ * allowed (-60005 to -60007).
+ */
+const REFUSED: ReadonlySet<number> = new Set([-25315, -25308, -25293, -25291, -128, -60005, -60006, -60007].map((status) => status & 0xff));
+
+const runSecurity: SecurityRun = (args, input) => askProgram(SECURITY, args, input, "The macOS keychain could not be reached.");
 
 const isMine = (uid: bigint) => !process.getuid || uid === BigInt(process.getuid());
 
@@ -117,7 +122,7 @@ export class KeychainVault implements SecretVault {
     private readonly run: SecurityRun = runSecurity,
     private readonly now: () => number = Date.now,
     /** How long a change waits for one of another Solum. Longer than one answer of the keychain can take. */
-    private readonly waitMs = 20_000,
+    private readonly waitMs = ANSWER_MS + 5_000,
   ) {
     this.scope = scopeOf(workspaceDir, folder);
   }
@@ -126,10 +131,19 @@ export class KeychainVault implements SecretVault {
     return keychainAccount(this.workspaceDir, this.folder, name);
   }
 
+  /** One question. Whatever keeps an answer from coming is no answer about the item. */
+  private async ask(args: string[], input?: string): Promise<{ status: number; stdout: string }> {
+    try {
+      return await this.run(args, input);
+    } catch (error) {
+      throw error instanceof StoreRefused ? error : new StoreRefused((error as Error).message);
+    }
+  }
+
   /** The user's default keychain now, asked once and used explicitly for new items. */
-  private defaultKeychain(): string {
+  private async defaultKeychain(): Promise<string> {
     if (this.path === undefined) {
-      const result = this.run(["default-keychain", "-d", "user"]);
+      const result = await this.ask(["default-keychain", "-d", "user"]);
       const match = result.status === 0 ? /"([^"]+)"/.exec(result.stdout) : null;
       if (!match || /[\r\n"]|\\/.test(match[1]!)) throw new Error("The macOS keychain could not be reached.");
       this.path = match[1]!;
@@ -273,35 +287,40 @@ export class KeychainVault implements SecretVault {
   }
 
   /** Where an item lives: the keychain recorded with it, so changing the default keychain never hides or forgets it. */
-  private whereOf(account: string): string {
-    return this.readEntry(account)?.keychain ?? this.defaultKeychain();
+  private async whereOf(account: string): Promise<string> {
+    return this.readEntry(account)?.keychain ?? await this.defaultKeychain();
   }
 
-  /** What the keychain has for an item, as it was written there. */
-  private find(account: string, keychain: string): string | undefined {
-    const result = this.run(["find-generic-password", "-s", SERVICE, "-a", account, "-w", keychain]);
-    if (result.status === 44) return undefined;
-    if (result.status !== 0) throw new Error("The saved password cannot be read from the macOS keychain.");
+  /**
+   * What the keychain has for an item, as it was written there. Only one code says that there is none. A code that nobody knows is taken
+   * for a refusal, so that Solum neither forgets a password nor goes on asking.
+   */
+  private async find(account: string, keychain: string): Promise<string | undefined> {
+    const result = await this.ask(["find-generic-password", "-s", SERVICE, "-a", account, "-w", keychain]);
+    if (result.status === NOT_FOUND) return undefined;
+    if (result.status === NO_SUCH_KEYCHAIN) throw new Error("The saved password cannot be read, because the keychain that it is in is not there.");
+    if (result.status !== 0) throw new StoreRefused(`The saved password cannot be read from the macOS keychain (${result.status}).`);
     return result.stdout.replace(/\r?\n$/, "");
   }
 
   /** The file that the keychain names now: "" when the item needs none, null without an item, undefined when nobody can say. */
-  private inUse(account: string, keychain: string): string | null | undefined {
+  private async inUse(account: string, keychain: string): Promise<string | null | undefined> {
     try {
-      const stored = this.find(account, keychain);
+      const stored = await this.find(account, keychain);
       return stored === undefined ? null : SEALED_BY.exec(stored)?.[1] ?? "";
-    } catch {
+    } catch (error) {
+      if (error instanceof StoreRefused) throw error;
       return undefined;
     }
   }
 
-  get(name: string): string | undefined {
+  async get(name: string): Promise<string | undefined> {
     const account = this.account(name);
-    return this.read(account, this.whereOf(account));
+    return this.read(account, await this.whereOf(account));
   }
 
-  private read(account: string, keychain: string, before?: string): string | undefined {
-    const stored = this.find(account, keychain);
+  private async read(account: string, keychain: string, before?: string): Promise<string | undefined> {
+    const stored = await this.find(account, keychain);
     if (stored === undefined) return undefined;
     if (stored.startsWith("v1:")) {
       if (!/^[\x20-\x7e]*$/.test(stored.slice(3))) throw badItem();
@@ -327,57 +346,59 @@ export class KeychainVault implements SecretVault {
     }
   }
 
-  set(name: string, value: string): void {
+  async set(name: string, value: string): Promise<void> {
     const account = this.account(name);
     const encoded = /^[\x20-\x7e]*$/.test(value) ? "v1:" + value : "v2:" + Buffer.from(value, "utf8").toString("base64");
     if (Buffer.byteLength(value) > MAX_VALUE) throw new Error("This password is too long to store in the macOS keychain.");
-    this.alone(() => this.save(account, value, encoded));
+    await this.alone(() => this.save(account, value, encoded));
   }
 
-  private save(account: string, value: string, encoded: string) {
-    const keychain = this.whereOf(account);
+  private async save(account: string, value: string, encoded: string) {
+    const keychain = await this.whereOf(account);
     // The hex form doubles the text.
     const lineOf = (stored: string) => `add-generic-password -U -s "${SERVICE}" -a "${account}" -X ${Buffer.from(stored, "utf8").toString("hex")} "${keychain}"\n`;
     const version = Buffer.byteLength(lineOf(encoded)) >= MAX_LINE ? randomBytes(8).toString("hex") : undefined;
     if (version && Buffer.byteLength(lineOf(`v3:${version}:${"x".repeat(44)}`)) >= MAX_LINE) throw new Error("The macOS keychain could not be reached.");
-    const before = this.versionsOf(account).length ? this.inUse(account, keychain) : undefined;
+    const before = this.versionsOf(account).length ? await this.inUse(account, keychain) : undefined;
     // Remember the item's keychain and name before writing it, so a crash before the database row is saved leaves it findable.
     this.writeEntry(account, { createdAt: this.now(), keychain });
-    // When this gives no answer, the key can still have arrived. Then both files stay, and `tidy` sees which one counts.
+    // When this gives no answer, now or when it is read back, the key can still have arrived. Then both files stay, and `tidy` sees which one counts.
     const line = lineOf(version ? this.seal(account, version, value) : encoded);
     this.still();
-    const result = this.run(["-i"], line);
+    const result = await this.ask(["-i"], line);
     // The folder that is here now may not say that this item exists, so nobody is told that it is saved.
     this.still();
-    const readBack = result.status === 0 && this.read(account, keychain) === value;
+    if (REFUSED.has(result.status)) throw new StoreRefused(`The password could not be saved in the macOS keychain (${result.status}).`);
+    const readBack = result.status === 0 && await this.read(account, keychain) === value;
     // The folder and its lock can have been replaced, for example by a restore, while the keychain answered or was read
     // back: then nothing here is the one that saved it, so neither success nor cleanup is reported for the old folder.
     this.still();
     if (!readBack) {
-      const now = version && this.inUse(account, keychain);
+      const now = version && await this.inUse(account, keychain);
       if (version && now !== undefined && now !== version) this.drop(account, version);
       throw new Error("The password could not be saved in the macOS keychain.");
     }
     if (before) this.drop(account, before);
   }
 
-  delete(name: string): void {
+  async delete(name: string): Promise<void> {
     const account = this.account(name);
-    this.alone(() => {
+    await this.alone(async () => {
       const item = this.readEntry(account);
-      if (!this.remove(account, item?.keychain ?? this.defaultKeychain())) throw new Error("The saved password could not be removed from the macOS keychain.");
+      if (!await this.remove(account, item?.keychain ?? await this.defaultKeychain())) throw new Error("The saved password could not be removed from the macOS keychain.");
       if (item) this.forget(account, item);
     });
   }
 
   /** The item and the file that it names. */
-  private remove(account: string, keychain: string): boolean {
-    const version = this.versionsOf(account).length ? this.inUse(account, keychain) : undefined;
+  private async remove(account: string, keychain: string): Promise<boolean> {
+    const version = this.versionsOf(account).length ? await this.inUse(account, keychain) : undefined;
     this.still();
-    const { status } = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, keychain]);
+    const { status } = await this.ask(["delete-generic-password", "-s", SERVICE, "-a", account, keychain]);
     // Also with no entry to forget afterwards: a folder that was replaced while the keychain answered is not this change's.
     this.still();
-    if (status !== 0 && status !== 44) return false;
+    if (REFUSED.has(status)) throw new StoreRefused(`The saved password could not be removed from the macOS keychain (${status}).`);
+    if (status !== 0 && status !== NOT_FOUND) return false;
     if (version) this.drop(account, version);
     return true;
   }
@@ -407,7 +428,7 @@ export class KeychainVault implements SecretVault {
    * the entry says in which keychain the item is. As in `lockJob`, the lock is an open write transaction on a file of its own,
    * which the system ends with the process, so a crash leaves none behind. It counts for the folder that it is in, see `still`.
    */
-  private alone<T>(work: () => T): T {
+  private async alone<T>(work: () => Promise<T>): Promise<T> {
     const path = join(this.indexDir(), LOCK);
     let place: string | undefined, lock: DatabaseSync;
     this.folders();
@@ -425,16 +446,22 @@ export class KeychainVault implements SecretVault {
       throw indexError();
     }
     try {
-      try {
-        lock.exec(`PRAGMA busy_timeout = ${this.waitMs}; BEGIN IMMEDIATE`);
-      } catch {
-        if (this.place() !== place) throw movedError();
-        throw new Error("The saved passwords are being changed by another Solum. Try again.");
+      // SQLite would wait with everything else standing still.
+      lock.exec("PRAGMA busy_timeout = 0");
+      for (const until = performance.now() + this.waitMs; ;) {
+        try {
+          lock.exec("BEGIN IMMEDIATE");
+          break;
+        } catch {
+          if (this.place() !== place) throw movedError();
+          if (performance.now() >= until) throw new Error("The saved passwords are being changed by another Solum. Try again.");
+        }
+        await sleep(20);
       }
       // It can have been replaced while this waited.
       this.held = place;
       this.still();
-      return work();
+      return await work();
     } finally {
       this.held = undefined;
       lock.close();
@@ -454,7 +481,7 @@ export class KeychainVault implements SecretVault {
    *
    * Of an item that stays, the old encrypted files go that its key does not open, and only when the keychain says so.
    */
-  tidy(used: readonly string[], cutoff: Date): void {
+  async tidy(used: readonly string[], cutoff: Date): Promise<void> {
     let accounts: string[];
     this.dropTemporaries(cutoff);
     try { accounts = this.listAccounts(); } catch { return; /* There is no folder yet, or it is for the next time. */ }
@@ -463,22 +490,24 @@ export class KeychainVault implements SecretVault {
     }));
     for (const account of accounts) {
       try {
-        this.alone(() => {
+        await this.alone(async () => {
           // Read only now, because a save can have made it new again.
           const item = this.readEntry(account);
           if (!item) return;
           const old = this.versionsOf(account).filter((version) => this.isOlder(this.sealedFile(account, version), cutoff));
           if (wanted.has(account) || item.createdAt >= cutoff.getTime()) {
-            const used = old.length ? this.inUse(account, item.keychain) : undefined;
+            const used = old.length ? await this.inUse(account, item.keychain) : undefined;
             // Without an item nobody knows, for example because the keychain is about to be restored.
             if (typeof used === "string") for (const version of old) if (version !== used) this.drop(account, version);
-          } else if (this.remove(account, item.keychain)) {
+          } else if (await this.remove(account, item.keychain)) {
             for (const version of old) this.drop(account, version);
             this.forget(account, item);
           }
         });
-      } catch {
-        // Keychain locked or unreachable, or an entry that cannot be read: keep it and try again next time.
+      } catch (error) {
+        // The others would only bring the same question again. All of them stay, for the next time.
+        if (error instanceof StoreRefused) throw error;
+        // An entry that cannot be read: keep it and try again next time.
       }
     }
   }

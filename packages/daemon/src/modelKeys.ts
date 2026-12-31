@@ -24,26 +24,26 @@ function begin(call: KeyCall, target?: (name: string) => string, slot = call.par
 
 export const modelKeys = ({ ctx }: Pick<KeyCall, "ctx">) => ({ keys: new ApiKeys(ctx.db).list() });
 
-export function saveModelKey(call: KeyCall) {
+export async function saveModelKey(call: KeyCall) {
   // Before the log: what is wrong with a key is said without the key.
   const key = reqString(call.body, "key"), agreed = reqString(call.body, "agreed");
   const { slot, keys } = begin(call, (name) => `use your own key for ${name}, which bills you for each use`);
-  keys.save(slot, key, agreed);
+  await keys.save(slot, key, agreed);
   return modelKeys(call);
 }
 
 /** One more key for a company, beside the first. */
-export function addModelKey(call: KeyCall) {
+export async function addModelKey(call: KeyCall) {
   const company = reqString(call.body, "vendor"), name = reqString(call.body, "name"), key = reqString(call.body, "key"), agreed = reqString(call.body, "agreed");
   if (company.includes("@")) throw new InputError("vendor must be a company.");
   const { vendor, keys } = begin(call, (of) => `use one more key of your own for ${of}, which bills you for each use`, company);
-  keys.add(vendor, name, key, agreed);
+  await keys.add(vendor, name, key, agreed);
   return modelKeys(call);
 }
 
-export function removeModelKey(call: KeyCall) {
+export async function removeModelKey(call: KeyCall) {
   const { slot, keys } = begin(call, (name) => `remove your key for ${name}`);
-  keys.remove(slot);
+  await keys.remove(slot);
   return modelKeys(call);
 }
 
