@@ -1,4 +1,5 @@
 import type { ChannelAdapterInfo } from "../types.js";
+import type { ChannelAttachment } from "./channelAttachments.js";
 
 export interface ChannelChat {
   id: string;
@@ -10,31 +11,47 @@ export interface ChannelChat {
 export interface ChannelMessage {
   id: string;
   sender: string;
+  /** What was written, also below a picture. Empty when only `attachments` came. */
   text: string;
+  /** What came with it that is not text. */
+  attachments?: ChannelAttachment[];
   /** In milliseconds. */
   sentAt: number;
   /** The thread that it was written in. Its answer goes there too. */
   thread?: string;
 }
 
+/** A chat where somebody wrote whom Solum does not answer. Without a word of what they wrote. */
+export interface ChannelOther {
+  chat: ChannelChat;
+  /** They wrote this and nothing else, and it looks like a code that Solum shows. */
+  code?: string;
+}
+
 /** What a messenger has to offer. Everything else is the same for all of them. */
 export interface ChannelConnector {
   /** Where the service of the user is. Empty for one that is the same for everybody. */
   readonly url: string;
-  /** The service gives each message to one reader only, so nobody else may look while a chat is connected. */
+  /**
+   * The service gives each message to one reader only, so nobody else may look while a chat is connected. More than one chat of it
+   * share one connector for as long as each of them stays as it is.
+   */
   readonly oneReader?: boolean;
   /** In a chat of the user with themselves, everything that is sent there comes back as received. */
   readonly echoes?: boolean;
   chats(): Promise<ChannelChat[]>;
   /** Who can read the chat at this moment. Empty when it is gone. */
   people(chatId: string, signal?: AbortSignal): Promise<string[]>;
-  /** The place after the newest message. */
-  start(chatId: string): Promise<string>;
+  /** The place after the newest message. `shared` means that another chat is answered over the same login, so nothing may be taken from it. */
+  start(chatId: string, shared?: boolean): Promise<string>;
   /**
-   * New messages of other people that can be read as text, and the place to go on from. `since` is in milliseconds. Leaves out
-   * every message that the service does not show to come from its sender.
+   * New messages of other people with a text or something attached, and the place to go on from. `since` is in milliseconds. Leaves
+   * out reactions, edits, notes of the service, and every message that the service does not show to come from its sender. `along` are
+   * the places of the other chats that share this connector: what comes after them is still wanted.
    */
-  receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
+  receive(chatId: string, cursor: string, since: number, signal?: AbortSignal, along?: readonly string[]): Promise<{ messages: ChannelMessage[]; cursor: string }>;
+  /** Where people wrote after `since` to whom Solum does not answer, but not the chats that are `known`. Asked after `receive`. */
+  others?(since: number, known: (chatId: string) => boolean, signal?: AbortSignal): Promise<ChannelOther[]>;
   /** For a service with a longest message. Each part is sent by itself, and only while the user still wants that. */
   parts?(text: string): string[];
   send(chatId: string, text: string, signal?: AbortSignal, thread?: string): Promise<void>;

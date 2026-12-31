@@ -57,11 +57,11 @@ describe("the places of Solum", () => {
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
     for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
-      "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
+      "restore.lock", "locks/solum.db-1", "agents/solum-mcp", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
       database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
-      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
+      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "agents", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
   });
@@ -178,6 +178,15 @@ describe("the places of Solum", () => {
     const list = await look(), found = list.places.filter(({ kind }) => kind === "extension_file");
     expect(found.map(({ path, owner, items, there }) => [path, owner, items, there])).toEqual([[claude, "yours", [], true], [codex, "yours", [], false]]);
     for (const item of found) expect(() => planRemoval(list, list.digest, [item.id])).toThrow("not Solum's");
+  });
+
+  it("lists the files of programs that start Solum for an agent, also where the user has written that by hand", async () => {
+    const entry = { solum: { command: join(workspace, "agents", "solum-mcp"), args: ["7b0e2c1a-0000-4000-8000-000000000001"] } }, claude = join(home, ".claude.json"), cursor = join(home, ".cursor", "mcp.json");
+    put(claude, JSON.stringify({ mcpServers: entry })); put(cursor, JSON.stringify({ mcpServers: { mine: entry.solum } }));
+    put(join(home, ".gemini", "settings.json"), JSON.stringify({ mcpServers: { solum: { command: "/elsewhere/agents/solum-mcp" } } }));
+    put(join(home, ".codex", "config.toml"), "not = [ toml");
+    const found = (await look()).places.filter(({ kind }) => kind === "extension_file");
+    expect(found.map(({ path, owner, items }) => [path, owner, items])).toEqual([[claude, "yours", []], [cursor, "yours", []]]);
   });
 
   it("warns about interrupted speech copies in this workspace and old temp roots without offering deletion or backing them up", async()=>{
@@ -435,8 +444,8 @@ describe("what this list goes by", () => {
       // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
       // Files that a paired device sends: incoming/ while they come, and uploads/ when they are whole (#771).
       "packages/core/src/adapters/deviceFiles.ts",
-      // Writes the handover file of one agent-history batch under forest/ (mode 0600), removed right after `forest intake` took it (#622).
-      "packages/core/src/agentHistory/bootstrap.ts",
+      // The key of each agent on this computer and the launcher that they start, in the folder `agents` of the workspace (#823).
+      "packages/core/src/adapters/localAgents.ts",
       // Opens the head of a history file O_RDONLY for its first timestamp; writes nothing (#622).
       "packages/core/src/agentHistory/sources.ts",
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
@@ -462,9 +471,12 @@ describe("what this list goes by", () => {
       "packages/core/src/extensions/skillFolders.ts",
       // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
       "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
-      "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
+      "packages/core/src/memory/checkPlugin.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
-      "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
+      "packages/core/src/memory/forestCopy.ts",
+      // The file with messages for a forest, under forest/ of the workspace (mode 0600) and gone right after `forest intake` has read it (#622).
+      "packages/core/src/memory/forestIntake.ts",
+      "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
       "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).

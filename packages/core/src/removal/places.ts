@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { CONNECTED_DIRS_KEY, listBackups, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { sizeOf } from "../db/storage.js";
+import { filesWithSolum } from "../extensions/agentEntries.js";
 import { keychainsOf } from "../security/keychain.js";
 import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js";
 import { meta } from "../memory/memoryForest.js";
@@ -82,7 +83,7 @@ const PARTS: [PartKind, RegExp][] = [
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
   ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
-  ["upkeep", /^(?:locks|forest|recovery|config-copies|skill-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
+  ["upkeep", /^(?:agents|locks|forest|recovery|config-copies|skill-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
@@ -276,7 +277,8 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   // The settings files of other programs that an extension was added to. They are the user's and stay; Connections removes the entry.
   const extPlaces = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'extension_places'").get()
     ? db.sqlite.prepare("SELECT DISTINCT file FROM extension_places WHERE target <> 'solum' ORDER BY file").all().map(({ file }) => file as string) : [];
-  for (const path of extPlaces) places.push(place("extension_file", path, "yours", { there: (await infoOf(path)) !== undefined }));
+  // And where Solum is entered as a server for an agent on this computer.
+  for (const path of [...new Set([...extPlaces, ...filesWithSolum(db.workspaceDir, { home: computer.home, env: computer.env })])]) places.push(place("extension_file", path, "yours", { there: (await infoOf(path)) !== undefined }));
   const what = places.map(({ id, items, stays, unsure, others, there, count, encrypted }) => [id, items, stays, unsure, others, there, count, encrypted]);
   return { places, digest: createHash("sha256").update(JSON.stringify(what)).digest("hex"), platform: computer.platform };
 }

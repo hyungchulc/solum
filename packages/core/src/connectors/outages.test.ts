@@ -187,6 +187,22 @@ describe("every connection", () => {
   });
 });
 
+describe("more than one chat of a messenger", () => {
+  it("names the chat that stopped, and tells one outage when all of them did", () => {
+    const add = db.sqlite.prepare("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('telegram', ?, 'x', 1, 0, '', '', ?, '[]')");
+    add.run("a", JSON.stringify({ id: "1", name: "Me", people: [] }));
+    add.run("b", JSON.stringify({ id: "2", name: "Family", people: [] }));
+    outages().stopped("telegram", "b", "sign_in");
+    expect(outages().list()).toMatchObject([{ name: "Telegram: Family", account: "b", cause: "sign_in" }]);
+    outages().stopped("telegram", "a", "sign_in");
+    expect(outages().list()).toMatchObject([{ name: "Telegram", cause: "sign_in" }]);
+    // The name of a chat can be a number, so it is in no row.
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_outages").all())).not.toContain("Family");
+    outages().works("telegram", "a"); outages().works("telegram", "b");
+    expect(outages().list()).toEqual([]);
+  });
+});
+
 describe("one that cannot be reached", () => {
   it("is told after two hours of tries and not before, keeps its start over a restart, and ends by itself", async () => {
     const says: Parameters<typeof service>[0] = { status: 200 }, chat = await messenger("telegram", () => new Telegram({ password: `123:${"a".repeat(30)}` }, service(says), () => now));

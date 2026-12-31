@@ -163,7 +163,7 @@ export function SecurityView({data,refresh}:ViewProps) {
   const {run,busy,error} = useAction(refresh)
   const {t} = useI18n()
   const [saved,setSaved] = useState(0)
-  const forest = useMemo<ForestGrantsClient>(()=>({load:api.forestGrants,grant:api.allowForestAgent,revoke:api.revokeForestAgent,decline:api.declineForestAgent}),[api])
+  const forest = useMemo<ForestGrantsClient>(()=>({load:api.forestGrants,grant:api.allowForestAgent,revoke:api.revokeForestAgent,decline:api.declineForestAgent,turn:api.switchForestAgent,choices:api.forestChoices}),[api])
   return <>
     <div className="page">
       <div className="metric-grid">
