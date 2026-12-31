@@ -5937,4 +5937,9 @@ export const ja = {
   "your standing yes to this tool": "このツールへの継続的な許可",
   "your choice of this chat": "このチャットを選んだこと",
   "your connection with this agent": "このエージェントを接続したこと",
+  "Runs with Bypass permissions": "権限の確認を省略した実行",
+  "Took too long": "時間がかかりすぎました",
+  "Not reached": "接続できませんでした",
+  "There was none.": "まだありません。",
+  "Solum sees when such a run began and how it ended, and not what the program did in it. One that was cut off together with Solum is missing here.": "Solum にわかるのは、実行がいつ始まりどう終わったかだけで、その間にプログラムが何をしたかはわかりません。Solum と一緒に中断された実行はここにありません。",
 } satisfies Record<MessageKey, string>

@@ -5935,5 +5935,10 @@ export const en = {
   "your standing yes to this tool": "your standing yes to this tool",
   "your choice of this chat": "your choice of this chat",
   "your connection with this agent": "your connection with this agent",
+  "Runs with Bypass permissions": "Runs with Bypass permissions",
+  "Took too long": "Took too long",
+  "Not reached": "Not reached",
+  "There was none.": "There was none.",
+  "Solum sees when such a run began and how it ended, and not what the program did in it. One that was cut off together with Solum is missing here.": "Solum sees when such a run began and how it ended, and not what the program did in it. One that was cut off together with Solum is missing here.",
 } as const
 export type MessageKey = keyof typeof en

@@ -5937,4 +5937,9 @@ export const ko = {
   "your standing yes to this tool": "이 도구를 계속 쓰도록 허락한 것",
   "your choice of this chat": "이 채팅방을 고른 것",
   "your connection with this agent": "이 에이전트를 연결한 것",
+  "Runs with Bypass permissions": "권한 확인을 건너뛴 실행",
+  "Took too long": "너무 오래 걸림",
+  "Not reached": "연결하지 못함",
+  "There was none.": "아직 없습니다.",
+  "Solum sees when such a run began and how it ended, and not what the program did in it. One that was cut off together with Solum is missing here.": "Solum은 이런 실행이 언제 시작되어 어떻게 끝났는지만 알 수 있고, 그동안 프로그램이 무엇을 했는지는 알 수 없습니다. Solum과 함께 중단된 실행은 여기에 없습니다.",
 } satisfies Record<MessageKey, string>
