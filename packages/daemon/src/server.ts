@@ -3,7 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { isIncognito, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler } from "@solum/core";
-import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
+import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { keepErrors } from "./errorLog.js";
@@ -181,6 +181,7 @@ try {
         stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
+        resumeHome(live);
         // Device sync remains disabled in the grouped product; no background timer is installed.
         // The inbox opens again only as the user has opened it by a press, and with it the address of Tailscale Funnel that they said yes to.
         // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.

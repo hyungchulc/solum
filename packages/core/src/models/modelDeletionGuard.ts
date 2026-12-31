@@ -231,7 +231,7 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
   // What was sent during an answer and goes out by itself. A held one asks the user first.
   if (tableExists(db.sqlite, "home_next")) {
     try {
-      const count = (db.sqlite.prepare("SELECT chosen FROM home_next WHERE state = 'waiting'").all() as Row[]).filter(({ chosen }) => typeof chosen === "string" && matches(chosen, target)).length;
+      const count = (db.sqlite.prepare("SELECT chosen FROM home_next WHERE state <> 'held'").all() as Row[]).filter(({ chosen }) => typeof chosen === "string" && matches(chosen, target)).length;
       if (count) add("home_conversation", "next_message", count);
     } catch { unread.add("home_next.chosen"); }
   }

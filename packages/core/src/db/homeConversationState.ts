@@ -23,7 +23,8 @@ export interface HomeDoing {kind:"web"|"tool"|"reading"|"thinking";name?:string;
 /** A message that was sent while an answer was being made. `joining` goes into the running answer. `held` did not go out by itself, and waits for the person. */
 export interface HomeNext {
  id:string;message:string;onDevice:boolean;modelId?:string;effort?:Effort;files:{id:string;name:string}[];createdAt:string;revision:number;
- state:"waiting"|"joining"|"held";reason?:string|SolumText;
+ /** Offline: the service of its model was not reached, and it goes out once when that can be. */
+ state:"waiting"|"offline"|"joining"|"held";reason?:string|SolumText;
 }
 /** The answer of a turn while it is written, always whole. `at` grows with each change. */
 export interface HomeLive {turn:string;at:number;partial:string;doing?:HomeDoing;ended:boolean}

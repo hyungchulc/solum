@@ -2,6 +2,7 @@ import {
   assembleLiveActivity, finishedWork, Recordings, type LiveActivity, type LiveProject, type LiveWork,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { existingHomeConversation } from "./homeConversation.js";
 import { HttpError } from "./refuse.js";
 import { optString, type Input } from "./validate.js";
 
@@ -44,7 +45,9 @@ function queueWork(ctx: SolumContext): LiveWork[] {
   return ctx.chatQueue.open().filter((item) => item.state !== "held").map((item) => ({
     id: "queue-" + item.id, kind: "queue" as const, agent: modelName(item.modelId ?? item.chosen), model: item.modelId ?? item.chosen,
     task: item.message, status: item.state === "sending" ? "running" as const : "waiting" as const, startedAt: item.createdAt,
-  }));
+  })).concat((existingHomeConversation(ctx)?.store.next.offline() ?? []).map((item) => ({
+    id: "queue-" + item.id, kind: "queue" as const, agent: modelName(item.chosen), model: item.chosen, task: item.message, status: "waiting" as const, startedAt: item.createdAt,
+  })));
 }
 
 function jobWork(ctx: SolumContext): LiveWork[] {
