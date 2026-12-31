@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -73,9 +73,10 @@ import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyApple
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
+import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
-import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
+import { declineForestRead, disableForestRead, enableForestRead, forestChoices, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
 import { connectionGrantsStatus, accountScopedConnectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -173,6 +174,11 @@ export interface SolumContext {
   skills: Skills;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
+  /** Agents on this computer that the user has let in, and Solum in the settings of their programs. */
+  localAgents: LocalAgents;
+  agentEntries: AgentEntries;
+  /** Only in solum-mcp: whom this process is for. Throws when that one is not let in now, and is asked before and after everything it does. */
+  localAgent?: () => LocalAgent;
   inboxServer: InboxServer;
   /** The public address that Solum opens for the inbox. */
   funnel: InboxFunnel;
@@ -425,6 +431,9 @@ export async function createSolumContext(
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
+    const localAgents = new LocalAgents(db), agentEntries = new AgentEntries(db, localAgents, cliPlace, () => MCP_PROGRAM);
+    // The app may have been moved or updated since. A disk that is full now must not keep Solum from starting.
+    if (options.finishRestore) try { localAgents.tidy(); renewLauncher(workspaceDir, MCP_PROGRAM); } catch (error) { console.error(`Agents on this computer may not find Solum: ${(error as Error).message}`); }
     // It opens with the user's press at the exact port and address shown. A start opens only that again, and a restore or another workspace nothing.
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
@@ -433,10 +442,10 @@ export async function createSolumContext(
     });
     const funnel = new InboxFunnel(inbox, () => inboxServer.listening());
     const ctx: SolumContext = {
-      extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
+      extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -562,6 +571,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, disk: unavailable("disk") as DiskSpace, sync: unavailable("sync") as FolderSync,
     scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
+    localAgents: unavailable("localAgents") as LocalAgents, agentEntries: unavailable("agentEntries") as AgentEntries,
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     cliPlace: unavailable("cliPlace") as CliPlace,
@@ -3365,6 +3375,11 @@ const ROUTES: Route[] = [
   // This one asks servers on the internet, so another website must not start it either.
   route("POST", "/api/inbox/check", startsPrograms(checkInbox)),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
+  route("GET", "/api/local-agents", ({ ctx }) => ctx.agentEntries.state()),
+  route("POST", "/api/local-agents", decidesAccess(addLocalAgent)),
+  route("DELETE", "/api/local-agents/:id", removeLocalAgent),
+  route("POST", "/api/local-agents/entries/preview", startsPrograms(previewAgentEntry)),
+  route("POST", "/api/local-agents/entries/apply", startsPrograms(applyAgentEntry)),
   route("POST", "/api/inbox/agents", addInboxAgent),
   route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the user's own note on", (inbox, id, _name, _ctx, body) => {
     const note = optString(body, "note");
@@ -3859,6 +3874,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
   route("POST", "/api/recovery/errors", noteAppError),
   // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.
+  route("GET", "/api/forest-grants/choices", ({ ctx, signal }) => forestChoices({ ctx, signal })),
   route("GET", "/api/forest-grants", ({ ctx }) => forestGrantStatus(ctx)),
   route("PUT", "/api/forest-grants/:agentId", grantForestRead),
   route("POST", "/api/forest-grants/revoke-all", revokeAllForestReads),

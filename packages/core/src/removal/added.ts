@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { AgentEntries } from "../extensions/agentEntries.js";
 import type { AddedEntry, Extensions, TakenEntry } from "../extensions/extensions.js";
 import type { Skills } from "../extensions/skills.js";
 import { told } from "../texts.js";
@@ -14,7 +15,7 @@ export class AddedEntries {
   /** One at a time, so that a second window with the same list gets to know that it is an old one. */
   private last: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly extensions: Extensions, private readonly skills: Skills) {}
+  constructor(private readonly extensions: Extensions, private readonly skills: Skills, private readonly agents: AgentEntries) {}
 
   async list(): Promise<AddedList> {
     const { entries, digest } = await this.look();
@@ -28,14 +29,14 @@ export class AddedEntries {
       if (now.digest !== digest) throw told(Error, "Stale list: what Solum has added to other programs, or a file of theirs, has changed since you looked. So nothing was taken out now. Look at the list again.");
       if (!going.length) throw told(TypeError, "There is nothing here that Solum can take out.");
       allow(going);
-      return [...await this.extensions.takeOut(now.servers), ...await this.skills.takeOut(now.skills)];
+      return [...await this.extensions.takeOut(now.servers), ...await this.skills.takeOut(now.skills), ...await this.agents.takeOut(now.agents)];
     });
     this.last = run.catch(() => {});
     return run;
   }
 
   private async look() {
-    const servers = await this.extensions.added(), skills = await this.skills.added(), all = [...servers, ...skills];
-    return { servers, skills, entries: all.map(({ entry }) => entry), digest: createHash("sha256").update(JSON.stringify(all)).digest("hex") };
+    const servers = await this.extensions.added(), skills = await this.skills.added(), agents = await this.agents.added(), all = [...servers, ...skills, ...agents];
+    return { servers, skills, agents, entries: all.map(({ entry }) => entry), digest: createHash("sha256").update(JSON.stringify(all)).digest("hex") };
   }
 }

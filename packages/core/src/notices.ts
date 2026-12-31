@@ -54,8 +54,8 @@ export type Notice = {
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
-  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
-  | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
+  | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
+  | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true; /** Of this computer, with its key. */ onThisComputer?: true }
   /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
   | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
   /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
@@ -251,9 +251,9 @@ export class Notices {
     const asks = new AgentAsks(this.db, () => now.getTime());
     asks.settle();
     const [last, ...more] = asks.expired(), same = last?.agent && more.every(({ agent }) => agent === last.agent);
-    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), tool: last.tool, expired: 1 + more.length }] : [];
-    return [...expired, ...[...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
-      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
+    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), ...(same && last.known && more.every(({ known }) => known) && { known: true as const }), tool: last.tool, expired: 1 + more.length }] : [];
+    return [...expired, ...[...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, known, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), ...(known && { known }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
   }
 
   /**
@@ -264,9 +264,10 @@ export class Notices {
     const asks = new ForestReadGrants(this.db).listPrompts().filter(({ state }) => state === "asked");
     if (!asks.length) return [];
     const { sqlite } = this.db;
-    const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
+    const idsOf = (table: "inbox_agents" | "local_agents") => new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table) ? sqlite.prepare(`SELECT id FROM ${table}`).all().map(({ id }) => id as string) : []);
+    const inbox = idsOf("inbox_agents"), local = idsOf("local_agents");
     // With the time, because one that asks again after its permission has expired is news again.
-    return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
+    return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) ? { viaInbox: true as const } : local.has(agentId) && { onThisComputer: true as const }) }));
   }
 
   private passwords(now: Date): Fresh[] {
