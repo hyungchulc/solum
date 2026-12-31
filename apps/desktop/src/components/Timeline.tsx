@@ -5,7 +5,7 @@ import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
-  appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
+  appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type SpacePause, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
 import { formatShortcut, matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { isImeEvent } from '../commandPalette'
@@ -34,7 +34,8 @@ interface Place { history: TimelineWindow; index: number; shift: number }
 export function joinHistory({ history, index, shift }: Place, part: TimelineWindow, side: 'older' | 'newer', kept = KEPT): Place {
   const older = side === 'older'
   let frames = older ? [...part.frames, ...history.frames] : [...history.frames, ...part.frames]
-  const next = { older: older ? part.older : history.older, newer: older ? history.newer : part.newer }
+  const known = new Map([...history.pauses ?? [], ...part.pauses ?? []].map(pause => [pause.from, pause]))
+  const next = { older: older ? part.older : history.older, newer: older ? history.newer : part.newer, ...(known.size && { pauses: [...known.values()].sort((a, b) => a.from - b.from) }) }
   if (older) index += part.frames.length
   if (frames.length > kept) {
     if (older) { frames = frames.slice(0, kept); next.newer = true }
@@ -246,7 +247,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   })
   const move = (pixels: number) => {
     setNote('')
-    setPlace(now => now && { ...now, ...moveStrip(now.history.frames, now.index, now.shift + pixels, SIZES) })
+    setPlace(now => now && { ...now, ...moveStrip(now.history.frames, now.index, now.shift + pixels, { ...SIZES, pauses: now.history.pauses }) })
   }
   const settle = () => { setMoving(false); setPlace(now => now && { ...now, shift: 0 }) }
   const goToDay = (value: string) => {
@@ -284,7 +285,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     return () => { clearTimeout(wait); surface.removeEventListener('wheel', wheel) }
   }, [nativeOverlay])
 
-  const items = useMemo(() => place ? stripAround(place.history.frames, place.index, place.shift, width / 2, SIZES) : [], [place, width])
+  const items = useMemo(() => place ? stripAround(place.history.frames, place.index, place.shift, width / 2, { ...SIZES, pauses: place.history.pauses }) : [], [place, width])
   const onPointerDown = (event: PointerEvent) => {
     if (event.button) return
     drag.current = { x: event.clientX, far: 0 }
@@ -329,6 +330,11 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     const [amount, unit] = ms < 3_600_000 ? [ms / 60_000, 'minute'] : ms < 86_400_000 ? [ms / 3_600_000, 'hour'] : [ms / 86_400_000, 'day']
     return new Intl.NumberFormat(locale, { style: 'unit', unit: unit as string, unitDisplay: 'long', maximumFractionDigits: 0 }).format(amount as number)
   }
+  const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  const pausedText = ({ from, until }: SpacePause) => until === undefined ? t('The disk has been almost full since {from}, so Solum captures nothing until there is room.', { from: moment.format(from) })
+    : t('The disk was almost full from {from} until {until}, so Solum captured nothing then.', { from: moment.format(from), until: moment.format(until) })
+  /** After the newest capture there is no gap to name yet, so it is said above. */
+  const pausedNow = atNewest ? place?.history.pauses?.find(({ until = Infinity }) => current && until > current.at) : undefined
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); if (drawing) setDrawing(false); else tryClose() }}>
@@ -343,7 +349,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
         <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
       </span>
     </div>
-    <p className="timeline-note" role="status">{note}</p>
+    <p className="timeline-note" role="status">{[note, pausedNow && pausedText(pausedNow)].filter(Boolean).join(' ')}</p>
     {!!problem && <div className="refresh-error" role="alert"><span>{t('The timeline could not be loaded.')} {errorMessage(problem.error)}</span><button type="button" className="btn" onClick={problem.again}>{t('Retry')}</button></div>}
     <div className="timeline-stage">
 
@@ -365,7 +371,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = undefined; settle() }}>
       {items.map(item => {
-        if (item.kind === 'gap') return <span key={'gap ' + frames[item.after]!.id} className="timeline-gap" style={{ '--x': item.x + 'px' } as CSSProperties} title={t('Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.')}>{t('{time} without captures', { time: span(item.ms) })}</span>
+        if (item.kind === 'gap') return <span key={'gap ' + frames[item.after]!.id} className="timeline-gap" style={{ '--x': item.x + 'px' } as CSSProperties} title={item.pause ? pausedText(item.pause) : t('Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.')}>{[item.pause && t('Disk almost full'), (!item.pause || item.ms > SIZES.gapMs) && t('{time} without captures', { time: span(item.ms) })].filter(Boolean).join(': ')}</span>
         const frame = frames[item.index]!
         return <div key={frame.id} className="timeline-frame" data-current={item.index === index || undefined} style={{ '--x': item.x + 'px', '--app': appLook(frame.app, frame.bundleId).color } as CSSProperties} title={appName(frame)}>
           <div className="timeline-small"><FramePicture frame={frame} thumbnail={thumbnail}/></div>
