@@ -19,7 +19,7 @@ import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
 import { CalendarError, digest, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
 import { momentOf, occurrencesOf, type Occurrence } from "./recurrence.js";
 import { guestsIn, openFile, type Guest } from "./rows.js";
-import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
+import { TaskLists, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_accounts (
@@ -193,6 +193,9 @@ export class Calendars {
       taskLists: this.taskLists.of(row.id as string).map((list) => ({ ...list, tells: this.due.tells(list.id) })),
     }));
   }
+
+  /** What new tasks can be of, for the choice which list they go to. */
+  taskPlaces(): TaskPlace[] { return this.taskLists.allPlaces(); }
 
   get(id: string): CalendarAccountInfo | null { return this.list().find((one) => one.id === id) ?? null; }
 

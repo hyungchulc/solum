@@ -142,6 +142,10 @@ connected before shows them after **Look for new calendars**. There are three ch
 3. **Put new tasks into this list.** For one list at most, and only for tasks that are made from then on. Tasks that were read from elsewhere
    do not go there. When another list of the same account is chosen, what still waits goes there.
 
+**New tasks of a project or a saved view** can have a list of their own, once that list may be written to: choose it under the list. It counts for tasks that are made from then on, and each project or view has one list.
+A new task goes to exactly one list: where the one before it in its series is, then the one of its project (when it is part of one), then the one of a view that shows it at that moment, and then the one that takes new tasks.
+A task that is in a list already stays there. Whoever takes the writing back from a list takes this back too, and so does a restore.
+
 `packages/core/src/reminders/reminders.ts` plans each pass, `calendar/tasks.ts` is its CalDAV provider, and `calendar/taskLists.ts`
 keeps which task is which record and carries the plan out.
 
@@ -206,6 +210,7 @@ calendar was read last, and so do its events where a model, an agent or a paired
 | `calendar_event_facts` | how many guests an event names, and whether Solum understands all of it | stays behind |
 | `calendar_changes` | what a person has changed in events that repeat or have guests, with the file before and after, for a day | stays behind |
 | `calendar_task_lists` | name, what the user has allowed, the mark of the server | without addresses and marks |
+| `calendar_task_places` | which list the new tasks of a project or a view go to | all |
 | `calendar_tasks` | which task is which record, ETags, digests of the fields, and answers about deleted ones | which task is which record |
 
 All of them are in a backup. The password folder goes with the workspace when Solum is removed.
@@ -266,6 +271,6 @@ account. It is strict, because such a file may be written back:
 - Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
-  are upgraded on an iPhone, so use a list of Fastmail, Nextcloud or another server. Which view of One DB goes with which list cannot be chosen, and
-  subtasks and tags stay at the server.
+  are upgraded on an iPhone, so use a list of Fastmail, Nextcloud or another server.
+  Subtasks and tags stay at the server.
 - No real server has been tried. The tests have a stand-in on this computer that answers as the RFCs say.

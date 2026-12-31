@@ -72,7 +72,7 @@ it('asks what should happen to the events before it removes a calendar',async()=
 })
 
 it('reads a task list, writes to it and puts new tasks there only after a choice for each, and asks about one deleted task at a time',async()=>{
-  const list:TaskListInfo = {id:'l',name:'Errands',chosen:false,writes:false,readonly:false,takesNew:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[]}
+  const list:TaskListInfo = {id:'l',name:'Errands',chosen:false,writes:false,readonly:false,takesNew:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[],places:[]}
   const answer = (...changes:Partial<TaskListInfo>[]) => ({account:{...account,taskLists:changes.map(change=>({...list,...change}))}})
   api.calendars.mockResolvedValue({accounts:[answer({},{id:'s',name:'Shared',chosen:true,readonly:true}).account]})
   show()
@@ -96,7 +96,7 @@ it('reads a task list, writes to it and puts new tasks there only after a choice
 })
 
 it('tells of what is in a calendar, a list or a subscription only after a choice, whatever else is allowed there',async()=>{
-  const list = {id:'l',name:'Errands',chosen:true,writes:false,readonly:false,takesNew:false,tells:false,tasks:3,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[]}
+  const list = {id:'l',name:'Errands',chosen:true,writes:false,readonly:false,takesNew:false,tells:false,tasks:3,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[],places:[]}
   const feed:CalendarAccountInfo = {...account,id:'f',kind:'ics',name:'Feed',calendars:[{...one,id:'g',name:'Feed',chosen:true}]}, both:CalendarAccountInfo = {...account,calendars:[{...one,chosen:true,readonly:true}],taskLists:[list]}
   api.calendars.mockResolvedValue({accounts:[both,feed]})
   show()
@@ -147,4 +147,20 @@ it('is where a notice about this account leads, and not where one of another or 
   expect([await led('calendar','other'),openedConnection.get()]).toEqual(['Fastmail',undefined])
   expect(await led('mcp','k')).toBeNull()
   expect([await led('calendar','k',60_000),openedConnection.get()]).toEqual([null,undefined])
+})
+
+it('chooses which projects and views have their new tasks in a list, once it may be written to',async()=>{
+  const house={place:'project:p',kind:'project' as const,name:'House'}, work={place:'view:v',kind:'view' as const,name:'Work'}
+  const list={id:'l',name:'Errands',chosen:true,writes:true,readonly:false,takesNew:false,tells:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[],places:[house]}, other={...account,id:'o',name:'Other',taskLists:[{...list,id:'m',name:'Their list',places:[work]}]}
+  api.calendars.mockResolvedValue({accounts:[{...account,taskLists:[list,{...list,id:'n',name:'Read only',writes:false}]},other],places:[house,work]})
+  show()
+  const group=within(await screen.findByRole('group',{name:'Errands'}))
+  expect([within(screen.getByRole('group',{name:'Read only'})).queryByRole('combobox'),group.getAllByRole('option').map(({textContent})=>textContent)]).toEqual([null,['Choose a project or a view…','View: Work']])
+  api.changeCalendar.mockResolvedValueOnce({account:{...account,taskLists:[{...list,places:[house,work]}]}})
+  await act(async()=>{ fireEvent.change(group.getByRole('combobox'),{target:{value:'view:v'}}) })
+  expect(api.changeCalendar).toHaveBeenLastCalledWith('k',{taskList:'l',place:'view:v',on:true})
+  expect(within(screen.getByRole('group',{name:'Their list'})).queryByRole('button',{name:'Remove Work'})).toBeNull()
+  api.changeCalendar.mockResolvedValueOnce({account:{...account,taskLists:[{...list,places:[work]}]}})
+  await click('Remove House')
+  expect(api.changeCalendar).toHaveBeenLastCalledWith('k',{taskList:'l',place:'project:p',on:false})
 })

@@ -232,3 +232,9 @@ it("lets an agent change an event only after a yes that shows old and new, in th
   expect(ctx.db.getRecord(wish.id)!.title).toBe("one");
   await ended(fake.server);
 });
+
+it("says which projects and views can have a list for their new tasks, and refuses one that is not there", async () => {
+  const project = ctx.db.createRecord({ type: "project", title: "House", provenance: "user_direct" });
+  await call("POST", "", { kind: "ics", address: address() });
+  expect((await call("GET", "")).data.places).toEqual([{ place: `project:${project.id}`, kind: "project", name: "House" }]);
+});

@@ -2870,6 +2870,11 @@ async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
       authorizeUserAction(ctx, "settings_change", `${missing === "keep" ? "keep" : "put into the trash"} the ${one.missing} ${what} that are missing in ${where}`);
       return change({ missing });
     }
+    if (tasks && body.place !== undefined) {
+      const place = reqString(body, "place"), on = optBoolean(body, "on") ?? true;
+      authorizeUserAction(ctx, "settings_change", `${on ? "put" : "put no"} new tasks of the ${place.replace(":", " ")} into ${where}`);
+      return ctx.calendars.changeTasks(id, one.id, { place, on });
+    }
     // One at a time. Its title is not the log's business, so it is named by its id here.
     const kind = tasks ? "task" : "event", record = found(one.asks.find(({ id: asked }) => asked === reqString(body, kind)), tasks ? "Task" : "Event").id, there = reqEnum(body, "there", ["delete", "keep"] as const);
     authorizeUserAction(ctx, there === "delete" ? "delete_record" : "settings_change", `${there} the ${kind} ${record} in ${where}`);
@@ -3147,7 +3152,7 @@ const managedTask = (handler: (task:TaskLifecycle,call:RouteCall)=>unknown):Hand
 };
 
 const ROUTES: Route[] = [
-  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list() })),
+  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list(), places: ctx.calendars.taskPlaces() })),
   route("POST", "/api/calendars", startsPrograms(async (call) => ({ account: await addCalendar(call) }))),
   route("PATCH", "/api/calendars/:id", startsPrograms(async (call) => ({ account: found(await changeCalendar(call), "Calendar") }))),
   route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { CalendarSync } from 'lucide-react'
-import { type CalendarAccountInfo, type TaskListChange, type TaskListInfo } from '../api'
+import { CalendarSync, X } from 'lucide-react'
+import { type CalendarAccountInfo, type TaskListChange, type TaskListInfo, type TaskPlace } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { useLedHere } from '../openedConnection'
@@ -61,7 +61,7 @@ const WORDS = {
 type Choice = {chosen:boolean}|{tells:boolean}|{writes:boolean}|{takesNew:boolean}|{missing:'trash'|'keep'}|{asked:string;there:'delete'|'keep'}
 
 /** That Solum reads it, that it tells when something in it is due, that it writes to it, and that new ones go there are choices of their own, and each is off at first. */
-function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'>&{tells:boolean}; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
+function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'|'places'>&{tells:boolean}; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
   const {t} = useI18n(), {name} = place, words = WORDS[kind]
   const tick = (label:string,checked:boolean,set:(on:boolean)=>void,off=false) => <label className="flex items-center gap-2 ml-6"><input type="checkbox" checked={checked} disabled={off} onChange={e=>set(e.target.checked)}/><span className="break-words min-w-0">{label}</span></label>
   return <div className="space-y-1" role="group" aria-label={name}>
@@ -86,15 +86,27 @@ function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS;
   </div>
 }
 
-function TaskList({list,busy,change}:{list:CalendarAccountInfo['taskLists'][number]; busy:boolean; change:(what:TaskListChange|{tells:boolean})=>void}) {
+/** Which projects and saved views have their new tasks in this list, whichever list takes the others. */
+function ListPlaces({list,places,busy,change}:{list:Pick<TaskListInfo,'places'>; places:TaskPlace[]; busy:boolean; change:(what:{place:string;on:boolean})=>void}) {
+  const {t} = useI18n(), others = places.filter(one=>!list.places.some(({place})=>place===one.place)), name = ({kind,name}:TaskPlace) => t(kind==='project'?'Project: {name}':'View: {name}',{name})
+  if (!others.length && !list.places.length) return null
+  return <div className="ml-6 space-y-1">
+    {!!others.length && <label className="block space-y-1"><span>{t('New tasks of these go here')}</span><select className="field" value="" disabled={busy} onChange={e=>change({place:e.target.value,on:true})}>
+      <option value="">{t('Choose a project or a view…')}</option>{others.map(one=><option key={one.place} value={one.place}>{name(one)}</option>)}</select></label>}
+    {!!list.places.length && <div className="flex flex-wrap gap-2">{list.places.map(one=><span key={one.place} className="chip break-words">{name(one)}<button type="button" disabled={busy} aria-label={t('Remove {name}',{name:one.name})} onClick={()=>change({place:one.place,on:false})}><X/></button></span>)}</div>}
+  </div>
+}
+
+function TaskList({list,places,busy,change}:{list:CalendarAccountInfo['taskLists'][number]; places:TaskPlace[]; busy:boolean; change:(what:TaskListChange|{tells:boolean})=>void}) {
   const {t} = useI18n()
   return <Place kind="tasks" place={list} count={list.tasks} busy={busy} change={what=>change('asked' in what?{task:what.asked,there:what.there}:what)}>
+    {list.writes && !list.readonly && <ListPlaces list={list} places={places} busy={busy} change={change}/>}
     {!!list.unread && <p className="muted">{t('Tasks that Solum could not read: {count}. What was here of them stays as it was.',{count:list.unread})}</p>}
     {!!list.withheld && <p className="muted">{t('Tasks that your exclusion rules keep out, or whose notes they keep out: {count}',{count:list.withheld})}</p>}
   </Place>
 }
 
-function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; changed:(account:CalendarAccountInfo)=>void; removed:()=>void}) {
+function AccountCard({account,places,changed,removed}:{account:CalendarAccountInfo; places:TaskPlace[]; changed:(account:CalendarAccountInfo)=>void; removed:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction(), {problem,calendars,taskLists} = account
   const [leaving,setLeaving] = useState(false), [secret,setSecret] = useState<string>()
   const change = (key:string,what:Parameters<typeof api.changeCalendar>[1]) => run(key,async()=>changed((await api.changeCalendar(account.id,what)).account))
@@ -116,7 +128,7 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
       {!calendars.length && <p className="muted">{t('There is no calendar with events in this account.')}</p>}
     </fieldset>}
     {!!taskLists.length && <fieldset className="space-y-2"><legend className="mb-1">{t('Task lists')}</legend>
-      {taskLists.map(list=><TaskList key={list.id} list={list} busy={!!busy} change={what=>void change('tasks',{taskList:list.id,...what})}/>)}
+      {taskLists.map(list=><TaskList key={list.id} list={list} places={places} busy={!!busy} change={what=>void change('tasks',{taskList:list.id,...what})}/>)}
     </fieldset>}
     {subscription && <p className="muted">{t('Events: {count}',{count:sum('events')})}</p>}
     {subscription && calendars.filter(one=>one.chosen).map(one=><label key={one.id} className="flex items-center gap-2"><input type="checkbox" checked={one.tells} disabled={!!busy} onChange={e=>void change('choose',{calendar:one.id,tells:e.target.checked})}/><span>{t(WORDS.events.tells)}</span></label>)}
@@ -142,24 +154,26 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
 /** Calendars of other programs that Solum reads into One DB, and writes to where the user has allowed it. */
 export function CalendarAccounts() {
   const api = useApi(), {t} = useI18n()
-  const [accounts,setAccounts] = useState<CalendarAccountInfo[]>(), [error,setError] = useState('')
+  const [accounts,setAccounts] = useState<CalendarAccountInfo[]>(), [places,setPlaces] = useState<TaskPlace[]>([]), [error,setError] = useState('')
   const reading = !!accounts?.some(({running})=>running)
   useEffect(()=>{
     let here = true
-    const look = () => void api.calendars().then(({accounts})=>{ if (here) { setAccounts(accounts);setError('') } },failure=>{ if (here) setError(errorMessage(failure)) })
+    const look = () => void api.calendars().then(({accounts,places=[]})=>{ if (here) { setAccounts(accounts);setPlaces(places);setError('') } },failure=>{ if (here) setError(errorMessage(failure)) })
     look()
     // It ends by itself, and then the effect runs once more and the last look is the result.
     const timer = reading ? setInterval(look,LOOK_MS) : undefined
     return ()=>{ here = false;clearInterval(timer) }
   },[api,reading])
-  const changed = (next:CalendarAccountInfo) => setAccounts(list=>list?.map(item=>item.id===next.id?next:item))
+  // Each project and view has one list, so one that has it now takes it from the others.
+  const changed = (next:CalendarAccountInfo) => { const taken = new Set(next.taskLists.flatMap(({places})=>places.map(({place})=>place)))
+    setAccounts(list=>list?.map(item=>item.id===next.id?next:{...item,taskLists:item.taskLists.map(one=>({...one,places:one.places.filter(({place})=>!taken.has(place))}))})) }
   return <section className="space-y-3">
     <h2>{t('Calendars')}</h2>
     <p className="muted">{t('Events of your other calendars come into One DB and stay up to date. While Solum only reads a calendar, what you change in an event stays here, and is replaced once that very thing changes there. In an account, you can let Solum write your changes to a calendar, also the ones that you have made before.')}</p>
     <p className="muted">{t('An account can have task lists too. They come in as tasks. Solum changes something there only in a list where you have allowed it.')}</p>
     {error && <p role="alert">{error}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
-      {accounts?.map(account=><AccountCard key={account.id} account={account} changed={changed} removed={()=>setAccounts(list=>list?.filter(({id})=>id!==account.id))}/>)}
+      {accounts?.map(account=><AccountCard key={account.id} account={account} places={places} changed={changed} removed={()=>setAccounts(list=>list?.filter(({id})=>id!==account.id))}/>)}
       <AddCalendar added={account=>setAccounts(list=>[...list??[],account])}/>
     </div>
   </section>

@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Devices } from "../adapters/devices.js";
 import { OneDb } from "../db/oneDb.js";
+import { setPartOf } from "../db/recordLinks.js";
+import { DEFAULT_VIEW } from "../db/recordViews.js";
+import { SavedViews } from "../db/savedViews.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
@@ -467,4 +470,35 @@ it("shows the alarm of a task, follows it there, and keeps it when the task goes
   fake.put("a", fake.text("a")!.replace("T094500Z", "T090000Z")); fake.put("b", todo("b", "Bins", "DUE;VALUE=DATE:20300110"));
   await sync();
   expect([named("Milk").properties.alarms, "alarms" in named("Bins").properties, fake.writes.length]).toEqual(["60", false, 1]);
+});
+
+it("puts new tasks of a project or a view into the list that was chosen for them, and all others where they went before", async () => {
+  const project = db.createRecord({ type: "project", title: "House", provenance: "user_direct" }), view = new SavedViews(db).create("Work", { ...DEFAULT_VIEW, tags: ["work"] });
+  const made = (title: string, more: Partial<Parameters<OneDb["createRecord"]>[0]> = {}, part = false) => { const record = db.createRecord({ type: "task", title, provenance: "user_direct", ...more }); if (part) setPartOf(db, record.id, project.id, true); return record.id; };
+  await connect(READ, WRITE);
+  await expect(calendars.changeTasks(account, list("Both").id, { place: `view:${view.id}`, on: true })).rejects.toThrow("cannot write to this list");
+  for (const change of [READ, WRITE]) await set(change, "Both");
+  await expect(calendars.changeTasks(account, list("Both").id, { place: "project:nobody", on: true })).rejects.toThrow("Stale choice");
+  expect(calendars.taskPlaces()).toEqual([{ place: `project:${project.id}`, kind: "project", name: "House" }, { place: `view:${view.id}`, kind: "view", name: "Work" }]);
+  const old = made("From before", {}, true);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await set({ place: `project:${project.id}`, on: true }, "Both");
+  expect(list("Both").places).toEqual([{ place: `project:${project.id}`, kind: "project", name: "House" }]);
+  const paint = made("Paint", {}, true), loose = made("Loose"), where = () => [...fake.files.keys()].sort();
+  await sync(); await sync();
+  // Without a list for all the others, only what was chosen goes anywhere.
+  expect(where()).toEqual([`/c/both/${paint}.ics`]);
+  await set({ place: `view:${view.id}`, on: true }); await set(NEW, "Both");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const memo = made("Memo", { tags: ["work"] }), both = made("Both ways", { tags: ["work"] }, true), other = made("Other"), weekly = made("Weekly", { tags: ["work"], dueAt: "2030-01-05", repeat: { rule: "FREQ=WEEKLY" } });
+  await sync(); await sync();
+  expect(where()).toEqual([`/c/both/${paint}.ics`, `/c/both/${both}.ics`, `/c/both/${other}.ics`, `/c/todo/${memo}.ics`, `/c/todo/${weekly}.ics`].sort());
+  // The next one of a series stays with the one before it, also when it fits the view no more.
+  db.updateRecord(weekly, { tags: [] }, "desktop_ui"); db.updateRecord(weekly, { status: "done" }, "desktop_ui");
+  await sync();
+  const next = tasks().find(({ title, id }) => title === "Weekly" && id !== weekly)!;
+  expect(where()).toContain(`/c/todo/${next.id}.ics`);
+  // Whoever takes the writing back has taken this back as well.
+  await set({ writes: false }); await set(WRITE);
+  expect([list().places, list("Both").places.length, [old, loose].some((id) => where().join().includes(id))]).toEqual([[], 1, false]);
 });

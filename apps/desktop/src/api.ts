@@ -75,7 +75,7 @@ import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../.
 import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
 import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
-import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
+import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
@@ -222,6 +222,7 @@ export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:Agen
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { TaskPlace }
 export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
 export interface CalendarGuests {guests:Guest[];digest:string}
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput, RepeatScope, TaskRepeat }
@@ -863,7 +864,8 @@ export const api = {
   changeCalendarEvent: (key:string,change:{op:'edit'|'delete';scope:RowScope;changes?:UpdateRecordInput;seen?:UpdateRecordInput;guests?:string}) => request<{record:OneDbRecord|null;change:CalendarChangeInfo|null}>('records/'+id(key)+'/calendar','POST',change,undefined,ASKED),
   calendarChangeGuests: (key:string) => request<CalendarGuests>('calendar-changes/'+id(key)+'/guests','POST',{},undefined,ASKED),
   undoCalendarChange: (key:string,guests?:string) => request<{undone:boolean;change:CalendarChangeInfo|null}>('calendar-changes/'+id(key)+'/undo','POST',{...(guests&&{guests})},undefined,ASKED),
-  calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
+  /** `places` are the projects and saved views whose new tasks can have a list of their own. */
+  calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[]}>('calendars'),
   addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
   changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),

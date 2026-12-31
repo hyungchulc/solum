@@ -142,6 +142,8 @@ export const EXPORTED: Record<string, Kept> = {
   calendar_writes: { file: "calendar-writing", plain: "calendar_id new_since", flags: "writes readonly", not: "missing missing_go" },
   // The lists of tasks, what the user has allowed for each, and which task became which record.
   calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
+  // Which list the new tasks of a project or a view go to.
+  calendar_task_places: { file: "calendar-task-places", plain: "place list_id since" },
   calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
   // The calendars and lists of which Solum tells when something in them is due.
   due_sources: { file: "reminders-from", plain: "id since" },
