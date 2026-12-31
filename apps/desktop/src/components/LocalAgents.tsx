@@ -11,7 +11,7 @@ import { CopyText, Disclosure, StatusPill, errorMessage, stamp, useAction, type 
 type Program = LocalAgentsState['programs'][number]
 const LOOK_MS = 10_000
 
-/** One press from the row of an agent to what it may read and do (#524). */
+/** One press from the row of an agent to what it may read and do (issue 524). */
 function AgentRights({ agentId, name, workspaceKey }: { agentId: string; name: string; workspaceKey?: string }) {
   const api = useApi(), { t } = useI18n(), [open, setOpen] = useState(false)
   const client = useMemo<ForestGrantsClient>(() => ({

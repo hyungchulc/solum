@@ -146,7 +146,7 @@ export interface ForestGrantsCardProps {
   workspaceKey?: string
   /** Accessible name of the region and its visible heading. */
   heading?: string
-  /** Shows only this agent's permission and question, for the row of an agent on this computer (#947). */
+  /** Shows only this agent's permission and question, for the row of an agent on this computer (issue 947). */
   onlyAgentId?: string
 }
 
