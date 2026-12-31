@@ -66,7 +66,8 @@ afterEach(async () => {
   const gone = once(daemon, 'exit')
   daemon.kill('SIGKILL'); await gone
   vi.unstubAllGlobals(); vi.restoreAllMocks()
-  rmSync(dir, { recursive: true, force: true })
+  // On Windows a program that has just ended still holds its folder for a moment.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 const open = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Home', level: 1 }) }
