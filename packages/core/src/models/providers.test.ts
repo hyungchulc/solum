@@ -456,8 +456,28 @@ describe("a service that is not reached", () => {
       { result: "API Error: Connection error." }, { result: "Unable to connect to API. Check your internet connection" }, { result: "No internet route — check your connection or VPN (EHOSTUNREACH)" },
       { result: "Here is the first half. API Error: Unable to connect to API (ENOTFOUND)" },
     ]) expect(await proof("claude", print(ended(extra))), JSON.stringify(extra)).toBe(false);
-    // Something came before the result, or there is none.
-    expect(await proof("claude", print({ type: "system", subtype: "init" }, ended({})))).toBe(false);
+    // Its documentation says that the start line is the first one of every run, before anything is sent, that each further try has a line of
+    // its own, and that Claude Code writes the error as a message too. So these two alone are no sign of an answer.
+    const init = { type: "system", subtype: "init", model: "opus", tools: [] }, { result: words } = ended({});
+    const said = (more: object = {}, content: object[] = [{ type: "text", text: words }]) => ({ type: "assistant", error: "unknown", message: { content, usage: { input_tokens: 0 } }, ...more });
+    for (const before of [[init], [init, said()], [said()]]) expect(await proof("claude", print(...before, ended({}))), JSON.stringify(before)).toBe(true);
+    expect(await proof("claude", print(init, said(), ended({})), false)).toBe(false);
+    for (const before of [
+      // It tried again by itself, or something of an answer, a tool, the service or an earlier start is there.
+      [init, { type: "system", subtype: "api_retry", attempt: 1, error_status: null }], [init, { type: "system", subtype: "api_retry", attempt: 1, error_status: 503 }, said()],
+      [init, said({ error: undefined })], [init, said({ error: "rate_limit" })], [init, said({}, [{ type: "text", text: "Half an answer" }])], [init, said({}, [{ type: "thinking", thinking: "" }, { type: "text", text: words }])],
+      [init, said({ message: { content: [{ type: "text", text: words }], usage: { input_tokens: 9 } } })], [init, said(), said()], [init, init], [said(), init],
+      [init, { type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch" }] } }], [init, { type: "rate_limit_event" }], [{ type: "system", subtype: "status" }],
+    ]) expect(await proof("claude", print(...before, ended({}))), JSON.stringify(before)).toBe(false);
+    // The same start before a connection that broke, a timeout and an answer with an error.
+    for (const result of ["Connection dropped (ECONNRESET)", "Unable to connect to API (ETIMEDOUT)", "Request timed out. Check your internet connection and proxy settings", "API Error: 503 Service Unavailable", "No response from API (waited 3m)"]) {
+      install("claude", print(init, ended({ result })));
+      expect(nobodyGot(await askModel("claude", request, { once: true }).catch((reason: unknown) => reason)), result).toBe(false);
+    }
+    // A stream that stood still is given up after minutes, and may be asked for once more.
+    for (const extra of [{ duration_ms: 185_000 }, { ttft_ms: 900 }]) expect(await proof("claude", print(init, ended(extra))), JSON.stringify(extra)).toBe(false);
+    expect(await proof("claude", "console.log('Something else');" + print(init, ended({})))).toBe(false);
+    expect(await proof("claude", print(ended({}), init))).toBe(false);
     expect(await proof("claude", 'console.error("connect ECONNREFUSED 160.79.104.10:443"); process.exitCode = 1;')).toBe(false);
     // Codex says this too when the connection broke off after it had sent everything.
     expect(await proof("codex", print({ type: "thread.started" }, { type: "turn.started" }, { type: "turn.failed", error: { message: "getaddrinfo ENOTFOUND chatgpt.com" } }))).toBe(false);

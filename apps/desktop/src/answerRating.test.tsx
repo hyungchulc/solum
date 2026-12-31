@@ -99,10 +99,10 @@ it('offers no pages where none are known, and only this computer for a question 
 it('lists what was rated down with what it was made from, and saves the file only on a press', async () => {
   const answer: RatedAnswer = { id: 'r', conversationId: 'c', turnId: 7, rating: 'down', reason: 'wrong', model: 'claude', createdAt: '2026-12-29T01:00:00Z', updatedAt: '2026-12-29T01:00:00Z', chat: 'Birds', question: 'When does it fly?', answer: 'On **Monday**.', context: ['It flies on Friday.'], pages: ['03-mtm/heron.md'], onDevice: false }
   vi.spyOn(api, 'ratedAnswers').mockResolvedValue({ answers: [answer] })
-  const file = vi.spyOn(api, 'exportRated').mockResolvedValue({ jsonl: '{}\n' }), names: string[] = []
+  const file = vi.spyOn(api, 'exportRated').mockResolvedValue({ jsonl: '{}\n' }), open = vi.fn(), close = vi.fn(), names: string[] = []
   URL.createObjectURL = vi.fn(() => 'blob:x'); URL.revokeObjectURL = vi.fn()
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
-  render(<RatedAnswers models={models} close={() => {}}/>)
+  render(<RatedAnswers models={models} open={open} close={close}/>)
   expect(await screen.findByText('When does it fly?')).toBeTruthy()
   expect(screen.getByText(/^Claude · .* · It is wrong$/)).toBeTruthy()
   expect(screen.getByText('It flies on Friday.')).toBeTruthy(); expect(screen.getByText('03-mtm/heron.md')).toBeTruthy()
@@ -110,6 +110,8 @@ it('lists what was rated down with what it was made from, and saves the file onl
   await press('Save as JSONL for other tools')
   expect(file).toHaveBeenCalledExactlyOnceWith(['r']); expect(names[0]).toMatch(/^solum-rated-answers-\d{4}-\d{2}-\d{2}\.jsonl$/)
   expect(await screen.findByText(`${names[0]} should be in your downloads now.`)).toBeTruthy()
+  await press('Open the chat “Birds”')
+  expect(open).toHaveBeenCalledExactlyOnceWith('c', 7); expect(close).toHaveBeenCalled()
 })
 
 it('opens the answers rated down from the saved cases, and in the packaged app leaves the file to its own command', async () => {
@@ -121,6 +123,8 @@ it('opens the answers rated down from the saved cases, and in the packaged app l
   expect(list).not.toHaveBeenCalled()
   await press('Answers rated down')
   expect(await screen.findByText('When does it fly?')).toBeTruthy()
+  // Nothing here says how to open a chat.
+  expect(screen.queryByRole('button', { name: /^Open the chat/ })).toBeNull()
   vi.stubEnv('DEV', false); vi.stubGlobal('__TAURI_INTERNALS__', {})
   try {
     invoke.mockResolvedValue({ state: 'ready' }); await refreshManagedDaemon()

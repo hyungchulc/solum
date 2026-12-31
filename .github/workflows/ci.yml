@@ -98,6 +98,41 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  phone:
+    name: Phone app types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/mobile/pnpm-lock.yaml
+      # Its tests start the real solumd of this repository.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @solum/core build
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/mobile
+      - run: pnpm typecheck
+        working-directory: apps/mobile
+      - run: pnpm test
+        working-directory: apps/mobile
+      # The code for both phones, as it goes into the app. The apps themselves are made by phone.yml, on request.
+      - run: pnpm bundle
+        working-directory: apps/mobile
+        env:
+          CI: "1"
+          EXPO_OFFLINE: "1"
+          EXPO_NO_TELEMETRY: "1"
+
   rust:
     name: Rust tests (Linux)
     runs-on: ubuntu-latest
@@ -247,7 +282,7 @@ jobs:
 
   required:
     name: CI required
-    needs: [changes, linux, website, rust, macos, windows]
+    needs: [changes, linux, website, phone, rust, macos, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -257,14 +292,15 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
           WEBSITE: ${{ needs.website.result }}
+          PHONE: ${{ needs.phone.result }}
           RUST: ${{ needs.rust.result }}
           MACOS: ${{ needs.macos.result }}
           WINDOWS: ${{ needs.windows.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
         run: |
-          echo "changes=$CHANGES linux=$LINUX website=$WEBSITE rust=$RUST macos=$MACOS windows=$WINDOWS native=$NATIVE"
+          echo "changes=$CHANGES linux=$LINUX website=$WEBSITE phone=$PHONE rust=$RUST macos=$MACOS windows=$WINDOWS native=$NATIVE"
           fail=0
-          for r in "$CHANGES" "$LINUX" "$WEBSITE" "$RUST" "$WINDOWS"; do
+          for r in "$CHANGES" "$LINUX" "$WEBSITE" "$PHONE" "$RUST" "$WINDOWS"; do
             [ "$r" = "success" ] || fail=1
           done
           if [ "$NATIVE" = "true" ] && [ "$MACOS" != "success" ]; then

@@ -203,6 +203,8 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const [reply, setReply] = useState<PipelineReply>()
   const [failure, setFailure] = useState('')
   const [said, setSaid] = useState('')
+  /** The run that the user has stopped. It still ends the steps that are at work. */
+  const [stopped, setStopped] = useState<string>()
   const [adding, setAdding] = useState(false)
   const [writing, setWriting] = useState<Writing>()
   const [allowing, setAllowing] = useState<{ info: StepInfo; step?: PipelineStep }>()
@@ -311,18 +313,20 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const goes = resetting?.steps.filter(step => !resetting.defaults.some(({ id }) => id === step.id)) ?? []
   const back = resetting?.defaults.filter(step => !resetting.steps.some(({ id, enabled }) => id === step.id && enabled)) ?? []
   const working = pipeline.running
+  const words = said || (working && working.id === stopped ? t('The run ends after the steps that are at work.') : '')
 
   return <section className="space-y-3" aria-label={t('Steps of {job}', { job: jobName(job.id, job.type, job.name, t) })}>
     <div className="flex flex-wrap items-center gap-2"><h2 className="me-auto flex items-center gap-2"><ListTree className="text-accent"/>{t('Steps of {job}', { job: jobName(job.id, job.type, job.name, t) })} <span className="chip">{steps.length}</span></h2>
       {working && <><button className="btn" onClick={() => setShownRun(working.id)}><ScrollText/>{t('Watch this run')}</button>
-        <button className="btn" onClick={() => void run('stop', async () => { await api.stopRun(job.id); setSaid(t('The run ends after the steps that are at work.')); await load() })}><Square/>{t('Stop')}</button></>}
+        <button className="btn" onClick={() => void run('stop', async () => { await api.stopRun(job.id); setSaid(''); setStopped(working.id); await load() })}><Square/>{t('Stop')}</button></>}
       {!working && actions}</div>
     <p className="muted">{t('These steps run by themselves: {when}. Those that have nothing to do with each other run at the same time, and one that works on the same as a step above it waits for that. Drag one to another place, or use its arrows.', { when: describeSchedule(job.schedule, locale, t) })}
       {!job.enabled && ' ' + t('The job is off, so none of them runs.')}</p>
     {working && <p className="muted">{t('It runs right now, with the steps that it began with. What you change counts from the next run on.')}</p>}
     {(failure || error && !writing && !allowing) && <p role="alert">{failure || error}</p>}
     {pipeline.warnings.map((warning, index) => <p key={index} className="warning rounded-lg p-3">{inLocale(warning, locale) ?? warning.key}</p>)}
-    <p role="status" className="sr-only">{said}</p>
+    {/* Always there, because a screen reader hears only what changes in it. */}
+    <p role="status" className={words ? 'muted' : 'sr-only'}>{words}</p>
     <ol className="space-y-3" ref={list}>{steps.map((step, index) => {
       const info = infoOf(step), name = nameOf(step), now = working?.steps.find(({ stepId, state }) => stepId === step.id && state !== 'off'), last = pipeline.last[step.id]
       // What it does right now, or what it did the last time.
