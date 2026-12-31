@@ -260,7 +260,7 @@ it("is how every program of the user is started", () => {
     "packages/core/src/scheduler/keepAwake.ts", "packages/core/src/scheduler/windowsZone.ts", "packages/core/src/security/passwordGate.ts",
     "packages/core/src/security/windowsAcl.ts", "packages/core/src/security/windowsSignature.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts", "packages/daemon/src/devicesAwake.ts",
     // Helpers that come with the Mac app.
-    "packages/daemon/src/nativeCaptureOwner.ts", "packages/daemon/src/nativeSpeechOwner.ts",
+    "packages/daemon/src/movieFrames.ts", "packages/daemon/src/nativeCaptureOwner.ts", "packages/daemon/src/nativeSpeechOwner.ts",
     // afconvert of macOS.
     "packages/daemon/src/spokenNotes.ts",
   ]);
