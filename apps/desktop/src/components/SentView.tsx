@@ -12,7 +12,7 @@ import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTon
 
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
   // The annotation crop reuses the screen-capture words until the annotation UI slice adds its own locale keys (the catalogs are a hot file).
-  chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
+  chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', addition: 'Whether a message adds to an earlier one', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
   record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', quick_write: 'Quick write', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', retrieval_eval: 'Questions for the search', agent_task: 'Task for an agent', annotation: 'Capture of the screen', agent_history: 'Pages from earlier conversations', chat_summary: 'Summary of older turns on Home', incognito: 'Incognito',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {

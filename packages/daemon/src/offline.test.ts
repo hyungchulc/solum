@@ -515,7 +515,7 @@ it("shares one canonical Home conversation and guards local-only history across 
   expect((await call("GET","/api/home/conversation")).status).toBe(403);
 });
 
-it("canonical send continues after submitting window disconnects, rejects a concurrent send, and preserves a newer draft",async()=>{
+it("canonical send continues after submitting window disconnects, takes another send behind it, and preserves a newer draft",async()=>{
   connection("on");
   const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
@@ -528,11 +528,13 @@ it("canonical send continues after submitting window disconnects, rejects a conc
   const active=await get();expect(active.active).toMatchObject({message:"First shared turn",phase:"running",modelId:"claude"});
   const next=await call("PATCH","/api/home/draft",{value:"Newer window draft",onDevice:false,attachmentIds:[],expectedRevision:active.draft.revision},headers);
   expect(next.status).toBe(200);
-  expect((await call("POST","/api/home/ask",{message:"Newer window draft",modelId:"claude",attachmentIds:[],expectedRevision:next.data.draft.revision},headers)).status).toBe(409);
+  expect((await call("POST","/api/home/ask",{message:"Newer window draft",modelId:"claude",attachmentIds:[],expectedRevision:next.data.draft.revision},headers)).status).toBe(202);
+  const waits=await get();expect(waits.next).toMatchObject([{message:"Newer window draft",state:"waiting"}]);
+  expect((await call("PATCH","/api/home/draft",{value:"Newest window draft",onDevice:false,attachmentIds:[],expectedRevision:waits.draft.revision},headers)).status).toBe(200);
   controller.abort();await first;
   writeFileSync(release,"");
-  await vi.waitFor(async()=>{const state=await get();expect(state.turns).toHaveLength(1);expect(state.active).toBeUndefined();},5000);
-  expect((await get()).draft.value).toBe("Newer window draft");
+  await vi.waitFor(async()=>{const state=await get();expect(state.turns).toHaveLength(2);expect(state.active).toBeUndefined();},5000);
+  expect((await get()).draft.value).toBe("Newest window draft");
 });
 
 it("explicitly cancels the canonical running turn without storing a reply or discarding its draft",async()=>{
