@@ -4909,7 +4909,6 @@ export const en = {
   "End access…": "End access…",
   "Add…": "Add…",
   "Added": "Added",
-  "Not added": "Not added",
   "Add Solum to {name}…": "Add Solum to {name}…",
   "End the access of {name}…": "End the access of {name}…",
   "Solum is not added to it.": "Solum is not added to it.",

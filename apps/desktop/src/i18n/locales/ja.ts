@@ -388,7 +388,6 @@ export const ja = {
   "Proposed widget": "提案されたウィジェット",
   "On the first screen": "最初の画面にあります",
   "On the first screen, and changed there since": "最初の画面にあり、その後そこで変更されています",
-  "Not added": "追加していません",
   "Add to the first screen": "最初の画面に追加",
   "Change it on the first screen": "最初の画面のものを変更",
   "This shows or does more than before: {what}.": "前より多くを表示するか、できることが増えます: {what}。",

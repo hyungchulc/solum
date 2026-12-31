@@ -388,7 +388,6 @@ export const ko = {
   "Proposed widget": "제안된 위젯",
   "On the first screen": "첫 화면에 있음",
   "On the first screen, and changed there since": "첫 화면에 있으며, 그 뒤로 거기서 바뀌었습니다",
-  "Not added": "추가하지 않음",
   "Add to the first screen": "첫 화면에 추가",
   "Change it on the first screen": "첫 화면에서 바꾸기",
   "This shows or does more than before: {what}.": "전보다 더 많이 보여 주거나 더 많은 일을 합니다: {what}.",
