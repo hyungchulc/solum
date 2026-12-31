@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -79,7 +80,7 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   fireEvent.click(screen.getByLabelText('A notice at the bell'))
   fireEvent.click(screen.getByLabelText('A new note in One DB'))
   // Nowhere to put the answer.
-  expect(await screen.findByText('Choose a note or a notice for the answer.')).toBeTruthy()
+  expect(await screen.findByText('Choose where the answer goes.')).toBeTruthy()
   expect(save.disabled).toBe(true)
   fireEvent.click(screen.getByLabelText('A new note in One DB'))
   const shown = await screen.findByRole('group', { name: 'What is saved' })
@@ -138,8 +139,8 @@ it('says with each run of a job in its history why it was not on time', async ()
   expect(screen.getAllByText(/^Not on time\. Planned for .* Solum was not started until .* Earlier times without a run: 2\./)).toHaveLength(1)
 })
 
-const answer = (job: OwnJobSettings) => ({ reply: 'This is the job as Solum would save it. Nothing is saved before your yes.', modelUsed: 'claude', context: [], tools: [{ server: 'Solum', tool: 'plan_job', input: {}, outcome: 'answered' as const, text: '', jobProposal: { id: 'one', job } }] })
-const chat = (job: OwnJobSettings, more: object = {}) => render(<WorkspaceApi value={api}><ChatAnswer answer={answer(job)} modelName={id => id} models={data.models} {...more}/></WorkspaceApi>)
+const answer = (job: OwnJobSettings, pickChat = false) => ({ reply: 'This is the job as Solum would save it. Nothing is saved before your yes.', modelUsed: 'claude', context: [], tools: [{ server: 'Solum', tool: 'plan_job', input: {}, outcome: 'answered' as const, text: '', jobProposal: { id: 'one', job, ...(pickChat && { pickChat: true as const }) } }] })
+const chat = (job: OwnJobSettings, more: object = {}, pickChat = false) => render(<WorkspaceApi value={api}><ChatAnswer answer={answer(job, pickChat)} modelName={id => id} models={data.models} {...more}/></WorkspaceApi>)
 
 it('shows a proposed job with everything that it does, saves it by the button alone, and only once', async () => {
   const view = chat(wish())
@@ -183,6 +184,88 @@ it('says why a proposed time cannot be any more, and lets the user change the jo
   await waitFor(async () => expect(await api.ownJobs()).toMatchObject([{ proposalId: 'one', schedule: '@once 2099-01-01T08:00' }]))
 }, 20_000)
 
+/** A messenger with one chat, as BlueBubbles Server has it. Nothing is ever written there by the other side. */
+async function messenger(use: (sent: string[]) => Promise<void>) {
+  const sent: string[] = [], server = createHttpServer((req, res) => {
+    let raw = ''
+    req.on('data', part => { raw += part }).on('end', () => {
+      if (req.url!.startsWith('/api/v1/message/text')) sent.push(JSON.parse(raw).message)
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: 200, data: req.url!.startsWith('/api/v1/chat/query') ? [{ guid: 'iMessage;-;me@example.com', displayName: '', participants: [{ address: 'me@example.com' }] }] : [] }))
+    })
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const reply = await fetch('/api/channels/imessage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Solum-Workspace': data.workspaceKey }, body: JSON.stringify({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, password: 'made up', chat: 'iMessage;-;me@example.com', people: ['me@example.com'] }) })
+    expect(reply.status).toBe(200)
+    await use(sent)
+  } finally { server.closeAllConnections(); server.close() }
+}
+
+it('makes a job that waits for an event, ends by itself and writes to a chat, and shows all of that', () => messenger(async sent => {
+  const day = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+  await fetch('/api/records', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Solum-Workspace': data.workspaceKey }, body: JSON.stringify({ type: 'event', title: 'Weekly meeting', startAt: day(1), endAt: day(2) }) })
+  show()
+  press('New job')
+  type('Name', 'After the meeting'); type('What to do each time', 'Write down my next steps.'); type('Model', 'claude'); type('Runs', 'event')
+  expect((screen.getByLabelText('What happens') as HTMLSelectElement).selectedOptions[0].textContent).toBe('When an event has ended')
+  expect(screen.getByText(/One for whole days does not count/)).toBeTruthy()
+  type('Only when the title has', 'weekly'); type('How often', '60'); type('Last day', '2099-01-31'); type('How many times', '5'); type('When this is true', 'the project is over')
+  const pick = await screen.findByLabelText('A chat in a messenger')
+  fireEvent.change(pick, { target: { value: (await api.ownJobPlaces()).chats[0].id } })
+  fireEvent.click(screen.getByLabelText('A notice at the bell'))
+  const shown = await screen.findByRole('group', { name: 'What is saved' })
+  await within(shown).findByText('iMessage · me@example.com · Read there by: me@example.com')
+  for (const text of ['When an event has ended · Only with “weekly” in the title', 'At most once an hour. What comes in between is one run.', 'After Jan 31, 2099', 'Number of times: 5', 'When the model says that this is true: the project is over', 'What has happened: title, times, place and text']) expect(within(shown).getByText(text), text).toBeTruthy()
+  expect(shown.querySelectorAll('time')).toHaveLength(1)
+  expect(within(shown).getByText(/not sent later/)).toBeTruthy()
+  const save = screen.getByRole('button', { name: 'Save this job' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
+  const job = await screen.findByRole('article', { name: 'After the meeting' })
+  await within(job).findByText(/^iMessage · me@example\.com/)
+  expect(await api.ownJobs()).toMatchObject([{ schedule: '@event-ended', event: { about: 'weekly', everyMinutes: 60 }, stop: { until: '2099-01-31', runs: 5, when: 'the project is over' }, result: { note: true, notice: false, chat: expect.any(String) } }])
+  press('Run Now', job)
+  await within(job).findByText(/^Last run: /, undefined, { timeout: 10_000 })
+  expect(sent).toEqual(['Have a good day.'])
+  // Back to a time, nothing of the event stays.
+  press('Edit', job)
+  type('Runs', 'once')
+  expect(screen.queryByLabelText('Last day')).toBeNull()
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
+  press('Save')
+  await waitFor(async () => expect((await api.ownJobs())[0]).toMatchObject({ version: 2, schedule: expect.stringMatching(/^@once /) }))
+  expect((await api.ownJobs())[0]).not.toHaveProperty('event')
+  expect((await api.ownJobs())[0]).not.toHaveProperty('stop')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}), 40_000)
+
+it('says why a job has ended, and switches it on only when that makes sense', async () => {
+  await api.saveOwnJob(await api.previewOwnJob(wish({ stop: { runs: 1 } })))
+  data = await api.bootstrap()
+  const [job] = await api.ownJobs(), jobs = data.jobs.map(one => one.type === 'own' ? { ...one, enabled: false } : one)
+  data = { ...data, jobs }
+  const own = vi.spyOn(api, 'ownJobs').mockResolvedValue([{ ...job, answers: 1, ended: 'runs' }])
+  show()
+  expect(await screen.findByText(/^It has ended: it has run as many times as you wanted\./)).toBeTruthy()
+  expect(screen.getByText('Number of times: 1, 1 so far')).toBeTruthy()
+  own.mockRestore()
+}, 20_000)
+
+it('lets the user pick the chat of a proposed job, and saves nothing before that', () => messenger(async () => {
+  const job = wish({ result: { note: false, notice: false } }), view = chat(job, {}, true)
+  const card = screen.getByRole('region', { name: 'Proposed job' }), button = () => within(card).getByRole('button', { name: 'Save this job' }) as HTMLButtonElement
+  const pick = await within(card).findByLabelText('A chat in a messenger') as HTMLSelectElement
+  expect([...pick.options].map(({ textContent }) => textContent)).toEqual(['Choose the chat', 'iMessage · me@example.com'])
+  expect(button().disabled).toBe(true)
+  fireEvent.change(pick, { target: { value: pick.options[1].value } })
+  await waitFor(() => expect(button().disabled).toBe(false))
+  expect(within(card).getByText('iMessage · me@example.com · Read there by: me@example.com')).toBeTruthy()
+  fireEvent.click(button())
+  await within(card).findByText('Change, pause or delete it in the Scheduler.')
+  expect(await api.ownJobs()).toMatchObject([{ result: { note: false, notice: false, chat: pick.options[1]?.value ?? expect.any(String) } }])
+  view.unmount()
+}), 30_000)
+
 it('only points to Home where the conversation is shown small', () => {
   const home = vi.fn()
   chat(wish(), { onReviewHome: home })
@@ -193,6 +276,6 @@ it('only points to Home where the conversation is shown small', () => {
 
 it('reads and writes a single time and the days of the week', () => {
   const t = (key: string, params: Record<string, string | number> = {}) => key.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name]))
-  for (const schedule of ['@once 2099-01-01T08:00', '30 7 * * 1-5']) expect(writeSchedule(readSchedule(schedule))).toBe(schedule)
+  for (const schedule of ['@once 2099-01-01T08:00', '30 7 * * 1-5', '@event-begins', '@page-changed']) expect(writeSchedule(readSchedule(schedule))).toBe(schedule)
   expect(describeSchedule('@once 2099-01-01T08:00', 'en', t)).toMatch(/^Once, on Jan 1, 2099, 8:00\sAM$/)
 })

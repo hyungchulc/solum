@@ -1,6 +1,8 @@
 // What scheduler of @solum/core offers, one folder to one file so two domains do not touch the same export list.
 export * from "./scheduler.js";
-export type { OwnJob, OwnJobPreview, OwnJobSettings } from "./ownJobs.js";
+export { MOST_TASK_PROMPT, type JobDraft, type OwnJob, type OwnJobChat, type OwnJobPreview, type OwnJobSettings } from "./ownJobs.js";
+export { isOwnEvent, OWN_EVENTS, type OwnEvent } from "./ownEvents.js";
+export type { OwnJobReach } from "./ownRun.js";
 export { locksFolder } from "./jobLock.js";
 export * from "./taskAdmission.js";
 export { stepCatalog, type PipelineStep, type PromptSettings, type StepInfo, type StepKind } from "./steps.js";

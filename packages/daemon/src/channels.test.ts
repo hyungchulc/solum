@@ -871,3 +871,44 @@ describe("iMessage", () => {
     expect(mac.sent).toHaveLength(1);
   });
 });
+
+describe("the answer of a job", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const ask = async (method: string, route: string, body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, data: await response.json() };
+  };
+  const job = (chat: string) => ({ name: "Plan", prompt: "PLAN my day.", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "", reads: { records: false, memory: false }, result: { note: false, notice: false, chat } });
+
+  it("goes to the chat that the user picked in the preview, once, and an unclear one is not sent again", async () => {
+    await fakeModel({}, { "PLAN my day": "**First** the dentist." });
+    await connect();
+    const { data: { places } } = await ask("GET", "/api/scheduler/own"), [chat] = places.chats;
+    expect(places).toEqual({ chats: [{ id: expect.any(String), messenger: "iMessage", name: OWNER, people: [OWNER], on: true }], pages: true, tasks: false });
+    expect(await ask("POST", "/api/scheduler/own/preview", { job: job("somebody@example.com") })).toMatchObject({ status: 400, data: { text: { key: "That chat is not connected any more. Choose another one." } } });
+    const { data: { preview } } = await ask("POST", "/api/scheduler/own/preview", { job: job(chat.id) });
+    expect(preview.chat).toEqual({ id: chat.id, messenger: "iMessage", name: OWNER, people: [OWNER] });
+    const { data: { job: { id } } } = await ask("POST", "/api/scheduler/own", { job: preview.job, yes: preview.yes });
+    const run = async () => (await ask("POST", `/api/scheduler/${id}/run`)).data.run;
+    expect(await run()).toMatchObject({ status: "ok", metrics: { chat: "sent" } });
+    expect(mac.sent).toEqual([{ chatGuid: CHAT, message: "First the dentist." }]);
+    expect((await call("GET", "/api/sent?limit=5")).data.entries).toContainEqual(expect.objectContaining({ usedFor: "channel", name: "iMessage", status: "ok" }));
+    // It did arrive, but nobody knows.
+    mac.sendStatus = 500;
+    expect(await run()).toMatchObject({ status: "error", metrics: { chat: "unclear" } });
+    mac.sendStatus = 200;
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    // Somebody was added to the chat since.
+    mac.chats[0]!.participants.push({ address: "sister@example.com" });
+    expect(await run()).toMatchObject({ status: "error", metrics: { chat: "unsent" }, summary: expect.stringContaining("people in this chat have changed") });
+    mac.chats[0]!.participants.pop();
+    await enable(false);
+    expect(await run()).toMatchObject({ status: "error", summary: expect.stringContaining("switched off in Connections") });
+    expect(mac.sent).toHaveLength(1);
+  });
+
+  it("puts down no Task outside of the app", async () => {
+    expect(await ask("POST", "/api/scheduler/own/preview", { job: { ...job(""), result: { note: false, notice: false, task: true } } })).toMatchObject({ status: 400, data: { text: { key: "Tasks can be put down only in the Solum app." } } });
+  });
+});

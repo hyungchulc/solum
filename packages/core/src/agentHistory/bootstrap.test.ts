@@ -386,7 +386,7 @@ it("hands the batch to the Memory Forest with forest intake, verifies the forest
   expect(calls).toHaveLength(1);
   const args = calls[0]!;
   expect(args).toEqual([
-    "intake", "--from=jsonl", "--as=solum", expect.stringMatching(/^--transcript=.+handover-solum-[0-9a-f]{12}\.jsonl$/), "--once", `--root=${preview.forest.real}`, "--json",
+    "intake", "--from=jsonl", "--as=solum", expect.stringMatching(/^--transcript=.+handover-solum-[0-9a-f]{12}-[0-9a-f]{8}\.jsonl$/), "--once", `--root=${preview.forest.real}`, "--json",
   ]);
   const handoverFile = args[3]!.slice("--transcript=".length);
   expect(handoverFile.startsWith(join(db.workspaceDir, "forest") + sep)).toBe(true);
