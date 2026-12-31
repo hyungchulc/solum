@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync, useAppleModel } from "@solum/core";
+import { getSettings, isIncognito, KeepAwake, lookAtRights, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync, useAppleModel } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -44,6 +44,7 @@ let stopChatQueue = async () => {};
 let stopSetupWatch = async () => {};
 let stopCalendars = async () => {};
 let stopModelLooks = async () => {};
+let stopIndexing = async () => {};
 let stopSync = async () => {};
 let stopDiskSpace = () => {};
 let stopLimitWatch = async () => {};
@@ -87,7 +88,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -146,6 +147,7 @@ try {
     await callOffRestore(workspace, calledOff);
   }
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
+  if (ctx) ctx.holdsWorkspace = true;
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
@@ -161,6 +163,10 @@ try {
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
     if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
+    const { db } = ctx;
+    if (process.platform === "win32") void lookAtRights(db).then(() => {
+      if (db.rights === "shared") console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its folder is open to them.`);
+    }, () => {});
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
@@ -186,6 +192,7 @@ try {
         stopCalendars=startCalendars(live.calendars);
         stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
+        stopIndexing=startIndexing(live.db,()=>{new RecordSearch(live.db);});
         live.keepAwake=new KeepAwake(()=>getSettings(live.db).general.awakeForTasks&&live.taskLifecycle?.works()===true).start();
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         resumeHome(live);

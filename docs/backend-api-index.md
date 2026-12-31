@@ -224,7 +224,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/views/:id` | — | write | — | — | Deletes a saved view |
 | GET | `/api/storage` | — | read | — | — | Capture storage audit |
 | POST | `/api/storage/clean` | — | write | — | — | Removes old captures per the plan |
-| POST | `/api/search` | — | read | — | — | Ranked search over records (with filters); `save: true` also stores the search in history (write) |
+| POST | `/api/search` | — | read | — | — | Ranked search over records (with filters); `save: true` also stores the search in history (write). `indexing` in the answer is the number of records that came in just now and are missing |
 | POST | `/api/search/session` | yes | read | — | #385 | Creates a local search session (`workspaceKey`, `query`, filters, optional memory) |
 | GET | `/api/search/session/:id` | yes | read | — | #385 | Reads the next slice of a local search session (`?workspace=`) |
 | POST | `/api/search/session/:id/remember` | yes | write | — | #385 | Remembers a search session's results into history |
@@ -372,7 +372,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/memory/propose` | — | write | — | — | Proposes a memory change |
 | POST | `/api/memory/commit` | — | write | — | — | Commits a pending memory proposal |
 | POST | `/api/memory/reject` | — | write | — | — | Rejects a pending memory proposal |
-| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`) |
+| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`). With `soon=true` it does not wait for the titles: `reading` says how many pages go by their file names, and asking again gives more |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
 | POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
 | GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |
@@ -598,14 +598,20 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/team/rbac` | — | read | — | **#159** · #594, #610 | `{ teamEnabled, policy, policies, memberships }`: the active stored policy, every stored policy with id + revision, and each person's stored role and group keys. Personal workspace → `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. Since #610 it probes `sqlite_schema` and reads the tables directly — a legacy team workspace without the #159 tables answers empty and **no schema is installed** |
-| PUT | `/api/team/rbac/policy` | **yes** | write | — | **#159** · #594 | Saves `{ id, policy }` as the active policy (revision +1 per save); validated with `validateRetrievalPolicy` before anything is audited/stored (400); audited with policy id + revision only — never the policy. 409 in a personal workspace |
-| POST | `/api/team/rbac/policy/active` | **yes** | write | — | **#159** · #594 | `{ id, active? }` switches a stored policy on (the only active one; default true) or off; unknown id 404; audited with the policy id only |
-| DELETE | `/api/team/rbac/policy/:id` | **yes** | write | — | **#159** · #594 | Removes a stored policy; unknown id 404; audited with the policy id only |
-| PUT | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Stores `{ roles, groups }` for one person (normalized/checked as the retrieval filter reads them; both empty removes the mapping); bad list/key 400, unknown person 404; audited with the person id only |
-| DELETE | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Removes a person's stored keys; unknown person 404; no-op without keys is not audited |
-| POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
-| POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
+| GET | `/api/team/rbac` | — | read | — | **#159** · #594, #610 · #607 | `{ teamEnabled, policy, policies, memberships }`: the active stored policy, every stored policy with id + revision, and each person's stored role and group keys. Personal workspace → `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. Since #610 it probes `sqlite_schema` and reads the tables directly — a legacy team workspace without the #159 tables answers empty and **no schema is installed**. Admin route: a presented `X-Solum-Member-Session` is 403 |
+| PUT | `/api/team/rbac/policy` | **yes** | write | — | **#159** · #594 · #607 | Saves `{ id, policy }` as the active policy (revision +1 per save); validated with `validateRetrievalPolicy` before anything is audited/stored (400); audited with policy id + revision only — never the policy. 409 in a personal workspace. Admin route: a member session is 403 |
+| POST | `/api/team/rbac/policy/active` | **yes** | write | — | **#159** · #594 · #607 | `{ id, active? }` switches a stored policy on (the only active one; default true) or off; unknown id 404; audited with the policy id only. Admin route: a member session is 403 |
+| DELETE | `/api/team/rbac/policy/:id` | **yes** | write | — | **#159** · #594 · #607 | Removes a stored policy; unknown id 404; audited with the policy id only. Admin route: a member session is 403 |
+| PUT | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 · #607 | Stores `{ roles, groups }` for one person (normalized/checked as the retrieval filter reads them; both empty removes the mapping); bad list/key 400, unknown person 404; audited with the person id only. Admin route: a member session is 403 |
+| DELETE | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 · #607 | Removes a person's stored keys; unknown person 404; no-op without keys is not audited. Admin route: a member session is 403 |
+| POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 · #607 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path. Admin route: a member session is 403 |
+| POST | `/api/team/search` | **yes (owner preview)** | write | — | **#159** · #605 · #607 | One route, two identities. **Owner preview** (no `X-Solum-Member-Session`): managed exact-workspace owner request (`taskAuthorized`) + `X-Solum-Request: 1`, body `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`; the person's first verified channel identity opens `team.ask` (agent `team_search_preview`) and one audit row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; 403 unproven, 409 personal workspace, 404 unknown person. **Member search** (`X-Solum-Member-Session: <token>`): the server resolves the verified member session to its bound active person (`MemberSessionStore`, #607) and opens `team.ask` as that person's verified channel identity (agent `team_search_member`); a body `personId` naming anyone else is 403 impersonation before any lookup/log/audit, one audit row (`team_search_member`, actor `team_member`) carries the session id, person, policy and exact returned ids — never the token; 401 invalid/unknown/expired/revoked session, 403 inactive/ambiguous/unbound identity, 409 personal workspace. `heldCount` only — never an id, title, path or text of what was held back. See §4.2 |
+
+**Member sessions (#607, core `packages/core/src/team/memberSession.ts`).** `MemberSessionStore` is reached only from server
+code: no HTTP route issues a token. A token is opaque random base64url (only its SHA-256 hash is kept, in daemon memory),
+expires (12 h default, 7 d max) and can be revoked. Resolution re-reads the workspace on every request and fails closed on
+expires/revocation, a switched-off person, an unknown/duplicated/missing/re-linked identity, no team, or another
+workspace. `resolveVerifiedChannelPerson` is read-only with no DDL. Real SSO / a shared sign-in transport stays out of scope.
 
 ### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (66)
 
@@ -698,13 +704,16 @@ revoke and decline).
 
 ### 4.2 Caveats the UI work has to carry
 
-1. **`POST /api/team/search` is a local search-as preview, not a member API (#607).** `personId` comes from the
-   body. The team routes now require the same managed, exact-workspace owner request as sensitive Task/recovery
-   routes (managed transport proof + `X-Solum-Request: 1` + exact `X-Solum-Workspace`), and the preview writes an
-   audit entry with actor `workspace_owner`, the simulated person, policy revision and exact returned ids. It still
-   has no server-bound member identity, so it must not be put on a shared transport until a server binds the
-   verified member server-side and refuses cross-member impersonation. Do not treat it as enterprise completion,
-   and do not build a "search as anyone" control into a shared build.
+1. **`POST /api/team/search` now has a server-bound member path (#607), but it is still not enterprise sign-in.**
+   With the `X-Solum-Member-Session` header the server binds the verified session token to one active person in
+   `MemberSessionStore` (core), refuses a body `personId` naming anyone else with 403 (cross-member impersonation, no
+   lookup/log/audit), opens `team.ask` as that person's verified channel identity (`team_search_member`), and audits
+   `team_search_member` with actor `team_member`. A member session is 403 on every `/api/team/rbac*` admin route, even
+   with the managed owner proof. Without that header, `POST /api/team/search` is the managed owner's local search-as
+   preview as before (`personId` from the body, actor `workspace_owner`). What is still missing is real SSO and a
+   shared transport: there is **no HTTP sign-in route that issues a session**, sessions live only in daemon memory, and
+   the other unscoped daemon routes are not team-safe. Do not expose this as a shared server until a verified front end
+   issues sessions server-side; do not treat it as enterprise completion.
 2. **Team RBAC reads are read-only without DDL since #610 (merged 2026-12-30, `17310264`).**
    `GET /api/team/rbac` and the stored-policy/`personId` reads of `POST /api/team/rbac/evaluate` now probe
    `sqlite_schema` and read directly instead of calling `Team.of()`; a legacy team workspace answers
@@ -784,7 +793,7 @@ Beyond the 78 `startsPrograms` routes (`yes` in the tables), these handlers chec
 `POST /api/connectors/google/drive/picked`, `DELETE /api/connectors/google/drive/picked`,
 `DELETE /api/connectors/google/drive/picked/:fileId`, what decides about the access of an agent (`decidesAccess`: every
 `POST` of `/api/connection-grants*`, and approve/reject of `/api/forest-proposals/:id`), the seven writes/evaluate/search of `/api/team/*`
-(not `GET /api/team/rbac`). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
+(not `GET /api/team/rbac`; the member-session branch of `POST /api/team/search`, #607, is authenticated by `X-Solum-Member-Session` instead). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
 `completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
 `POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. In **recovery-only mode**, every non-GET route still allowed
 (`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs

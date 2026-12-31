@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { useApi } from '../workspace'
+import { scrollAtEdges } from './edgeScroll'
 
 /** A pointer that travels less than this has only pressed. The board of One DB has the same. */
 const HOLD = 5
@@ -67,6 +68,7 @@ export function useRowDrag(list: RefObject<HTMLElement | null>, of: string, drop
     window.addEventListener('blur', release, { signal })
     // The rows move below a pointer that stands still.
     window.addEventListener('scroll', look, { signal, capture: true })
+    scrollAtEdges(() => list.current, () => mine.moved ? mine : undefined, signal)
     // First of all, because Escape would also close the window that the list is in.
     window.addEventListener('keydown', key => {
       if (key.key !== 'Escape' || !mine.moved) return

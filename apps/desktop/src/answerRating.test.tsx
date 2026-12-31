@@ -111,7 +111,7 @@ it('lists what was rated down with what it was made from, and saves the file onl
   expect(file).toHaveBeenCalledExactlyOnceWith(['r']); expect(names[0]).toMatch(/^solum-rated-answers-\d{4}-\d{2}-\d{2}\.jsonl$/)
   expect(await screen.findByText(`${names[0]} should be in your downloads now.`)).toBeTruthy()
   await press('Open the chat “Birds”')
-  expect(open).toHaveBeenCalledExactlyOnceWith('c'); expect(close).toHaveBeenCalled()
+  expect(open).toHaveBeenCalledExactlyOnceWith('c', 7); expect(close).toHaveBeenCalled()
 })
 
 it('opens the answers rated down from the saved cases, and in the packaged app leaves the file to its own command', async () => {
@@ -123,7 +123,7 @@ it('opens the answers rated down from the saved cases, and in the packaged app l
   expect(list).not.toHaveBeenCalled()
   await press('Answers rated down')
   expect(await screen.findByText('When does it fly?')).toBeTruthy()
-  // There is one chat, and no other to open from here.
+  // Nothing here says how to open a chat.
   expect(screen.queryByRole('button', { name: /^Open the chat/ })).toBeNull()
   vi.stubEnv('DEV', false); vi.stubGlobal('__TAURI_INTERNALS__', {})
   try {

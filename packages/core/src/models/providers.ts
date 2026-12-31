@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +10,7 @@ import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from ".
 import type { SentPlace } from "./sentLog.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
 import { endTree, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
@@ -234,6 +234,20 @@ const counted = (value: unknown): boolean => typeof value === "object" && value 
  * a lost route or a timeout, can also come from a connection that was there.
  */
 const CLAUDE_REFUSED = /^(API Error: )?(Unable to connect to API|Connection refused — [^()]*|Can['’]t reach the API server — [^()]*) ?\((ECONNREFUSED|ConnectionRefused|ENOTFOUND|EAI_AGAIN|FailedToOpenSocket)\)$/;
+/** A first try that got no answer is given up after 180 seconds or more, and may be repeated outside of the number of tries. A refusal takes no such time. */
+const CLAUDE_STALLED_MS = 100_000;
+/**
+ * What Claude writes before the result of a request that failed: that it has started, with its model and tools, and the error once
+ * more in the form of a message. Neither is of the service. Everything else is, or may be, also a line that nobody can read.
+ */
+function claudeOnlyFailed(before: (Json | null)[], result: string): boolean {
+  const left = [...before];
+  if (left[0]?.type === "system" && left[0].subtype === "init") left.shift();
+  const { type, error, message } = left[0] ?? {}, content = message?.content;
+  if (type === "assistant" && ["unknown", "server_error"].includes(error) && Array.isArray(content) && content.length === 1
+    && content[0]?.type === "text" && String(content[0].text).trim() === result.trim() && !counted(message.usage)) left.shift();
+  return !left.length;
+}
 
 // Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
 // the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
@@ -298,11 +312,12 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     lockEnv: { CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     once: {
       env: { CLAUDE_CODE_MAX_RETRIES: "0", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0", CLAUDE_CODE_RETRY_WATCHDOG: "" },
-      // The result has to be all that it wrote. Events before it, such as those of a search of the web, may belong to an answer.
+      // Any other event, such as a second try (`api_retry`) or a search of the web, means that something may have arrived before.
       refused(stdout) {
-        const { type, is_error, result, api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms } = parseJson(stdout) ?? {};
-        return type === "result" && is_error === true && typeof result === "string" && CLAUDE_REFUSED.test(result.trim())
-          && !counted([api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms]);
+        const whole = parseJson(stdout), events = whole ? [whole] : stdout.split("\n").filter((line) => line.trim()).map(parseJson);
+        const { type, is_error, result, api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms, ttft_ms, duration_ms } = events.pop() ?? {};
+        return type === "result" && is_error === true && typeof result === "string" && CLAUDE_REFUSED.test(result.trim()) && claudeOnlyFailed(events, result)
+          && !counted([api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms, ttft_ms]) && count(duration_ms) < CLAUDE_STALLED_MS;
       },
     },
     parse(stdout) {
@@ -639,9 +654,9 @@ const withoutOurs = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entrie
 /** How long a stopped program has to end by itself. OpenCode gives its own server three seconds of them. */
 const STOP_MS = 5000;
 /** Programs run in a group of their own, so that what they have started can be ended with them. They would outlive Solum without this. */
-const GROUPS = process.platform !== "win32";
-const running = new Set<() => void>();
-process.on("exit", () => { for (const kill of running) kill(); });
+const GROUPS = inGroup();
+const running = new Set<(atExit: boolean) => void>();
+process.on("exit", () => { for (const kill of running) kill(true); });
 
 interface Run {
   cwd: string;
@@ -654,7 +669,8 @@ interface Run {
 
 /**
  * Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. What has left
- * the process group (a group or session of its own), or runs on Windows, is out of reach and can go on.
+ * the process group (a group or session of its own) is out of reach and can go on. On Windows, so is what a program has left behind that
+ * ended by itself.
  */
 function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -662,21 +678,17 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
     if (signal.aborted) { reject(new Error("It was stopped.")); return; }
     let child;
     // Windows says at once when a file is no program, and the other systems a moment later (`error` below).
-    try { child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
+    try { child = startProgram(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
     let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
     // The group is ours only until the program has ended. After that, the same number can belong to another one.
     let owned = true;
-    const kill = () => {
-      if (!owned) return;
-      try {
-        if (GROUPS && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL");
-      } catch { /* Nothing of it is left. */ }
-    };
+    const kill = (atExit = false) => { if (owned) endTree(child, { atExit }); };
     const stop = (error: Error) => {
       if (failed) return;
       failed = error;
       // First only the program itself, because it ends in good order what it has started.
-      child.kill();
+      // Windows cannot ask, and would find nothing of that once the program is gone. So there all of it ends now.
+      if (GROUPS) child.kill(); else kill();
       // It gets nothing more of the request, also when it goes on reading.
       child.stdin.destroy();
       if (owned) late = setTimeout(sweep, STOP_MS); else sweep();
@@ -704,7 +716,7 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
       // What the program has started in its group goes with it, also after an answer. Node has collected the program right before this, in
       // the same turn of its loop, and the system gives its number to nobody else while one of its group is left. Later that is not
       // certain, so this is the last signal to it.
-      kill();
+      if (GROUPS) kill();
       owned = false;
       running.delete(kill);
       if (failed) sweep();
@@ -797,12 +809,13 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const chosen = model ?? request.model;
     const args = base.toSpliced(1, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
-    let seen = 0;
+    let seen = 0, wrote = 0;
     // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
     const pieces = shown && live && linesOf(shown, live);
     const { code, stderr } = await runProgram(executable, args, {
       cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
       read: (chunk) => {
+        wrote += chunk.length;
         if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
         // A tool of its own ends the run at once, and nothing that came before it counts.
@@ -820,8 +833,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     try {
       answer = provider.parse(stdout);
     } catch (error) {
+      // Pieces of an answer were taken out of the output, and they are no refusal.
       // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
-      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
+      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) && wrote === stdout.length ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if ((code === 0 || provider.isFinal(events)) && answer?.text.trim()) {
       const lists = tools && provider.tools?.lists;
@@ -1193,18 +1207,19 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
     executable=evidence.identity.executable;verifiedIdentity=evidence.identity;
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
-    const child = spawn(executable, signInStatus, {
-      cwd: tmpdir(), ...(exactly ? { detached: inGroup() } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+    const child = startProgram(executable, signInStatus, {
+      cwd: tmpdir(), detached: inGroup(),
       stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
     // With all that it has started, and not only asked to end. The answer waits until it is gone.
-    const end = () => endTree(child);
-    if (exactly) { if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true }); }
+    const end = () => { endTree(child); child.stdout?.destroy(); };
+    if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true });
     const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
     child.on("error", () => over({ code: null, stdout: "" }));
-    child.on("close", (code) => over({ code, stdout }));
+    // One that was ended says nothing. Windows gives it the code 1 then, which would be a no.
+    child.on("close", (code) => over({ code: combined.aborted ? null : code, stdout }));
     // Windows throws at once when the file is no program.
   }).catch(() => ({ code: null, stdout: "" }));
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};

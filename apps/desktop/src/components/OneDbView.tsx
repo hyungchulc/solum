@@ -11,6 +11,7 @@ import { RollupText } from './RecordLinks'
 import { RecordForm, types } from './RecordForm'
 import { DueText } from './Repeats'
 import { BookmarkButton } from './BookmarkButton'
+import { scrollAtEdges } from './edgeScroll'
 import { NoteTransfer } from './NoteTransfer'
 import { StoppedCalendars } from './StoppedCalendars'
 import { TrashView } from './TrashView'
@@ -163,6 +164,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
       from.moved=true
       setHeldId(from.id)
     }
+    from.x=e.clientX; from.y=e.clientY
     e.preventDefault()
     markOver(columnUnder(e.clientX,e.clientY))
   }
@@ -195,7 +197,12 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
     const blur=()=>releaseHold()
     window.addEventListener('pointercancel',cancel)
     window.addEventListener('blur',blur)
+    const board=(e.currentTarget as HTMLElement).closest('[data-board-column]'),dragged=()=>held.current?.moved?held.current:undefined,edges=new AbortController()
+    scrollAtEdges(()=>board,dragged,edges.signal)
+    // The columns move below a pointer that stands still.
+    window.addEventListener('scroll',()=>{const from=dragged(); if(from) markOver(columnUnder(from.x,from.y))},{capture:true,signal:edges.signal})
     stopListen.current=()=>{
+      edges.abort()
       window.removeEventListener('pointermove',move)
       window.removeEventListener('pointerup',up)
       window.removeEventListener('pointercancel',cancel)

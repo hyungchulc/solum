@@ -171,3 +171,15 @@ it('keeps a text that is not saved away from all of this', async () => {
   expect(screen.queryByText('Earlier versions')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
 })
+
+it('speaks of versions and not of captures, also in Korean and when nothing is there to remove', async () => {
+  await open(); await history(); act(() => initializeI18n().setPreference('ko'))
+  fireEvent.click((await screen.findAllByRole('button', { name: '이전 버전 영구 삭제' }))[0]!)
+  const asking = await screen.findByRole('group', { name: '영구 삭제' })
+  expect(asking.textContent).toContain('가장 오래된 버전은 2098년')
+  fireEvent.click(within(asking).getByRole('button', { name: '취소' }))
+  vi.mocked(api.planForget).mockResolvedValue({ ...plan(true), versions: 0, proposals: 0, oldest: undefined, waiting: 0, setAside: [] })
+  fireEvent.click(screen.getAllByRole('button', { name: '이전 버전 영구 삭제' })[0]!)
+  const none = await screen.findByRole('group', { name: '영구 삭제' })
+  expect([none.textContent!.includes('삭제할 이전 버전이 없습니다.'), none.textContent!.includes('캡처')]).toEqual([true, false])
+})

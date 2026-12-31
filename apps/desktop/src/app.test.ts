@@ -1808,6 +1808,10 @@ describe('redesign regression cases', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'shared' }, refresh }))
     expect(screen.getByRole('alert').textContent).toContain('Other accounts')
+    expect(screen.getByRole('alert').textContent).toContain('its drive does not keep file permissions')
+    // On Windows it is about who the folder is open to, and another drive would not help.
+    rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'shared', computer: { system: 'windows', capture: false, speech: false, appleApps: false, smallWindows: true, globalKeys: true, staysAwake: false } }, refresh }))
+    expect(screen.getByRole('alert').textContent).toContain('Move the workspace into your own user folder')
     rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'unknown' }, refresh }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByText(/^Unverified: /)).toBeTruthy()

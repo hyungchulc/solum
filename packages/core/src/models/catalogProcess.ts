@@ -1,7 +1,8 @@
-import {spawn} from "node:child_process";
 import {access,constants,mkdtemp,realpath,rm,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {delimiter,join} from "node:path";
+import {endTree,inGroup} from "../processTree.js";
+import {startProgram} from "../startProgram.js";
 import {programNames} from "./commandFiles.js";
 import {chosenProgram} from "./programChoice.js";
 
@@ -50,12 +51,10 @@ export async function metadataCommand(executable:string,command:"claude-help"|"a
   const args=command==="agy-models"||command==="grok-models"?["models"]:command==="version"?["--version"]:["--help"];
   try{
     return await new Promise(resolve=>{
-      const group=process.platform!=="win32";
-      const child=spawn(executable,args,{cwd,stdio:["ignore","pipe","pipe"],windowsHide:true,detached:group,
+      const child=startProgram(executable,args,{cwd,stdio:["ignore","pipe","pipe"],windowsHide:true,detached:inGroup(),
         env:{...process.env,...((command==="claude-help"||command==="version")&&{DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"}),...((command==="grok-models"||command==="version")&&{GROK_MEMORY:"0",GROK_DISABLE_AUTOUPDATER:"1",GROK_SUBAGENTS:"0",GROK_GOAL:"0",GROK_WEB_FETCH:"0",GROK_WRITE_FILE:"0",GROK_SANDBOX:"read-only"})}});
       let done=false,bytes=0,stdout:Buffer[]=[],stderr:Buffer[]=[];
-      const stop=()=>{if(child.pid===undefined)return;try{if(group)process.kill(-child.pid,"SIGKILL");else child.kill("SIGKILL");}catch{}};
-      const finish=(good:boolean,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);if(terminate)stop();
+      const finish=(good:boolean,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);if(terminate)endTree(child);
         if(!good){resolve(undefined);return;}
         try{const decode=new TextDecoder("utf-8",{fatal:true});resolve({stdout:decode.decode(Buffer.concat(stdout)),stderr:decode.decode(Buffer.concat(stderr))});}catch{resolve(undefined);}
       };

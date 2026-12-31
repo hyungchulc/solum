@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
@@ -6,7 +5,6 @@ import { homedir, release, tmpdir } from "node:os";
 import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
-import { isWindowsScript } from "../models/commandFiles.js";
 import { checkSignIn, findExecutable } from "../models/providers.js";
 import { chosenProgram } from "../models/programChoice.js";
 import { programProblem } from "../models/programs.js";
@@ -16,6 +14,7 @@ import { accountIsThere, accountRun, useAccount } from "../models/aiAccounts.js"
 import { accountStatus, forgetAccountCheck } from "../models/accountStatus.js";
 import { endTree, inGroup } from "../processTree.js";
 import { windowsSignature } from "../security/windowsSignature.js";
+import { startProgram } from "../startProgram.js";
 import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
 import { savedWindowsPath, takeNewFolders } from "./windowsPath.js";
 
@@ -138,7 +137,7 @@ function run(command: string, args: readonly string[], { env, cwd, signal, keep 
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     // Some sign-ins end when nobody can type any more, so theirs stays open, although nothing is ever written there.
-    const child = spawn(command, args, { cwd, env, detached: inGroup(on.platform), windowsHide: true, stdio: [holdInput ? "pipe" : "ignore", keep ? "pipe" : "ignore", keep ? "pipe" : "ignore"] });
+    const child = startProgram(command, args, { cwd, env, detached: inGroup(on.platform), windowsHide: true, stdio: [holdInput ? "pipe" : "ignore", keep ? "pipe" : "ignore", keep ? "pipe" : "ignore"] });
     let output = "";
     const end = () => endTree(child, on), last = () => endTree(child, { ...on, atExit: true });
     signal.addEventListener("abort", end, { once: true });
@@ -381,8 +380,7 @@ export class AiInstaller {
         if (problem) throw withText(new Error(inEnglish(problem)), problem);
         // One from elsewhere is there to be signed in to. It is not what this would have installed, so it is not called that.
         const other = await findExecutable(now.id);
-        // A script of npm, that Solum cannot start, stays where it is, and the program comes before it.
-        if (other && !isWindowsScript(other, this.tools.platform)) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
+        if (other) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
         now.step = "download";
         const file = this.downloaded(cwd, now.id);
         await this.download(installer, installer.release!, file, within(DOWNLOAD_MS)).catch(late);
@@ -424,7 +422,6 @@ export class AiInstaller {
       if (problem) throw withText(new Error(inEnglish(problem)), problem);
       const there = await runs(own), found = onlyOwn ? undefined : await findExecutable(now.id);
       if (!there && !found) throw told(Error, "{product} is not on this computer any more.", { product });
-      if (found && isWindowsScript(found, this.tools.platform)) throw told(Error, "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.", { product, maker: installer.maker });
       if (!found || there && await realpath(found) === await realpath(own)) program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
       else {
         // The user has it from elsewhere, such as from Homebrew or npm, where not every one is signed. The window says so.
