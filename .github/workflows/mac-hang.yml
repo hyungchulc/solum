@@ -13,13 +13,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: cargo test --locked
+        working-directory: apps/desktop/src-tauri
       - run: cargo test --locked --no-run --manifest-path native/managed-launch/Cargo.toml
       - name: Run until it hangs
         shell: bash
         run: |
           cd native/managed-launch
-          for round in $(seq 1 25); do
-            cargo test --locked > /tmp/out.txt 2>&1 < /dev/null &
+          for round in $(seq 1 40); do
+            bash --noprofile --norc -e -o pipefail -c 'cargo test --locked 2>&1 | tee /tmp/out.txt; echo closed' &
             pid=$!
             for second in $(seq 1 75); do kill -0 $pid 2>/dev/null || break; sleep 1; done
             if kill -0 $pid 2>/dev/null; then
