@@ -4,6 +4,7 @@ import type { AssistantReply } from "../models/modelRouter.js";
 import type { Destination } from "../models/providers.js";
 import { classifyTask, runRouted, sameDestination, type Routing } from "../models/routing.js";
 import type { TaskAdmission, TaskBudget, TaskPlan, TaskWorkerPlan } from "./taskAdmission.js";
+import { forTask, sentText, type SentText } from "./taskPrivacy.js";
 import { TaskWorkerNotSent, type WorkerReceipt } from "./taskDispatch.js";
 import { cutResult, taskOutcome } from "./taskResults.js";
 import { afterWorking } from "./workTime.js";
@@ -22,7 +23,7 @@ Return only the answer, in Markdown.`;
 
 export interface TaskAnswerIdentity { runId: string; destination: Destination; digest: string }
 /** What the user approves together with the workers. The prompt is exact but for the two marked places of each worker. */
-export interface TaskAnswerPayload extends TaskAnswerIdentity { system: string; prompt: string; budget: TaskBudget; deadlineMs: number }
+export interface TaskAnswerPayload extends TaskAnswerIdentity { system: string; prompt: string; budget: TaskBudget; deadlineMs: number; /** As in `TaskModelPayload`. */ sent?: SentText }
 
 export const workerModel = ({ destination: { model, place } }: Pick<TaskWorkerPlan, "destination">) => `${"name" in place ? place.name : place.at} (${model})`;
 const share = (plan: TaskPlan) => Math.floor(RESULT_CHARS / plan.workers.length);
@@ -36,8 +37,8 @@ export function taskAnswerPayload(db: OneDb, run: TaskAdmission): TaskAnswerPayl
   if (!plan?.answer || plan.localOnly || plan.main.destination.place.at !== "provider" || record?.type !== "task") return;
   if (plan.main.inputs.length !== 1 || ref?.kind !== "direct_request" || ref.id !== run.submissionId || ref.digest !== hash(record.body)) return;
   const { destination, budget } = plan.main, { deadlineMs } = plan.answer;
-  const prompt = promptOf(plan, record.body, () => ({ outcome: "[what became of this worker]", result: `[what this worker returns, at most ${share(plan)} characters]` }));
-  return { runId: run.id, destination, digest: hash(JSON.stringify([run.id, "answer", destination, SYSTEM, prompt, budget, deadlineMs])), system: SYSTEM, prompt, budget, deadlineMs };
+  const prompt = promptOf(plan, record.body, () => ({ outcome: "[what became of this worker]", result: `[what this worker returns, at most ${share(plan)} characters]` })), sent = sentText(db, run, SYSTEM, prompt);
+  return { runId: run.id, destination, digest: hash(JSON.stringify([run.id, "answer", destination, SYSTEM, prompt, budget, deadlineMs, ...(sent ? [sent.system, sent.prompt] : [])])), system: SYSTEM, prompt, budget, deadlineMs, ...(sent && { sent }) };
 }
 
 /**

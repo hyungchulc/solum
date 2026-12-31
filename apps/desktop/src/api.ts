@@ -1,3 +1,4 @@
+import type { ProjectRules } from '../../../packages/core/src/profiles/projectRules'
 import type { AgentEntryPreview, AgentEntryResult, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
 export type { AgentEntryPreview, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
 import type { DashboardSummary } from './components/DashboardSummaryCards'
@@ -6,7 +7,8 @@ export type { DeletedPage, PageVersion, VersionAuthor }
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
-export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'uncertain'|'cancelled'; at:string }[] }
+export type { ProjectRules }
+export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'uncertain'|'cancelled'; at:string }[]; rules:ProjectRules }
 export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
 export interface TaskReconciliationPreview {
@@ -162,7 +164,7 @@ export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
 import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
 import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
 import type { CliPresetOffer } from '../../../packages/core/src/models/cliStart'
-import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+import type { CliBypassAuditEntry, CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
 export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string; offers?:Record<'auto'|'bypass',CliPresetOffer> }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
@@ -246,6 +248,8 @@ export interface ModelSuggestionsAnswer {
   /** True when this call recorded the snapshot, so the same models are not announced again. */
   stored: boolean
   mutedProviders: string[]
+  /** Companies of the user's API keys that did not answer now. What they listed last counts. */
+  unanswered?: string[]
 }
 /** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
 export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
@@ -712,6 +716,8 @@ export const api = {
   disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
   cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
   probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
+  /** Each run with Bypass permissions, newest first. Only its beginning, its end and how it ended. */
+  cliBypassRuns: (cli:CliPermissionCli,before?:number) => request<{entries:CliBypassAuditEntry[];nextBefore?:number}>('cli-permissions/audit?limit=10&cli='+cli+(before===undefined?'':'&before='+before)),
   cliPermissions: (signal?:AbortSignal) => request<{clis:{cli:CliPermissionCli;preset:CliPermissionPreset}[]}>('cli-permissions','GET',undefined,signal),
   setCliPreset: (cli:CliPermissionCli,preset:'manual'|'auto') => request<{preset:CliPermissionPreset}>('cli-permissions/'+cli+'/preset','PUT',{preset},undefined,ASKED),
   /** With exactly what the warning has shown. */
@@ -741,11 +747,13 @@ export const api = {
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
   /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
-  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal,ASKED),
   /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
   modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
   /** Ignore this model: never ask about the same provider, model and version/capability again. */
   /** Puts the model where `change` says, which is what the user has seen. Refused when something else stands there by now. */
+  /** Makes it one that Home may ask, and changes no setting. */
+  tryModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{modelId:string}>('models/suggestions/try','POST',modelDecision(suggestion),undefined,ASKED),
   useModelSuggestion: (suggestion: ModelSuggestionDecision, change: ModelSwitch) => request<{settings:SolumSettings}>('models/suggestions/use','POST',{...modelDecision(suggestion),...change},undefined,ASKED),
   ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
   /** Dismiss this notice; the same version/capability stays quiet. */
@@ -814,15 +822,16 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
   homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
-  saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort}) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
-  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
+  setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
+  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
   /** All three are refused with 409 once the message has gone out. */
   changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
   takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),
   sendHomeNext: (next:string) => request<unknown>('home/next/'+id(next)+'/send','POST',{},undefined,ASKED),
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
-  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed';workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed'|'project_limits';/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
   /** Starts nothing: a plan waits for its own yes. */
   planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
@@ -1071,6 +1080,7 @@ export const api = {
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   /** What has become of a note that the chat saved, and taking it back while nobody has changed it (409 otherwise). */
   project: (key:string) => request<ProjectDetail>('projects/'+id(key)),
+  setProjectRules: (key:string,rules:ProjectRules) => request<{rules:ProjectRules}>('projects/'+id(key)+'/rules','PUT',rules,undefined,ASKED),
   placeInProject: (receipt:string,projectId:string|null) => request<{project:KeptProject;removed:boolean}>('project-receipts/'+id(receipt),'PUT',{projectId}),
   savedNote: (key:string,receipt:string) => request<SavedNoteState>('records/'+id(key)+'/saved-note?'+new URLSearchParams({receipt})),
   undoSavedNote: (key:string,receipt:string) => post<SavedNoteState>('records/'+id(key)+'/saved-note/undo',{receipt}),
