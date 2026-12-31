@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { replaceFileSync } from "../replaceFile.js";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 
 /** Runs Windows PowerShell for one Credential Manager request. Injected in tests; it never goes through a shell. */
@@ -510,7 +511,7 @@ export class WindowsCredentialVault implements SecretVault {
     try {
       writeFileSync(temporary, JSON.stringify(item) + "\n", { mode: 0o600, flag: "w" });
       try { chmodSync(temporary, 0o600); } catch { /* Checked by the mode above where the drive has modes. */ }
-      renameSync(temporary, this.entryFile(account));
+      replaceFileSync(temporary, this.entryFile(account));
     } finally {
       rmSync(temporary, { force: true });
     }

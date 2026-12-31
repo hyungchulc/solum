@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { constants, lstatSync, renameSync } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { attachmentPaths, DATABASE } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
+import { openPlain } from "../openPlain.js";
 
 /**
  * Where an import keeps what is not a part of the workspace yet: the copy of the library without encryption, and the picture or
@@ -104,7 +106,7 @@ async function removeFile(folder: Folder, id: string, db: OneDb): Promise<void> 
 
 async function writeNote(folder: Folder, id: string, text: string, { sync = true } = {}): Promise<void> {
   await requireSame(folder);
-  const file = await open(join(folder.path, id + MARK), constants.O_WRONLY | constants.O_NOFOLLOW);
+  const file = await openPlain(join(folder.path, id + MARK), constants.O_WRONLY);
   try {
     await file.truncate();
     await file.write(text, 0);
@@ -184,7 +186,7 @@ export async function openStaging(db: OneDb): Promise<Staging> {
       const file = lstatSync(part, { bigint: true }), target = join(uploads, name);
       if (!file.isFile() || `${file.dev} ${file.ino}` !== announced) throw new Error(`${part} is another file now.`);
       if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(`${target} is there already.`);
-      renameSync(part, target);
+      replaceFileSync(part, target);
     },
     // When this is lost with the power, the next start finds that a record has the file.
     arrived: () => writeNote(folder, id, "", { sync: false }),

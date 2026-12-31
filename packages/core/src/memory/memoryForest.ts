@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { countPages, excerptAround, plain, queryTerms, rankPages, type Place, type SearchablePage } from "./ranking.js";
@@ -17,6 +17,7 @@ import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
+import { replaceFile } from "../replaceFile.js";
 
 const READ_AT_ONCE = 32;
 const LOOK_AT_ONCE = 128;
@@ -244,7 +245,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         const { uid, gid } = await stat(tmp), sameGroup = gid === before.gid || await chown(tmp, uid, before.gid).then(() => true, () => false);
         await chmod(tmp, before.mode & (sameGroup ? 0o777 : 0o707)).catch(() => { /* A drive without rights. */ });
       }
-      await rename(tmp, target);
+      await replaceFile(tmp, target);
     } finally {
       await rm(tmp, { force: true });
     }
@@ -346,7 +347,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private async setAside() {
     const name = `state-damaged-${new Date().toISOString().replaceAll(":", "-")}.json`;
-    await rename(await this.local(stateFile), await this.local(`${meta}/${name}`)).catch((error: unknown) => { if (!missing(error)) throw error; });
+    await replaceFile(await this.local(stateFile), await this.local(`${meta}/${name}`)).catch((error: unknown) => { if (!missing(error)) throw error; });
   }
 
   /** What waited for the user's yes in one of these is in no list any more. */
