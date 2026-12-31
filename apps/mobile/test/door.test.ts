@@ -125,6 +125,15 @@ describe("the app on the phone with the real solumd", () => {
     expect(notes()[0]).toMatchObject({ tags: ["flight"], properties: { device: "Phone" } });
   });
 
+  it("keeps what is half written over a restart, on this phone only, until it is saved", async () => {
+    await pair(); handset.phone.keepDraft("note", "Half a sent"); await handset.phone.open(); await quiet();
+    await handset.start();
+    expect([handset.phone.draft("note"), notes()]).toEqual(["Half a sent", []]);
+    handset.phone.keepDraft("note", "");
+    await handset.start();
+    expect(handset.phone.draft("note")).toBe("");
+  });
+
   it("stops asking after End, says so, and loses nothing. The next pairing sends what was never sent, and asks about the rest", async () => {
     await pair();
     way = "lost"; handset.phone.write("Perhaps there"); await quiet();
