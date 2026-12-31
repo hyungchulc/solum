@@ -9,6 +9,8 @@ mod linux_dialog;
 #[cfg(target_os = "linux")]
 mod linux_instance;
 #[cfg(target_os = "linux")]
+mod linux_media;
+#[cfg(target_os = "linux")]
 mod linux_session;
 #[cfg(target_os = "macos")]
 mod login_item;
@@ -187,6 +189,8 @@ pub fn run() {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(linux_media::plugin());
     #[cfg(target_os = "macos")]
     let builder = if tauri::is_dev() {
         builder
