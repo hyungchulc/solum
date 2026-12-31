@@ -17,8 +17,9 @@ const statusOf=(problem:unknown)=>(problem as {status?:number}|undefined)?.statu
 export type Why={key:MessageKey;quiet?:boolean}
 /** Counts the tries to send what cannot be sent, so that each one is answered, also for a screen reader. */
 export function useTries(why:Why|undefined) {
-  const [tried,setTried]=useState(0)
-  useEffect(()=>setTried(0),[why?.key])
+  const [tried,setTried]=useState(0),[of,setOf]=useState(why?.key)
+  // Not in an effect: that runs after the new reason is on the screen, and would take back a try that came right then.
+  if(of!==why?.key){setOf(why?.key);setTried(0)}
   return {tried,tell:useCallback(()=>setTried(count=>count+1),[])}
 }
 
