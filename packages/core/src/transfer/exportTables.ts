@@ -145,13 +145,13 @@ export const EXPORTED: Record<string, Kept> = {
   },
   // Calendars that are read. The address of a calendar can be its own key or name its owner, so only the host goes out.
   calendar_accounts: { file: "calendar-accounts", plain: "id kind name host username created_at last_ok", flags: "enabled", not: "secret_file tries next_at problem" },
-  calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
+  calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token about" },
   // Which event became which record.
   calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
   // What the user has let Solum write there.
   calendar_writes: { file: "calendar-writing", plain: "calendar_id new_since", flags: "writes readonly", not: "missing missing_go" },
   // The lists of tasks, what the user has allowed for each, and which task became which record.
-  calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
+  calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go about" },
   // Which list the new tasks of a project or a view go to.
   calendar_task_places: { file: "calendar-task-places", plain: "place list_id since" },
   calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },

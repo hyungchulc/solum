@@ -1,9 +1,9 @@
 /* Why Solum asks for a permission, in the words of Info.plist. Machine translated. */
 "NSContactsUsageDescription" = "只有在你要求时，Solum 才会在通讯录中查找联系人。它不会更改通讯录，也不会保留或发送其中的任何内容。";
-"NSCalendarsUsageDescription" = "在你选择后，Solum 可以准备与本机“日历”的连接。此设置步骤不会读取或发送日程。";
-"NSCalendarsFullAccessUsageDescription" = "Apple 要求获得“日历”的完全访问权限才能读取日程。此设置步骤不会读取、更改或发送日程。";
-"NSRemindersUsageDescription" = "在你选择后，Solum 可以准备与本机“提醒事项”的连接。此设置步骤不会读取或发送提醒事项。";
-"NSRemindersFullAccessUsageDescription" = "Apple 要求获得“提醒事项”的完全访问权限才能访问。此设置步骤不会读取、更改或发送提醒事项。";
+"NSCalendarsUsageDescription" = "Solum 会读取你选择的日历，让其中的日程和你的任务显示在一起。只有在你开启更改的日历中，它才会更改日程。";
+"NSCalendarsFullAccessUsageDescription" = "Solum 会读取你选择的日历，让其中的日程和你的任务显示在一起。只有在你开启更改的日历中，它才会更改日程。Apple 对这两者只有一个权限。";
+"NSRemindersUsageDescription" = "Solum 会读取你选择的列表，让其中的提醒事项和你的任务显示在一起。只有在你开启更改的列表中，它才会更改提醒事项。";
+"NSRemindersFullAccessUsageDescription" = "Solum 会读取你选择的列表，让其中的提醒事项和你的任务显示在一起。只有在你开启更改的列表中，它才会更改提醒事项。Apple 对这两者只有一个权限。";
 "NSLocationUsageDescription" = "只有在你按下定位按钮时，或在你已开启位置功能且与 AI 的聊天需要时，Solum 才会查询一次你的位置。位置不会被保留，在你同意那条消息之前，任何 AI 都不会得到它。";
 "NSLocationWhenInUseUsageDescription" = "只有在你按下定位按钮时，或在你已开启位置功能且与 AI 的聊天需要时，Solum 才会查询一次你的位置。位置不会被保留，在你同意那条消息之前，任何 AI 都不会得到它。";
 "NSPhotoLibraryUsageDescription" = "在你选择后，Solum 可以准备与“照片”的连接。此设置步骤不会读取、更改或发送照片。";

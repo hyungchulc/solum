@@ -37,12 +37,16 @@ export interface ScriptOptions {
 export type ScriptEnd = { answer: unknown } | { failed: "stopped" | "late" | "much" } | { failed: "error"; code: number };
 
 /** Runs one of these scripts once. Whatever happens, the program is over when this answers. */
-export function runAutomation(script: string, wanted: object, { program = OSASCRIPT, timeoutMs, maxBytes, signal }: ScriptOptions): Promise<ScriptEnd> {
+export const runAutomation = (script: string, wanted: object, { program = OSASCRIPT, ...options }: ScriptOptions): Promise<ScriptEnd> =>
+  askProgram(program, ["-l", "JavaScript", "-e", script], wanted, options);
+
+/** One question to a program that takes it as JSON over stdin, and says `answer` or `code` as JSON over stdout. */
+export function askProgram(program: string, args: readonly string[], wanted: object, { timeoutMs, maxBytes, signal }: Omit<ScriptOptions, "program">): Promise<ScriptEnd> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ failed: "stopped" });
     const { HOME, USER, LOGNAME, TMPDIR } = process.env;
     // Nothing else of what solumd was started with. macOS asks about the app that started solumd, not about osascript.
-    const child = spawn(program, ["-l", "JavaScript", "-e", script], { env: { PATH: "/usr/bin:/bin", ...(HOME && { HOME }), ...(USER && { USER }), ...(LOGNAME && { LOGNAME }), ...(TMPDIR && { TMPDIR }) }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(program, [...args], { env: { PATH: "/usr/bin:/bin", ...(HOME && { HOME }), ...(USER && { USER }), ...(LOGNAME && { LOGNAME }), ...(TMPDIR && { TMPDIR }) }, stdio: ["pipe", "pipe", "pipe"] });
     const parts: Buffer[] = [];
     let size = 0, complaint = "", why: "stopped" | "late" | "much" | undefined;
     const end = (reason: typeof why) => { why ??= reason; child.kill("SIGKILL"); };

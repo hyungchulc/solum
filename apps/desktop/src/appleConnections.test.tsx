@@ -56,7 +56,10 @@ describe('Apple connection permissions',()=>{
     await screen.findAllByRole('button',{name:'Allow on Mac'})
     expect(client.request).not.toHaveBeenCalled()
     expect(client.verify).not.toHaveBeenCalled()
-    expect(screen.getAllByText('Data connector not ready yet')).toHaveLength(3)
+    // Only photos have nothing that reads them.
+    expect(screen.getAllByText('Data connector not ready yet')).toHaveLength(1)
+    screen.getByText('Once it is allowed, you choose the calendars under Calendars, above.')
+    screen.getByText('Once it is allowed, you choose the lists under Calendars, above.')
     const calendar=screen.getByRole('heading',{name:'Calendar'}).closest('article')!
     const button=calendar.querySelector('button')!
     ;(client.status as ReturnType<typeof vi.fn>).mockResolvedValue(rows.map(row=>row.service==='calendar'?{...row,permission:'allowed'}:row))
@@ -71,6 +74,25 @@ describe('Apple connection permissions',()=>{
     // What macOS has for Messages can only send, so it is not something that comes later.
     expect(screen.getByRole('heading',{name:'Messages'}).closest('article')?.textContent).toMatch(/Unavailable.*no way to read it.*BlueBubbles/)
     expect(screen.queryByText('Not available yet')).toBeNull()
+  })
+  it('leads to the choice of calendars only once macOS allows it, and only with a press',async()=>{
+    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(rows),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}, openCalendars=vi.fn().mockResolvedValue(undefined)
+    const {unmount}=render(<AppleConnections client={client} openCalendars={openCalendars}/>)
+    await screen.findAllByRole('button',{name:'Allow on Mac'})
+    expect(screen.queryByRole('button',{name:'Choose calendars'})).toBeNull()
+    unmount()
+    // Only adding events is not reading them.
+    client.status=vi.fn().mockResolvedValue(rows.map(row=>({...row,permission:row.service==='calendar'?'write-only':'allowed'})))
+    render(<AppleConnections client={client} openCalendars={openCalendars}/>)
+    const lists=await screen.findByRole('button',{name:'Choose lists'})
+    expect(screen.queryByRole('button',{name:'Choose calendars'})).toBeNull()
+    expect(openCalendars).not.toHaveBeenCalled()
+    fireEvent.click(lists)
+    await waitFor(()=>expect(openCalendars).toHaveBeenCalledOnce())
+    openCalendars.mockRejectedValueOnce(new Error('No answer.'))
+    fireEvent.click(await screen.findByRole('button',{name:'Choose lists'}))
+    expect((await screen.findByRole('alert')).textContent).toBe('No answer.')
+    expect(client.request).not.toHaveBeenCalled()
   })
   it('does not invoke native methods outside a supported window',()=>{
     const client:AppleConnectionClient={here:()=>false,status:vi.fn(),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}

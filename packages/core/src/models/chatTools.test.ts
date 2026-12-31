@@ -49,6 +49,8 @@ function plans(...replies: unknown[]) {
     const asked = read("asked.json"), plan = read("plans.json")[asked.length];
     fs.writeFileSync(at("asked.json"), JSON.stringify([...asked, fs.readFileSync(0, "utf8") + JSON.stringify(process.argv) + (fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "")]));
     if (plan === undefined) { console.error("Nothing planned"); process.exit(1); }
+    // Thinks until it is stopped.
+    if (plan === "WAIT") return void setInterval(() => {}, 1000);
     console.log(JSON.stringify({ type: "result", is_error: false, result: plan }));`);
   runnable(join(dir, "claude"));
 }
@@ -389,9 +391,9 @@ it("asks when the call does not fit what the user wrote, or when nobody can say 
     plans(done); await chat.next({ id: call!.id, approved: true }); expect(calls).toEqual(['mail.send {"to":"Bo"}']);
   }
   // No limit, no privacy setting and no stop is a yes either.
-  calls.length = 0; plans(use("s1.send", { to: "Bo" }), fits);
+  calls.length = 0; plans(use("s1.send", { to: "Bo" }), "WAIT");
   const stop = new AbortController(), chat = run(), going = chat.next(undefined, { signal: stop.signal });
-  await vi.waitFor(() => expect(existsSync(join(dir, "asked.json")) && asked().length).toBeGreaterThan(0)); stop.abort();
+  await vi.waitFor(() => expect(existsSync(join(dir, "asked.json")) && asked().length).toBe(2)); stop.abort();
   await expect(going).rejects.toThrow(); expect(calls).toEqual([]);
 });
 
