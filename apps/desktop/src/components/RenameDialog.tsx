@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { isImeEvent } from '../commandPalette'
 import { useI18n } from '../i18n'
+import { dialogPart } from './Part'
 import { Modal } from './ui'
 
 /** The small form behind "Rename" in a right-click menu: a record, a meeting or a memory page's heading. */
-export function RenameDialog({ heading, label, initial, busy = false, error = '', close, save }: {
+export const RenameDialog = dialogPart(function RenameDialog({ heading, label, initial, busy = false, error = '', close, save }: {
   /** What the dialog is called, such as "Rename". */
   heading: string
   /** What the field is, such as "Title". */
@@ -28,4 +29,4 @@ export function RenameDialog({ heading, label, initial, busy = false, error = ''
       </div>
     </form>
   </Modal>
-}
+})
