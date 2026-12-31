@@ -129,7 +129,7 @@ Not in this list: messengers and the scheduled jobs of Solum itself make no reco
 ## Keeping a Mac awake for a Task (2026-12-31, issue 748)
 
 - **Off at first**, `general.awakeForTasks`, and off stays off after a restore from a backup that had it on.
-- **macOS does it:** `/usr/bin/caffeinate -i -w <solumd>`, without a shell and with an empty environment. `-i` holds back only the sleep for want of somebody at the keys. `-s` sounds right because it counts only on power, but it holds back the sleep of the whole system, a closed lid included. So Solum asks `/usr/bin/pmset -g batt` before the start and every 10 seconds after it, and everything but a clear "AC Power" ends it.
+- **macOS does it:** `/usr/bin/caffeinate -i -w <solumd>`, without a shell and with an empty environment. `-i` holds back only the sleep for want of somebody at the keys. `-s` sounds right because it counts only on power, but as Apple describes it, it holds back every sleep of the system, that of a closed lid too. So Solum asks `/usr/bin/pmset -g batt` before the start and every 10 seconds after it, and everything but a clear "AC Power" ends it.
 - **Only while a worker of a Task runs, or the answer is written from what they brought.** `-w` ends it with solumd, also after a crash, a forced quit and a switch of the workspace, which is another solumd.
 - **Not on Linux and Windows.** The idle lock of systemd is not followed by every desktop, and Windows wants a call from a program that stays. So the setting is not shown there.
 
