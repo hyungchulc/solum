@@ -36,6 +36,10 @@ import type {
   Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport, RepriseSize,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
+import type { WidgetSpec } from '../../../packages/core/src/types'
+import type { WidgetValues } from '../../../packages/core/src/widgets/values'
+import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
+import type { MadeWidget } from '../../../packages/core/src/widgets/store'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
 import type { RecordWork, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
 export type { RecordWork, StartPlan }
@@ -238,6 +242,8 @@ export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem
 export type { TaskPlace }
 export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
 export interface CalendarGuests {guests:Guest[];digest:string}
+export type { MadeWidget, WidgetAddition, WidgetSpec, WidgetValues }
+export type SavedWidget = MadeWidget & { values?: WidgetValues }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput, RepeatScope, TaskRepeat }
 export type { ModelSwitch }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
@@ -619,6 +625,15 @@ export const api = {
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
+  /** Those that are hidden come without what they show. */
+  widgets: async(hidden:string[]=[]) => (await request<{widgets:SavedWidget[]}>('widgets'+(hidden.length?'?hidden='+hidden.map(id).join(','):''))).widgets,
+  /** Saves nothing. With `before`, it also says in what the first goes beyond that. */
+  lookAtWidget: (widget:WidgetSpec,before?:WidgetSpec) => post<{values:WidgetValues;adds?:WidgetAddition[]}>('widgets/look',{widget,...(before&&{before})}),
+  addWidget: (made:{widget:WidgetSpec;id?:string;wish?:string;createdAt?:string;chat?:boolean}) => post<SavedWidget>('widgets',made),
+  /** `seen` is when it was changed last. `agreed`: the user has seen what it shows or does more. */
+  changeWidget: (made:string,change:{widget:WidgetSpec;wish?:string;seen:string;agreed?:boolean;chat?:boolean}) => request<SavedWidget>('widgets/'+id(made),'PUT',change),
+  removeWidget: async(made:string,seen:string) => (await request<{removed:MadeWidget}>('widgets/'+id(made),'DELETE',{seen})).removed,
+  checkOffInWidget: async(task:string) => (await post<{change:{recordId:string;receiptId:string;title:string}}>('widgets/check',{id:task})).change,
   /** Does what the preview with this receipt showed, or nothing. */
   historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
   lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
@@ -846,7 +861,7 @@ export const api = {
   homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
-  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
   /** All three are refused with 409 once the message has gone out. */
   changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
   takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),

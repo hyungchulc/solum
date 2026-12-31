@@ -453,6 +453,7 @@ export const ERROR_TEXTS = [
   "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.",
   "{reason} There is no model on this computer that could answer instead.",
   "{reason} No model on this computer could answer instead. {reasons}",
+  "This message waits for a connection, and with these words it cannot, because you exclude one of them. Nothing was changed.",
   "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.",
   // models/providers.ts
   "Solum could not reach the service of {name}. {reason}",
@@ -1162,6 +1163,15 @@ export const ERROR_TEXTS = [
   "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.",
   "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito.",
   "Solum keeps a dashboard in One DB, so it makes none in incognito.",
+  "Solum keeps a widget in One DB, so it adds none from a chat in incognito.",
+  "This widget comes from a message that stays on this computer. Keep this one here too, or change the widget by hand.",
+  // Widgets of the user's own. See widgets/store.ts.
+  "This widget is on the first screen already.",
+  "These are {count} widgets already. Remove one first.",
+  "This widget is not there any more.",
+  "This widget has changed since you looked at it, so nothing was done. Look at it again.",
+  "This widget would show or do more than before, so look at it first. Nothing was changed.",
+  "This task is not open any more, so nothing was changed.",
   "Solum Local only looks through your memory and records, and those are switched off for incognito. Choose another model.",
   "Your memory and records are switched off for incognito, so nothing was asked.",
   "An incognito chat is not kept, so it can neither be pinned nor go to a forest.",

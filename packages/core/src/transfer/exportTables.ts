@@ -89,7 +89,8 @@ export const EXPORTED: Record<string, Kept> = {
   trash_links: { file: "trash-links", plain: "trash_id part_id whole_id created_at" },
   // `written` is what the last import wrote, to tell an edit of the user from it. The note itself is in the records.
   imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash written" },
-  dashboards: { file: "dashboards", plain: "id title description prompt created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
+  // With the widgets of the user's own: those have a version and a size.
+  dashboards: { file: "dashboards", plain: "id title description prompt version size created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
   // The same for views. The view itself is in the next one.
   imported_views: { file: "imported-views", plain: "identity view_id", not: "written" },
   saved_views: { file: "saved-views", plain: "id name created_at", json: "view", flags: "pinned" },
@@ -101,7 +102,7 @@ export const EXPORTED: Record<string, Kept> = {
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // Messages sent on Home during an answer that have not gone out yet. What the user let them do counts only here.
-  home_next: { file: "home-next", plain: "number id message model effort chosen adds_to state reason revision created_at", json: "files", flags: "on_device", not: "help policy authorized" },
+  home_next: { file: "home-next", plain: "number id message model effort chosen adds_to state reason revision created_at", json: "files", flags: "on_device", not: "help policy authorized waits" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
   meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at failure_reason speech_language"},

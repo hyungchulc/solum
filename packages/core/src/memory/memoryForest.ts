@@ -72,6 +72,9 @@ const damagedState = /^state-damaged-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d\.\d{3}Z
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
+/** The looks at folders and files for some pages at once. A look counts from its begin, so that pages that are looked at together share the one at their folder. */
+type Looks = Map<string, Promise<void>>;
+
 /** Stands for the exact text of a page, or for no page. */
 export function pageHash(content: string | null) {
   return content === null ? "missing" : createHash("sha256").update(content).digest("hex");
@@ -186,22 +189,25 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return layer;
   }
 
-  // Validate every component, including existing parents of files yet to be created. `checked` holds folders that were looked at
+  // Validate every component, including existing parents of files yet to be created. `checked` holds what was looked at
   // a moment ago, for many pages at once.
-  private async local(path: string, checked?: Set<string>) {
+  private async local(path: string, checked?: Looks) {
     validatePath(path);
     let current = this.rootDir;
     for (const part of path.split("/")) {
       current = join(current, part);
-      if (checked?.has(current)) continue;
+      let look = checked?.get(current);
+      if (!look) {
+        look = lstat(current).then((found) => { if (found.isSymbolicLink()) throw new Error("Memory path contains a symlink"); });
+        checked?.set(current, look);
+      }
       try {
-        if ((await lstat(current)).isSymbolicLink()) throw new Error("Memory path contains a symlink");
+        await look;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") throw told(Error, "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.", { name: [...part].slice(0, 30).join("") + "…" });
         if (!missing(error)) throw error;
         break;
       }
-      checked?.add(current);
     }
     return join(this.rootDir, path);
   }
@@ -217,7 +223,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return found.join("/");
   }
 
-  protected async load(path: string, checked?: Set<string>): Promise<string | null> {
+  protected async load(path: string, checked?: Looks): Promise<string | null> {
     try {
       return await readFile(await this.local(path, checked), "utf8");
     } catch (error) {
@@ -323,7 +329,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   /** The text of a page that `pages` has listed. Null when it is gone since, and when it cannot be read, which `missed` gets. */
-  protected async loadListed(path: string, missed: Set<string>, checked?: Set<string>): Promise<string | null> {
+  protected async loadListed(path: string, missed: Set<string>, checked?: Looks): Promise<string | null> {
     try {
       return await this.load(path, checked);
     } catch (error) {
@@ -856,12 +862,12 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   /** What a page has while it is the same, or undefined where only its text can tell. */
-  protected async stampOf(path: string, checked?: Set<string>): Promise<{ stamp: string; settled: boolean } | undefined> {
+  protected async stampOf(path: string, checked?: Looks): Promise<{ stamp: string; settled: boolean } | undefined> {
     const folder = dirname(path);
     if (folder !== ".") await this.local(folder, checked);
     // One look at the file itself is enough, because this comes by for every page at every search. A link is left to `load`, which refuses it.
     const file = join(this.rootDir, path), look = await lstat(file, { bigint: true }), { mtimeNs, ctimeNs, size, ino } = look;
-    if (!look.isSymbolicLink()) checked?.add(file);
+    if (!look.isSymbolicLink()) checked?.set(file, Promise.resolve());
     const changed = Number((mtimeNs > ctimeNs ? mtimeNs : ctimeNs) / 1_000_000n);
     return { stamp: [mtimeNs, ctimeNs, size, ino].join(":"), settled: Date.now() - changed > SETTLED_MS };
   }
@@ -881,7 +887,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       else this.kept.delete(path);
     }
     for (let i = 0; i < paths.length && !signal?.aborted; i += LOOK_AT_ONCE) {
-      const batch = paths.slice(i, i + LOOK_AT_ONCE), checked = new Set<string>();
+      const batch = paths.slice(i, i + LOOK_AT_ONCE), checked: Looks = new Map();
       // Before the texts, so that a change in between counts as one the next time.
       const now = await Promise.all(batch.map((path) => this.stampOf(path, checked).catch((error: unknown) => { if (unreadable(error)) missed.add(path); else if (!missing(error)) throw error; })));
       const found = batch.map((path, j) => {
@@ -927,7 +933,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   /** Reads only the pages that have changed since the last time, because a memory can be large. */
   async outlines(): Promise<MemoryPageOutline[]> {
     const missed = new Set<string>(), paths = await this.pages(missed), known = this.outlined, next: typeof known = new Map();
-    const outline = async (path: string, checked: Set<string>) => {
+    const outline = async (path: string, checked: Looks) => {
       try {
         // Before the text, so that a change in between counts as one the next time.
         const stamp = (await this.stampOf(path, checked))?.stamp, old = known.get(path);
@@ -943,7 +949,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       }
     };
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
-      const batch = paths.slice(i, i + READ_AT_ONCE), checked = new Set<string>();
+      const batch = paths.slice(i, i + READ_AT_ONCE), checked: Looks = new Map();
       for (const [j, found] of (await Promise.all(batch.map((path) => outline(path, checked)))).entries()) if (found) next.set(batch[j]!, found);
     }
     this.outlined = next;
