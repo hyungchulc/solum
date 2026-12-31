@@ -116,12 +116,21 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
   return open.length === 1 ? open[0]! : { refused: differ.length ? "several" : "already" };
 }
 
+// #903: the lookup before Home writes a record. Kept next to its only use, so this slice stays clear of the shared import block above.
+import { lookForExisting } from "@solum/core";
+
 /** Writes the change and its receipt. The caller holds the transaction, in which the turn that shows it is stored too. */
 export function makeChange(db: OneDb, change: HomeChange): NonNullable<ToolStep["change"]> {
   const receipts = new ChangeReceipts(db), from = { by: "home" } as const;
   if (change.made === "create") {
+    // #903: look before a record is written. The same outside thing (a calendar UID, a plugin key, an id) is the same record,
+    // so it is never written twice. Anything else that looks alike is only noted beside the new record: nothing is merged,
+    // nothing is dropped, and words alone decide nothing here.
+    const found = lookForExisting(change.record, db.listRecords({ type: change.record.type }));
+    if (found.sameSource.length) throw refuse(409, "It is there already.");
     const { id: recordId, title } = db.createRecord(change.record);
-    return { recordId, title, receiptId: receipts.created(recordId, ASSISTANT, from), made: "create", type: change.record.type };
+    const similar = found.candidates.length || found.staysFinished.length ? { similar: { candidates: found.candidates, staysFinished: found.staysFinished } } : {};
+    return { recordId, title, receiptId: receipts.created(recordId, ASSISTANT, from), made: "create", type: change.record.type, ...similar };
   }
   const { recordId, seen, patch } = change, now = db.getRecord(recordId);
   const receiptId = now && Object.entries(seen).every(([name, value]) => (now[name as keyof OneDbRecord] ?? null) === value) ? receipts.edit(recordId, patch, ASSISTANT, from) : undefined;
