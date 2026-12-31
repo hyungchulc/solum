@@ -1,6 +1,6 @@
 import type { ConversationTurn, HomeActive, HomeConversationState, HomeNext } from "@solum/core";
 import { describe, expect, it } from "vitest";
-import { elapsedText, JUST_ENDED_MS, MOST_LINES, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
+import { elapsedText, homeWorksPrompt, JUST_ENDED_MS, MOST_LINES, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
 
 const NOW = Date.parse("2026-12-31T12:45:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -205,5 +205,14 @@ describe("workListText", () => {
     expect(lines).toHaveLength(1 + MOST_LINES + 1);
     expect(lines.at(-1)).toBe("- and 2 more.");
     expect(lines[1]).toBe('- waiting for 40 seconds: "Question 0"');
+  });
+});
+
+describe("homeWorksPrompt", () => {
+  it("gives the same list to the prompt and one short line when there is nothing", () => {
+    const works = worksOf({ active: active(), next: [queued()], turns: [turn()] }, { now: NOW });
+    expect(homeWorksPrompt(works, { now: NOW })).toBe(workListText(works, { now: NOW }));
+    // No time of the clock in the empty line: it is there only to say that nothing is going on.
+    expect(homeWorksPrompt([], { now: NOW })).toBe("Nothing is running, waiting or just ended on Home.");
   });
 });
