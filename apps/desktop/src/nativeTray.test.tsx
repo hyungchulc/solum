@@ -18,7 +18,7 @@ const fixture = (completed=true) => ({
   models: [], savedViews: [], captures: { total: 0, listed: 0 }, records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: {} },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 }) as unknown as Awaited<ReturnType<typeof api.bootstrap>>
 
 beforeEach(() => {
@@ -40,6 +40,7 @@ describe('tray labels', () => {
     expect(trayLabels(key => translate('ko', key))).toEqual({
       statusIdle: '대기 중',
       statusRecording: '녹음 중',
+      statusCapturing: '화면 기록 중',
       statusAgents: '에이전트 실행 중',
       statusPaused: '캡처 일시 정지됨',
       statusOffline: '연결되지 않음',

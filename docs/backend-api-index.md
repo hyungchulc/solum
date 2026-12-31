@@ -130,7 +130,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity, what this computer can do …); in recovery-only mode only the recovery status |
 | GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work. `awake` while Solum keeps this Mac from falling asleep (#748) |
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
-| GET | `/api/tray-status` | — | read | — | — | State for the menu bar and the icon: workspace key, recording alive, agents busy, capture enabled, incognito, how many notices nobody has seen |
+| GET | `/api/tray-status` | — | read | — | — | State for the menu bar and the icon: workspace key, recording alive, agents busy, how the capture of the screen stands (`off`, `paused`, `waiting`, `recording`), incognito, how many notices nobody has seen |
+| GET | `/api/capture` | — | read | — | #11 | How the capture of the screen stands: whether this solumd can do it, the state and why it waits, and what macOS said last |
+| PATCH | `/api/capture` | yes | write | — | #11 | `{ on }` gives or ends the yes of the user, `{ paused }` pauses or goes on. The setting alone is no yes |
+| POST | `/api/capture/permission` | yes | — | — | #11 | Looks what macOS allows, and with `ask` lets macOS ask the user. Starts a helper for it |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
 | POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
@@ -670,7 +673,6 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/harness/versions` | — | read | — | — | Harness version history |
 | POST | `/api/harness/versions/:id/restore` | — | write | — | — | Restores a harness version |
 | POST | `/api/harness/preview` | — | read | — | — | Previews a harness change |
-| POST | `/api/reprise/toggle` | — | write | — | — | Toggles Reprise capture |
 | POST | `/api/reprise/migrate` | — | write | — | — | Runs a Reprise migration |
 | GET | `/api/reprise/import` | — | read | — | — | Reprise import progress |
 | POST | `/api/reprise/import` | — | write | — | — | Starts a Reprise import |
