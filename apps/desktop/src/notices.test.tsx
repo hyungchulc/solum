@@ -362,6 +362,18 @@ it('announces a completed local meeting only after winning its durable claim, ev
   expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
 })
 
+it('says how much of a meeting is left to follow up, and leads to it',async()=>{
+  const left:Notice={id:'meeting-summary:m',kind:'meeting_summary',recordId:'m',title:'Weekly',at,seen:false,todos:2,questions:1}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[left,{...left,id:'meeting-summary:n',recordId:'n',title:'Only a question',todos:0}],unchecked:[]});vi.spyOn(api,'claimMeetingNotice').mockResolvedValue({claimed:false})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle()
+  // One that the user has just saved comes without a message over the page.
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button('Notices, 2 new'));const list=within(screen.getByRole('region',{name:'Notices'}))
+  expect(list.getAllByText('A meeting has something to follow up')).toHaveLength(2);list.getByText('To-dos: 2 · Open questions: 1 · Weekly');list.getByText('Open questions: 1 · Only a question')
+  fireEvent.click(list.getAllByRole('button',{name:'Open Meetings'})[0]!);await settle();expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','m')
+})
+
 it('tells once what is due, at its time and after a restart, and leads to the record',async()=>{
   const began=new Date(at); vi.setSystemTime(began)
   const day='2026-12-28', due=(id:string,when:'ahead'|'now'|'late',...records:Extract<Notice,{kind:'due'}>['records']):Notice=>({id,at:new Date().toISOString(),seen:false,kind:'due',when,records})
