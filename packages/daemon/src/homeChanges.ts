@@ -117,7 +117,7 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
 }
 
 // #903: the lookup before Home writes a record. Kept next to its only use, so this slice stays clear of the shared import block above.
-import { lookForExisting } from "@solum/core";
+import { lookForExisting, type DuplicateReason } from "@solum/core";
 
 /** Writes the change and its receipt. The caller holds the transaction, in which the turn that shows it is stored too. */
 export function makeChange(db: OneDb, change: HomeChange): NonNullable<ToolStep["change"]> {
@@ -128,8 +128,15 @@ export function makeChange(db: OneDb, change: HomeChange): NonNullable<ToolStep[
     // nothing is dropped, and words alone decide nothing here.
     const found = lookForExisting(change.record, db.listRecords({ type: change.record.type }));
     if (found.sameSource.length) throw refuse(409, "It is there already.");
+    // A shared day alone is not a sign of the same matter: #903 keeps two appointments on one day two, so only records
+    // that share something more than a day or a near day are noted.
+    const worthNoting = ({ reasons }: { reasons: readonly DuplicateReason[] }) => reasons.some((reason) => reason !== "same-day" && reason !== "near-day");
+    // The step keeps only the id and why, never the title, dates or words. A record removed for good then leaves nothing
+    // of itself in the chat turn or its backups, and a later notice reads the record fresh by id.
+    const note = ({ recordId, reasons }: { recordId: string; reasons: DuplicateReason[] }) => ({ recordId, reasons });
+    const candidates = found.candidates.filter(worthNoting).map(note), staysFinished = found.staysFinished.filter(worthNoting).map(note);
     const { id: recordId, title } = db.createRecord(change.record);
-    const similar = found.candidates.length || found.staysFinished.length ? { similar: { candidates: found.candidates, staysFinished: found.staysFinished } } : {};
+    const similar = candidates.length || staysFinished.length ? { similar: { candidates, staysFinished } } : {};
     return { recordId, title, receiptId: receipts.created(recordId, ASSISTANT, from), made: "create", type: change.record.type, ...similar };
   }
   const { recordId, seen, patch } = change, now = db.getRecord(recordId);

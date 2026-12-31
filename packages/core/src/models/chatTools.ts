@@ -15,7 +15,7 @@ import { outgoingCover } from "../privacy/privateMode.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { WidgetSpec } from "../types.js";
-import type { DuplicateCandidate } from "../db/recordDuplicates.js";
+import type { DuplicateReason } from "../db/recordDuplicates.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
 import { ModelError, type CallOptions } from "./providers.js";
@@ -104,9 +104,10 @@ export interface ToolStep {
     /**
      * #903: what One DB held before a new record was made, as a notice only. `candidates` may be the same matter, for a model
      * or the person to judge; `staysFinished` came again with nothing new and stays finished. Nothing is merged or dropped
-     * because of them.
+     * because of them. Only the id and why are kept: a notice reads the record fresh by id, and a record that is gone
+     * leaves no word of itself in the chat or its backups.
      */
-    similar?: {candidates: DuplicateCandidate[]; staysFinished: DuplicateCandidate[]}};
+    similar?: {candidates: {recordId:string;reasons:DuplicateReason[]}[]; staysFinished: {recordId:string;reasons:DuplicateReason[]}[]}};
   /** Where this message belongs. It is written again when the user moves it. */
   project?: KeptProject;
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
