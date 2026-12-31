@@ -49,6 +49,8 @@ const INDEX_OBJECTS: readonly { name: string; type: "table" | "trigger" }[] = [
   { name: "search_record_deleted", type: "trigger" },
 ];
 
+/** What the index has of a record beside its text. */
+export const headingOf = (row: Record<string, unknown>) => [row.title, row.app ?? "", ...(JSON.parse(row.tags as string) as string[])].join("\n");
 export const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
 
 /**

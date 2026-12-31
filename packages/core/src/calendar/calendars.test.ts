@@ -242,6 +242,22 @@ it("changes nothing when a server fails, waits longer each time, and does not kn
   expect([calendars.get(id)!.problem, titles(), readdirSync(join(dir, "credentials-calendar")).length]).toEqual([undefined, ["a2", "b"], 1]);
 });
 
+it("reads on when the clock was a year ahead for a while", async () => {
+  fake.put("a.ics", calendar(ics("a", "a")));
+  const id = await connect(), right = now;
+  now += 365 * 86_400_000;
+  await calendars.sync(id);
+  now = right + 60_000;
+  fake.put("b.ics", calendar(ics("b", "b")));
+  await calendars.runDue();
+  expect([titles(), Date.parse(calendars.get(id)!.nextAt!) - now]).toEqual([["a", "b"], 15 * 60_000]);
+  // A server that asks for a whole day has it.
+  fake.answer = (_key, _body, res) => !!res.writeHead(503, { "Retry-After": "86400" }).end();
+  await again(id); fake.asked = [];
+  await calendars.runDue();
+  expect(fake.asked).toEqual([]);
+});
+
 it("reads nothing by itself while Solum is incognito, and catches up afterwards", async () => {
   for (let index = 0; index < 120; index++) fake.put(`${index}.ics`, calendar(ics(`u${index}`, `n${index}`)));
   const account = await calendars.add({ kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }, signal);

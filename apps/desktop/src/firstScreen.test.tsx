@@ -125,6 +125,13 @@ describe('the first screen', () => {
     expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page')
   })
 
+  it('counts a task that is still in the inbox as an open one', async () => {
+    data.records = [record('New here', { type: 'task', status: 'inbox' }), record('Over', { type: 'task', status: 'done' })]
+    await open()
+    expect(within(card('Tasks').getByRole('region', { name: 'Inbox' })).getByRole('button', { name: 'New here' })).toBeTruthy()
+    expect([card('Tasks').queryByText('No open tasks.'), card('Tasks').queryByText('Over')]).toEqual([null, null])
+  })
+
   it('goes on by itself: the time each second, and what is new within a minute', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: at(12) })
     await open()

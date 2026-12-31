@@ -36,6 +36,7 @@ beforeEach(async () => {
   writeFileSync(join(bin, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), text = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, text + "\\0");
+fs.writeFileSync(${JSON.stringify(join(bin, "rules"))}, fs.readFileSync(process.argv[process.argv.indexOf("--system-prompt-file") + 1], "utf8"));
 if (fs.existsSync(${JSON.stringify(join(bin, "fail"))})) { console.log(JSON.stringify({ type: "result", is_error: true, result: "It is broken." })); process.exit(1); }
 console.log(JSON.stringify({ type: "result", is_error: false, result: "The review at ten matters most.\\n\\nBring the plan." }));`);
   runnable(join(bin, "claude"));
@@ -159,6 +160,15 @@ describe("the morning brief", () => {
     expect([await lines(), (await briefNow(db, hub))!.day]).toEqual([["today Late call"], "2027-01-04"]);
   });
 
+  it("has no news of the next one of a task that the user has finished", async () => {
+    await brief(5);
+    vi.setSystemTime(morning(5).getTime() + 3_600_000);
+    const { id } = add({ type: "task", title: "Rent", provenance: "file", dueAt: "2027-01-05", repeat: { rule: "FREQ=MONTHLY" } as never });
+    add({ type: "task", title: "Water", provenance: "file", dueAt: "2027-01-25", repeat: { rule: "FREQ=MONTHLY" } as never });
+    db.updateRecord(id, { status: "done" });
+    expect(await brief(6)).toEqual(["news Water"]);
+  });
+
   it("works while the memory is away", async () => {
     add({ type: "task", title: "Call", dueAt: "2027-01-05" });
     await hub.markUnavailable("memory-forest", "/gone");
@@ -182,6 +192,26 @@ describe("the first lines by a model", () => {
     // Nothing to say is nothing to ask.
     db.sqlite.exec("DELETE FROM records"); await brief(6);
     expect(asked()).toHaveLength(1);
+  });
+
+  it.each([["zh-TW", "Traditional Chinese"], ["zh-CN", "Simplified Chinese"], ["pt-PT", "Brazilian Portuguese"], ["sv-SE", "Swedish"]])("are asked for in the language of the computer: %s", async (locale, language) => {
+    const { resolvedOptions } = Intl.DateTimeFormat.prototype;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), locale }; });
+    try {
+      plan(); updateSettings(db, { scheduler: { briefModel: "claude" } });
+      await brief(5);
+    } finally { vi.restoreAllMocks(); }
+    expect(readFileSync(join(bin, "rules"), "utf8")).toContain(`in ${language}, what matters most today`);
+  });
+
+  // macOS gives solumd no locale, and then Node has English.
+  it("are asked for in the language that the app names, and in the chosen one before that", async () => {
+    plan(); updateSettings(db, { scheduler: { briefModel: "claude" } }); vi.stubEnv("SOLUM_LANGUAGE", "ko-KR");
+    await brief(5);
+    expect(readFileSync(join(bin, "rules"), "utf8")).toContain("in Korean, what matters most today");
+    updateSettings(db, { general: { language: "fr" } });
+    await brief(5);
+    expect(readFileSync(join(bin, "rules"), "utf8")).toContain("in French, what matters most today");
   });
 
   it("get nothing that the user keeps out, and nothing at all goes to a service in a workspace that stays here", async () => {

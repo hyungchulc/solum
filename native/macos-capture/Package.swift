@@ -19,7 +19,7 @@ let package = Package(
                .executable(name:"solum-native-capture",targets:["SolumNativeCaptureCommand"])],
     targets: [
         .target(name:"CaptureBuildPin",cSettings:pinSettings),
-        .target(name: "SolumScreenOCR",dependencies:["CaptureBuildPin"],linkerSettings:[.linkedLibrary("bsm")]),
+        .target(name: "SolumScreenOCR",dependencies:["CaptureBuildPin"]),
         .executableTarget(name:"SolumNativeCaptureCommand",dependencies:["SolumScreenOCR"]),
         // Explicit test-only product; never included in staging.
         .executableTarget(name:"NativeCaptureFixture",dependencies:["SolumScreenOCR"],path:"Tests/NativeCaptureFixture"),

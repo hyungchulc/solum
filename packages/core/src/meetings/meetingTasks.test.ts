@@ -20,6 +20,11 @@ it("reads what stands under the to-dos of a summary, in each language and as peo
   expect(todosOf(withSummary("", "**할 일**\n- 예약".normalize("NFD").replace("할 일".normalize("NFD"), "할 일"), "요약"))[0]!.key).toBe(todosOf(withSummary("", "**할 일**\n- 예약", "요약"))[0]!.key);
 });
 
+it.each(["Zu erledigen", "Por hacer", "Pendientes", "À faire", "A fazer", "待办", "待辦", "待辦事項"])("reads them under \"%s\" too, however its letters are stored", (name) => {
+  expect(texts(`**Main**\n\n- no\n\n**${name}**\n\n- Call Ana\n\n**Other**\n\n- no`)).toEqual(["Call Ana"]);
+  expect(texts(`## ${name.normalize("NFD")}\n- Call Ana`)).toEqual(["Call Ana"]);
+});
+
 let dir: string, db: OneDb;
 beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), "solum-todos-")); db = new OneDb({ workspaceDir: dir }); });
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });

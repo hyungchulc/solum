@@ -86,6 +86,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const [properties,setProperties]=useState(record?.properties??{})
   const [target,setTarget]=useState<TaskExecutionTargetSpec>({target:'auto'})
   const [repeats,setRepeats]=useState(()=>draftFrom(record?.repeat))
+  const chosenRepeat=useRef<Parameters<typeof movedSeries>[0]>(undefined)
   /** What waits for the user to say whom a change of a task that repeats is for. */
   const [asking,setAsking]=useState<{go:(scope:RepeatScope)=>void}>()
   const [facts,setFacts]=useState<CalendarEventFacts|null>()
@@ -179,11 +180,15 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     const days=day&&initialDay?daysBetween(initialDay,day):0
     return day===initialDay?initial:initial&&days?later(initial,days):day||undefined
   }
-  /** A rule that is being made goes along with the date. The one that the task has already waits for the answer of the user. */
+  /**
+   * A rule that is being made goes along with the date. The one that the task has already waits for the answer of the user. It is moved
+   * from where the user has chosen it, because a date that is typed is another date with each key, and each of those would change it.
+   */
   function pickDate(next:string,at:string) {
     const {plan,fromDone,touched}=repeats, from=dateOn(day), to=dateOn(next,at), rule=plan&&ruleOf(plan,fromDone)
-    if(next&&rule&&from&&to&&(touched||!record?.repeat)) {
-      const moved=movedSeries({rule,at:atOfDue(from,zoneHere()),...(fromDone&&{fromDone})},atOfDue(to,zoneHere()))
+    if(rule&&from&&(touched||!record?.repeat)) chosenRepeat.current??={rule,at:atOfDue(from,zoneHere()),...(fromDone&&{fromDone})}
+    if(next&&to&&chosenRepeat.current) {
+      const moved=movedSeries(chosenRepeat.current,atOfDue(to,zoneHere()))
       if(moved) setRepeats({...repeats,plan:planOf(moved.rule,moved.at,fromDone)})
     }
     setDay(next);setTime(at);setSpan(begins(span,to))
@@ -263,7 +268,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       {!!alarms.length&&!rings&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:ringTimes(record!.properties.alarms,initial!)})}</p>}
       {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
       {facts?.change&&<div className="space-y-2"><p className="muted break-words">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}
-      {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{setRepeats(next);change()}} busy={!!busy} blocked={changed}
+      {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{chosenRepeat.current=undefined;setRepeats(next);change()}} busy={!!busy} blocked={changed}
         skip={()=>void run('skip',()=>api.skipTask(record!.id)).then(ok=>{if(ok) close()})} stop={()=>void run('stop',()=>api.update(record!.id,{repeat:null},{repeat:record!.repeat})).then(ok=>{if(ok) close()})} open={changed?undefined:open}/>}
       <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
       <div><div className="flex items-center justify-between mb-1.5"><span>{t('Notes')}</span>

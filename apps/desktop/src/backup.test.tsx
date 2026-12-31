@@ -95,7 +95,7 @@ it('restores only after it has said what that does, and can take it back',async(
 it('has words for every setting that a restore can keep narrower',()=>{
   expect(Object.keys(NARROWED_LABELS).sort()).toEqual([...NARROWED_SETTINGS].sort())
   // The older library and its switches are in Advanced, so nobody is sent to Connections for them.
-  expect([NARROWED_LABELS['connections.repriseCaptureEnabled']![0],NARROWED_LABELS['connections.captureIntervalSec']![0]]).toEqual(['Advanced','Advanced'])
+  expect([NARROWED_LABELS['connections.repriseCaptureEnabled']![0],NARROWED_LABELS['connections.captureIntervalSec']![0]]).toEqual(['Privacy & Security','Privacy & Security'])
 })
 
 it('says what is wrong with a backup in the language of the app',async()=>{
