@@ -13,8 +13,10 @@ import { ACCOUNT_KINDS } from "../models/accountPrograms.js";
 import { accountIsThere, accountRun, useAccount } from "../models/aiAccounts.js";
 import { accountStatus, forgetAccountCheck } from "../models/accountStatus.js";
 import { endTree, inGroup } from "../processTree.js";
+import { windowsSignature } from "../security/windowsSignature.js";
 import { startProgram } from "../startProgram.js";
 import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
+import { savedWindowsPath, takeNewFolders } from "./windowsPath.js";
 
 /** An AI program that Solum can sign in to, and fetch where its maker lets anybody check what was fetched. */
 export interface Installer {
@@ -41,33 +43,42 @@ export interface Release {
   identifier?: string;
   /** The first version of Darwin that it runs on. 22 is macOS 13. */
   darwin: number;
+  /** The same for Windows. Without it Solum shows only the page there, because only the maker's own installer can set the program up. */
+  windows?: {
+    /** The organisation in the certificate, exactly as it is written there. */
+    organisation: string;
+    /** The first build of Windows that it runs on. 17763 is version 1809 of Windows 10. */
+    build: number;
+  };
 }
 
 export const INSTALLERS = {
   // https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing
   claude: {
     product: "Claude Code", maker: "Anthropic", page: "https://code.claude.com/docs/en/setup", signIn: ["auth", "login"],
-    release: { url: "https://downloads.claude.ai/claude-code-releases", layout: "anthropic", team: "Q6L2SF6YDW", identifier: "com.anthropic.claude-code", darwin: 22 },
+    release: { url: "https://downloads.claude.ai/claude-code-releases", layout: "anthropic", team: "Q6L2SF6YDW", identifier: "com.anthropic.claude-code", darwin: 22, windows: { organisation: "Anthropic, PBC", build: 17763 } },
   },
   // The site and the archive: https://github.com/openai/codex. The team:
   // https://help.openai.com/en/articles/20001159-how-to-add-openai-apps-to-your-macos-application-allowlist
+  // The same company has signed it for Windows: https://github.com/openai/codex/issues/66175
   codex: {
     product: "Codex", maker: "OpenAI", page: "https://github.com/openai/codex", signIn: ["login"],
-    release: { url: "https://releases.openai.com/codex", layout: "openai", team: "2DC432GLL2", darwin: 22 },
+    release: { url: "https://releases.openai.com/codex", layout: "openai", team: "2DC432GLL2", darwin: 22, windows: { organisation: "OpenAI OpCo, LLC", build: 17763 } },
   },
   // Both addresses: https://antigravity.google/cli/install.sh. The next three makers name their team nowhere. It is the one that has
-  // signed the program on the maker's own site, which Apple gives only to that company.
+  // signed the program on the maker's own site, which Apple gives only to that company. Who signs these two for Windows is what Windows itself said of
+  // the files with the makers' checksums (31 December 2026), and neither maker says from which build on they run. So it is that of the others.
   agy: {
     product: "Antigravity CLI", maker: "Google", page: "https://antigravity.google/docs/cli/install", signIn: ["login"],
     release: {
       url: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests", files: "https://storage.googleapis.com/antigravity-public/antigravity-cli",
-      layout: "google", team: "EQHXZ8M8AV", darwin: 21,
+      layout: "google", team: "EQHXZ8M8AV", darwin: 21, windows: { organisation: "Google LLC", build: 17763 },
     },
   },
   // OpenCode's own installer takes it from npm too: https://opencode.ai/v2/install. Its free models need no account.
   opencode: {
     product: "OpenCode", maker: "Anomaly", page: "https://opencode.ai/docs",
-    release: { url: "https://registry.npmjs.org/@opencode", layout: "npm", team: "5NZ4Q7NXJ4", identifier: "opencode", darwin: 22 },
+    release: { url: "https://registry.npmjs.org/@opencode", layout: "npm", team: "5NZ4Q7NXJ4", identifier: "opencode", darwin: 22, windows: { organisation: "Anomaly Innovations, Inc https://anoma.ly/", build: 17763 } },
   },
   // https://x.ai/cli/install.sh
   grok: {
@@ -220,20 +231,25 @@ export interface InstallTools {
   arch: string;
   /** For tests, that cannot run a Mac's own tool. */
   codesign: string;
+  /** For tests, that have no Windows to ask. */
+  signature: typeof windowsSignature;
+  savedPath: typeof savedWindowsPath;
   /** For tests, that have no Windows. */
   taskkill?: string;
 }
 
-/** Whether Solum can fetch it here: only on a Mac, because only there the system itself can tell whose program it is. */
+/** Whether Solum can fetch it here: only on a Mac and on Windows, because only there the system itself can tell whose program it is. */
 export function canInstall(id: string, { platform = process.platform, release: version = release(), arch = process.arch }: Partial<Pick<InstallTools, "platform" | "release" | "arch">> = {}): id is InstallableId {
   const from = isInstallable(id) ? (INSTALLERS[id] as Installer).release : undefined;
-  return !!from && platform === "darwin" && (arch === "arm64" || arch === "x64") && Number.parseInt(version, 10) >= from.darwin;
+  if (!from || arch !== "arm64" && arch !== "x64") return false;
+  // Windows says "10.0." and its build, also Windows 11.
+  return platform === "darwin" ? Number.parseInt(version, 10) >= from.darwin : platform === "win32" && !!from.windows && Number(version.split(".")[2]) >= from.windows.build;
 }
 
 /**
  * Fetches one AI program at a time, and signs in to one. Each begins only because the user pressed a button that names the program.
- * No script of a site is ever run. The program itself is fetched, compared with the maker's list, and started only after macOS has said
- * that its maker signed it. Solum never sees a password, a code or a token: the program opens its maker's page, and Solum asks it
+ * No script of a site is ever run. The program itself is fetched, compared with the maker's list, and started only after macOS or
+ * Windows has said that its maker signed it. Solum never sees a password, a code or a token: the program opens its maker's page, and Solum asks it
  * afterwards whether somebody is signed in.
  */
 export class AiInstaller {
@@ -243,7 +259,7 @@ export class AiInstaller {
   private closed = false;
 
   constructor(tools: Partial<InstallTools> = {}) {
-    this.tools = { fetch, home: homedir(), platform: process.platform, release: release(), arch: process.arch, codesign: "/usr/bin/codesign", ...tools };
+    this.tools = { fetch, home: homedir(), platform: process.platform, release: release(), arch: process.arch, codesign: "/usr/bin/codesign", signature: windowsSignature, savedPath: savedWindowsPath, ...tools };
   }
 
   /**
@@ -273,7 +289,7 @@ export class AiInstaller {
   }
 
   /**
-   * With `after`, it goes on from exactly that installation, and only with the program that this has put there and macOS has checked.
+   * With `after`, it goes on from exactly that installation, and only with the program that this has put there and the system has checked.
    * Without, somebody has pressed the button of a program that is here, which can be one from elsewhere.
    */
   signIn(id: InstallableId, after?: string, scope?: string, account?: string): AiInstallState {
@@ -338,15 +354,18 @@ export class AiInstaller {
     };
   }
 
-  /** Fetches the newest one for this Mac and looks at its signature, for a check of what the maker sends. It is not started, and nothing of it stays. */
+  /** Under this name in a new folder. Windows starts only what is called a program. */
+  private downloaded(cwd: string, id: InstallableId): string { return join(cwd, this.tools.platform === "win32" ? `${id}.exe` : id); }
+
+  /** Fetches the newest one for this computer and looks at its signature, for a check of what the maker sends. It is not started, and nothing of it stays. */
   async inspect(id: InstallableId): Promise<void> {
     const installer: Installer = INSTALLERS[id], signal = AbortSignal.timeout(DOWNLOAD_MS);
     const cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
-    const file = join(cwd, id);
+    const file = this.downloaded(cwd, id);
     try {
       await this.download(installer, installer.release!, file, signal);
       await this.verified(installer, file, programEnvironment(this.tools.home, this.tools.platform), cwd, signal);
-    } finally { await rm(cwd, { recursive: true, force: true }); }
+    } finally { await rm(cwd, { recursive: true, force: true, maxRetries: 10 }); }
   }
 
   private async install(now: NonNullable<AiInstaller["now"]>): Promise<AiInstallStep> {
@@ -354,13 +373,16 @@ export class AiInstaller {
     const own = programFile(this.tools.home, now.id, this.tools.platform), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
     try {
       if (!(await runs(own))) {
+        // It can have been installed by hand since Setup has looked.
+        await takeNewFolders({ platform: this.tools.platform, own: programFolder(this.tools.home), read: (signal) => this.tools.savedPath(signal), signal: now.stop.signal });
         // With a chosen one that is gone, the user decides first which one it is to be. One that is put back where it was needs no choice.
         const problem = chosenProgram(now.id) === own ? undefined : await programProblem(now.id);
         if (problem) throw withText(new Error(inEnglish(problem)), problem);
         // One from elsewhere is there to be signed in to. It is not what this would have installed, so it is not called that.
-        if (await findExecutable(now.id)) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
+        const other = await findExecutable(now.id);
+        if (other) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
         now.step = "download";
-        const file = join(cwd, now.id);
+        const file = this.downloaded(cwd, now.id);
         await this.download(installer, installer.release!, file, within(DOWNLOAD_MS)).catch(late);
         now.step = "check";
         await chmod(file, 0o700);
@@ -383,7 +405,8 @@ export class AiInstaller {
       this.reach();
       return installer.signIn ? "installed" : "done";
     } finally {
-      await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+      // Windows can hold a program for a moment after it has ended.
+      await rm(cwd, { recursive: true, force: true, maxRetries: 10 }).catch(() => undefined);
     }
   }
 
@@ -430,7 +453,8 @@ export class AiInstaller {
       return "done";
     } finally {
       over?.();
-      await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+      // Windows can hold a program for a moment after it has ended.
+      await rm(cwd, { recursive: true, force: true, maxRetries: 10 }).catch(() => undefined);
     }
   }
 
@@ -465,6 +489,7 @@ export class AiInstaller {
   }
 
   private async download({ maker }: Installer, { url, files = url, layout }: Release, to: string, signal: AbortSignal): Promise<void> {
+    const windows = this.tools.platform === "win32";
     const no = (reason: string) => told(Error, "{maker} did not send its program ({reason}). Try again later, or use its page.", { maker, reason });
     /** Never more than expected, and never from another address. */
     const get = async (address: string, most: number, take: (part: Uint8Array) => Promise<void> | void, from = url) => {
@@ -489,7 +514,7 @@ export class AiInstaller {
       return Buffer.concat(parts).toString("utf8");
     };
     const list = async (address: string) => { try { return JSON.parse(await text(address, LIST_BYTES)) as Record<string, any> | null; } catch (error) { if (error instanceof SyntaxError) throw no("list"); throw error; } };
-    /** The file for this Mac, compared with the sum that the maker's list has for it. Null where the maker has no list. */
+    /** The file for this computer, compared with the sum that the maker's list has for it. Null where the maker has no list. */
     const fetched = async (address: string, sum: unknown, into: string, how: "sha256" | "sha512" = "sha256") => {
       if (sum !== null && (typeof sum !== "string" || !(how === "sha256" ? /^[0-9a-f]{64}$/ : /^[0-9a-f]{128}$/).test(sum))) throw no("list");
       const hash = createHash(how), file = await open(into, "wx", 0o600);
@@ -501,24 +526,25 @@ export class AiInstaller {
     // Where a service is not offered, or behind a sign-in of a network, a page comes back instead.
     const named = (version: unknown) => { if (typeof version !== "string" || !/^\d{1,5}\.\d{1,5}\.\d{1,6}$/.test(version)) throw no("version"); return version; };
     if (layout === "anthropic") {
-      const version = named((await text("latest", 64)).trim()), platform = `darwin-${this.tools.arch}`;
-      await fetched(`${version}/${platform}/claude`, (await list(`${version}/manifest.json`))?.platforms?.[platform]?.checksum, to);
+      const version = named((await text("latest", 64)).trim()), platform = `${windows ? "win32" : "darwin"}-${this.tools.arch}`;
+      await fetched(`${version}/${platform}/claude${windows ? ".exe" : ""}`, (await list(`${version}/manifest.json`))?.platforms?.[platform]?.checksum, to);
       return;
     }
     const packed = `${to}.packed`, { arch } = this.tools;
     if (layout === "google") {
-      const newest = await list(`darwin_${arch === "arm64" ? "arm64" : "amd64"}.json`), version = named(newest?.version);
-      // The number of the build is only in this address. It has to be one of the same version, for this Mac, in the folder that is known here.
+      const newest = await list(`${windows ? "windows" : "darwin"}_${arch === "arm64" ? "arm64" : "amd64"}.json`), version = named(newest?.version);
+      // The number of the build is only in this address. It has to be one of the same version, for this computer, in the folder that is known here.
       const [, build] = String(newest?.url ?? "").startsWith(`${files}/${version}-`) ? /^(\d{1,20})\/[^/]+\/[^/]+$/.exec(String(newest!.url).slice(files.length + version.length + 2)) ?? [] : [];
       if (!build) throw no("list");
+      if (windows) return fetched(`${version}-${build}/windows-${arch === "arm64" ? "arm/cli_windows_arm64" : "x64/cli_windows_x64"}.exe`, newest?.sha512, to, "sha512");
       await fetched(`${version}-${build}/darwin-${arch === "arm64" ? "arm/cli_mac_arm64" : "x64/cli_mac_x64"}.tar.gz`, newest?.sha512, packed, "sha512");
       return opened(unpack(packed, "antigravity", to, PROGRAM_BYTES, signal));
     }
     if (layout === "npm") {
-      const name = `cli-darwin-${arch}`, newest = await list(`${name}/latest`), version = named(newest?.version);
+      const name = `cli-${windows ? "windows" : "darwin"}-${arch}`, newest = await list(`${name}/latest`), version = named(newest?.version);
       const sum = /^sha512-([A-Za-z0-9+/]{86}==)$/.exec(String(newest?.dist?.integrity ?? ""))?.[1];
       await fetched(`${name}/-/${name}-${version}.tgz`, sum && Buffer.from(sum, "base64").toString("hex"), packed, "sha512");
-      return opened(unpack(packed, "package/bin/opencode", to, PROGRAM_BYTES, signal, false));
+      return opened(unpack(packed, `package/bin/opencode${windows ? ".exe" : ""}`, to, PROGRAM_BYTES, signal, false));
     }
     if (layout === "xai") {
       const version = named((await text("stable", 64)).trim());
@@ -526,19 +552,27 @@ export class AiInstaller {
       return opened(gunzip(packed, to, PROGRAM_BYTES, signal));
     }
     const newest = await list("channels/latest"), version = named(String(newest?.tag_name ?? "").replace(/^rust-v/, ""));
-    const program = `codex-${arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`, name = `${program}.tar.gz`;
+    const program = `codex-${arch === "arm64" ? "aarch64" : "x86_64"}-${windows ? "pc-windows-msvc.exe" : "apple-darwin"}`, name = `${program}.tar.gz`;
     const asset = Array.isArray(newest?.assets) ? newest.assets.find((item: { name?: unknown } | null) => item?.name === name) : undefined;
     // The address is put together here. The one in the list is not used.
     await fetched(`releases/${version}/${name}`, String(asset?.digest ?? "").replace(/^sha256:/, ""), packed);
     await opened(unpack(packed, program, to, PROGRAM_BYTES, signal));
   }
 
-  /** Asked of macOS and not of the site: after the download, of what was installed, and before every sign-in. */
+  /** Asked of the system and not of the site: after the download, of what was installed, and before every sign-in. */
   private async verified({ product, maker, release: from }: Installer, path: string, env: NodeJS.ProcessEnv, cwd: string, signal: AbortSignal): Promise<Program> {
-    const program = { path, key: await keyOf(path) };
-    if (this.tools.platform !== "darwin" || !from) return program;
-    const { code } = await run(this.tools.codesign, ["--verify", "--strict", `-R=anchor apple generic${from.identifier ? ` and identifier "${from.identifier}"` : ""} and certificate leaf[subject.OU] = "${from.team}"`, path], { env, cwd, signal });
-    if (code !== 0) throw told(Error, "{product} does not have the signature of {maker}, so Solum does not start it.", { product, maker });
+    const program = { path, key: await keyOf(path) }, { platform } = this.tools;
+    const no = () => told(Error, "{product} does not have the signature of {maker}, so Solum does not start it.", { product, maker });
+    if (platform === "win32" && from?.windows) {
+      const signed = await this.tools.signature(path, { env, signal });
+      if (!signed) throw told(Error, "Windows did not say who has signed {product}, so Solum does not start it. Try again, or use the page of {maker}.", { product, maker });
+      // Without a signature, with one of a file that was changed since, or with one that Windows does not trust.
+      if (signed.status !== "Valid") throw no();
+      if (signed.organisation !== from.windows.organisation) throw told(Error, "{product} has the signature of somebody else and not of {maker}, so Solum does not start it.", { product, maker });
+    } else if (platform === "darwin" && from) {
+      const { code } = await run(this.tools.codesign, ["--verify", "--strict", `-R=anchor apple generic${from.identifier ? ` and identifier "${from.identifier}"` : ""} and certificate leaf[subject.OU] = "${from.team}"`, path], { env, cwd, signal });
+      if (code !== 0) throw no();
+    } else return program;
     await this.same({ product, maker }, program);
     return program;
   }

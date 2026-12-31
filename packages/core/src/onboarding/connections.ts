@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, win32 } from "node:path";
 import { type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
@@ -53,12 +53,14 @@ export interface OnboardingConnections {
   signInChecked: boolean;
 }
 
-/** What Setup says about one of them. On Windows Solum has fetched none and looks at no signature, so each that is there is from elsewhere. */
-export function installFrom(id: keyof typeof INSTALLERS, found: string | undefined, platform: NodeJS.Platform = process.platform): NonNullable<OnboardingCli["install"]> {
-  const { product, maker, page, release, signIn, unasked }: Installer = INSTALLERS[id];
+/** What Setup says about one of them. On Windows Solum looks only at the signatures of the ones that it can fetch, so every other one is from elsewhere. */
+export function installFrom(id: keyof typeof INSTALLERS, found: string | undefined, computer: Parameters<typeof canInstall>[1] & { home?: string } = {}): NonNullable<OnboardingCli["install"]> {
+  const { product, maker, page, release, signIn, unasked }: Installer = INSTALLERS[id], { platform = process.platform, home } = computer, windows = platform === "win32";
+  // Windows takes C:\Users and c:\users for the same folder.
+  const own = !!found && (windows ? !!release?.windows && win32.dirname(found).toLowerCase() === win32.normalize(programFolder(home)).toLowerCase() : dirname(found) === programFolder(home));
   return {
-    product, maker, page, ...(signIn && { signIn: true }), ...(unasked && { unasked }), ...(found && (platform === "win32" || dirname(found) !== programFolder()) && { elsewhere: true }),
-    ...(release && canInstall(id, { platform }) && { from: new URL(release.url).hostname }),
+    product, maker, page, ...(signIn && { signIn: true }), ...(unasked && { unasked }), ...(found && !own && { elsewhere: true }),
+    ...(release && canInstall(id, computer) && { from: new URL(release.url).hostname }),
   };
 }
 
