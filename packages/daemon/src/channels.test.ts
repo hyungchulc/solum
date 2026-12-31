@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { fromEarlierDay, messengerSituation } from "./channelPlace.js";
 
@@ -106,7 +107,7 @@ const check = (signal = new AbortController().signal) => ctx.channels.run(signal
 async function fakeModel(search: Record<string, object>, answers: Record<string, string> = {}) {
   const bin = path.join(workspaceDir, "fake-bin"), log = path.join(workspaceDir, "fake-prompts");
   await mkdir(bin);
-  await writeFile(path.join(bin, "claude"), `#!${process.execPath}
+  runnable(path.join(bin, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), prompt = fs.readFileSync(0, "utf8"), log = ${JSON.stringify(log)};
 fs.appendFileSync(log, JSON.stringify(prompt + "\\n" + process.argv.join(" ")) + "\\n");
 const question = /"question":"((?:[^"\\\\]|\\\\.)*)"/.exec(prompt)?.[1] ?? prompt.split("The message to answer:").at(-1), search = ${JSON.stringify(search)}, answers = ${JSON.stringify(answers)};
@@ -114,7 +115,7 @@ const word = Object.keys(search).find((one) => question.includes(one)), said = O
 const looked = prompt.includes('"observations":');
 const titles = [...prompt.matchAll(/\\[[RM]\\d\\] (.*?) \\((?:task|event|note|capture|project|memory)/g)].map((one) => one[1]);
 const result = word && !looked && prompt.includes('"question":') ? JSON.stringify(search[word]) : prompt.includes('"question":') ? JSON.stringify({ answer: said ? answers[said] : titles.length ? titles.join(", ") + " [R1]" : "Nothing found." }) : said ? answers[said] : "Plain answer";
-console.log(JSON.stringify({ type: "result", result }));`, { mode: 0o755 });
+console.log(JSON.stringify({ type: "result", result }));`);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
   return async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);
@@ -298,8 +299,10 @@ describe("iMessage", () => {
     expect((await connect({ chat: "iMessage;+;chat1" })).data.error).toContain("have changed");
     expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER], names: [] } } } });
     const [name] = await passwords();
-    expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
-    expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
+      expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    }
     expect(await readFile(path.join(workspaceDir, "credentials", name!), "utf8")).toBe(PASSWORD);
     for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) expect(JSON.stringify((await call("GET", route)).data)).not.toContain(PASSWORD);
     expect(ctx.db.sqlite.prepare("SELECT value FROM settings").all().some(({ value }) => String(value).includes(PASSWORD))).toBe(false);
@@ -351,7 +354,7 @@ describe("iMessage", () => {
   const withModel = async () => {
     const bin = path.join(workspaceDir, "bin"), asked = path.join(workspaceDir, "asked");
     await mkdir(bin);
-    await writeFile(path.join(bin, "claude"), `#!${process.execPath}\nconst fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); console.log(JSON.stringify({ type: "result", is_error: false, result: "An answer" }));`, { mode: 0o755 });
+    runnable(path.join(bin, "claude"), `#!${process.execPath}\nconst fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); console.log(JSON.stringify({ type: "result", is_error: false, result: "An answer" }));`);
     vi.stubEnv("PATH", bin);
     updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
     return async () => (await readFile(asked, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);

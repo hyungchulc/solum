@@ -29,10 +29,10 @@ const asking = new Set<() => void>();
 const endQuestions = () => { for (const end of [...asking]) end(); };
 
 /** Runs the program beside everything else. It never goes through a shell. `unreached` is what to say when there is no answer. */
-export function askProgram(program: string, args: string[], input: string | undefined, unreached: string, timeoutMs = ANSWER_MS): Promise<StoreAnswer> {
+export function askProgram(program: string, args: string[], input: string | undefined, unreached: string, timeoutMs = ANSWER_MS, env?: NodeJS.ProcessEnv): Promise<StoreAnswer> {
   return new Promise((resolve, reject) => {
     const over = () => { clearTimeout(timer); asking.delete(end); }, refuse = () => { over(); reject(new StoreRefused(unreached)); };
-    const child = execFile(program, args, { encoding: "utf8", maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    const child = execFile(program, args, { encoding: "utf8", maxBuffer: 1024 * 1024, windowsHide: true, ...(env && { env }) }, (error, stdout, stderr) => {
       if (error && typeof error.code !== "number") return refuse();
       over();
       resolve({ status: error ? error.code as number : 0, stdout, stderr });

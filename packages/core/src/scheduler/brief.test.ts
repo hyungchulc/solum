@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { Notices } from "../notices.js";
@@ -38,7 +39,7 @@ fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, text + "\\0");
 fs.writeFileSync(${JSON.stringify(join(bin, "rules"))}, fs.readFileSync(process.argv[process.argv.indexOf("--system-prompt-file") + 1], "utf8"));
 if (fs.existsSync(${JSON.stringify(join(bin, "fail"))})) { console.log(JSON.stringify({ type: "result", is_error: true, result: "It is broken." })); process.exit(1); }
 console.log(JSON.stringify({ type: "result", is_error: false, result: "The review at ten matters most.\\n\\nBring the plan." }));`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   db = new OneDb({ workspaceDir: join(dir, "workspace") });
   engine = new SchedulerEngine(db); hub = new MemoryHub(join(dir, "workspace"));

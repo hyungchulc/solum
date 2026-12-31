@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -14,6 +14,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { initializeI18n } from './i18n'
 import { describeSchedule, readSchedule, writeSchedule } from './schedule'
 import { WorkspaceApi } from './workspace'
+import { runnable } from '../../../scripts/testing/stand-in.mjs'
+import { surroundings } from '../../../scripts/testing/stoppable.mjs';
 
 // The app's own code against the real solumd, with a program that stands in for a model.
 let dir: string, bin: string, daemon: ChildProcess, api: Api, data: Bootstrap
@@ -30,7 +32,7 @@ beforeEach(async () => {
     const fs = require("node:fs");
     fs.appendFileSync(${JSON.stringify(join(bin, 'asked'))}, fs.readFileSync(0, "utf8") + "\\n");
     console.log(JSON.stringify({ type: "result", is_error: false, result: "Have a good day." }));`)
-  chmodSync(join(bin, 'claude'), 0o755)
+  runnable(join(bin, 'claude'))
   const free = createServer().listen(0, '127.0.0.1')
   await once(free, 'listening')
   const { port } = free.address() as AddressInfo
@@ -38,7 +40,7 @@ beforeEach(async () => {
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TZ: 'Europe/Stockholm', SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TZ: 'Europe/Stockholm', SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })

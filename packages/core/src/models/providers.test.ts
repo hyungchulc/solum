@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,renameSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,renameSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPA
 import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
 import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
+import { ending, removeProgram, runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 
@@ -20,7 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** A stand-in command that records how it was called and then runs `script`. */
@@ -32,7 +33,7 @@ function install(command: string, script = "") {
       JSON.stringify({ args: process.argv.slice(2), input, cwd: process.cwd(), files: fs.readdirSync("."),
         system: fs.existsSync("instructions.txt") && fs.readFileSync("instructions.txt", "utf8") }));
     ${script}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 
 const grokHelp = ["Options:", ...["--no-auto-update", "--no-memory", "--prompt-file", "--output-format",
@@ -89,7 +90,7 @@ describe("checkSignIn", () => {
   it("goes by the exit code of the command and never passes on what it prints", async () => {
     const status = (command: string, code: number) => {
       writeFileSync(join(dir, command), `#!${process.execPath}\nconsole.log("john@example.com", ...process.argv.slice(2)); process.exit(${code});`);
-      chmodSync(join(dir, command), 0o755);
+      runnable(join(dir, command));
       return checkSignIn(command);
     };
     expect(await status("claude", 0)).toEqual({ signedIn: true, note: "Claude is signed in." });
@@ -100,7 +101,7 @@ describe("checkSignIn", () => {
     writeFileSync(join(dir, "codex"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login status" ? 0 : 7);`);
     expect([(await checkSignIn("claude"))!.signedIn, (await checkSignIn("codex"))!.signedIn]).toEqual([true, true]);
     writeFileSync(join(dir, "agy"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);`);
-    chmodSync(join(dir, "agy"), 0o755);
+    runnable(join(dir, "agy"));
     expect((await checkSignIn("agy"))!.signedIn).toBe(true);
     installGrok(`
       const signed = process.argv.slice(2).join(" ") === "whoami --format json";
@@ -114,7 +115,7 @@ describe("checkSignIn", () => {
     expect(JSON.stringify(await checkSignIn("grok"))).not.toContain("john");
     writeFileSync(join(dir, "claude"), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);`);
     expect(await checkSignIn("claude", { timeoutMs: 300 })).toMatchObject({ signedIn: null });
-    rmSync(join(dir, "claude"));
+    removeProgram(join(dir, "claude" + ending));
     expect(await checkSignIn("claude")).toMatchObject({ signedIn: null, note: expect.stringContaining("not found") });
     for (const none of ["solum-local", "ollama/small", "toString"]) expect(await checkSignIn(none)).toBeNull();
   });
@@ -331,9 +332,8 @@ describe("detectAvailableModels", () => {
     }finally{clock.mockRestore();}
   });
   it("refuses a Grok executable replaced during its help probe before creating any prompt",async()=>{
-    const target=join(dir,"grok"),replacement=join(dir,"new-grok");
-    writeFileSync(replacement,`#!${process.execPath}\nthrow Error("unexpected launch");`);chmodSync(replacement,0o755);
-    install("grok",`if(process.argv[2]==="--help"){require("node:fs").renameSync(${JSON.stringify(replacement)},${JSON.stringify(target)}); console.log(${JSON.stringify(grokHelp)});}else throw Error("unexpected prompt");`);
+    const target=join(dir,"grok"+ending),replacement=runnable(join(dir,"new-grok"),`#!${process.execPath}\nthrow Error("unexpected launch");`);
+    install("grok",`if(process.argv[2]==="--help"){const fs=require("node:fs");fs.renameSync(${JSON.stringify(target)},${JSON.stringify(join(dir,"old-grok"))});fs.renameSync(${JSON.stringify(replacement)},${JSON.stringify(target)}); console.log(${JSON.stringify(grokHelp)});}else throw Error("unexpected prompt");`);
     expect(await checkSignIn("grok")).toMatchObject({signedIn:null,compatibility:"unknown"});
     expect(lastCall().args).toEqual(["--help"]);
     await expect(askModel("grok",request)).rejects.toMatchObject({unsent:true});

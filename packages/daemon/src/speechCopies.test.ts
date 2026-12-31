@@ -5,12 +5,14 @@ import {open} from "node:fs/promises";
 import {createServer,type AddressInfo} from "node:net";
 import {tmpdir} from "node:os";
 import {basename,join} from "node:path";
-import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {afterEach,beforeEach,expect,it as test,vi} from "vitest";
 import {AUDIO,createBackup,exportAll,findPlaces,MeetingCompletion,OneDb,prepareRestore,Recordings,updateSettings} from "@solum/core";
 import {diagnose} from "./doctor.js";
 import {DaemonSpeechOwner,NativeSpeechService} from "./nativeSpeechOwner.js";
 import {clearSpeechCopies,makeSpeechCopy,speechCopiesLeft,tidySpeechCopies} from "./speechCopies.js";
 
+// Only the app on a Mac has the program that such a copy is made for, and what is removed is known by modes that Windows does not have.
+const it=test.skipIf(process.platform==="win32") as typeof test;
 vi.setConfig({testTimeout:40_000});
 let dir:string,workspace:string,db:OneDb;
 const started:ChildProcess[]=[];
@@ -62,7 +64,7 @@ async function solumd():Promise<{child:ChildProcess;log():string}>{
   const {port}=free.address() as AddressInfo;await new Promise(done=>free.close(done));
   let log="";
   const child=spawn(process.execPath,["--no-warnings","--import","tsx","src/server.ts"],{cwd:join(import.meta.dirname,".."),stdio:["ignore","pipe","pipe"],
-    env:{PATH:dir,HOME:dir,USERPROFILE:dir,TMPDIR:dir,SOLUM_WORKSPACE_DIR:workspace,SOLUM_PORT:String(port),OLLAMA_HOST:"127.0.0.1:1"}});
+    env:{PATH:dir,HOME:dir,USERPROFILE:dir,TMPDIR:dir,TEMP:dir,SOLUM_WORKSPACE_DIR:workspace,SOLUM_PORT:String(port),OLLAMA_HOST:"127.0.0.1:1"}});
   started.push(child);
   for(const stream of [child.stdout!,child.stderr!])stream.on("data",part=>{log+=part;});
   await vi.waitFor(()=>{if(!log.includes("listening on"))throw Error(`solumd is not ready: ${log}`);},{timeout:15_000,interval:50});
