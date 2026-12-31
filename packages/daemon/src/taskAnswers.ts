@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  Conversations, TaskWorkerNotSent, askTaskAnswer, getSettings, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
+  Conversations, TaskWorkerNotSent, askTaskAnswer, forTask, isPrivateTask, getSettings, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
   type AssistantReply, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskOutcome, type OneDb,
 } from "@solum/core";
 import { countTurnOfSolum } from "./homeConversation.js";
@@ -92,12 +92,13 @@ export class TaskAnswers {
   private async ask(runId: string, signal: AbortSignal): Promise<Answered> {
     const run = this.admissions.peek(runId), payload = run && taskAnswerPayload(this.db, run);
     if (!run?.plan || !payload) throw new TaskWorkerNotSent();
-    return askTaskAnswer(this.db, payload, run.plan, this.dispatch.snapshot(runId).workers, { signal, admit: () => {
+    const { plan } = run;
+    return forTask(this.db, run, () => askTaskAnswer(this.db, payload, plan, this.dispatch.snapshot(runId).workers, { signal, admit: () => {
       const goes = this.db.transaction(() => !signal.aborted && !isIncognito(this.db) && !this.refusal(runId) && !!run.conversationId && !!new Conversations(this.db).get(run.conversationId) &&
         this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'sending' WHERE run_id = ? AND workspace = ? AND state IN ('finished', 'uncertain') AND answer_state = 'due' AND answer_owner = ? AND answer_digest = ?")
           .run(runId, workspaceKey(this.db), this.owner, payload.digest).changes === 1);
       if (!goes) throw new TaskWorkerNotSent();
-    } });
+    } }));
   }
 
   /** Why no model may be asked, as things are now. It changes nothing. */
@@ -136,7 +137,7 @@ export class TaskAnswers {
             workers: parts.map(({ role, outcome, destination: { model, place } }) => ({ role, model, place: "name" in place ? place.name : place.at, state: outcome })),
           };
           conversations.addInTransaction(run.conversationId, {
-            message: "", reply: reply?.reply ?? plainAnswer(this.db, record.title, parts, why), modelUsed: reply?.modelUsed ?? "solum-local", onDevice: false, context: [], files: [],
+            message: "", reply: reply?.reply ?? plainAnswer(this.db, record.title, parts, why), modelUsed: reply?.modelUsed ?? "solum-local", onDevice: false, context: [], files: [], ...(isPrivateTask(this.db, run) && { privateMode: true as const }),
             ...(reply?.routing && { routing: reply.routing }), ...(reply?.usageId && { usageId: reply.usageId }),
             tools: [{ server: "Solum", tool: "task_results", input: { title: record.title }, outcome: "answered", text: "", taskAnswer: receipt }],
           }, () => true);

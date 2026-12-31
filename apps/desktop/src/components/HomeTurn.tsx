@@ -33,7 +33,7 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
     :t(partial?'Answering…':'Thinking…')
   return <>
-    <div className="message-user">{active.message}</div>
+    <div className="message-user">{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}</div>
     {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}</div>)}
     {!!active.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={active.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}
@@ -71,7 +71,7 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
       }}/>
       <div className="actions"><button type="button" className="btn" onClick={next.stopEditing}>{t('Back')}</button><button type="submit" className="btn primary" disabled={busy||!editing.text.trim()}>{t('Save')}</button></div>
     </form>}
-    <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer')].filter(Boolean).join(' · ')}</span>
+    <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer'),item.privateMode&&t('Private mode')].filter(Boolean).join(' · ')}</span>
       {item.state!=='joining'&&<>
         {(held||item.state==='offline')&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t(held?'Send again':'Try now')}</button>}
         <button ref={edit} type="button" className="btn" aria-expanded={!!editing} disabled={busy} onClick={()=>editing?next.stopEditing():next.edit(item)}>{t('Edit')}</button>

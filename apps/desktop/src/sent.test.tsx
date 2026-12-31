@@ -112,7 +112,7 @@ it('shows in the settings what private mode would send, without switching anythi
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS), patch = vi.spyOn(api, 'updateSettings').mockImplementation(async change => ({ settings: { ...settings, privacy: { ...settings.privacy, ...change.privacy } } }))
   const tried = vi.spyOn(api, 'tryPrivateMode').mockResolvedValue({ text: 'Ask [PERSON_1]', counts: { person: 1 } })
   render(<SettingsModal data={{ settings, models, memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()}/>)
-  expect(screen.getByRole('switch', { name: 'Private mode' }).getAttribute('aria-checked')).toBe('false'); screen.getByText(/It does not recognize street addresses, health or money matters, or names that are not in the list\./)
+  expect(screen.getByRole('switch', { name: 'Private mode' }).getAttribute('aria-checked')).toBe('false'); screen.getByText(/Other names, street addresses and dates of birth it takes out where the words around them make it sure, .* It misses some, and does not recognize health or money matters\./)
   const box = screen.getByRole('textbox', { name: 'A text to try' }), show = screen.getByRole<HTMLButtonElement>('button', { name: 'Show what would be sent' }); expect(show.disabled).toBe(true)
   fireEvent.change(box, { target: { value: 'Ask Kim' } }); fireEvent.click(show); await screen.findByText('Ask [PERSON_1]'); expect(tried).toHaveBeenCalledExactlyOnceWith('Ask Kim'); expect(document.body.textContent).toContain('Taken out: names 1'); expect(patch).not.toHaveBeenCalled()
   // What is shown is always about the text above it.

@@ -1,6 +1,6 @@
 import {
   accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,taskPlannerOffer,taskPlannerProposal,workspaceKey,
-  type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,
+  type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,type ModelProviderInfo,
 } from "@solum/core";
 import { projectChoices } from "./homeProjects.js";
 
@@ -24,6 +24,20 @@ export interface HomeTaskOffer {
   projects: ReturnType<typeof projectChoices>;
   decision(raw:unknown,actual:Destination):HomeTaskProposal|undefined;
 }
+/** The exact models that a worker of a Task can be, from the user's own list and in its order. Nobody is asked anything. */
+export function taskRecipients(providerPriority:readonly string[],installed:readonly ModelProviderInfo[],exact:Awaited<ReturnType<typeof namedModelRows>>):TaskPlannerScope["recipients"] {
+  return [...new Set(providerPriority)].flatMap(id=>{
+    const provider=providerOfChoice(id),base=SUPPORTED[provider];
+    if(!base||!installed.some(model=>model.id===provider&&model.available))return [];
+    const own=accountIn(id),plain=withoutAccount(id);
+    // The account that would answer now is what the user sees and agrees to. The list of models of Codex is the one of the chosen account.
+    const candidates=(own&&provider==="codex"&&id!==atAccount(provider)?[plain]:plain===provider?[plain,...exact.filter(row=>row.provider===provider&&!row.serviceTier).map(row=>row.id)]:exact.some(row=>row.id===plain&&!row.serviceTier)?[plain]:[]).slice(0,8).map(choice=>atAccount(own?`${own.program}@${own.account}${choice.slice(own.program.length)}`:choice));
+    return candidates.flatMap(choice=>{
+      const destination:Destination={model:choice,place:{at:"provider",name:accountPlace(choice,base)}};
+      return taskWorkerProvider(destination)?[{id:choice,destination,budget:{...WORKER},maxWorkers:2}]:[];
+    });
+  }).filter((row,i,all)=>all.findIndex(item=>item.id===row.id)===i).slice(0,16);
+}
 /** No model receives credentials, attachment contents or any historical data from this boundary, and of the records only
  * the names and goals of projects that are going on.
  * The caller is an authenticated current direct canonical turn, not a model/MCP/remote request. */
@@ -41,17 +55,7 @@ export async function homeTaskOffer(db:OneDb,identity:{workspace:string;conversa
   if(!permitted()||revision()!==initialRevision||JSON.stringify(before)!==JSON.stringify(getSettings(db).models))return;
   // The existing user-configured provider list determines which worker choices can even be proposed.
   // No sign-in check or provider call; no implicit sends, even to these recipients.
-  const recipients=[...new Set(before.providerPriority)].flatMap(id=>{
-    const provider=providerOfChoice(id),base=SUPPORTED[provider];
-    if(!base||!installed.some(model=>model.id===provider&&model.available))return [];
-    const own=accountIn(id),plain=withoutAccount(id);
-    // The account that would answer now is what the user sees and agrees to. The list of models of Codex is the one of the chosen account.
-    const candidates=(own&&provider==="codex"&&id!==atAccount(provider)?[plain]:plain===provider?[plain,...exact.filter(row=>row.provider===provider&&!row.serviceTier).map(row=>row.id)]:exact.some(row=>row.id===plain&&!row.serviceTier)?[plain]:[]).slice(0,8).map(choice=>atAccount(own?`${own.program}@${own.account}${choice.slice(own.program.length)}`:choice));
-    return candidates.flatMap(choice=>{
-      const destination:Destination={model:choice,place:{at:"provider",name:accountPlace(choice,base)}};
-      return taskWorkerProvider(destination)?[{id:choice,destination,budget:{...WORKER},maxWorkers:2}]:[];
-    });
-  }).filter((row,i,all)=>all.findIndex(item=>item.id===row.id)===i).slice(0,16);
+  const recipients=taskRecipients(before.providerPriority,installed,exact);
   if(!recipients.length)return;
   const capacity=Math.min(4,new Set(recipients.map(row=>taskWorkerProvider(row.destination))).size*2);
   const scopeFor=(destination:Destination):TaskPlannerScope=>({

@@ -4,16 +4,18 @@
  * It finds what can be recognized by shape - e-mail addresses, phone numbers, Luhn-checked card numbers,
  * shape-checked Korean resident registration numbers, secrets that `scrubSecrets` already knows, and names
  * the caller supplies from the user's own memory - and replaces each distinct value with a stable numbered
- * placeholder (`[EMAIL_1]`, `[PERSON_1]`, ...). The caller keeps the returned replacements locally and can put
+ * placeholder (`[EMAIL_1]`, `[PERSON_1]`, ...). Names that nobody has supplied, street addresses and dates of birth are found by the
+ * rules of `personalText.ts`, where the words around them are a sure sign. The caller keeps the returned replacements locally and can put
  * the real values back into the answer with `restoreOutbound`.
  *
- * It does no I/O, no network call and no model call, and it never logs. It is not an NER model: addresses,
- * locations, health and financial details that have no recognizable shape are out of scope here.
+ * It does no I/O, no network call and no model call, and it never logs. It is not an NER model: a name without any sign
+ * around it, health and financial details have no recognizable shape and are out of scope here.
  */
 
 import { secretSpans } from "../security/scrubSecrets.js";
+import { namesFrom, personalSpans } from "./personalText.js";
 
-export type OutboundKind = "secret" | "email" | "card" | "id" | "phone" | "person";
+export type OutboundKind = "secret" | "email" | "card" | "id" | "phone" | "birth" | "place" | "person";
 
 export interface OutboundReplacement {
   /** Stable placeholder that replaced the value, e.g. `[EMAIL_1]`. */
@@ -26,6 +28,10 @@ export interface OutboundReplacement {
 export interface OutboundRedactionOptions {
   /** Names the caller knows from the user's own memory (contacts, family, coworkers, the user). */
   names?: readonly string[];
+  /** Values that are taken out wherever they stand, each as what it is, also where nothing else would recognize it. */
+  values?: readonly Pick<OutboundReplacement, "kind" | "value">[];
+  /** Only `names` and `values` are looked for, and nothing is recognized. */
+  onlyValues?: boolean;
   /** What earlier parts of the same request had. The same value keeps its placeholder, and the result has these first. */
   known?: readonly OutboundReplacement[];
   /** Placeholders that stood in earlier parts as plain text. They are never handed out. */
@@ -45,9 +51,9 @@ interface Span {
 }
 
 /** A secret that another detector also sees is one secret; when two detectors disagree, the higher one wins. */
-const PRIORITY: Record<OutboundKind, number> = { secret: 0, email: 1, id: 2, card: 3, phone: 4, person: 5 };
+const PRIORITY: Record<OutboundKind, number> = { secret: 0, email: 1, id: 2, card: 3, phone: 4, birth: 5, place: 6, person: 7 };
 
-const LABEL: Record<OutboundKind, string> = { secret: "SECRET", email: "EMAIL", card: "CARD", id: "ID", phone: "PHONE", person: "PERSON" };
+const LABEL: Record<OutboundKind, string> = { secret: "SECRET", email: "EMAIL", card: "CARD", id: "ID", phone: "PHONE", birth: "BIRTH", place: "PLACE", person: "PERSON" };
 
 /**
  * Horizontal whitespace that copied text carries besides the ASCII space: tab, no-break space (U+00A0), ogham space,
@@ -82,7 +88,7 @@ const KOREAN_ID = new RegExp(`(?<!\\d)\\d{6}[${H}-]?[1-8]\\d{6}(?!\\d)`, "g");
 const ID_LABEL = /(?:주민\s*(?:등록\s*)?번호|외국인\s*등록\s*번호?|resident\s*(?:registration\s*)?(?:number|no\.?|id)\b|alien\s*registration|\bRRN\b)/iu;
 
 /** Placeholders this module hands out; used only to restore a known replacement. */
-const PLACEHOLDER = /\[(?:SECRET|EMAIL|CARD|ID|PHONE|PERSON)_\d+\]/g;
+const PLACEHOLDER = /\[(?:SECRET|EMAIL|CARD|ID|PHONE|BIRTH|PLACE|PERSON)_\d+\]/g;
 
 /** What looks like a placeholder in a text already. */
 export const placeholdersIn = (text: string): string[] => text.match(PLACEHOLDER) ?? [];
@@ -298,29 +304,54 @@ function patternOf(name: string): string {
 /** A name out of the escapes of JSON, as a person reads it. Letters that are taken apart stay so, because it can be the name of a file. */
 export const readableName = (value: string): string => value.replace(/\\+(?:u([0-9a-f]{4})|[nrt])/gi, (_, code?: string) => (code ? String.fromCharCode(parseInt(code, 16)) : " "));
 
-function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
+const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/, HAN = "[\\u4e00-\\u9fff々]", JAPANESE_NAME = /^[\u3040-\u30ff\u4e00-\u9fff々・\s]+$/;
+/** What a name of two letters is called by, so that it is no part of a longer word. */
+const CALLED = "(?=さん|様|さま|くん|君|ちゃん|先生|[ぁ-ん、。\\s]|$|[^\\p{L}\\p{N}])";
+
+/**
+ * Where a name ends and begins depends on its letters: a Korean one is often followed by a particle (김민수님, 김민수에게), Japanese has no
+ * spaces at all, and a Latin one needs the end of a word.
+ */
+function namePattern(name: string, anyCase: boolean): RegExp {
+  const written = patternOf(name);
+  if (JAPANESE_NAME.test(name)) {
+    const long = [...name.replace(/\s/g, "")].length > 2;
+    return new RegExp(long ? written : `(?<!${HAN}|[ァ-ヶー])${written}${CALLED}`, "gu");
+  }
+  return new RegExp(`(?<![\\p{L}\\p{N}])${written}(?!${HANGUL.test(name) ? "[0-9A-Za-z]" : "[\\p{L}\\p{N}]"})`, anyCase ? "giu" : "gu");
+}
+
+/** Most names of a long list are nowhere in the text, and that is seen much faster than with a pattern. */
+function maybeIn(text: string): (name: string) => boolean {
+  if (/\\u[0-9a-f]{4}/i.test(text)) return () => true;
+  const plain = text.normalize("NFC").toLowerCase();
+  return (name) => plain.includes(name.normalize("NFC").toLowerCase().split(" ")[0]!);
+}
+
+function nameSpans(text: string, names: readonly string[] | undefined, anyCase = true, likely = maybeIn(text)): Span[] {
   if (!names?.length) return [];
-  const seen = new Set<string>();
-  const list = names
-    .map((name) => name.trim().replace(/[ \t]+/g, " "))
-    .filter((name) => name.length >= 2)
-    .filter((name) => {
-      const key = name.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort((a, b) => b.length - a.length);
-  const spans: Span[] = [];
-  for (const name of list) {
-    const written = patternOf(name);
-    const hangul = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(name);
-    // A Korean name is often followed by a particle (김민수님, 김민수에게); a Latin name needs a word boundary.
-    const pattern = hangul
-      ? new RegExp(`(?<![\\p{L}\\p{N}])${written}(?![0-9A-Za-z])`, "giu")
-      : new RegExp(`(?<![\\p{L}\\p{N}])${written}(?![\\p{L}\\p{N}])`, "giu");
-    for (const match of text.matchAll(pattern)) {
-      spans.push({ start: match.index, end: match.index + match[0].length, kind: "person" });
+  const seen = new Set<string>(), spans: Span[] = [];
+  for (const given of names) {
+    const name = given.trim().replace(/[ \t]+/g, " "), key = name.toLowerCase();
+    if (name.length < 2 || seen.has(key) || !likely(name)) continue;
+    seen.add(key);
+    for (const match of text.matchAll(namePattern(name, anyCase))) spans.push({ start: match.index, end: match.index + match[0].length, kind: "person" });
+  }
+  return spans;
+}
+
+/** What is known already, wherever it stands. A name that the rules have found is looked for as it is written, because "Black" is a name and "black" is not. */
+function valueSpans(text: string, values: OutboundRedactionOptions["values"], likely: (name: string) => boolean): Span[] {
+  if (!values?.length) return [];
+  const spans = nameSpans(text, values.filter(({ kind }) => kind === "person").map(({ value }) => value), false, likely);
+  for (const { kind, value } of values) {
+    if (kind === "person" || !value) continue;
+    // Never in the middle of a longer number or word.
+    const before = /^[\p{L}\p{N}]/u.test(value), after = /[\p{L}\p{N}]$/u.test(value) && !/[\uac00-\ud7af\u3040-\u30ff\u4e00-\u9fff]$/.test(value);
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) {
+      const end = at + value.length;
+      if (before && /[A-Za-z0-9]/.test(text[at - 1] ?? "") || after && /[A-Za-z0-9]/.test(text[end] ?? "")) continue;
+      spans.push({ start: at, end, kind });
     }
   }
   return spans;
@@ -334,8 +365,21 @@ function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
 const withoutEscapes = (text: string) => text.replace(/(?<!\\)\\+(?:[nrtbf]|u00[01][0-9a-f])/g, (escape) => (escape.endsWith("n") ? "\n" : " ").padStart(escape.length));
 
 function spansOf(given: string, options: OutboundRedactionOptions | undefined): Span[] {
-  const text = withoutEscapes(given);
+  const text = withoutEscapes(given), likely = maybeIn(given);
   const found: Span[] = [];
+  found.push(...nameSpans(text, options?.names, true, likely), ...valueSpans(text, options?.values, likely));
+  if (text !== given) found.push(...nameSpans(given, options?.names, true, likely));
+  if (!options?.onlyValues) recognized(text, given, likely, found);
+  // Text that happens to look like a placeholder which stands for something else by now gets one of its own, so it comes back as it was.
+  if (options?.known?.length) {
+    const taken = new Map(options.known.map(({ placeholder, kind }) => [placeholder, kind]));
+    for (const match of text.matchAll(PLACEHOLDER)) if (taken.has(match[0])) found.push({ start: match.index, end: match.index + match[0].length, kind: taken.get(match[0])! });
+  }
+  return found;
+}
+
+/** Everything that has a shape or a sure sign of its own. */
+function recognized(text: string, given: string, likely: (name: string) => boolean, found: Span[]): void {
   for (const span of secretSpans(text)) found.push({ ...span, kind: "secret" });
   for (const match of text.matchAll(EMAIL)) found.push({ start: match.index, end: match.index + match[0].length, kind: "email" });
   const phones: Span[] = [];
@@ -399,21 +443,18 @@ function spansOf(given: string, options: OutboundRedactionOptions | undefined): 
       if (uncovered) found.push(phone);
     }
   }
-  found.push(...nameSpans(text, options?.names));
   // In a path of Windows, such as C:\Users\nick, or in a password, the n is a letter all the same.
-  if (text !== given) found.push(...nameSpans(given, options?.names), ...secretSpans(given).map((span): Span => ({ ...span, kind: "secret" })));
-  // Text that happens to look like a placeholder which stands for something else by now gets one of its own, so it comes back as it was.
-  if (options?.known?.length) {
-    const taken = new Map(options.known.map(({ placeholder, kind }) => [placeholder, kind]));
-    for (const match of text.matchAll(PLACEHOLDER)) if (taken.has(match[0])) found.push({ start: match.index, end: match.index + match[0].length, kind: taken.get(match[0])! });
-  }
-  return found;
+  if (text !== given) found.push(...secretSpans(given).map((span): Span => ({ ...span, kind: "secret" })));
+  const personal = personalSpans(text);
+  found.push(...personal);
+  // The same person stands elsewhere without the sign that gave the name away.
+  found.push(...nameSpans(text, personal.filter(({ kind }) => kind === "person").flatMap(({ start, end }) => namesFrom(text.slice(start, end))), false, likely));
 }
 
 /**
  * Replaces personal values in `text` with stable placeholders. The same value gets the same placeholder every time
  * it appears; different values of one kind are numbered in order of first appearance. Matches that overlap are
- * covered together (their union), named by the higher-priority kind (secret, email, id, card, phone, person), so a
+ * covered together (their union), named by the higher-priority kind (as in `PRIORITY`), so a
  * shorter match inside a longer one never leaves part of the longer one exposed. A placeholder that already appears
  * in the input is never handed out again.
  */
@@ -432,7 +473,7 @@ export function redactOutbound(text: string, options?: OutboundRedactionOptions)
     }
   }
 
-  const counters: Record<OutboundKind, number> = { secret: 0, email: 0, card: 0, id: 0, phone: 0, person: 0 };
+  const counters: Record<OutboundKind, number> = { secret: 0, email: 0, card: 0, id: 0, phone: 0, birth: 0, place: 0, person: 0 };
   const used = new Set<string>(known.map(({ placeholder }) => placeholder));
   // Placeholders that already stand in the input are collected once, not searched for on every new replacement.
   const present = new Set<string>(options?.avoid);
