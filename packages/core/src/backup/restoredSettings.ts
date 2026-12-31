@@ -266,6 +266,8 @@ export const RESTORED: {
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
     devices: "narrower", device_requests: "narrower", device_uploads: "narrower",
+    // Which messages of the chat came from a device. It lets nobody ask: a message that waited comes back held, as every other one.
+    device_questions: "back",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.

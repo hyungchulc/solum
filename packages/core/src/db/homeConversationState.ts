@@ -1,5 +1,5 @@
 /** Shared wire DTO for the canonical assistant; type-only dependencies, safe in desktop bundles. */
-import type { Conversation,ConversationTurn } from "./conversations.js";
+import type { Conversation,ConversationTurn,Unfinished } from "./conversations.js";
 import type { AttachmentMeta, Effort } from "../types.js";
 import type { QueuedMessage } from "../models/chatQueue.js";
 import type { ToolCall,ToolStep } from "../models/chatTools.js";
@@ -14,10 +14,14 @@ export interface HomeActive {
  /** Real completed/declined receipts already returned by the current tool run, never speculative. */
  tools?:ToolStep[];
  /** What the person added to the running message, in their words and in their order. */
- additions?:{id:string;message:string}[];
+ additions?:{id:string;message:string;device?:string}[];
+ /** The paired device that asked it, by its name. */
+ device?:string;
  /** The text up to now, as it may be shown: private mode is resolved, and never half a placeholder. */
  partial?:string;
  doing?:HomeDoing;
+ /** What ended it, when it is `interrupted`. */
+ end?:Unfinished;
 }
 /** What is going on before the next word, from a real event only. */
 export interface HomeDoing {kind:"web"|"tool"|"reading"|"thinking";name?:string;count?:number}
@@ -26,13 +30,15 @@ export interface HomeNext {
  id:string;message:string;onDevice:boolean;modelId?:string;effort?:Effort;files:{id:string;name:string}[];createdAt:string;revision:number;privateMode?:true;
  /** Offline: the service of its model was not reached, and it goes out once when that can be. */
  state:"waiting"|"offline"|"joining"|"held";reason?:string|SolumText;
+ /** As with `HomeActive`. */
+ device?:string;
 }
 /** The answer of a turn while it is written, always whole. `at` grows with each change. */
 export interface HomeLive {turn:string;at:number;partial:string;doing?:HomeDoing;ended:boolean}
 export interface HomeConversationState {
  /** Private mode is on without a word of the draft: in the settings, or else for all of the conversation. */
  privateMode?:"settings"|"conversation";
- workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
+ workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">;/** The paired device that asked it, by its name. */device?:string})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
  /** Messages that were sent while an answer was being made, in their order. */
  next?:HomeNext[]
 }

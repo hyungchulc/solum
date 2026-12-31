@@ -86,7 +86,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
   "app_plugins", "app_plugin_storage",
   // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
-  "devices", "device_requests", "device_uploads",
+  "devices", "device_requests", "device_uploads", "device_questions",
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
