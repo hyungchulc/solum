@@ -176,7 +176,8 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
   const [editing,setEditing]=useState<Editing>(),[kept,setKept]=useState<KeptWords[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState('')
   const acting=useRef(false)
   const workspace=snapshot?.workspaceKey
-  useEffect(()=>()=>{setEditing(undefined);setKept([]);setError('')},[workspace])
+  // Only what belongs to another workspace is dropped. Before the first one is known there is nothing, and a quick click on Edit must not be lost to it.
+  useEffect(()=>workspace?()=>{setEditing(undefined);setKept([]);setError('')}:undefined,[workspace])
   const keep=(words:KeptWords)=>setKept(list=>[...list,words])
   useEffect(()=>{
     // It went out, or another window took it back, while its words were changed here. What was written stays.
