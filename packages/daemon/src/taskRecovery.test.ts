@@ -132,8 +132,9 @@ it("settles a Task that was cut off by a crash: told once, reviewed when its tim
   expect(stop).toMatchObject({ kind: "stopped", seen: false, work: [{ kind: "task", title: "Synthetic task old" }] });
   expect(more).toEqual([]);
   // Another Task does not wait, although the program of the old one still goes on.
-  // On Windows Node ends what it has started itself when it is ended.
-  expect(lives(pids()[0]!)).toBe(process.platform !== "win32");
+  // On Windows Node ends what it has started itself when it is ended, though not in the same moment.
+  if (process.platform !== "win32") expect(lives(pids()[0]!)).toBe(true);
+  else await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 10_000 });
   writeFileSync(join(bin, "go-new"), "");
   const next = await admit("new");
   expect((await look(next)).startBlocker).toBeUndefined();
