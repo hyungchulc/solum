@@ -16,6 +16,8 @@ export interface FakeMailApp extends FakeEnd {
   many?: { count: number; up?: boolean };
   /** A setting of Mail that puts another one into each draft. */
   copies?: string[];
+  /** Whom a reply goes to, and a Mail that does not say it. */
+  replyTo?: string; replyFails?: boolean;
 }
 
 /** A made-up osascript that answers for Mail. Any word beside these ends the script, so also one that would let a mail go out. What was put into Mail is in the log, after "made ". */
@@ -34,6 +36,9 @@ export const fakeMail = (dir: string, mail: FakeMailApp) => fakeProgram(dir, "Ma
     accounts: many("accounts", () => world.accounts, account => single("account", account, { id: account => account.id, name: account => account.name }, { mailboxes: boxes(account.mailboxes) }), {}), mailboxes: boxes(world.mailboxes),
     OutgoingMessage: given => single("draft", given, { subject: given => given.subject }, { given, toRecipients: people([]), ccRecipients: people([]), bccRecipients: people((world.copies || []).map(address => ({ address }))) }),
     ToRecipient: given => given, outgoingMessages: { push: one => { word("drafts.push"); log("made " + JSON.stringify(one.given)) } }, activate: () => word("activate"),
+    // Mail has the sender of that mail, or whom its Reply-To names, and may not say who it is.
+    reply: (mail, how) => { word("reply"); const id = mail.id(), given = { reply: id, ...how }; log("made " + JSON.stringify(given)); if (world.replyFails) return {}
+      return { toRecipients: people([{ address: world.replyTo || "somebody@example.com" }]), ccRecipients: people((world.copies || []).map(address => ({ address }))), bccRecipients: people([]) } },
   }
   return new Proxy(app, { get(_, key) { if (!(key in app)) throw new Error("No such word: " + String(key)); return app[key] } })
 `);

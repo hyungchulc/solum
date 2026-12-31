@@ -123,7 +123,9 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     this.ctx?.db.close();
     // A message that waited can have started its program at the last moment. It ends when what it plays is gone. Windows gives a folder away
     // only when nobody has anything in it open, and this process has to go on meanwhile, because it can be the one that has.
-    await rm(this.dir, { recursive: true, force: true, maxRetries: 20 });
+    // Windows can also hold a file of a program that has just ended for a moment. The folder is temporary, so a retry that still fails is no reason to fail the test.
+    try { await rm(this.dir, { recursive: true, force: true, maxRetries: 20 }); }
+    catch (error) { if (!["EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
   }
 
   send(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {
