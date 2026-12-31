@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { afterAnswer, claudeLimits, codexLimits, hitLimit, LimitLog, limitText, 
 import { askModel } from "./providers.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { UsageLog } from "./usage.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 let db: OneDb;
@@ -23,7 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const HOUR = 3_600_000;
@@ -195,7 +196,7 @@ function install(command: string, lines: (object | string)[], exit = 0) {
     const fs = require("node:fs");
     fs.writeFileSync(${JSON.stringify(join(dir, `${command}.json`))}, JSON.stringify({ args: process.argv.slice(2), input: fs.readFileSync(0, "utf8") }));
     console.log(${JSON.stringify(lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n"))}); process.exitCode = ${exit};`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const called = (command: string) => JSON.parse(readFileSync(join(dir, `${command}.json`), "utf8")) as { args: string[]; input: string };
 const ok = (result = "From Claude") => ({ type: "result", is_error: false, result });

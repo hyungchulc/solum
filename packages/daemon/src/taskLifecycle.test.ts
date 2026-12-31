@@ -1,6 +1,6 @@
 import http from "node:http";
 import { createHash,randomBytes } from "node:crypto";
-import { chmodSync, existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
+import { existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
@@ -10,6 +10,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir:string,db:OneDb,api:TaskLifecycle,bin:string;
 const signal=()=>new AbortController().signal;
@@ -24,14 +25,14 @@ const install=(name:string,output:string,hold=false)=>{
   const other=name==="claude"?"codex":"claude";
   const file=join(bin,name);
   writeFileSync(file,`#!${process.execPath}\nconst fs=require('node:fs');fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(join(dir,name+".started"))},'started');const until=Date.now()+10000;const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,other+".started"))})&&(!${hold}||fs.existsSync(${JSON.stringify(join(dir,"release"))}))){clearInterval(t);${output}}else if(Date.now()>until){clearInterval(t);process.exitCode=9}},20)`);
-  chmodSync(file,0o755);
+  runnable(file);
 };
 beforeEach(()=>{
   dir=mkdtempSync(join(tmpdir(),"solum-task-api-"));bin=join(dir,"bin");mkdirSync(bin);db=new OneDb({workspaceDir:join(dir,"workspace")});
   vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
   updateSettings(db,{models:{monthlyBudgetUsd:0.01}});api=new TaskLifecycle(db);
 });
-afterEach(async()=>{await api.close();db.close();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
+afterEach(async()=>{await api.close();db.close();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true, maxRetries: 10});});
 it("admission and inspect do not dispatch; one explicit exact start runs two fake providers concurrently",async()=>{
   install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A",usage:{input_tokens:2,output_tokens:1},total_cost_usd:0.000002}))');
   install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))');

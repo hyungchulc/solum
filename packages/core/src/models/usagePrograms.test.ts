@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeQuota, cursorQuota, grokQuota, refreshQuotaStatus } from "./quotaStatus.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-usage-")); vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ""); });
@@ -17,7 +18,7 @@ function install(name: string, body: string, at = join(dir, name)) {
     const say = (line) => console.log(JSON.stringify(line));
     const each = (heard) => require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => { note("> " + line); heard(JSON.parse(line)); });
     note(all); ${body}`);
-  chmodSync(at, 0o755);
+  runnable(at);
 }
 /** One that has ended and was not collected yet is not alive. */
 const alive = (pid: number) => {
@@ -105,7 +106,8 @@ describe("the usage of Claude Code, Grok and Cursor", () => {
     expect(log("grok")).toEqual(["--help"]);
   });
 
-  it("knows Grok Build under the name cursor-agent by its version and by the file, and keeps it apart from grok", async () => {
+  // Windows starts only an `.exe`, and a link to one needs a right of its own there.
+  it.skipIf(process.platform === "win32")("knows Grok Build under the name cursor-agent by its version and by the file, and keeps it apart from grok", async () => {
     grok("grok", JSON.stringify({ result: { config: { creditUsagePercent: 10, currentPeriod: { end: later(50) } } } }));
     grok("cursor-agent", JSON.stringify({ result: { config: { creditUsagePercent: 90, currentPeriod: { end: later(70) } } } }));
     const found = await refreshQuotaStatus();

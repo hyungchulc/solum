@@ -13,7 +13,7 @@ import {
 import type { McpOut } from "./mcpListen.js";
 import { linesPlace, windowPlace } from "./timeline.js";
 import {
-  asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optRepeat, optString, optStrings, PRIORITIES,
+  asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optRepeat, optString, optStrings, PRIORITIES,
   RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 
@@ -179,6 +179,9 @@ export function forestDeny(ctx: Pick<SolumContext, "db">, actor: AgentWay, gate:
 /** The inbox says the same of its two. */
 export const MEMORY_SEARCH_TEXT = "Search the active memory system. With access to some of its pages, only those are searched, and an answer without hits is about those alone. A memory that cannot be searched that way refuses and says so. What the user keeps from agents by a word is not among the hits, and nothing says so.";
 export const MEMORY_TIMELINE_TEXT = "List dated memory entries in the order of time. With a limit, the newest ones of what you may read, and a note when there are older ones. keptBack says that the user keeps some of them from agents.";
+
+/** A day as it is, and anything else as a moment. */
+const optMoment = (args: Input, key: string) => { const value = optDate(args, key)?.trim(); return value && (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : new Date(value).toISOString()); };
 
 const TOOLS: Record<string, Tool> = {
   memory_search: {
@@ -476,10 +479,28 @@ const TOOLS: Record<string, Tool> = {
     },
     required: ["id"],
     run: async (args, ctx, actor, caller) => {
-      const id = reqString(args, "id"), when = (key: string) => { const value = optDate(args, key)?.trim(); return value && (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : new Date(value).toISOString()); }, emptied = (key: string) => (args[key] === "" ? null : optString(args, key)), scope = optEnum(args, "scope", ["one", "following", "all"] as const);
+      const id = reqString(args, "id"), when = (key: string) => optMoment(args, key), emptied = (key: string) => (args[key] === "" ? null : optString(args, key)), scope = optEnum(args, "scope", ["one", "following", "all"] as const);
       assertStandard(ctx, "change_record", actor, id, "db_change_event");
       if (args.title !== undefined && !optString(args, "title")?.trim()) throw new InputError("title must not be empty.");
       return changeFor(ctx, "db_change_event", { id, title: optString(args, "title"), startAt: when("startAt"), endAt: args.endAt === "" ? null : when("endAt"), location: emptied("location"), body: emptied("body"), scope }, actor, caller.name ?? optLabel(args, "agent"));
+    },
+  },
+  db_change_task: {
+    writes: true,
+    description: "Move a task in One DB to another due date, finish it, or open it again. It waits for the user's yes in Solum, who sees what it is now and what it would be. A task that repeats goes on with the next one when it is finished. Where the user lets Solum write to the list of the task, the change goes there too.",
+    properties: {
+      id: text("Record id of the task, such as from db_query"),
+      dueAt: text("New due date: a date (YYYY-MM-DD), or an ISO date and time with its zone. Empty for none"),
+      done: { type: "boolean", description: "true to finish it, false to open it again" },
+      scope: { ...oneOf(["one", "series"]), description: "For a new date of a task that repeats: only this one, or this one and all that follow" },
+      agent: AGENT,
+    },
+    required: ["id"],
+    run: async (args, ctx, actor, caller) => {
+      const id = reqString(args, "id"), done = optBoolean(args, "done"), dueAt = args.dueAt === "" ? null : optMoment(args, "dueAt");
+      assertStandard(ctx, "change_record", actor, id, "db_change_task");
+      if (done === undefined && dueAt === undefined) throw new InputError("Give dueAt, done, or both.");
+      return changeFor(ctx, "db_change_task", { id, dueAt, done, scope: optEnum(args, "scope", ["one", "series"] as const) }, actor, caller.name ?? optLabel(args, "agent"));
     },
   },
   scheduler_run: {

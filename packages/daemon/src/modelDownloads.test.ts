@@ -7,6 +7,7 @@ import { AnswerEvalCases, installHomeConversationSchema, updateSettings, withMod
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const GB = 1e9;
 let home: string, ctx: SolumContext, server: http.Server;
@@ -46,7 +47,7 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
   vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
   vi.stubEnv("OLLAMA_MODELS", "");
-  vi.stubEnv("HOME", home);
+  vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home);
   vi.stubEnv("PATH", home);
   await mkdir(path.join(home, ".ollama/models"), { recursive: true });
   ctx = await createSolumContext({ workspaceDir: path.join(home, "workspace"), port: 0 });
@@ -415,7 +416,7 @@ describe("model deletion references", () => {
   });
 
   it("deletes nothing while a model writes the summary of a meeting, and begins no summary while one is deleted", async () => {
-    await writeFile(path.join(home, "ollama"), "", { mode: 0o755 });
+    runnable(path.join(home, "ollama"), "");
     models = [chat];
     const meeting = ctx.db.createRecord({ type: "event", title: "PRIVATE MEETING", body: "## Transcript\n\n- [00:00:01] Solum: Ship on Friday.", provenance: "user_direct", properties: { meeting: true } });
     const summarize = async () => {

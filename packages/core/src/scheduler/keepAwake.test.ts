@@ -28,10 +28,13 @@ beforeEach(() => {
 afterEach(() => {
   awake.stop();
   for (const { pid } of started()) if (lives(pid)) process.kill(pid, "SIGKILL");
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
-it("runs while a Task works and ends when none does, tied to this solumd and without the sleep of a closed lid", async () => {
+/** What it starts is a part of macOS, and a stand-in for it gets no signal on Windows. */
+const itMac = it.skipIf(process.platform === "win32");
+
+itMac("runs while a Task works and ends when none does, tied to this solumd and without the sleep of a closed lid", async () => {
   make().start();
   await awake.look();
   // Nobody is even asked about the power.
@@ -50,7 +53,7 @@ it("runs while a Task works and ends when none does, tied to this solumd and wit
   await vi.waitFor(() => expect(lives(started()[0]!.pid)).toBe(false));
 });
 
-it("only on power that is certain, and ends on battery", async () => {
+itMac("only on power that is certain, and ends on battery", async () => {
   make().start(); wanted = true;
   for (const says of ["Now drawing from 'Battery Power'", "Now drawing from 'UPS Power'", "", "something else"]) {
     power(says); await awake.look();
@@ -63,7 +66,7 @@ it("only on power that is certain, and ends on battery", async () => {
   await vi.waitFor(() => expect(started().every(({ pid }) => !lives(pid))).toBe(true));
 });
 
-it("starts nothing when the work is over or solumd ends while the power is asked for", async () => {
+itMac("starts nothing when the work is over or solumd ends while the power is asked for", async () => {
   make().start(); wanted = true;
   const look = awake.look(); wanted = false; await look;
   expect(awake.on).toBe(false);
@@ -72,7 +75,7 @@ it("starts nothing when the work is over or solumd ends while the power is asked
   expect([awake.on, started()]).toEqual([false, []]);
 });
 
-it("does not say that it is awake when the program is not there or does not stay, and tries again only for the next work", async () => {
+itMac("does not say that it is awake when the program is not there or does not stay, and tries again only for the next work", async () => {
   writeFileSync(join(dir, "broken"), "");
   make().start(); wanted = true;
   await awake.look();

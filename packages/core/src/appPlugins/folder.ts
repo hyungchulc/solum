@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { open, opendir, realpath, stat } from "node:fs/promises";
+import { opendir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { told } from "../texts.js";
+import { openPlain, READ_NOW } from "../openPlain.js";
 import { PLUGIN_API_VERSION, PLUGIN_LIMITS, PLUGIN_PERMISSIONS, type PluginContribution, type PluginJob, type PluginManifest, type PluginPermission } from "./sdk.js";
 
 export const PLUGIN_MANIFEST = "solum-plugin.json";
@@ -57,7 +57,7 @@ export async function readPlugin(folder: string): Promise<PluginCopy> {
 
 /** At most `limit` bytes of a file that is no link, also when it grows or is swapped meanwhile. */
 async function readSmall(path: string, limit: number, tooLarge: () => Error): Promise<Buffer> {
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  const file = await openPlain(path, READ_NOW);
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size > limit) throw tooLarge();

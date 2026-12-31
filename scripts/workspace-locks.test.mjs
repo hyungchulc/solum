@@ -33,7 +33,7 @@ test('website frozen install/build/typecheck/test remain part of required CI',()
   for(const step of ['install --frozen-lockfile','build','typecheck','test']){
     assert.ok(website.includes('- run: pnpm '+step),step);
   }
-  assert.match(ci,/needs: \[changes, linux, website, rust, macos\]/);
+  assert.match(ci,/needs: \[changes, linux, website, rust, macos, windows\]/);
   assert.match(ci,/WEBSITE: \$\{\{ needs.website.result \}\}/);
-  assert.match(ci,/for r in "\$CHANGES" "\$LINUX" "\$WEBSITE" "\$RUST"/);
+  assert.match(ci,/for r in "\$CHANGES" "\$LINUX" "\$WEBSITE" "\$RUST" "\$WINDOWS"/);
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { alarmsIn, alarmText, moveAlarms } from "./alarms.js";
+import { alarmList, alarmsIn, alarmText, moveAlarms, setAlarms } from "./alarms.js";
 import { FeedReader } from "./feed.js";
 import { parseIcs } from "./ics.js";
 
@@ -25,4 +25,19 @@ it("moves one at a moment along with the date, and no other line", () => {
   const text = file(...rings("TRIGGER;VALUE=DATE-TIME:20260310T084500Z"), ...rings("TRIGGER:-PT5M"), ...rings("TRIGGER;VALUE=DATE-TIME:19760401T005545Z"));
   expect(moveAlarms(text, "VEVENT", at, 86_400_000).split("\n").filter((line) => !text.includes(line))).toEqual(["TRIGGER;VALUE=DATE-TIME:20260311T084500Z"]);
   expect([moveAlarms(text, "VEVENT", at, 0), moveAlarms(text, "VTODO", at, 5).includes("20260310T084500Z")]).toEqual([text, true]);
+});
+
+it("sets other alarms in place of those that Solum shows, and leaves every line of the rest", () => {
+  const mail = rings("TRIGGER:-PT5M", "EMAIL"), sound = alarm("ACTION:AUDIO", "ATTACH;VALUE=URI:Basso", "TRIGGER:-PT1H", "X-WR-ALARMUID:k"), text = file("LOCATION:Main", ...sound, ...mail, ...rings("TRIGGER;RELATED=END:-PT15M"));
+  const set = (wanted: number[], from = text) => setAlarms(from, "VEVENT", wanted, "Asia/Seoul"), triggers = (from: string) => from.split("\r\n").filter((line) => line.startsWith("TRIGGER"));
+  expect(set([10, 0, 60]).split("\r\n")).toEqual(file("LOCATION:Main", ...sound, ...mail, ...alarm("ACTION:DISPLAY", "DESCRIPTION:x", "TRIGGER:-PT10M"), ...alarm("ACTION:DISPLAY", "DESCRIPTION:x", "TRIGGER:PT0S")).split("\r\n"));
+  expect(set([])).toBe(file("LOCATION:Main", ...mail));
+  expect([triggers(set([1440, -540])), set([60, -45])]).toEqual([["TRIGGER:-PT5M", "TRIGGER:-PT1440M", "TRIGGER:PT540M"], text]);
+  // A whole day begins at midnight here. The fixed moment of a row is about its first time only, so it is not shown and stays.
+  const row = file("RRULE:FREQ=DAILY", ...rings("TRIGGER;VALUE=DATE-TIME:20260310T084500Z"), ...rings("TRIGGER:-PT5M")).replace("DTSTART:20260310T090000Z", "DTSTART;VALUE=DATE:20260310").replace(/DTEND.*\r\n/, "");
+  expect(triggers(set([900], row))).toEqual(["TRIGGER;VALUE=DATE-TIME:20260310T084500Z", "TRIGGER:-PT900M"]);
+  // A task counts from when it is due, also with a start before that.
+  const task = file("DUE:20260310T120000Z", ...rings("TRIGGER:-PT5M")).replaceAll("VEVENT", "VTODO").replace(/DTEND.*\r\n/, "");
+  expect(triggers(setAlarms(task, "VTODO", [185, 30], "Asia/Seoul"))).toEqual(["TRIGGER:-PT5M", "TRIGGER;RELATED=END:-PT30M"]);
+  expect([alarmList("60, 10, 10"), alarmList("soon")]).toEqual(["10, 60", ""]);
 });

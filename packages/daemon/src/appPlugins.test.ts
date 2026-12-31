@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyRestore, createBackup, prepareRestore, updateSettings } from "@solum/core";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 // Each run starts a program, and a busy computer takes its time for that.
@@ -191,7 +192,7 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
   /** The real solumd. */
   const solumd = async () => {
     const child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
-      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: { PATH: tmp, HOME: root, USERPROFILE: root, TMPDIR: tmp, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
+      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: { ...surroundings, PATH: tmp, HOME: root, USERPROFILE: root, TMPDIR: tmp, TEMP: tmp, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
     });
     let log = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => { log += part; });
@@ -214,7 +215,8 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
     db.close();
     await running.kill();
     await lost;
-    expect(alive(pid)).toBe(true);
+    // On Windows Node ends what it has started itself when it is ended, and only the folder is left.
+    expect(alive(pid)).toBe(process.platform !== "win32");
     expect(readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))).toHaveLength(1);
     running = await solumd();
     await vi.waitFor(() => expect([alive(pid), readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))]).toEqual([false, []]), 10_000);

@@ -1,4 +1,4 @@
-import { moveAlarms } from "./alarms.js";
+import { alarmList, alarmsIn, moveAlarms, setAlarms } from "./alarms.js";
 import type { IcsCalendar, IcsEvent } from "./ics.js";
 import { atOf, clean, deadline, edit, escapeText, utc, writtenLike } from "./icsText.js";
 import { lengthOf, momentOf } from "./recurrence.js";
@@ -7,9 +7,9 @@ import { lengthOf, momentOf } from "./recurrence.js";
 export const MOST = { title: 2000, notes: 20_000, location: 1000 };
 const DAY = 86_400_000;
 
-/** What Solum writes of an event. `when` is its start, or start and end with a slash between, so that the two of them change together. */
-export interface EventFields { title: string; notes?: string; when: string; location?: string }
-export const EVENT_FIELDS = ["title", "notes", "when", "location"] as const satisfies readonly (keyof EventFields)[];
+/** What Solum writes of an event. `when` is its start, or start and end with a slash between, so that the two of them change together. `alarms` are minutes before it, see `alarmText`. */
+export interface EventFields { title: string; notes?: string; when: string; location?: string; alarms?: string }
+export const EVENT_FIELDS = ["title", "notes", "when", "location", "alarms"] as const satisfies readonly (keyof EventFields)[];
 
 /** Days or moments in one form, with an end only where it says something. Undefined when they are not the time of an event. */
 export function whenOf(startAt: unknown, endAt: unknown): string | undefined {
@@ -19,11 +19,11 @@ export function whenOf(startAt: unknown, endAt: unknown): string | undefined {
 }
 
 /** An event in the one form in which both sides are compared. Undefined for one that has no such form, such as one without a date. */
-export function eventFields(one: { title: string; body?: string | null; startAt?: string | null; endAt?: string | null; location?: unknown }, calendar: string): EventFields | undefined {
+export function eventFields(one: { title: string; body?: string | null; startAt?: string | null; endAt?: string | null; location?: unknown; alarms?: unknown }, calendar: string): EventFields | undefined {
   const when = whenOf(one.startAt, one.endAt), location = one.location ?? "", notes = clean(one.body ?? "", MOST.notes);
   if (!when || typeof location !== "string") return undefined;
-  const place = clean(location, MOST.location);
-  return { title: clean(one.title, MOST.title) || calendar, ...(notes && { notes }), when, ...(place && { location: place }) };
+  const place = clean(location, MOST.location), alarms = alarmList(one.alarms);
+  return { title: clean(one.title, MOST.title) || calendar, ...(notes && { notes }), when, ...(place && { location: place }), ...(alarms && { alarms }) };
 }
 
 /** Which of them differ. */
@@ -55,19 +55,19 @@ export function times({ start, end, duration }: Partial<Pick<IcsEvent, "start" |
 const beginOf = (when: string, here: string) => { const [from = ""] = when.split("/"), at = Date.parse(from); return from.includes("T") ? at : momentOf(at, here); };
 
 /**
- * The text of a file with this event in it: the one that the server has with only what differs changed, or a new one, without guests and without
- * an alarm. `before` is what the server has.
+ * The text of a file with this event in it: the one that the server has with only what differs changed, or a new one, without guests. `before` is what the server has.
  */
 export function eventText(next: EventFields, old: { text: string; event: IcsEvent; before: EventFields } | { uid: string }, now: number, here: string): string {
   const event = "event" in old ? old.event : undefined, names = "event" in old ? eventChanges(next, old.before) : EVENT_FIELDS, line = (name: string, text = "") => (text ? `${name}:${escapeText(text)}` : null);
   const moved = "text" in old && names.includes("when") ? moveAlarms(old.text, "VEVENT", beginOf(old.before.when, here), beginOf(next.when, here) - beginOf(old.before.when, here)) : undefined;
   const text = moved ?? ("text" in old ? old.text : `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Solum//Events//EN\nBEGIN:VEVENT\nUID:${old.uid}\nCREATED:${utc(now)}\nEND:VEVENT\nEND:VCALENDAR`);
-  return edit(text, "VEVENT", {
+  const done = edit(text, "VEVENT", {
     ...(names.includes("title") && { SUMMARY: line("SUMMARY", next.title) }), ...(names.includes("when") && times(event ?? {}, next.when, here)),
     ...(names.includes("location") && { LOCATION: line("LOCATION", next.location) }), ...(names.includes("notes") && { DESCRIPTION: line("DESCRIPTION", next.notes) }),
     "LAST-MODIFIED": `LAST-MODIFIED:${utc(now)}`, DTSTAMP: `DTSTAMP:${utc(now)}`,
     ...(event?.sequence !== undefined && { SEQUENCE: `SEQUENCE:${Math.min(event.sequence + 1, 2_147_483_647)}` }),
   });
+  return names.includes("alarms") && (event || next.alarms) ? setAlarms(done, "VEVENT", alarmsIn(next.alarms), here) : done;
 }
 
 /** When it was changed last there. Undefined when the server does not say. */

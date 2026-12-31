@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,20 +6,21 @@ import { OneDb } from "../db/oneDb.js";
 import { UsageLog } from "../models/usage.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { translateCaptions } from "./translate.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-captions-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
   vi.stubEnv("PATH", dir);
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 /** A stand-in for Claude that always gives this reply and keeps what it was asked. */
 const claude = (reply: string) => {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
     const fs = require("node:fs");
     fs.writeFileSync(${JSON.stringify(join(dir, "asked"))}, fs.readFileSync(0, "utf8"));
     console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(reply)}, usage: { input_tokens: 5, output_tokens: 1 } }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 };
 const asked = () => (existsSync(join(dir, "asked")) ? readFileSync(join(dir, "asked"), "utf8") : undefined);
 const calls = () => new UsageLog(db).list().map(({ model, status, task }) => ({ model, status, task }));

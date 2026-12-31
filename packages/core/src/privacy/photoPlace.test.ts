@@ -83,8 +83,8 @@ describe("a photo without its place", () => {
     }
   });
 
-  it("is only for files that can have one, and films and raw photos can", () => {
+  it("is only for files that can have one, and films and raw photos can. A sound in an MP4 is in soundPlace.test.ts", () => {
     const kinds = Object.entries({ mp4: "\0\0\0\x18ftypmp42", mov: "\0\0\0\x14ftypqt  ", old: "\0\0\0\x08wide", m4a: "\0\0\0\x18ftypM4A ", dng: "II*\0", nef: "MM\0*", rw2: "IIU\0", raf: "FUJIFILMCCD-RAW ", webm: "\x1aE\xdf\xa3", avi: "RIFF\0\0\0\0AVI ", jxl: "\0\0\0\x0cJXL \r\n", pdf: "%PDF-1.7", gif: "GIF89a", words: "Milk and eggs", zip: "PK\x03\x04", none: "" });
-    expect(Object.fromEntries(kinds.map(([kind, start]) => [kind, placeIn(text(start))]))).toEqual({ mp4: "stuck", mov: "stuck", old: "stuck", m4a: "stuck", dng: "stuck", nef: "stuck", rw2: "stuck", raf: "stuck", webm: "stuck", avi: "stuck", jxl: "stuck", pdf: "none", gif: "none", words: "none", zip: "none", none: "none" });
+    expect(Object.fromEntries(kinds.map(([kind, start]) => [kind, placeIn(text(start))]))).toEqual({ mp4: "stuck", mov: "stuck", old: "stuck", m4a: "removable", dng: "stuck", nef: "stuck", rw2: "stuck", raf: "stuck", webm: "stuck", avi: "stuck", jxl: "stuck", pdf: "none", gif: "none", words: "none", zip: "none", none: "none" });
   });
 });

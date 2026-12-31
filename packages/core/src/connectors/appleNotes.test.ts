@@ -49,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await notes.stop(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
+/** What Node gives to every program on Windows, whatever it is told. */
+const ALWAYS = process.platform === "win32" ? ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"] : [];
 describe("the script", () => {
   it("is valid JavaScript, always the same, and has no word that changes something", () => {
     expect(() => new Script(APPLE_NOTES_SCRIPT)).not.toThrow();
@@ -61,7 +63,7 @@ describe("the script", () => {
     try { await connect(); } finally { delete process.env.SOLUM_TEST_SECRET; }
     const query = "\"); $.exit(1); //' 우유\n";
     expect(await notes.search(query, never)).toMatchObject({ notes: [], all: 2 });
-    for (const run of asked().filter((line) => line.startsWith("run "))) expect(run.split(" ")[2]!.split(",").filter((name) => !["HOME", "USER", "LOGNAME", "PATH", "TMPDIR"].includes(name))).toEqual([]);
+    for (const run of asked().filter((line) => line.startsWith("run "))) expect(run.split(" ")[2]!.split(",").filter((name) => !["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", ...ALWAYS].includes(name))).toEqual([]);
   });
 });
 
@@ -181,6 +183,13 @@ describe("what is read", () => {
 describe("a copy into Solum", () => {
   beforeEach(connect);
   const list = () => db.listRecords({ type: "note" }).filter(({ properties }) => properties.apple_notes_id);
+
+  it("opens one note as text for somebody who only reads it, and none that is locked, gone or in another folder", async () => {
+    await connect();
+    expect(await notes.open(SHOPPING, never)).toMatchObject({ title: expect.any(String), text: expect.any(String) });
+    expect([await notes.open(LOCKED, never), await notes.open(DIARY, never)]).toEqual([undefined, undefined]);
+    expect(db.countRecords()).toBe(0);
+  });
 
   it("shows first what comes, and then makes a note as text from elsewhere", async () => {
     const { seen, created, made } = await copy([NOTE]);
