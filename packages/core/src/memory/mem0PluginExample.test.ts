@@ -126,7 +126,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await close(mem0.server);
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function listen(server: Server) {

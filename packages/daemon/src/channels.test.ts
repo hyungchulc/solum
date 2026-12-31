@@ -83,7 +83,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all([close(server), close(mac.server)]);
   ctx.db.close();
-  await rm(workspaceDir, { recursive: true, force: true });
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown) {

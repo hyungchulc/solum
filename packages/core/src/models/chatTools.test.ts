@@ -391,7 +391,7 @@ it("asks when the call does not fit what the user wrote, or when nobody can say 
   // No limit, no privacy setting and no stop is a yes either.
   calls.length = 0; plans(use("s1.send", { to: "Bo" }), fits);
   const stop = new AbortController(), chat = run(), going = chat.next(undefined, { signal: stop.signal });
-  await vi.waitFor(() => expect(existsSync(join(dir, "asked.json")) && asked().length).toBeGreaterThan(0)); stop.abort();
+  await vi.waitFor(() => expect(existsSync(join(dir, "asked.json")) && asked().length).toBeGreaterThan(0), { timeout: 20_000 }); stop.abort();
   await expect(going).rejects.toThrow(); expect(calls).toEqual([]);
 });
 

@@ -32,7 +32,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await companies.close();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const idOf = (vendor: TestVendor) => `${vendor}/${TEST_MODELS[vendor]}`;

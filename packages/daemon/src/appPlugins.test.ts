@@ -31,7 +31,7 @@ beforeEach(async () => {
   cpSync(join(import.meta.dirname, "../../../examples/app-plugin"), dir, { recursive: true });
   await start();
 });
-afterEach(async () => { await stop(); rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => { await stop(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
