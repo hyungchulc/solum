@@ -126,6 +126,9 @@ jobs:
           code=0
           "$app/Contents/Resources/capture/bin/solum-native-capture" --owned-capture-v3 </dev/null || code=$?
           test "$code" = 3
+          code=0
+          "$app/Contents/Resources/capture/bin/solum-native-capture" --meeting-v1 </dev/null || code=$?
+          test "$code" = 3
           codesign --verify --deep --strict "$app"
           codesign -d --verbose=4 "$app" 2>&1 | grep -Fx 'Signature=adhoc'
           hdiutil verify "$dmg"
