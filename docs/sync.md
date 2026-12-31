@@ -15,9 +15,9 @@ Settings, Advanced, Sync between your devices. It is off until you turn it on. S
 | Older chats: name, pin, messages, answers, the web pages of an answer, and which tools were used | The conversation on Home with its draft. Each computer has its own |
 | | What a tool was asked and what it said, and the lines of records, captures and memory that went along with a question |
 | | The model that you picked for a chat, the choice for a forest, and messages that wait to be sent. Files in a message come as names |
-| | Messages that you kept on this computer (a private turn), the receipts of a note saved here of a Task planned here or of a job proposed here, and a chat that has only private messages |
+| | Messages that you kept on this computer (a private turn), the receipts of a note saved here of a Task planned here or of a job or a widget proposed here, and a chat that has only private messages |
 | | Captures of the screen, and samples that you have not changed |
-| | Settings, rules, dashboards, saved views, profiles, memory, the list of extensions, jobs, imports |
+| | Settings, rules, dashboards and widgets, saved views, profiles, memory, the list of extensions, jobs, imports |
 | | Passwords, connections, everything that you have allowed, and all logs |
 
 `packages/core/src/sync/contents.ts` has a decision about every table, and about every column of those that are synced. A test fails for a new one that nobody has decided about.

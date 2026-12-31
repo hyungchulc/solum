@@ -31,7 +31,7 @@ To take the address away again: `tailscale serve --https=9443 off`. Solum cannot
 | `records` | `GET /v1/records` and below it | Lists, finds and reads records of the kinds and tags that you choose for this device. Nothing until you choose. See [below](#records) |
 | `change` | `POST /v1/records/<id>` | Changes the title, text, status, priority, due day and tags of a record that it may read and that is written by hand. See [below](#changing-a-record) |
 
-A device asks for everything that it can use, and gets exactly what you left on. Nothing else has a route on this port: no memory, settings, passwords, permissions, backups, sync, and no other devices.
+A device asks for everything that it can use, and gets exactly what you left on. Nothing else has a route on this port: no search, memory, settings, passwords, permissions, backups, sync, and no other devices.
 
 **One more right later.** What you switched off, or what only a newer app can do, a device can ask for again. It stays the same device, with its token. Solum shows which device it is, what it may do already and what is new, and only your yes there counts. The question waits for 5 minutes, and there is one at a time for each device. After a no, or when nobody has answered, Solum does not ask you about that right again for an hour. You can still switch it on yourself: in the list, each device has a switch for everything that it has asked for.
 
