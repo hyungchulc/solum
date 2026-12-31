@@ -5,7 +5,9 @@ import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText, inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
-import { saveFile } from '../desktopFiles'
+import { usesManagedDaemon } from '../daemonConnection'
+import { MAX_BYTES, saveFile } from '../desktopFiles'
+import { formatBytes } from './StoragePanel'
 import { dialogPart } from './Part'
 import { ChatImport } from './ChatImport'
 import { errorMessage, Modal, SegmentedControl } from './ui'
@@ -319,7 +321,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   const [scope, setScope] = useState<Scope>('shown')
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [memory, setMemory] = useState(false)
-  const [folder, setFolder] = useState('')
+  const [folder, setFolder] = useState(''), managed = usesManagedDaemon()
   const [done, setDone] = useState<Awaited<ReturnType<Api['exportNotes']>>>()
   const [records, shown] = useMemo(() => [all, inView].map(list => list.filter(({ type }) => type !== 'capture')), [all, inView])
   const sorted = useMemo(() => [...records].sort((a, b) => a.title.localeCompare(b.title)), [records])
@@ -329,7 +331,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   const target = folder.trim()
   const take = (trusted:boolean) => void run('export', async () => {
     setDone(undefined)
-    const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
+    const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target ? { folder: target } : managed && { most: MAX_BYTES }) })
     if (answer.zipBase64 && !await saveFile(api,`solum-notes-${new Date().toLocaleDateString('sv')}.zip`,zipOf(answer.zipBase64),trusted)) return
     setDone(answer)
   })
@@ -345,6 +347,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
     </fieldset>
     {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
     <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
+    {managed && !target && <p className="muted">{t('A zip file can have up to {size} here. For more, such as with many pictures, give a new folder.', { size: formatBytes(locale, MAX_BYTES) })}</p>}
     <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={event=>take(event.isTrusted)}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">
       <p>{t('Exported. Records: {records}. Memory pages: {pages}.', { records: formatNumber(locale, done.records), pages: formatNumber(locale, done.pages) })} {done.folder && <span className="muted break-all">{done.folder}</span>}</p>

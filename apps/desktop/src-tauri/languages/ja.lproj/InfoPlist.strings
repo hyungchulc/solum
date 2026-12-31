@@ -1,9 +1,9 @@
 /* Why Solum asks for a permission, in the words of Info.plist. Machine translated. */
 "NSContactsUsageDescription" = "Solum は、頼まれたときだけ連絡先で人を探します。連絡先を変更することはなく、見つけた内容を保存したり送信したりすることもありません。";
-"NSCalendarsUsageDescription" = "選択すると、Solum はこの Mac のカレンダーとの接続を準備します。この設定の段階では、イベントを読み取ることも送信することもありません。";
-"NSCalendarsFullAccessUsageDescription" = "イベントを読み取るには、Apple の仕様によりカレンダーへのフルアクセスが必要です。この設定の段階では、イベントの読み取り、変更、送信は行いません。";
-"NSRemindersUsageDescription" = "選択すると、Solum はこの Mac のリマインダーとの接続を準備します。この設定の段階では、リマインダーを読み取ることも送信することもありません。";
-"NSRemindersFullAccessUsageDescription" = "リマインダーにアクセスするには、Apple の仕様によりフルアクセスが必要です。この設定の段階では、リマインダーの読み取り、変更、送信は行いません。";
+"NSCalendarsUsageDescription" = "Solum は、選択したカレンダーのイベントを読み取り、タスクと並べて表示します。イベントを変更するのは、変更をオンにしたカレンダーだけです。";
+"NSCalendarsFullAccessUsageDescription" = "Solum は、選択したカレンダーのイベントを読み取り、タスクと並べて表示します。イベントを変更するのは、変更をオンにしたカレンダーだけです。Apple には、この両方をまとめて許可する権限しかありません。";
+"NSRemindersUsageDescription" = "Solum は、選択したリストのリマインダーを読み取り、タスクと並べて表示します。リマインダーを変更するのは、変更をオンにしたリストだけです。";
+"NSRemindersFullAccessUsageDescription" = "Solum は、選択したリストのリマインダーを読み取り、タスクと並べて表示します。リマインダーを変更するのは、変更をオンにしたリストだけです。Apple には、この両方をまとめて許可する権限しかありません。";
 "NSLocationUsageDescription" = "Solum は、位置情報のボタンを押したとき、または位置情報の使用をオンにしていて AI とのチャットに必要なときに、現在地を一度だけ調べます。現在地は保存されず、そのメッセージに同意するまでどの AI にも渡されません。";
 "NSLocationWhenInUseUsageDescription" = "Solum は、位置情報のボタンを押したとき、または位置情報の使用をオンにしていて AI とのチャットに必要なときに、現在地を一度だけ調べます。現在地は保存されず、そのメッセージに同意するまでどの AI にも渡されません。";
 "NSPhotoLibraryUsageDescription" = "選択すると、Solum は写真との接続を準備します。この設定の段階では、写真の読み取り、変更、送信は行いません。";

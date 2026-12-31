@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { Agent, get } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ import { createBackup, OneDb, prepareRestore, recoveryStatus, type StartProgress
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { callOffRestore } from "./callOffRestore.js";
-import { managedProgress } from "./managedLaunch.js";
+import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedProgress } from "./managedLaunch.js";
 
 /** The real solumd as a child of a stand-in for the app, which can be killed (#725, #726). */
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 90_000 });
@@ -26,7 +27,7 @@ const APP = `
   child.on("exit", (code, signal) => { appendFileSync(log, "\\nENDED " + (code ?? signal) + "\\n"); process.exit(0); });
   appendFileSync(log, "PID " + child.pid + "\\n");
   process.on("message", (wish) => wish.startsWith("SIG") ? child.kill(wish) : child.stdin.write(wish));`;
-/** Goes before solumd in its own process: a slow disk, a slow end, and a program that solumd has started and that has all that solumd has. */
+/** Goes before solumd in its own process: a slow disk, one long step at a signal, a slow end, and a program that solumd has started and that has all that solumd has. */
 const BEFORE = `
   import fs from "node:fs";
   import { spawn } from "node:child_process";
@@ -38,11 +39,12 @@ const BEFORE = `
     fs.createReadStream = (path, options) => { wait(Number(SLOW_READ)); fs.appendFileSync(READS, path + "\\n"); return createReadStream(path, options); };
     syncBuiltinESMExports();
   }
+  process.on("SIGUSR2", () => wait(7000));
   if (SLOW_END) process.on("exit", () => wait(Number(SLOW_END)));
   if (KEEP) spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "inherit" }).unref();`;
 
 let dir: string, workspace: string, apps: App[];
-interface App { process: ChildProcess; port: number; log: () => string; pid: () => number; says: () => StartProgress[] }
+interface App { process: ChildProcess; port: number; token: string; log: () => string; pid: () => number; says: () => StartProgress[] }
 
 async function freePort() {
   const free = createServer().listen(0, "127.0.0.1");
@@ -61,7 +63,7 @@ async function open(env: Record<string, string> = {}): Promise<App> {
   });
   const text = () => readFileSync(log, "utf8");
   const opened = {
-    process: app, port, log: text, pid: () => Number(/^PID (\d+)$/m.exec(text())?.[1]),
+    process: app, port, token: createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex"), log: text, pid: () => Number(/^PID (\d+)$/m.exec(text())?.[1]),
     says: () => [...text().matchAll(/^SOLUM_MANAGED_PROGRESS (.*)$/gm)].map(([, json]) => {
       const { version, digest: of, ...said } = JSON.parse(json!) as StartProgress & { version: number; digest: string };
       expect([version, of]).toEqual([1, digest]);
@@ -265,6 +267,22 @@ it("calls off only the restore that the user has seen, and never one that has be
   writeFileSync(state, text);
   await callOffRestore(workspace, id);
   expect(existsSync(state)).toBe(false);
+});
+
+it.runIf(process.platform !== "win32")("still answers a request that came over the proved connection while it was at one long step", async () => {
+  const app = await ready(await open()), agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const call = (path: string, headers: Record<string, string>) => new Promise<{ status?: number; again: boolean }>((resolve, reject) => {
+    const sent = get({ host: "127.0.0.1", port: app.port, path, headers, agent }, (response) => { response.resume().on("end", () => resolve({ status: response.statusCode, again: sent.reusedSocket })); }).on("error", reject);
+  });
+  try {
+    expect(await call("/api/managed-proof", { [MANAGED_NONCE_HEADER]: randomBytes(32).toString("hex") })).toEqual({ status: 204, again: false });
+    // Longer than the 5 seconds after which Node closes a connection that waits, if nobody tells it otherwise.
+    process.kill(app.pid(), "SIGUSR2");
+    await new Promise((done) => setTimeout(done, 300));
+    const asked = Date.now();
+    expect(await call("/health", { [MANAGED_HTTP_HEADER]: app.token })).toEqual({ status: 200, again: true });
+    expect(Date.now() - asked).toBeGreaterThan(5500);
+  } finally { agent.destroy(); }
 });
 
 it("says a step at once and its progress twice a second, and nothing of a pipe that is gone", () => {

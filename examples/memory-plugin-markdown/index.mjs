@@ -1,7 +1,7 @@
 // A memory plugin that keeps every page as a Markdown file in a folder you already have
 // (Obsidian, Logseq, a git notes repo, ...). Copy this folder somewhere and edit config.json:
 // set "folder" to the absolute path of your notes folder. Leave it empty to keep pages in
-// Solum's own workspace data folder (<dataDir>/notes).
+// Solum's own workspace data folder (<dataDir>/notes). The one that comes with Solum needs no copy: Solum asks for the folder.
 import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -18,7 +18,8 @@ const ifMissing = (value) => (error) => {
   throw error;
 };
 
-async function configuredFolder() {
+async function configuredFolder(chosen) {
+  if (chosen !== undefined) return chosen;
   // A config.json that is there but cannot be read must not lead to another folder without a word.
   const text = await readFile(join(here, "config.json"), "utf8").catch(ifMissing(""));
   if (!text.trim()) return "";
@@ -107,8 +108,8 @@ async function checkFolder(folder) {
 }
 
 /** @type {import("@solum/core").CreateMemoryStore} */
-export default async function createStore({ dataDir }) {
-  const configured = await configuredFolder();
+export default async function createStore({ dataDir, folder: chosen }) {
+  const configured = await configuredFolder(chosen);
   const folder = configured || join(dataDir, "notes");
   if (!configured) await mkdir(folder, { recursive: true });
   // Never made when it is missing: a typing mistake or a disk that is not connected would look like an empty memory.

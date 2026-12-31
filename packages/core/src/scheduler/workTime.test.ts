@@ -23,6 +23,13 @@ it("goes on with the time that was left when the computer was asleep for an hour
   expect(sleeps[0]![1]).toBe(40_000);
 });
 
+it("knows of a sleep also when nobody wants to be told", () => {
+  const time = afterWorking(60_000, () => {}, { watch, now });
+  jump += 3_600_000;
+  expect(time.slept()).toEqual({ from: Date.parse("2030-01-01T12:00:00Z"), to: Date.parse("2030-01-01T13:00:00Z") });
+  time.clear();
+});
+
 it("ends work that really takes too long, and counts a gap that is too short to be told from a busy moment", () => {
   const over = vi.fn();
   afterWorking(30_000, over, { watch, now });
