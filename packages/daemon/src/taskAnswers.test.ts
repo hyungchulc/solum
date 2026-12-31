@@ -46,7 +46,7 @@ const end = () => {
 const until = Date.now() + 25000, timer = setInterval(() => { if (!act.after || fs.existsSync(dir + "/" + act.after) || Date.now() > until) { clearInterval(timer); end(); } }, 15);
 `;
 
-async function start() {
+async function start(tries = 3): Promise<void> {
   const challenge = randomBytes(32).toString("hex");
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   log = "";
@@ -57,7 +57,10 @@ async function start() {
   });
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });
   solumd.stdin!.end(challenge + "\n");
-  await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 20_000, interval: 50 });
+  const taken = await vi.waitFor(() => { if (log.includes("EADDRINUSE")) return true; if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); return false; }, { timeout: 20_000, interval: 50 });
+  // Another test took the port between the look for a free one and the start.
+  if (taken && tries > 1) { await stop("SIGKILL"); return start(tries - 1); }
+  if (taken) throw new Error(`solumd is not ready: ${log}`);
 }
 async function stop(signal: NodeJS.Signals = "SIGTERM") {
   const one = solumd;

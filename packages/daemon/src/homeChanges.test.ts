@@ -214,6 +214,13 @@ it("keeps the time of what is moved to another day, and the day of what is moved
   expect(plannedChange(ctx.db, "책 반납 6시로", JSON.stringify({ tool: "change_record", title: "책 반납", when: "T18:00" }))).toEqual({ refused: "unclear" });
 });
 
+it("moves something to a time over midnight, with a day and without one", () => {
+  const at = (text: string) => new Date(text).toISOString(), plan = (more: object) => plannedChange(ctx.db, "파티 밤 11시부터 1시로 옮겨줘", JSON.stringify({ tool: "change_record", title: "파티", ...more }));
+  add("파티", { type: "event", startAt: at("2027-01-05T19:00"), endAt: at("2027-01-05T21:00") });
+  expect(plan({ when: "T23:00", until: "T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-05T23:00"), endAt: at("2027-01-06T01:00") } });
+  expect(plan({ when: "2027-01-07T23:00", until: "2027-01-07T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-07T23:00"), endAt: at("2027-01-08T01:00") } });
+});
+
 it("takes the title from a message in letters that came apart, as the Finder gives them", () => {
   const message = "할 일에 우유 사기.pdf 추가해줘".normalize("NFD");
   expect(plannedChange(ctx.db, message, JSON.stringify({ tool: "create_task", title: "우유 사기.pdf" }))).toMatchObject({ record: { title: "우유 사기.pdf" } });
