@@ -78,7 +78,7 @@ export const RESTORED: {
   settings: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
-      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
+      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", awakeForTasks: offWins,
       // When Solum tells of a task or an event. It is a notice on this computer.
       dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
@@ -223,7 +223,7 @@ export const RESTORED: {
   tables: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
-    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
+    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_files: "back", inbox_notes: "back",
     // No agent on this computer is let in by a backup. The key that each one needs is in none either.
     local_agents: "narrower",
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
@@ -255,7 +255,7 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
-    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", imported_views: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
@@ -275,7 +275,11 @@ export const RESTORED: {
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
-    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_task_places: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // No change of an event waits for its calendar after a restore, and none is taken back there: what the calendar has by now is not known.
+    calendar_changes: "narrower", calendar_event_facts: "back",
+    // Which task at Google is which one here. Without it, those that were made here would come in a second time.
+    calendar_google_tasks: "back",
     // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
     due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
@@ -302,7 +306,7 @@ export const RESTORED: {
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
-    // Device sync is not in this build. What it wrote comes back, and it runs nothing.
+    // What device sync knows of versions comes back. The workspace is another one after a restore, so it runs nothing before a new yes.
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
     // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
     // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).
@@ -370,6 +374,7 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes), cases = narrowerEvalCases(sqlite, old, writes);
     usageOfBoth(sqlite, old, writes);
     narrowerProfiles(sqlite, old, writes);
+    privateHome(sqlite, old, writes);
     extensionsOfBoth(sqlite, old, writes);
     replaceRows(sqlite, old, "model_limits", rowsOf(old, "model_limits"), writes);
     return { settings: narrowerSettings(sqlite, old, writes), servers, chats, cases, write: () => { for (const write of writes) write(); } };
@@ -440,7 +445,7 @@ function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =>
   if (!columnsOf(sqlite, "mcp_servers").has("account")) writes.push(() => sqlite.exec("ALTER TABLE mcp_servers ADD COLUMN account TEXT"));
   return sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
     const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
-    const tools = backup.map(({ warned: _, targets: __, ...tool }) => {
+    const tools = backup.map(({ warned: _, targets: __, reach: ___, ...tool }) => {
       const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
       return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode), rank("ask"))]! };
     });
@@ -513,6 +518,19 @@ function usageOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => voi
   const calls = new Map([...rowsOf(sqlite, "model_usage"), ...rowsOf(old, "model_usage")].map((row) => [row.id, row]));
   // The last one in the table counts as the newest.
   replaceRows(sqlite, old, "model_usage", [...calls.values()].sort((a, b) => a.at! < b.at! ? -1 : Number(a.at! > b.at!)), writes);
+}
+
+/** A backup from before private mode was on for the conversation, or for a message, does not switch it off. It can be older than the columns. */
+function privateHome(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const column = (table: string) => { if (!columnsOf(sqlite, table).has("private_mode")) sqlite.exec(`ALTER TABLE ${table} ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0`); };
+  const on = (table: string) => columnsOf(old, table).has("private_mode") && has(sqlite, table);
+  if (on("home_conversation") && rowsOf(old, "home_conversation")[0]?.private_mode === 1) writes.push(() => { column("home_conversation"); sqlite.exec("UPDATE home_conversation SET private_mode = 1"); });
+  if (!on("conversation_turns")) return;
+  const turns = old.prepare("SELECT id, message FROM conversation_turns WHERE private_mode = 1").all();
+  if (turns.length) writes.push(() => {
+    column("conversation_turns");
+    for (const { id, message } of turns) sqlite.prepare("UPDATE conversation_turns SET private_mode = 1 WHERE id = ? AND message = ?").run(id!, message!);
+  });
 }
 
 function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {

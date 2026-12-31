@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { decoded } from "../memory/links.js";
 import { dateOf, fieldsOf, parseCsv, withoutNotionId } from "./fields.js";
 import type { Difference, Draft } from "./notes.js";
+import type { ViewTable } from "./notionViews.js";
 import { importLink, type Cell, type Column, type NotionPage, type NotionTable } from "./notionHtml.js";
 
 /** The kinds whose values are only what they were when it was exported. */
@@ -99,6 +100,7 @@ export function draftOfPage(path: string, page: NotionPage, identity: string): D
   describe(draft, page.properties);
   draft.kinds = Object.fromEntries(page.properties.flatMap(({ column }) => (column.type ? [[column.name, column.type]] : [])));
   if (page.isUnread) draft.unread = true;
+  if (page.comments) draft.comments = page.comments;
   if (page.icon) draft.properties = { ...draft.properties, ...(!("Icon" in draft.properties) && { Icon: page.icon }) };
   if (page.cover && !/^[a-z][a-z\d+.-]*:/i.test(page.cover)) draft.attached.push(page.cover);
   tellKinds(draft, page.properties.map(({ column }) => column));
@@ -139,10 +141,10 @@ export interface FoundTable {
  * The rows of a table, and the table itself when it is a database of Notion. Notion also writes a page for each row that has a text,
  * and those get what the table says. `known` has every note until now, and gets the new ones.
  */
-export function readTable({ path, text, table: html, on }: FoundTable, origin: string, known: Draft[], isFile: (from: string, link: string) => boolean, pageAt: (from: string, link: string) => Draft | undefined): void {
+export function readTable({ path, text, table: html, on }: FoundTable, origin: string, known: Draft[], isFile: (from: string, link: string) => boolean, pageAt: (from: string, link: string) => Draft | undefined): ViewTable | undefined {
   const file = withoutNotionId(posix.basename(path).replace(/(?:_all)?\.csv$/i, "")), id = html?.id ?? file.id, name = html?.name || file.name;
   const [first, ...lines] = text === undefined ? [html!.columns.map((column) => column.name), ...html!.rows.map((row) => [row.title])] : parseCsv(text);
-  if (!first) return;
+  if (!first) return undefined;
   const taken = new Set<string>();
   const columns = first.map((column): Column => {
     const label = column.trim() || "Column";
@@ -216,7 +218,7 @@ export function readTable({ path, text, table: html, on }: FoundTable, origin: s
     if (draft.identity !== formerly) draft.formerly ??= formerly;
     rows.push(draft);
   });
-  if (!id) return;
+  if (!id) return undefined;
 
   let whole = known.find((other) => other.identity === identity);
   if (!whole) known.push(whole = start(text === undefined ? `${path}#${name || "table"}` : path, identity, "table", name || "Untitled"));
@@ -224,11 +226,11 @@ export function readTable({ path, text, table: html, on }: FoundTable, origin: s
   if (on !== undefined && on !== whole.source) whole.within = [...new Set([...whole.within, ...known.filter(({ source }) => source === on).map((page) => page.identity)])];
   const list = columns.map((column, at) => `- **${column.name}** \`${at === titled ? "title" : column.type ?? "text"}\`${choices[at]!.size ? " " + [...choices[at]!].slice(0, 100).join(", ") : ""}`).join("\n");
   whole.body = [whole.body, list].filter(Boolean).join("\n\n");
-  tell(whole, "view");
   if (guessed) tell(whole, "guessed", ...columns.filter(({ type }, at) => type && at !== titled).map((column) => `${column.name}: ${column.type}`));
   tellKinds(whole, columns);
   for (const row of rows) if (row !== whole && !row.within.includes(identity)) row.within.push(identity);
   whole.rows = [...(whole.rows ?? []), ...rows.map((row) => row.identity)];
+  return { id, name, rows: rows.length, columns: columns.map((column, at) => ({ id: column.name, name: column.name, type: at === titled ? "title" : column.type ?? "text", options: [...choices[at]!] })) };
 }
 
 /** Relations become links in the text, because only there they can be followed. `find` gives the page or row that one leads to. */

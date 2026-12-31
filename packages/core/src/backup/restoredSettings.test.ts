@@ -11,6 +11,9 @@ import { ChatQueue } from "../models/chatQueue.js";
 import { LimitLog } from "../models/limits.js";
 import { budgetStatus, UsageLog } from "../models/usage.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
+import { projectRules, setProjectRules } from "../profiles/projectRules.js";
+import { Conversations } from "../db/conversations.js";
+import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { Credentials } from "../security/credentials.js";
 import { createBackup, listBackups, PLUGIN_DIRS_KEY } from "./backup.js";
@@ -125,7 +128,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   // The sound of voice input goes away, what was said goes out unread, and answers are read aloud, only where the user has it so now.
-  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease", "general.voiceAnswers"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease", "general.voiceAnswers", "general.awakeForTasks"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   // Quick write hears, reads and writes in other apps, so no restore switches it on, also where it is on now.
   ...[[true, true], [true, false], [false, true]].map(([backup, now]) => ["general.quickWrite", backup, now, false] as [string, unknown, unknown, unknown]),
   ...["general.quickWriteCleanUp", "general.quickWriteContext", "general.quickWriteHistory"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
@@ -295,7 +298,7 @@ describe("a restore", () => {
 
   it("turns MCP servers off, with tools that allow no more than here", async () => {
     const servers = () => new McpServers(db);
-    const tools = (modes: Record<string, string>, digest = "d") => JSON.stringify(Object.entries(modes).map(([name, mode]) => ({ name, description: "", inputSchema: {}, readOnly: true, digest, mode, ...(mode === "free" && { warned: true, targets: ["call"] }) })));
+    const tools = (modes: Record<string, string>, digest = "d") => JSON.stringify(Object.entries(modes).map(([name, mode]) => ({ name, description: "", inputSchema: {}, readOnly: true, digest, mode, ...(mode === "free" && { warned: true, targets: ["call"], reach: "any" }) })));
     const put = (id: string, url: string, list: string, offs: number) => db.sqlite.prepare("INSERT OR REPLACE INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check, offs) VALUES (?, ?, ?, '[]', 1, ?, '{}', ?)").run(id, id, url, list, offs);
     servers();
     put("known", "https://a.test/", tools({ a: "free", b: "free", c: "ask", gone: "ask", odd: "always", both: "free" }), 1);
@@ -311,8 +314,8 @@ describe("a restore", () => {
     expect(servers().list().map(({ id, enabled, offs, tools: all }) => [id, enabled, offs, all.map(({ mode }) => mode)])).toEqual([
       ["known", false, 5, ["ask", "off", "ask", "off", "off", "ask"]], ["moved", false, 1, ["off"]], ["theirs", false, 1, ["off"]],
     ]);
-    // No yes that was for one call either.
-    expect(JSON.stringify(servers().list())).not.toMatch(/warned|targets/);
+    // No yes that was for one call either, and none for everybody.
+    expect(JSON.stringify(servers().list())).not.toMatch(/warned|targets|reach/);
     for (const { id } of servers().list()) servers().setEnabled(id, true);
     expect(servers().grants().chat).not.toBe(before);
   });
@@ -392,6 +395,23 @@ describe("a restore", () => {
     const status = await restored(() => { db.sqlite.exec("DELETE FROM conversations"); put("a", "claude", 1); put("b", null, 0); put("d", "codex", 0); put("same", "claude", 0); });
     expect(db.sqlite.prepare("SELECT id, model, on_device FROM conversations ORDER BY id").all().map((row) => Object.values(row))).toEqual([["a", "claude", 1], ["b", null, 1], ["c", null, 0], ["d", "ollama", 0], ["same", "claude", 0]]);
     expect(status.chatsKept!.sort()).toEqual(["a", "b"]);
+  });
+
+  it("never switches private mode off that is on by now for the conversation, for a message or for a project", async () => {
+    const chats = () => new Conversations(db), home = () => db.sqlite.prepare("SELECT private_mode FROM home_conversation").get()!.private_mode;
+    chats(); installHomeConversationSchema(db);
+    const { id } = chats().add(undefined, { message: "Call Kim", reply: "Yes", modelUsed: "claude", onDevice: false, context: [], files: [] })!, project = db.createRecord({ type: "project", title: "Garden", provenance: "user_direct" }).id;
+    await restored(() => {
+      db.sqlite.exec("UPDATE home_conversation SET private_mode = 1; UPDATE conversation_turns SET private_mode = 1"); setProjectRules(db, project, { privateMode: true, programs: ["claude"] });
+    });
+    expect([home(), chats().turns(id)[0]!.privateMode, projectRules(db, project)]).toEqual([1, true, { privateMode: true, programs: ["claude"] }]);
+    // Switched off since the backup, it comes back on, as it was then.
+    await restored(() => { db.sqlite.exec("UPDATE conversation_turns SET private_mode = 0"); setProjectRules(db, project, { privateMode: false }); });
+    expect([chats().turns(id)[0]!.privateMode, projectRules(db, project).privateMode]).toEqual([true, true]);
+    // From a version that did not know of it.
+    db.sqlite.exec("DROP INDEX idx_conversation_turns_private; ALTER TABLE conversation_turns DROP COLUMN private_mode; ALTER TABLE home_conversation DROP COLUMN private_mode");
+    await restored(() => { chats(); installHomeConversationSchema(db); db.sqlite.exec("UPDATE home_conversation SET private_mode = 1; UPDATE conversation_turns SET private_mode = 1"); });
+    expect([home(), chats().turns(id)[0]!.privateMode]).toEqual([1, true]);
   });
 
   it("gives a saved answer case that it narrows a new revision, so a result of before keeps out", async () => {

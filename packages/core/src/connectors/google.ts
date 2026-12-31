@@ -12,7 +12,7 @@ import { ConnectionAudit } from "./brokerAudit.js";
 import { ConnectionGrants } from "./connectionGrants.js";
 import { PickedDriveFiles } from "./pickedDriveFiles.js";
 import {
-  CONNECTOR_CAPABILITIES, connectorDefinition, connectorService, isCapabilityAvailable, scopeStringsFor, serviceScopeStrings, type ConnectorCapability,
+  CONNECTOR_CAPABILITIES, connectorDefinition, connectorService, isCapabilityUsable, scopeStringsFor, serviceScopeStrings, type ConnectorCapability,
 } from "./registry.js";
 
 /**
@@ -24,8 +24,8 @@ import {
  * Only the hidden capabilities of the registry can be asked for: this build has Gmail read (`gmail.ts`), Contacts
  * read (`contacts.ts`), Google Calendar read (`calendar.ts`), Google Drive read (`drive.ts`), Google Docs read
  * (`docs.ts`), Google Sheets read (`sheets.ts`), Google Slides read (`slides.ts`), Google Tasks read (`tasks.ts`),
- * Google Forms read (`forms.ts`) and Google Meet read (`meet.ts`). Nothing here sends, drafts or changes anything at Google, and the broad
- * `https://mail.google.com/` scope is never asked.
+ * Google Forms read (`forms.ts`) and Google Meet read (`meet.ts`). Only `apiSend` changes something at Google, and only the sync of calendars and tasks that the
+ * user has switched on uses it (`calendar/googleServer.ts`, #143, #144). The broad `https://mail.google.com/` scope is never asked.
  */
 
 export interface GoogleEndpoints {
@@ -468,7 +468,7 @@ export class GoogleConnection {
     if (!wanted.length) throw new GoogleError("Choose at least one capability: read, write or send.");
     for (const capability of wanted) {
       if (!CONNECTOR_CAPABILITIES.includes(capability)) throw new GoogleError(`There is no capability called ${String(capability)}.`);
-      if (!isCapabilityAvailable("google", serviceId, capability)) throw new GoogleError(`${service.name} ${capability} is not available in this build.`);
+      if (!isCapabilityUsable("google", serviceId, capability)) throw new GoogleError(`${service.name} ${capability} is not available in this build.`);
     }
     const held = await this.load(signal), { client, kept } = held;
     if (current?.() === false) throw new GoogleError("This sign-in was ended.");
@@ -590,7 +590,15 @@ export class GoogleConnection {
    * One GET to a Google API with the connected account. A 401 buys one token anew and one more try. Anything else
    * is the caller's to read. Callers check the service state and the capability before they call.
    */
-  async apiGet(address: string, options: { signal?: AbortSignal; most?: number; within?: number } = {}): Promise<Reached> {
+  apiGet(address: string, options: { signal?: AbortSignal; most?: number; within?: number } = {}): Promise<Reached> { return this.request(address, options, {}); }
+
+  /** One change at a Google API, in the same way. The caller has checked that the user lets Solum write there. It is sent again only after a 401, when nothing was done. */
+  apiSend(method: "POST" | "PATCH" | "DELETE", address: string, options: { json?: object; headers?: Record<string, string>; signal?: AbortSignal; most?: number; within?: number }): Promise<Reached> {
+    const { json, headers, ...rest } = options;
+    return this.request(address, rest, { method, ...(json && { json }), ...(headers && { headers }) });
+  }
+
+  private async request(address: string, options: { signal?: AbortSignal; most?: number; within?: number }, { headers, ...how }: { method?: string; json?: object; headers?: Record<string, string> }): Promise<Reached> {
     const target = new URL(address), local = isHere(target);
     const epoch = this.epoch;
     const operation=this.operation.getStore(), workspaceCheck=this.workspaceCheck();
@@ -599,7 +607,7 @@ export class GoogleConnection {
     current();
     const send = (token: string) => { current(); return reach(target, {
       local, signal, ...(options.most !== undefined && { most: options.most }), ...(options.within !== undefined && { within: options.within }),
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      ...how, headers: { ...headers, Authorization: `Bearer ${token}`, Accept: "application/json" },
     }); };
     let answer:Reached;
     try { answer=await send(await this.accessToken(signal)); } catch(error) { current(); throw error; }

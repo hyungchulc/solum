@@ -9,7 +9,9 @@ export type ModelReferenceKind =
   | "conversations"
   | "waiting_messages"
   | "scheduled_jobs"
-  | "tasks";
+  | "tasks"
+  | "answer_cases"
+  | "earlier_conversations";
 
 export interface ModelReferenceLocation {
   kind: ModelReferenceKind;
@@ -31,7 +33,7 @@ export interface ModelReferenceSummary {
 }
 
 const KINDS: readonly ModelReferenceKind[] = [
-  "settings", "home_conversation", "conversations", "waiting_messages", "scheduled_jobs", "tasks",
+  "settings", "home_conversation", "conversations", "waiting_messages", "scheduled_jobs", "tasks", "answer_cases", "earlier_conversations",
 ];
 const CHOOSING = new Set(["auto", "quota", "auto_quota"]);
 const RELEVANT_SETTINGS = new Set([
@@ -200,6 +202,19 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
   if (typeof embedding === "string" && embedding && sameModel(embedding, target)) add("settings", "memory.embeddingModel");
 
   if (matches(settings.scheduler.questionModel, target)) add("settings", "scheduler.questionModel");
+  // The profiles of projects can name another default and other models for the kinds of work.
+  if (tableExists(db.sqlite, "project_profiles")) {
+    try {
+      let count = 0;
+      for (const row of db.sqlite.prepare("SELECT overrides FROM project_profiles").all() as Row[]) {
+        const overrides = parseJson(row.overrides);
+        if (!isObject(overrides)) { unread.add("project_profiles.overrides"); continue; }
+        const named = isObject(overrides.models) ? overrides.models : {};
+        count += [named.defaultProvider, ...(isObject(named.taskOverrides) ? Object.values(named.taskOverrides) : [])].filter((id) => matches(id, target)).length;
+      }
+      if (count) add("settings", "project_profiles", count);
+    } catch { unread.add("project_profiles.overrides"); }
+  }
 
   // Shared Home draft and live turn. Its conversation row follows this selector, not the other way around.
   let sharedHomeConversation: string | null = null;
@@ -231,7 +246,7 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
   // What was sent during an answer and goes out by itself. A held one asks the user first.
   if (tableExists(db.sqlite, "home_next")) {
     try {
-      const count = (db.sqlite.prepare("SELECT chosen FROM home_next WHERE state = 'waiting'").all() as Row[]).filter(({ chosen }) => typeof chosen === "string" && matches(chosen, target)).length;
+      const count = (db.sqlite.prepare("SELECT chosen FROM home_next WHERE state <> 'held'").all() as Row[]).filter(({ chosen }) => typeof chosen === "string" && matches(chosen, target)).length;
       if (count) add("home_conversation", "next_message", count);
     } catch { unread.add("home_next.chosen"); }
   }
@@ -352,6 +367,27 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
         if (count) add("tasks", location, count);
       }
     } catch { unread.add("task_admissions.plan"); }
+  }
+
+  // A saved case of Answer Eval asks its model again at every run, also at the set times.
+  if (tableExists(db.sqlite, "answer_eval_cases")) {
+    try {
+      const count = (db.sqlite.prepare("SELECT run_with FROM answer_eval_cases").all() as Row[]).filter((row) => matches(row.run_with, target)).length;
+      if (count) add("answer_cases", "run_with", count);
+    } catch { unread.add("answer_eval_cases.run_with"); }
+  }
+
+  // Pages from earlier conversations that are still being made, also while nothing runs. One that failed goes on only with a model that the user picks then.
+  if (tableExists(db.sqlite, "agent_history_runs")) {
+    try {
+      let count = 0;
+      for (const row of db.sqlite.prepare("SELECT run FROM agent_history_runs WHERE state = 'working'").all() as Row[]) {
+        const run = parseJson(row.run);
+        if (!isObject(run) || !isObject(run.maker) || typeof run.maker.modelId !== "string") { unread.add("agent_history_runs.run"); continue; }
+        if (matches(run.maker.modelId, target)) count++;
+      }
+      if (count) add("earlier_conversations", "unfinished_run", count);
+    } catch { unread.add("agent_history_runs.run"); }
   }
 
   return buildModelReferenceSummary(target, entries, [...unread]);

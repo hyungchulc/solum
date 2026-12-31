@@ -15,6 +15,9 @@ export interface IcsDateTime {
   timeZone?: string;
 }
 
+/** When an alarm rings: so long after the start or the end, less than zero for before it, or at a moment. */
+export type IcsAlarm = { after: number; of: "start" | "end" } | { at: IcsDateTime };
+
 export interface IcsEvent {
   /** UID as written (never shortened). Some feeds leave it out; the event is kept then. */
   uid?: string;
@@ -49,6 +52,8 @@ export interface IcsEvent {
   transparency?: string;
   /** LAST-MODIFIED, when it is a UTC date-time. A damaged one is left out and does not cost the event. */
   modified?: IcsDateTime;
+  /** Those that ring or show something. One that sends a mail is not among them. */
+  alarms?: IcsAlarm[];
 }
 
 /**
@@ -87,6 +92,7 @@ export interface IcsTodo {
   /** The RANGE parameter of RECURRENCE-ID (`THISANDFUTURE`) as written; occurrences are not expanded, so it is recorded, not applied. */
   recurrenceRange?: string;
   sequence?: number;
+  alarms?: IcsAlarm[];
 }
 
 /** What there is to know of an event that could not be used. */
@@ -399,6 +405,21 @@ export function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined 
   };
 }
 
+/** Of one event or task. More than that nobody has set by hand. */
+export const MOST_ALARMS = 10;
+/**
+ * Undefined for one that does not ring at a time: a mail, one that was switched off, one of a place, or one that is damaged. That costs nothing but the alarm.
+ */
+export function buildAlarm(props: Record<string, Prop[]>): IcsAlarm | undefined {
+  const [trigger] = props.TRIGGER ?? [], action = props.ACTION?.[0]?.value.trim().toUpperCase();
+  if (!trigger || trigger.invalid || props["X-APPLE-PROXIMITY"] || (action !== "DISPLAY" && action !== "AUDIO")) return undefined;
+  if (trigger.params.VALUE?.toUpperCase() === "DATE-TIME") { const at = parseDateTime(trigger); return at?.utc ? { at } : undefined; }
+  const [, sign, length] = /^([+-])?(P.+)$/.exec(trigger.value.trim().toUpperCase()) ?? [], found = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(length ?? "");
+  if (!found) return undefined;
+  const [weeks = 0, days = 0, hours = 0, minutes = 0, seconds = 0] = found.slice(1).map((part) => Number(part ?? 0)), ms = ((((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+  return Number.isSafeInteger(ms) ? { after: sign === "-" && ms ? -ms : ms, of: trigger.params.RELATED?.toUpperCase() === "END" ? "end" : "start" } : undefined;
+}
+
 const SKIPPED_TITLE = 100;
 /** Says which event it is that could not be read, as far as its lines tell. */
 export function skippedOf(props: Record<string, Prop[]>): SkippedEvent {
@@ -667,6 +688,8 @@ export function parseIcs(text: string): IcsCalendar {
   const stack: string[] = [];
   let current: Record<string, Prop[]> | undefined;
   let currentTodo: Record<string, Prop[]> | undefined;
+  let alarm: Record<string, Prop[]> | undefined;
+  let alarms: IcsAlarm[] = [];
 
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -686,14 +709,17 @@ export function parseIcs(text: string): IcsCalendar {
         if (top !== "VCALENDAR") throw new IcsParseError("A VEVENT must be directly inside VCALENDAR.");
         if (current) throw new IcsParseError("A VEVENT cannot be nested in another VEVENT.");
         current = {};
+        alarms = [];
       } else if (component === "VTODO") {
         // Count every VTODO start (even an invalidly nested one) against the cap.
         if (todos.length + skippedTodos >= MAX_TODOS) throw new IcsParseError(`The calendar has more than ${MAX_TODOS} tasks.`);
         if (top !== "VCALENDAR") throw new IcsParseError("A VTODO must be directly inside VCALENDAR.");
         if (current || currentTodo) throw new IcsParseError("A VTODO cannot be nested in another component.");
         currentTodo = {};
+        alarms = [];
       } else if (component === "VALARM") {
         if (top !== "VEVENT" && top !== "VTODO") throw new IcsParseError("A VALARM must be inside a VEVENT or VTODO.");
+        alarm = {};
       } else if (top === "VEVENT" || top === "VTODO") {
         throw new IcsParseError(`${component} is not allowed inside a ${top}.`);
       } else if (top === undefined) {
@@ -708,9 +734,14 @@ export function parseIcs(text: string): IcsCalendar {
       if (stack.length === 0) throw new IcsParseError(`END:${component} has no matching BEGIN.`);
       if (top !== component) throw new IcsParseError(`END:${component} does not match BEGIN:${top}.`);
       stack.pop();
+      if (component === "VALARM" && alarm) {
+        const one = buildAlarm(alarm);
+        if (one && alarms.length < MOST_ALARMS) alarms.push(one);
+        alarm = undefined;
+      }
       if (component === "VEVENT" && current) {
         const event = buildEvent(current);
-        if (event) events.push(event);
+        if (event) events.push({ ...event, ...(alarms.length > 0 && { alarms }) });
         else {
           skippedEvents += 1;
           skipped.push(skippedOf(current));
@@ -720,7 +751,7 @@ export function parseIcs(text: string): IcsCalendar {
       if (component === "VTODO" && currentTodo) {
         const todo = buildTodo(currentTodo);
         currentTodo = undefined;
-        if (todo) todos.push(todo);
+        if (todo) todos.push({ ...todo, ...(alarms.length > 0 && { alarms }) });
         else skippedTodos += 1;
       }
       if (component === "VCALENDAR") closedCalendar = true;
@@ -744,7 +775,8 @@ export function parseIcs(text: string): IcsCalendar {
       (currentTodo[prop.name] ??= []).push(prop);
       continue;
     }
-    // Properties of VALARM, VTIMEZONE and other components are ignored.
+    if (top === "VALARM" && alarm) (alarm[prop.name] ??= []).push(prop);
+    // Properties of VTIMEZONE and other components are ignored.
   }
 
   if (stack.length > 0) throw new IcsParseError(`Missing END:${stack[stack.length - 1]}.`);

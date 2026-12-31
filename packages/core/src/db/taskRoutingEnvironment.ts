@@ -167,7 +167,7 @@ function connectedCloudAgent(db: OneDb, settings: SolumSettings): boolean {
   const door = db.getSetting<{ enabled?: unknown } | null>(INBOX_DOOR_KEY);
   if (door?.enabled !== true) return false;
   if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get()) return false;
-  return db.sqlite.prepare("SELECT 1 FROM inbox_agents WHERE token_hash IS NOT NULL LIMIT 1").get() !== undefined;
+  return db.sqlite.prepare("SELECT 1 FROM inbox_agents WHERE token_hash IS NOT NULL AND (token_ends_at IS NULL OR token_ends_at > ?) LIMIT 1").get(Date.now()) !== undefined;
 }
 
 /** No address in any network: nothing outside can be reached (the same reading as `ChatQueue`). Unknown is not offline. */

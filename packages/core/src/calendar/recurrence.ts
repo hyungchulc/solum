@@ -51,8 +51,8 @@ export function momentOf(wall: number, zone: string): number {
   return ahead(zone, wall - before) !== before && ahead(zone, wall - after) === after ? wall - after : wall - before;
 }
 
-const wallOf = ({ value, kind }: IcsDateTime) => Date.parse(kind === "date" ? `${value}T00:00:00Z` : `${value.replace(/:60$/, ":59")}Z`);
-const dayOf = (wall: number) => new Date(wall).toISOString().slice(0, 10);
+export const wallOf = ({ value, kind }: IcsDateTime) => Date.parse(kind === "date" ? `${value}T00:00:00Z` : `${value.replace(/:60$/, ":59")}Z`);
+export const dayOf = (wall: number) => new Date(wall).toISOString().slice(0, 10);
 const WEEK = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
 interface Rule {
@@ -156,6 +156,8 @@ export interface Occurrence {
   /** As a number, to compare. */
   starts: number;
   zone?: string;
+  /** For one of a row: when the rule meant it, as a time on the wall of the row. One that was moved has another time than that. */
+  meant?: number;
 }
 export interface Window { from: number; to: number }
 
@@ -163,6 +165,20 @@ const LENGTH = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$
 export function lengthOf(duration = ""): number {
   const [, weeks = 0, days = 0, hours = 0, minutes = 0, seconds = 0] = (LENGTH.exec(duration) ?? []).map((part) => Number(part ?? 0));
   return (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000;
+}
+
+const zoneIn = (date: IcsDateTime, here: string) => (date.kind === "date" || date.utc ? "UTC" : date.timeZone === undefined ? here : knownZone(date.timeZone));
+/** The zone of an event, its start on the wall and how long it takes. Undefined for a zone that is not known. */
+export function spanOf(event: IcsEvent, here: string): { zone: string; wall: number; length: number } | undefined {
+  const zone = zoneIn(event.start, here), end = event.end && zoneIn(event.end, here);
+  if (!zone || (event.end && !end)) return undefined;
+  const wall = wallOf(event.start);
+  return { zone, wall, length: event.end ? Math.max(0, event.allDay ? wallOf(event.end) - wall : momentOf(wallOf(event.end), end!) - momentOf(wall, zone)) : event.duration ? lengthOf(event.duration) : event.allDay ? DAY : 0 };
+}
+/** When a date of a row is, on the wall of that row. */
+export function wallIn(date: IcsDateTime, zone: string, here: string): number | undefined {
+  const own = zoneIn(date, here);
+  return own === undefined ? undefined : date.kind === "date" || own === zone ? wallOf(date) : wallAt(momentOf(wallOf(date), own), zone);
 }
 
 /** No zone is further away than this from UTC, with a day to spare. */
@@ -204,34 +220,22 @@ export function isOver(event: IcsEvent, from: number): boolean {
 export function occurrencesOf(events: readonly IcsEvent[], { from, to }: Window, here: string): { found: Occurrence[]; unclear: boolean } {
   const found = new Map<string, Occurrence>(), masters = events.filter(({ recurrenceId }) => !recurrenceId).sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0)), master = masters.at(-1);
   let unclear = false;
-  const zoneOf = (date: IcsDateTime) => (date.kind === "date" || date.utc ? "UTC" : date.timeZone === undefined ? here : knownZone(date.timeZone));
+  const zoneOf = (date: IcsDateTime) => zoneIn(date, here);
   const cancelled = ({ status }: IcsEvent) => status?.toUpperCase() === "CANCELLED";
-  const place = (event: IcsEvent, day: string, wall: number, zone: string, length: number) => {
+  const place = (event: IcsEvent, day: string, wall: number, zone: string, length: number, meant = wall) => {
     const starts = event.allDay ? wall : momentOf(wall, zone);
     if (starts + length < from) return;
     const last = event.allDay ? dayOf(wall + length - DAY) : undefined;
     found.set(day, {
-      event, day, starts, startAt: event.allDay ? dayOf(wall) : new Date(starts).toISOString(), ...(!event.allDay && { zone }),
+      event, day, starts, ...(day && { meant }), startAt: event.allDay ? dayOf(wall) : new Date(starts).toISOString(), ...(!event.allDay && { zone }),
       // An end that is a day is the first day after it. What is stored is the last day.
       ...(length > 0 && (event.allDay ? length > DAY && { endAt: last! } : { endAt: new Date(starts + length).toISOString() })),
     });
   };
-  /** Its zone, its start on the wall and how long it takes. */
-  const about = (event: IcsEvent) => {
-    const zone = zoneOf(event.start), end = event.end && zoneOf(event.end);
-    if (!zone || (event.end && !end)) return undefined;
-    const wall = wallOf(event.start);
-    return { zone, wall, length: event.end ? Math.max(0, event.allDay ? wallOf(event.end) - wall : momentOf(wallOf(event.end), end!) - momentOf(wall, zone)) : event.duration ? lengthOf(event.duration) : event.allDay ? DAY : 0 };
-  };
-  const base = master && about(master), repeats = !!(master?.recurrence || master?.extraDates || master?.unreadDates);
+  const base = master && spanOf(master, here), repeats = !!(master?.recurrence || master?.extraDates || master?.unreadDates);
   /** On which day of the row a date is, seen from where the row is. */
-  const dayIn = (date: IcsDateTime) => {
-    const zone = zoneOf(date);
-    if (!zone) return undefined;
-    if (!base || date.kind === "date" || zone === base.zone) return dayOf(wallOf(date));
-    const at = momentOf(wallOf(date), zone);
-    return dayOf(at + ahead(base.zone, at));
-  };
+  const placeIn = (date: IcsDateTime) => (base ? wallIn(date, base.zone, here) : zoneOf(date) === undefined ? undefined : wallOf(date));
+  const dayIn = (date: IcsDateTime) => { const wall = placeIn(date); return wall === undefined ? undefined : dayOf(wall); };
   if (master && !base) unclear = true;
   else if (master && base && !cancelled(master)) {
     const rule = master.recurrence ? readRule(master.recurrence) : undefined;
@@ -253,13 +257,13 @@ export function occurrencesOf(events: readonly IcsEvent[], { from, to }: Window,
   }
   for (const event of events) {
     if (!event.recurrenceId) continue;
-    const day = dayIn(event.recurrenceId), own = about(event);
+    const day = dayIn(event.recurrenceId), own = spanOf(event, here);
     // It is for all that follow, too, and Solum does not know how they change.
     if (event.recurrenceRange) unclear = true;
     if (!day || !own) { unclear = true; continue; }
     if (master && cancelled(master)) continue;
     found.delete(day);
-    if (!cancelled(event) && momentOf(own.wall, own.zone) < to) place(event, day, own.wall, own.zone, own.length);
+    if (!cancelled(event) && momentOf(own.wall, own.zone) < to) place(event, day, own.wall, own.zone, own.length, placeIn(event.recurrenceId));
   }
   return { found: [...found.values()], unclear };
 }

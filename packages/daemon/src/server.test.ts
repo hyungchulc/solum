@@ -650,7 +650,7 @@ describe("records, uploads and dashboards", () => {
     const body = "## Transcript\n\n- [00:01] Ana: We agreed on Monday.\n";
     const { record } = await ok("POST", "/api/records", { type: "event", title: "Weekly", body, properties: { kind: "meeting" } });
     const ask = (more: object) => call("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local", ...more });
-    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: ["Ana: We agreed on Monday."], modelsUsed: ["solum-local"] });
+    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: [{ text: "Ana: We agreed on Monday.", places: [{ ms: 1000 }] }], modelsUsed: ["solum-local"] });
     // Nothing is saved, nothing is sent for another text, and there is no default.
     expect(ctx.db.getRecord(record.id)!.body).toBe(body);
     const statuses = [{ seen: { title: "Weekly", body: "older" } }, { seen: { title: "Another name", body } }, { seen: { body } }, { seen: body }, { modelId: undefined }];
@@ -904,10 +904,29 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       } finally { vi.unstubAllEnvs(); }
     });
 
-    it("needs an AI, and is saved once for one message", async () => {
+    it("needs no AI for a request in plain form, and shows the same receipt with Undo", async () => {
+      vi.stubEnv("PATH", path.join(workspaceDir, "nothing")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+      try {
+        const before = notes().length;
+        // Solum Local, what is chosen by itself while no AI is connected, and a turn that stays on this computer.
+        for (const [message, model, extra] of [["메모해줘: 우유 사기 #장보기\n두 개", "solum-local", {}], ["牛乳を買うってメモして", "auto", {}], ["Make a note: buy milk", "auto", { onDevice: true }]] as const) {
+          const result = await canonicalAsk(message, model, extra), { savedNote } = result.tools[0];
+          expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "solum-local" });
+          expect((await homeState()).turns.at(-1)).toMatchObject({ message, onDevice: "onDevice" in extra, tools: [{ savedNote }] });
+          const at = `/api/records/${savedNote.recordId}/saved-note`;
+          expect(await ok("GET", `${at}?receipt=${savedNote.receiptId}`, undefined, homeHeaders())).toMatchObject({ state: "new" });
+          if (model !== "solum-local") expect(await ok("POST", `${at}/undo`, { receipt: savedNote.receiptId }, homeHeaders())).toMatchObject({ state: "trash" });
+        }
+        expect(notes()).toHaveLength(before + 1);
+        expect(notes().find(({ title }) => title === "우유 사기")).toMatchObject({ body: "두 개", tags: ["장보기"], provenance: "user_direct" });
+        for (const message of ["우유 메모해줬어?", "What did I note about milk?", "우유 찾아서 메모해줘"]) expect((await canonicalAsk(message, "solum-local")).reply).not.toBe("Saved as a note.");
+        expect(notes()).toHaveLength(before + 1);
+        expect(ctx.db.sqlite.prepare("SELECT count(*) n FROM sent_requests").get()!.n).toBe(0);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("is saved once for one message", async () => {
       const before = notes().length;
-      await canonicalAsk("메모해줘: 우유 사기", "solum-local");
-      expect(notes()).toHaveLength(before);
       await fakeHomeModel([consider,keep("once")]);
       try {
         const state = await homeState(), message = "Make a note: once";
@@ -947,7 +966,7 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       expect((await prompts()).length).toBe(4);
       vi.unstubAllEnvs();
     });
-    it("does not offer or commit a searchable note from a private on-device turn",async()=>{
+    it("lets a model on this computer decide about no note of a private turn",async()=>{
       const privateText="PRIVATE_NOTE_SCOPE_FIXTURE";
       const bin=path.join(workspaceDir,"local-note-bin");await mkdir(bin);
       await writeFile(path.join(bin,"ollama"),`#!${process.execPath}\nconsole.log("synthetic local Ollama");`,{mode:0o755});
@@ -964,7 +983,8 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST",`127.0.0.1:${(local.address() as {port:number}).port}`);
       try{
         const before=notes().length;
-        await canonicalCall("Make a note: "+privateText,"ollama/small",{onDevice:true});
+        // In no plain form, so only a model could tell, and a small one is not asked for that.
+        await canonicalCall("Something to keep: "+privateText,"ollama/small",{onDevice:true});
         expect(notes()).toHaveLength(before);expect(calls.length).toBeGreaterThan(0);
         expect(calls[0]).toContain('saveNote');
         expect(calls[0]).toContain('false');
@@ -2529,10 +2549,10 @@ describe("MCP", () => {
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
-      "scheduler_run",
+      "db_change_event", "scheduler_run",
     ]);
     expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
-      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "scheduler_run",
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);

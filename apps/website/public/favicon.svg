@@ -1,5 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <style>:root { color: #1a1918 } @media (prefers-color-scheme: dark) { :root { color: #ededef } }</style>
-  <path d="M16 2 29 9.5 16 17 3 9.5 16 2Z" fill="currentColor"/>
-  <path d="m3 16 13 7.5L29 16M3 22.5 16 30l13-7.5" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#ffc23c"/>
+  <path d="M5 32V15Q5 4 16 4T27 15V32Z" fill="#5b3a2e"/>
+  <circle cx="11" cy="13.5" r="3.6" fill="#fff"/><circle cx="21" cy="13.5" r="3.6" fill="#fff"/>
+  <circle cx="11.6" cy="14" r="1.9" fill="#1d1210"/><circle cx="20.4" cy="14" r="1.9" fill="#1d1210"/>
+  <ellipse cx="16" cy="20.5" rx="3.6" ry="2.6" fill="#ff8fa0"/>
+  <path d="M0 25Q8 23 16 25T32 25A7 7 0 0 1 25 32H7A7 7 0 0 1 0 25Z" fill="#2e7d4f"/>
 </svg>

@@ -13,12 +13,13 @@ export function mockHome(workspaceKey='key',initial:Partial<HomeSnapshot>={}) {
   let state=homeSnapshot(workspaceKey,initial)
   const attachments=new Map<string,AttachmentMeta>()
   const get=vi.spyOn(api,'homeConversation').mockImplementation(async()=>structuredClone(state))
-  const save=vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision,selection)=>{
+  const save=vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision,selection,covered)=>{
+    const privateMode=covered??!!state.draft.privateMode
     if(expectedRevision!==state.draft.revision) throw Object.assign(new Error('The draft changed in another window.'),{status:409})
     const modelId=selection&&Object.hasOwn(selection,"modelId")?selection.modelId:state.draft.modelId,effort=selection&&Object.hasOwn(selection,"effort")?selection.effort:state.draft.effort
     onDevice=onDevice||state.draft.onDevice&&!!(value.trim()||attachmentIds.length)
-    if(state.draft.value===value&&state.draft.onDevice===onDevice&&state.draft.modelId===modelId&&state.draft.effort===effort&&JSON.stringify(state.draft.attachmentIds)===JSON.stringify(attachmentIds)) return {draft:structuredClone(state.draft)}
-    state.draft={value,onDevice,attachmentIds:[...attachmentIds],attachments:attachmentIds.map(id=>attachments.get(id)??({id,name:id,kind:'file'} as AttachmentMeta)),revision:expectedRevision+1,modelId,effort}
+    if(state.draft.value===value&&!!state.draft.privateMode===privateMode&&state.draft.onDevice===onDevice&&state.draft.modelId===modelId&&state.draft.effort===effort&&JSON.stringify(state.draft.attachmentIds)===JSON.stringify(attachmentIds)) return {draft:structuredClone(state.draft)}
+    state.draft={value,onDevice,attachmentIds:[...attachmentIds],attachments:attachmentIds.map(id=>attachments.get(id)??({id,name:id,kind:'file'} as AttachmentMeta)),revision:expectedRevision+1,modelId,effort,...(privateMode&&{privateMode:true})}
     return {draft:structuredClone(state.draft)}
   })
   function accept(req:HomeAsk,reply:Partial<HomeReply>={}):HomeReply {
@@ -26,7 +27,7 @@ export function mockHome(workspaceKey='key',initial:Partial<HomeSnapshot>={}) {
     const conversation=state.conversation??homeConversationFixture()
     const result={reply:'Answer',modelUsed:'claude',contextSnippets:[],conversation,...reply} as HomeReply
     if('reply' in result) {
-      state={...state,conversation,active:undefined,turns:[...state.turns,homeTurnFixture(req.message,{reply:result.reply,modelUsed:result.modelUsed,context:result.contextSnippets??[],onDevice:!!req.onDevice,...(result.web&&{web:result.web}),...(result.tools&&{tools:result.tools}),...(result.routing&&{routing:result.routing})})],draft:{...state.draft,value:'',onDevice:false,attachmentIds:[],attachments:[],revision:state.draft.revision+1}}
+      state={...state,conversation,active:undefined,turns:[...state.turns,homeTurnFixture(req.message,{reply:result.reply,modelUsed:result.modelUsed,context:result.contextSnippets??[],onDevice:!!req.onDevice,...(result.web&&{web:result.web}),...(result.tools&&{tools:result.tools}),...(result.routing&&{routing:result.routing})})],draft:{...state.draft,privateMode:undefined,value:'',onDevice:false,attachmentIds:[],attachments:[],revision:state.draft.revision+1}}
     }
     return result
   }

@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Eye, History, Pencil, Trash2 } from 'lucide-react'
-import { type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
+import { type CalendarChangeInfo, type CalendarEventFacts, type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
@@ -10,16 +10,19 @@ import { TaskReceipt } from './TaskReceipt'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
 import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
+import { TaskStart } from './TaskStart'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
+import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
 import { atOfDue, movedSeries, planOf, ruleOf } from '../../../../packages/core/src/calendar/repeat'
 import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
+import { CalendarAsk, CalendarResult, useChangeText, UndoChange } from './CalendarChange'
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
 import { dialogPart } from './Part'
-import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
+import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, stamp, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 
@@ -37,6 +40,8 @@ type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null,repeat=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt,repeat})
 /** Of a task that repeats, these can be meant for this one time or for all from here on. */
 const FOR_ALL:RecordField[]=['title','body','priority','tags','properties','dueAt']
+/** What the calendar of an event has as well. */
+const IN_CALENDAR:RecordField[]=['title','body','startAt','endAt']
 /** The same time so many days later. A date without a time stays one. */
 function later(value:string,days:number) {
   const date=dateOf(value)
@@ -97,6 +102,20 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const [repeats,setRepeats]=useState(()=>draftFrom(record?.repeat))
   /** What waits for the user to say whom a change of a task that repeats is for. */
   const [asking,setAsking]=useState<{go:(scope:RepeatScope)=>void}>()
+  const [facts,setFacts]=useState<CalendarEventFacts|null>()
+  /** A change of an event that waits for the user to say what it is for in the calendar, and what came of it. */
+  const [calendar,setCalendar]=useState<{op:'edit';changes:UpdateRecordInput;seen:UpdateRecordInput;onlyHere:()=>void}>()
+  const [heard,setHeard]=useState<CalendarChangeInfo>()
+  const changeText=useChangeText()
+  useEffect(()=>{
+    if(record?.type!=='event') return
+    let here=true
+    // Without an answer, everything stays in Solum as it does for any other record.
+    api.calendarEvent(record.id).then(({event})=>{if(here) setFacts(event)},()=>{})
+    return ()=>{here=false}
+  },[record?.id])
+  /** Solum never changes such an event in the calendar by itself, so the user is asked each time. */
+  const asks=!!facts?.writes&&facts.open&&(facts.repeats||facts.guests>0)
   /** What waits for the user to say whether the draft may go. */
   const [leaving,setLeaving]=useState<{go:()=>void}>()
   const before=useRef<Element|null>(null)
@@ -128,7 +147,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     if(saved) seen.current={...base,body:next}
     else setBody(body)
   }
-  function change() {setChanged(true);setLeaving(undefined);setAsking(undefined)}
+  function change() {setChanged(true);setLeaving(undefined);setAsking(undefined);setCalendar(undefined)}
   /** Escape, which also ends the input of Korean or Japanese, must not take what was written with it. */
   function leave(go=close) {
     if(!changed) {go();return}
@@ -154,6 +173,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   const [day,setDay]=useState(initialDay)
+  /** What rings in the calendar or list that it came from. Only shown, so it is no property to write in. */
+  const alarms=initial&&record?alarmsIn(record.properties.alarms):[]
+  const hidden=[...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length?['alarms']:[])]
   const initialTime=timeOf(initial)
   const [time,setTime]=useState(initialTime)
   /** The date in the form. One that had a time keeps it on another day. */
@@ -171,7 +193,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     }
     setDay(next);setTime(at)
   }
-  async function save(form:FormData,scope?:RepeatScope) {
+  async function save(form:FormData,scope?:RepeatScope,onlyHere=false) {
     const value=(key:string)=>String(form.get(key)??'').trim()
     const title=value('title')
     if(!title) return
@@ -202,6 +224,10 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     let other=false
     // The user has seen what is stored now for the fields of a conflict. It is compared once more, because it can change again.
     const now=conflict?{...base,...pickFields(seenOf(conflict.stored),conflict.names)}:base
+    if(asks&&!onlyHere&&isEvent&&(mine.some(name=>IN_CALENDAR.includes(name))||(mine.includes('properties')&&(next.properties.location??null)!==(base.properties.location??null)))) {
+      setLeaving(undefined);setCalendar({op:'edit',changes:pickFields(next,mine),seen:pickFields(now,mine),onlyHere:()=>{setCalendar(undefined);void save(form,undefined,true)}})
+      return
+    }
     const ok=await run('save',async()=>{
       const names:RecordField[]=rule!==undefined||scope?[...mine,'repeat']:mine
       try {await api.update(record.id,{...pickFields(next,mine),...(rule!==undefined&&{repeat:rule})},pickFields(now,names),...(scope?[scope]:[]))}
@@ -209,12 +235,17 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     })
     if(ok&&!other) close()
   }
-  return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={()=>leave()} busy={!!busy}>
-    {deleting&&record&&<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
+  /** The change is made here. What it came to in the calendar is said before the form closes. */
+  function told(made:CalendarChangeInfo|null) {void refresh();if(made) setHeard(made);else close()}
+  return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={()=>heard?close():leave()} busy={!!busy}>
+    {heard&&<CalendarResult change={heard} close={close}/>}
+    {deleting&&record&&!heard&&asks&&<CalendarAsk recordId={record.id} facts={facts!} op="delete" cancel={()=>setDeleting(false)} done={told}
+      onlyHere={()=>void run('delete',()=>api.remove(record.id)).then(ok=>{if(ok) close()})}/>}
+    {deleting&&record&&!asks&&<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>{t('Cancel')}</button>
         <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>{t('Delete record')}</button></div>
     </div>}
-    <form className="space-y-4" hidden={deleting} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
+    <form className="space-y-4" hidden={deleting||!!heard} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
       {record?.type==='task'&&typeof record.properties.taskAdmissionId==='string'&&<TaskOfRecord runId={record.properties.taskAdmissionId} record={record}/>}
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
@@ -225,6 +256,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
         <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
       </div>
+      {!!alarms.length&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:alarms.map(before=>stamp(new Date(dateOf(initial!).getTime()-before*60_000).toISOString(),locale)).join(' · ')})}</p>}
+      {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
+      {facts?.change&&<div className="space-y-2"><p className="muted break-words">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}
       {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{setRepeats(next);change()}} busy={!!busy} blocked={changed}
         skip={()=>void run('skip',()=>api.skipTask(record!.id)).then(ok=>{if(ok) close()})} stop={()=>void run('stop',()=>api.update(record!.id,{repeat:null},{repeat:record!.repeat})).then(ok=>{if(ok) close()})} open={changed?undefined:open}/>}
       <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
@@ -235,8 +269,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
       {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
+      {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})}/>}
       {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
-      <RecordProperties values={type==='task'?Object.fromEntries(Object.entries(properties).filter(([key])=>key!=='taskExecutionTarget')):properties} change={values=>{setProperties(type==='task'&&Object.hasOwn(properties,'taskExecutionTarget')?{...values,taskExecutionTarget:properties.taskExecutionTarget}:values);change()}} records={records} fixed={record?.type==='capture'} reserved={type==='task'?['taskExecutionTarget']:[]}/>
+      <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
       {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
@@ -247,6 +282,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <div className="flex flex-wrap gap-2"><button type="button" className="btn" autoFocus onClick={()=>asking.go('one')}>{t('Only this one')}</button>
           <button type="button" className="btn" onClick={()=>asking.go('series')}>{t('This one and all that follow')}</button>
           <button type="button" className="btn" onClick={()=>{setAsking(undefined);if(before.current instanceof HTMLElement) before.current.focus()}}>{t('Keep writing')}</button></div></div>}
+      {calendar&&<CalendarAsk recordId={record!.id} facts={facts!} {...calendar} cancel={()=>setCalendar(undefined)} done={told}/>}
       {leaving&&<div role="alertdialog" aria-label={t('What you changed here is not saved.')} className="warning rounded-lg p-3 space-y-2">
         <p>{t('What you changed here is not saved.')}</p>
         <div className="flex gap-2"><button type="button" className="btn" autoFocus onClick={stay}>{t('Keep writing')}</button>

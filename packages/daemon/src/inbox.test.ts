@@ -3,7 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { INBOX_LIMITS, TAILSCALE_APP, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
+import { AGENT_FILE_LIMITS, beginIncognito, INBOX_LIMITS, TAILSCALE_APP, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { liveActivity } from "./activity.js";
@@ -80,6 +80,50 @@ describe("the inbox for agents outside", () => {
     expect((await outside("GET", `/v1/inbox/result?task=${agent.tasks[0].id}`, { token })).data).toMatchObject({ state: "done", answer: { text: "예약했어요" } });
     const { entries } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/sent?usedFor=agent_task`)).json() as any;
     expect(entries).toMatchObject([{ name: "Pickle", status: "ok", place: { at: "host" } }]);
+  });
+
+  it("takes files with an answer over HTTP and MCP, and saves one only when the user presses", async () => {
+    await open();
+    const { id, token } = await connect("other", "Mine"), big = Buffer.alloc(AGENT_FILE_LIMITS.each - 1, "a"), file = (name: string, bytes: Buffer) => ({ name, contentBase64: bytes.toString("base64") });
+    const claim = async () => { await give(id, "Make a table"); return (await outside("POST", "/v1/inbox/claim", { token, body: {} })).data.task.claim as string; };
+    const first = await claim(), reply = (body: object) => outside("POST", "/v1/inbox/reply", { token, body: { claim: first, text: "Here", status: "done", ...body } });
+    expect([(await reply({ files: "x" })).status, (await reply({ files: [{ name: "a" }] })).status]).toEqual([400, 400]);
+    expect(await reply({ files: [file("a.bin", Buffer.from([0, 1]))] })).toMatchObject({ status: 400, data: { code: "invalid", error: expect.stringContaining("Nothing was taken") } });
+    expect(await reply({ files: [file("a.txt", big), file("b.txt", big)] })).toMatchObject({ status: 200, data: { replayed: false } });
+    // Only the answer may be that long.
+    expect((await outside("POST", "/v1/inbox/progress", { token, body: { claim: first, text: "x".repeat(INBOX_SERVER_LIMITS.body) } })).status).toBe(413);
+    expect((await outside("POST", "/v1/inbox/reply", { token, headers: { "Content-Length": INBOX_SERVER_LIMITS.withFiles + 1 }, body: "{" }).catch(() => ({ status: 413 }))).status).toBe(413);
+    const second = await claim(), call = (name: string, args: object) => outside("POST", "/mcp", { token, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } } });
+    expect((await call("inbox_reply", { claim: second, text: "Here", status: "done", files: [file("run.sh", Buffer.from("#!/bin/sh"))] })).data.result.isError).toBe(false);
+    const { agents: [{ tasks: [mcp, http] }] } = await ok("GET", "");
+    expect([http.answer.files, mcp.answer.files]).toMatchObject([[{ name: "a.txt", type: "text/plain" }, { name: "b.txt" }], [{ name: "run.sh.txt", size: 9 }]]);
+    expect(JSON.stringify([http, mcp]).length).toBeLessThan(5_000);
+    expect(ctx.db.listAttachments()).toEqual([]);
+    const { record, agents } = await ok("POST", `/files/${mcp.answer.files[0].id}/save`);
+    expect([ctx.db.getRecord(record)!.provenance, agents[0].tasks[0].answer.files[0].savedAs]).toEqual(["agent_service", record]);
+    expect((await app("POST", "/files/gone/save")).status).toBe(404);
+    beginIncognito(ctx.db, true);
+    expect((await app("POST", `/files/${http.answer.files[0].id}/save`)).status).toBe(409);
+  });
+
+  it("tells an agent that its token has come to its end, and nobody else, and one press lets it in again", async () => {
+    await open();
+    expect((await app("POST", "/agents", { kind: "other", name: "Mine", days: 5 })).status).toBe(400);
+    const { id, token } = await ok("POST", "/agents", { kind: "other", name: "Mine", days: 30, icon: "rabbit" });
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    ctx.db.sqlite.prepare("UPDATE inbox_agents SET token_ends_at = ?").run(Date.now() - 1);
+    for (const [method, route] of [["GET", "/v1/inbox/count"], ["POST", "/mcp"], ["GET", "/nothing"]] as const) {
+      expect(await outside(method, route, { token })).toMatchObject({ status: 401, data: { code: "token_expired", error: expect.stringContaining("new token") }, headers: { "www-authenticate": expect.stringContaining("expired") } });
+    }
+    expect((await outside("GET", "/v1/inbox/count", { token: token.slice(0, -1) + "_" })).data).toEqual({ error: "This needs a good token." });
+    const { agents: [agent], door } = await ok("GET", "");
+    expect([agent, door.refused]).toMatchObject([{ token: "expired", tokenDays: 30, icon: "rabbit" }, 1]);
+    const next = await ok("POST", `/agents/${id}/token`);
+    expect([(await outside("GET", "/v1/inbox/count", { token: next.token })).status, (await outside("GET", "/v1/inbox/count", { token })).data.code]).toEqual([200, undefined]);
+    expect(next.agents[0].token).toBe("active");
+    expect((await ok("POST", `/agents/${id}/token`, { days: 0 })).agents[0]).not.toHaveProperty("tokenEndsAt");
+    expect((await ok("PATCH", `/agents/${id}`, { icon: "" })).agents[0]).not.toHaveProperty("icon");
+    expect([(await app("PATCH", `/agents/${id}`, {})).status, (await app("PATCH", `/agents/${id}`, { icon: "https://example.com/a.png" })).status]).toEqual([400, 400]);
   });
 
   it("is closed until the user opens it, and closes at once", async () => {
@@ -393,8 +437,10 @@ describe("the inbox for agents outside", () => {
     const { id, token } = await connect(); await give(id, "Long");
     const { data: { task: { claim } } } = await outside("POST", "/v1/inbox/claim", { token });
     const reply = (body: unknown) => outside("POST", "/v1/inbox/reply", { token, body });
-    expect((await reply("x".repeat(INBOX_SERVER_LIMITS.body + 1))).status).toBe(413);
-    expect((await outside("POST", "/v1/inbox/reply", { token, headers: { "Transfer-Encoding": "chunked" }, body: "x".repeat(INBOX_SERVER_LIMITS.body + 1) })).status).toBe(413);
+    // Only an answer can have files.
+    for (const [route, most] of [["reply", INBOX_SERVER_LIMITS.withFiles], ["progress", INBOX_SERVER_LIMITS.body]] as const) for (const headers of [{}, { "Transfer-Encoding": "chunked" }]) {
+      expect((await outside("POST", `/v1/inbox/${route}`, { token, headers, body: "x".repeat(most + 1) })).status, route).toBe(413);
+    }
     for (const bad of ["{", "[]", "3", { claim }, { claim, text: 5, status: "done" }, { claim, text: "x", status: "paid" }, { claim, text: "x" }]) expect((await reply(bad)).status, JSON.stringify(bad)).toBe(400);
     expect((await reply({ claim: "other", text: "x", status: "done" })).data).toEqual({ error: "There is no such claim for you.", code: "not_found" });
     expect((await reply({ claim, text: "é".repeat(INBOX_LIMITS.answer + 1), status: "done" })).data.code).toBe("too_long");
@@ -455,6 +501,20 @@ describe("the inbox for agents outside", () => {
     expect((await rpc("server/discover", { _meta }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" })).data.result).toMatchObject({ capabilities: { tools: {} }, resultType: "complete" });
     expect((await outside("POST", "/mcp", { token, body: [{ jsonrpc: "2.0", id: 1, method: "ping" }] })).status).toBe(400);
     expect((await ok("GET", "")).agents[0]).toMatchObject({ lastRoute: "mcp", tasks: [{ state: "done" }] });
+  });
+
+  it("lets one that is slow or silent hold up nobody, neither the next task of the same agent nor another agent, and says what each one waits for", async () => {
+    await open();
+    const slow = await connect(), quick = await connect("muse", "Muse"), ask = async (token: string) => (await outside("POST", "/v1/inbox/claim", { token, body: {} })).data.task;
+    for (const [id, text] of [[slow.id, "Takes days"], [slow.id, "Short one"], [slow.id, "Later"], [quick.id, "Of another"]] as const) await give(id, text, text);
+    expect((await ask(slow.token)).text).toBe("Takes days");
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ? WHERE state = 'claimed'").run(Date.now() - 60_000);
+    for (const [token, text] of [[slow.token, "Short one"], [quick.token, "Of another"]] as const) {
+      const { claim, text: got } = await ask(token);
+      expect([got, (await outside("POST", "/v1/inbox/reply", { token, body: { claim, text: "Done", status: "done" } })).status]).toEqual([text, 200]);
+    }
+    const now = Object.fromEntries(liveActivity(ctx).items.map(({ task, status, waits }) => [task, [status, waits]]));
+    expect(now).toEqual({ "Takes days": ["uncertain", undefined], Later: ["waiting", { why: "agent", name: expect.any(String), seenAt: expect.any(String) }] });
   });
 
   it("leaves a task with an agent that has gone silent, tells the user, and gives it to the next run only on the user's word", async () => {

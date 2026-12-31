@@ -6,8 +6,8 @@ import { GoogleError, type GoogleConnection } from "./google.js";
  * calendars of the account (`calendarList.list`), list the events of one calendar over a bounded time window
  * (`events.list`) and read one event (`events.get`). The only scopes this asks for are the least-privilege
  * `calendar.events.readonly` and `calendar.calendarlist.readonly`: the write scope `calendar.events` is not asked for
- * and the registry refuses it in this build. Two-way sync of calendars with One DB records stays in #143
- * (`src/calendar/`, ICS and CalDAV) and is not part of this file.
+ * here, and no agent can have it. Two-way sync of calendars with One DB records (#143) is Solum's own, with a consent
+ * of its own, and is not part of this file (`src/calendar/googleServer.ts`).
  *
  * Everything is bounded: at most `mostListCalendars` calendars and `mostListEvents` events per page, times must be
  * RFC 3339 timestamps, a description is returned only for one event and cut at `maxDescriptionChars`, and at most
