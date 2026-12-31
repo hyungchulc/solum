@@ -1545,7 +1545,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,...(usedFor!=="answer_eval"&&{connected:new HomeConnected(ctx,!!onDevice,signal)}),taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval"),taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();

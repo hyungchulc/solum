@@ -239,10 +239,13 @@ export class HomeConnected {
   readonly held: Held[] = [];
   private readonly db: OneDb;
 
-  /** `local` is for a question that has to stay on this computer: an app here is asked, and a service is not. */
-  constructor(ctx: SolumContext, private readonly local: boolean, private readonly signal: AbortSignal) {
+  /**
+   * `local` is for a question that has to stay on this computer: an app here is asked, and a service is not. `none` is for a saved case of
+   * the evals, which runs by itself and hears the same rules as Home, and no source.
+   */
+  constructor(ctx: SolumContext, private readonly local: boolean, private readonly signal: AbortSignal, none = false) {
     this.db = ctx.db;
-    const looks = isIncognito(ctx.db) ? new Set<HomeLook>() : homeLooks(ctx.db);
+    const looks = none || isIncognito(ctx.db) ? new Set<HomeLook>() : homeLooks(ctx.db);
     this.sources = [...googleSources(ctx, looks), ...appleSources(ctx, looks)];
   }
 

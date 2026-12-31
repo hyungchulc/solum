@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { openGoogleConnection, updateSettings } from "@solum/core";
 import { CLIENT_ID, CLIENT_SECRET, FakeGoogle, visitCallback } from "../../core/dist/connectors/google.testServer.js";
 import { createSolumContext, createSolumServer } from "./app.js";
-import { closeGoogleConnections, useGoogleConnection } from "./connectors.js";
+import { closeGoogleConnections, googleConnectionOf, useGoogleConnection } from "./connectors.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 
 it("connects two independent accounts through the real managed owner and token-scoped inbox routes", async()=>{
@@ -81,7 +81,7 @@ it("connects two independent accounts through the real managed owner and token-s
     // Drive (#521): the picker of Google is a stand-in here. Only what was picked for this account can be read, until it is removed.
     const drive=`${root}/${a.accountId}/drive`;
     expect((await owner("POST",`${drive}/pick`,{})).status).toBe(409);
-    const google=openGoogleConnection(ctx.db,{accountId:a.accountId,endpoints:fake.endpoints});useGoogleConnection(ctx.db,google);
+    const google=googleConnectionOf(ctx.db,a.accountId);
     const comeBack=async(address:string,more:Record<string,string>={})=>{const url=new URL(address);const page=await visitCallback(url.searchParams.get("redirect_uri")!,{state:url.searchParams.get("state")!,code:fake.grant(url.searchParams),...more});await google.settled();return page.text;};
     fake.subject="111";fake.email="fixture-111@example.test";
     await comeBack((await ok("POST",`${root}/${a.accountId}/connect`,{serviceId:"drive",capabilities:["read"]})).signIn.address);
