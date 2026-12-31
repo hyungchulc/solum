@@ -111,7 +111,7 @@ test('macOS asks for everything that the app uses, also when the app is signed',
   // Not one more: such as the one for a debugger would open the app to every program.
   assert.deepEqual(keys(plist).sort(), needed);
   assert.equal(plist.match(/<true\/>/g).length, needed.length);
-  // The builder that signs refuses an app with any others, and so does the app before it captures.
+  // The builder that signs refuses an app with any others.
   const policy = read('native/macos-capture-attestation/code-profile-policy.h');
   assert.deepEqual([...inside(policy, policy.indexOf('{', policy.indexOf('solum_app_entitlements[]'))).matchAll(/"([^"]+)"/g)].map(([, key]) => key).sort(), needed);
 });
