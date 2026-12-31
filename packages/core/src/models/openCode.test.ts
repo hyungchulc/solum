@@ -301,12 +301,14 @@ onlyGroups("signals the group of one only until it has ended, because its number
 }, 20_000);
 
 it("stops one that hangs or never stops writing, and cleans up after it", async () => {
+  // A busy Windows computer can take longer than a second until the program has begun and told where it runs.
+  const patience = process.platform === "win32" ? 5 : 1;
   install("opencode", "setInterval(() => {}, 1000);");
-  await expect(askModel(MODEL, request, { timeoutMs: 400 })).rejects.toMatchObject({ kind: "timeout" });
+  await expect(askModel(MODEL, request, { timeoutMs: 400 * patience })).rejects.toMatchObject({ kind: "timeout" });
   expect(existsSync(called().cwd)).toBe(false);
   // One that waits for a limit until the time is over has reported it all the same.
   install("opencode", print({ type: "retry", error: { type: "provider.rate-limit", message: "Slow down" } }) + "setInterval(() => {}, 1000);");
-  await expect(askModel(MODEL, request, { timeoutMs: 800 })).rejects.toMatchObject({ kind: "timeout", limits: [{ reached: true }] });
+  await expect(askModel(MODEL, request, { timeoutMs: 800 * patience })).rejects.toMatchObject({ kind: "timeout", limits: [{ reached: true }] });
   install("opencode", 'const more = () => process.stdout.write("x".repeat(1_000_000), more); more();');
   await expect(askModel(MODEL, request, { timeoutMs: 30_000 })).rejects.toThrow("It wrote more than Solum can take in");
   expect(existsSync(called().cwd)).toBe(false);

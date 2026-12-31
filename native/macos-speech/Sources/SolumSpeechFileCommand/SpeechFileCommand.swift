@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SolumAppleModel
 import SolumLocalSpeech
 import SolumMovieFrames
 
@@ -8,11 +9,15 @@ struct SpeechFileCommand {
     // The trusted launcher sends one request then closes stdin. It must also
     // enforce its own process deadline and treat a missing result as failure.
     // Nothing is accepted from argv, including a path or permission request,
-    // but for the one word that asks for the frames of a movie instead.
+    // but for the one word that asks Apple's model or for the frames of a movie instead.
     @MainActor
     static func main() async {
         if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "movie-frames" {
             await movieFrames()
+            return
+        }
+        if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "apple-model" {
+            await appleModel()
             return
         }
         let input = CommandLine.arguments.count == 1 ? readRequest(LocalSpeechFileBridge.maximumRequestBytes) : Data()
@@ -26,6 +31,14 @@ struct SpeechFileCommand {
         let input = readRequest(MovieFrames.maximumRequestBytes)
         do {
             let known = try await MovieFrames.answer(input) { try FileHandle.standardOutput.write(contentsOf: $0) }
+            if !known { exit(1) }
+        } catch { exit(1) }
+    }
+
+    private static func appleModel() async {
+        let input = readRequest(AppleModel.maximumRequestBytes)
+        do {
+            let known = try await AppleModel.answer(input) { try FileHandle.standardOutput.write(contentsOf: $0) }
             if !known { exit(1) }
         } catch { exit(1) }
     }

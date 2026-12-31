@@ -419,7 +419,7 @@ async function importItem(
     const properties = { ...record.properties };
     for (const key of ["appName", "bundleId", "capturedAt", "secretsRemoved"]) delete properties[key];
     const { url: _, ...text } = sourceProps;
-    record = db.updateRecord(id, {
+    record = db.updateOwnRecord(id, {
       type, title, body, startAt: item.capturedAt ?? null,
       properties: { ...properties, ...text, memoryIndexed: false },
     })!;
@@ -459,7 +459,7 @@ async function importItem(
   // A newer concurrent import must not be marked indexed by an older callback.
   if (latest && (!native || latest.properties.repriseSourceHash === incomingHash)) {
     const indexes = (latest.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
-    db.updateRecord(id, { properties: { ...latest.properties, memoryIndexed: true,
+    db.updateOwnRecord(id, { properties: { ...latest.properties, memoryIndexed: true,
       ...(native && { nativeMemoryIndexes: { ...indexes, [indexKey]: {
         sourceHash: incomingHash, ...(indexResult?.pageHash && { pageHash: indexResult.pageHash }),
       } } }),
@@ -483,7 +483,7 @@ function bringRest({ id }: OneDbRecord, now: Seen, secretsRemoved: number, scrub
   }
   delete next.secretsRemoved;
   if (secretsRemoved) next.secretsRemoved = secretsRemoved;
-  db.updateRecord(id, { properties: next, ...((endAt ?? undefined) === seen.endAt && now.endAt !== seen.endAt && { endAt: now.endAt ?? null }) });
+  db.updateOwnRecord(id, { properties: next, ...((endAt ?? undefined) === seen.endAt && now.endAt !== seen.endAt && { endAt: now.endAt ?? null }) });
 }
 
 /** Where the full-size screen is in a movie of Reprise, also for a record that an earlier import brought without it. */
@@ -491,7 +491,7 @@ function keepMovie(id: string, movie: { path: string; offset?: number }, db: One
   const { properties } = db.getRecord(id)!;
   const kept = properties.repriseMovie as { path?: unknown; offset?: unknown } | undefined;
   if (kept?.path === movie.path && kept?.offset === movie.offset) return;
-  db.updateRecord(id, { properties: { ...properties, repriseMovie: movie } });
+  db.updateOwnRecord(id, { properties: { ...properties, repriseMovie: movie } });
 }
 
 /**
@@ -522,7 +522,7 @@ async function bringFile(recordId: string, item: CaptureItem, { db, files, signa
         id, name: basename(from, extname(from)) + extension, mimeType: found.type, sizeBytes: found.bytes, relativePath,
         kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString(),
       }, recordId);
-      db.updateRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
+      db.updateOwnRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
       staging.settle(name);
     });
     await staging.arrived();

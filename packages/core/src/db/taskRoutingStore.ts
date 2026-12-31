@@ -470,7 +470,7 @@ export class TaskRoutingStore {
       if (!record) return null;
       if (record.type !== "task") throw new TypeError("Only a task record can have an execution target.");
       if (record.properties[TASK_EXECUTION_TARGET_PROPERTY] === text) return record;
-      return this.db.updateRecord(recordId, { properties: { ...record.properties, [TASK_EXECUTION_TARGET_PROPERTY]: text } }, actor);
+      return this.db.updateOwnRecord(recordId, { properties: { ...record.properties, [TASK_EXECUTION_TARGET_PROPERTY]: text } }, actor);
     });
   }
 
@@ -481,7 +481,7 @@ export class TaskRoutingStore {
       const record = this.db.getRecord(recordId);
       if (!record) return null;
       if (!Object.hasOwn(record.properties, TASK_EXECUTION_TARGET_PROPERTY)) return record;
-      return this.db.updateRecord(recordId, { properties: withoutTaskExecutionTarget(record.properties) }, actor);
+      return this.db.updateOwnRecord(recordId, { properties: withoutTaskExecutionTarget(record.properties) }, actor);
     });
   }
 
