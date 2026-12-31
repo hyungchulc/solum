@@ -36,6 +36,7 @@ import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { ownJobReach } from "./ownJobReach.js";
 import { mayKeepProjects } from "./homeProjects.js";
@@ -3857,6 +3858,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
+  route("GET", "/api/task-runs/for/:id", managedTask(recordWork)),
+  route("POST", "/api/task-runs/for/:id/plan", managedTask(planRecordStart)),
+  route("DELETE", "/api/task-runs/for/:id/plan", managedTask((task,call)=>{task.withdrawOwn(call.params[0]!);return recordWork(task,call);})),
+  route("POST", "/api/task-runs/for/:id/agent", managedTask((task,call)=>giveRecordToAgent(task,call,name=>authorizeUserAction(call.ctx,"agent_service_call",`a task for ${name}`)))),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
   route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
   route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>{
