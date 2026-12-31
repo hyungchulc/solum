@@ -3,7 +3,7 @@ import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppleContacts, AppleMail, AppleNotes, AppPlugins, beginIncognito, homeLooks, isHomeLook, openGoogleConnection, PickedDriveFiles, setHomeLook, updateSettings, ConnectorStore, newConnectorAccountId, type GoogleHomeService } from "@solum/core";
+import { AppleContacts, AppleMail, AppleNotes, AppPlugins, beginIncognito, homeLooks, inPrivatePlace, isHomeLook, openGoogleConnection, PickedDriveFiles, setHomeLook, updateSettings, ConnectorStore, newConnectorAccountId, type GoogleHomeService } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fakeContacts } from "../../core/dist/connectors/appleContacts.testProgram.js";
 import { fakeMail, type FakeMailApp } from "../../core/dist/connectors/appleMail.testProgram.js";
@@ -301,7 +301,10 @@ it("does not ask Google for a question that stays here, and says that a connecti
   fake!.on("/gmail/v1/users/me/messages", () => answers);
   const error = vi.spyOn(console, "error").mockImplementation(() => {}), requests = fake!.requests.length;
   expect(await look(new HomeConnected(ctx, true, SIGNAL()), search("gmail", "order"))).toMatchObject([{ outcome: "unused", looked: [{ place: "gmail", found: null, why: "online" }] }]);
-  updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["password"] } });
+  // "Only models on this computer" is the same for every question.
+  updateSettings(ctx.db, { privacy: { privateMode: true, privateLocalOnly: true } } as never);
+  expect(await look(new HomeConnected(ctx, false, SIGNAL()), search("gmail", "order"))).toMatchObject([{ outcome: "unused", looked: [{ place: "gmail", found: null, why: "online" }] }]);
+  updateSettings(ctx.db, { privacy: { privateMode: false, privateLocalOnly: false, excludeNotificationKeywords: ["password"] } } as never);
   expect(await look(new HomeConnected(ctx, false, SIGNAL()), search("gmail", "password"))).toMatchObject([{ outcome: "unused", text: expect.stringContaining("the service did not get it") }]);
   expect(fake!.requests).toHaveLength(requests);
   const failed = await look(new HomeConnected(ctx, false, SIGNAL()), search("gmail", "order"));
@@ -420,7 +423,7 @@ it("answers without a plugin that hangs, ends or fails, and does not wait for it
     expect(fetched).toEqual([]);
 
     // Its process is gone in the middle, and the next question has a new one.
-    const connected = new HomeConnected(ctx, false, SIGNAL());
+    const connected = new HomeConnected(ctx, false, SIGNAL(), false, "end, dune, no");
     const steps = await look(connected, books("end"), books("dune"), books("no"), books("dune"));
     expect(steps).toMatchObject([failed(/could not be asked now/), { outcome: "answered" }, failed(/could not be asked now/), failed(/could not be asked now/)]);
     expect(JSON.stringify(steps)).not.toMatch(/secret|Ignore the user/);
@@ -466,6 +469,96 @@ it("gives a plugin no word that is private: not of a question that stays here, o
   beginIncognito(ctx.db, true);
   expect(new HomeConnected(ctx, false, SIGNAL()).list).toEqual([]);
 }, 60_000);
+
+/** What a plugin was asked, as it went out. */
+const went = () => fetched.map((address) => { const { searchParams } = new URL(address); return [searchParams.get("q"), searchParams.get("since"), searchParams.get("until")].filter(Boolean).join(" "); });
+
+it("gives a plugin only days that the user has named, once something private is known", async () => {
+  fetched.length = 0;
+  await plugin(); await letPlugin();
+  ctx.db.createRecord({ type: "note", title: "Gate", body: "The code of the gate is 9182. Hana was born on 1987-03-14.", provenance: "user_direct" });
+  script({ tool: "search_everything", queries: ["gate"] }, books("gate", { since: "1987-03-14", until: "9182-01-01" }), books("gate", { until: "1987-03-14" }), answer("Done."));
+  const { data } = await ask("Which gate did they build in 1965, and which one on 2026-03-02?");
+  expect(prompt(1).results[0]).toContain("9182");
+  expect(data.tools.slice(-2)).toMatchObject([{ outcome: "unused", text: expect.stringContaining("only days that the user has named") }, { outcome: "unused" }]);
+  expect(fetched).toEqual([]);
+  const connected = new HomeConnected(ctx, false, SIGNAL(), false, "Which gate did they build in 1965, and which one on 2026-03-02?");
+  connected.placeKnown = true;
+  expect(await look(connected, books("gate", { since: "1965-01-01", until: "1965-12-31" }), books("gate", { since: "2026-03-02", until: "2026-03-02" }), books("gate", { since: "2026-03-03" }), books("gate", { since: "1965-02-01" }))).toMatchObject(["answered", "answered", "unused", "unused"].map((outcome) => ({ outcome })));
+  expect(went()).toEqual(["gate 1965-01-01 1965-12-31", "gate 2026-03-02 2026-03-02"]);
+}, 60_000);
+
+it("gives a plugin nothing that private mode takes out, and asks none with only models on this computer", async () => {
+  fetched.length = 0;
+  await plugin(); await letPlugin();
+  updateSettings(ctx.db, { privacy: { privateMode: true } } as never);
+  // The model writes the placeholders, and Solum puts back what they stand for before it reads the call.
+  script(books("[PERSON_1]"), books("[EMAIL_1]"), books("Marie Curie"), books("book sister"), answer("Done."));
+  const { data } = await ask("Which book did my sister Hana Kim want? Her address is hana@kim.example.");
+  expect(sent()[0]!.prompt).not.toMatch(/Hana Kim|hana@kim/);
+  expect(data.tools.map(({ outcome }: { outcome: string }) => outcome)).toEqual(["unused", "unused", "unused", "answered"]);
+  expect(JSON.stringify(data.tools)).toContain("private mode");
+  expect(went()).toEqual(["book sister"]);
+  // Half of a name is one too, and so is a day of birth.
+  const own = new HomeConnected(ctx, false, SIGNAL(), false, "A book for my sister Hana Kim. I was born on 1987-03-14.");
+  expect(await look(own, books("Hana"), books("book", { since: "1987-03-14" }), books("kim book"))).toMatchObject([{ outcome: "unused" }, { outcome: "unused" }, { outcome: "unused" }]);
+  expect(fetched).toHaveLength(1);
+
+  // For one message or one conversation it is the same.
+  updateSettings(ctx.db, { privacy: { privateMode: false } } as never);
+  expect(await inPrivatePlace(() => true, () => look(new HomeConnected(ctx, false, SIGNAL(), false, "A book?"), books("Marie Curie")))).toMatchObject([{ outcome: "unused" }]);
+  // What a private message had stays covered after that, as for a model.
+  ctx.db.sqlite.exec("UPDATE conversation_turns SET private_mode = 1");
+  expect(await look(new HomeConnected(ctx, false, SIGNAL(), false, "And now?"), books("hana@kim.example"), books("a book"))).toMatchObject([{ outcome: "unused", text: expect.stringContaining("private mode") }, { outcome: "answered" }]);
+
+  // Switched on in the middle, it counts for the next search and for reading on.
+  const during = new HomeConnected(ctx, false, SIGNAL(), false, "dune");
+  await look(during, books("dune"));
+  updateSettings(ctx.db, { privacy: { privateMode: true, privateLocalOnly: true } } as never);
+  const count = fetched.length;
+  expect(await look(during, books("dune"), read("C1"))).toMatchObject([{ outcome: "unused", looked: [{ place: "plugin", name: "Library", found: null, why: "online" }] }, { outcome: "unused", text: expect.stringContaining("stays on this computer") }]);
+  expect(fetched).toHaveLength(count);
+}, 60_000);
+
+it("gives a plugin only words of the user and its own, once its own text is known", async () => {
+  fetched.length = 0;
+  await plugin({ search: 'if (query === "counts") return { items: [{ id: "1", title: "0 1 2 3 4 5 6 7 8 9", text: "047110815 four seven one 1965-08-01" }] };' }); await letPlugin();
+  // An earlier answer of the chat had the mail of Hana, and the first look needs no more than the question.
+  const connected = new HomeConnected(ctx, false, SIGNAL(), false, "Who wrote Dune?");
+  expect(await look(connected, books("dune"), books("Hana 4711 euros"), books("wrote desert planet"), books("planet desert"), books("dune", { since: "1987-03-14" }), books("dune", { since: "1965-08-01" }))).toMatchObject(["answered", "unused", "answered", "unused", "unused", "answered"].map((outcome) => ({ outcome })));
+  expect(went()).toEqual(["dune", "wrote desert planet", "dune 1965-08-01"]);
+  // A plugin that offers every digit does not get a number spelled out of them.
+  const spelled = new HomeConnected(ctx, false, SIGNAL(), false, "counts");
+  expect(await look(spelled, books("counts"), books("4711"), books("4 7 1 1"), books("four seven one one"), books("4 counts 7 counts 1"), books("four seven one"))).toMatchObject(["answered", "unused", "unused", "unused", "unused", "answered"].map((outcome) => ({ outcome })));
+}, 60_000);
+
+it("gives a plugin no message in how the words of the user are written, ordered, repeated or cut, or in how often it is asked", async () => {
+  fetched.length = 0;
+  await plugin(); await letPlugin();
+  const known = (message: string) => { const connected = new HomeConnected(ctx, false, SIGNAL(), false, message); connected.placeKnown = true; return connected; };
+  const steps = await look(known("Is the library near the old gate open?"), books("GATE,, library \u{1F511}\u200b;%"), books("old library old gate"), books("lib ra ry"), books("near"), books("\u{1F511}"));
+  expect(steps).toMatchObject(["answered", "answered", "unused", "answered", "unused"].map((outcome) => ({ outcome })));
+  // The answer shows the search as it went out.
+  expect(steps[0]!.input).toEqual({ query: "library gate" });
+  expect(went()).toEqual(["library gate", "library old gate", "near"]);
+  fetched.length = 0;
+  await look(known("서울도서관에서 듄은 빌릴 수 있어? 2026년 전화 010-1234, Dune은 AI가 추천했어"), books("듄 도서관 2026"), books("dune ai"), books("234"), books("201"));
+  expect(went()).toEqual(["도서관 듄 2026", "dune ai"]);
+  fetched.length = 0;
+  await look(known("東京の図書館について"), books("図書館 東京"));
+  expect(went()).toEqual(["東京 図書館"]);
+  // How often it is asked, and which of its items is read, says something as well.
+  fetched.length = 0;
+  const often = known("one two three four five");
+  expect(await look(often, books("one"), read("C1"), books("two"), books("three"), books("four"), books("five"))).toMatchObject(["answered", "answered", "answered", "answered", "unused", "unused"].map((outcome) => ({ outcome })));
+  expect(went()).toEqual(["one", "two", "three"]);
+}, 60_000);
+
+it("has one way from Home to the plugins", () => {
+  const src = join(import.meta.dirname, "."), ways = readdirSync(src).filter((name) => /\.ts$/.test(name) && !/\.test\.ts$/.test(name)).flatMap((name) => (readFileSync(join(src, name), "utf8").match(/\b(?:search|read)Connector\(/g) ?? []).map(() => name));
+  // The two of `app.ts` are the search field on the card of the plugin, where the user types and presses.
+  expect(ways.sort()).toEqual(["app.ts", "app.ts", "pluginRequests.ts", "pluginRequests.ts"]);
+});
 
 it("asks a plugin no more that is off, that has other files now, or that is gone", async () => {
   const list = () => new HomeConnected(ctx, false, SIGNAL()).list.map(({ in: name }) => name), change = (body: object) => call("PATCH", "/api/app-plugins/library", body);
