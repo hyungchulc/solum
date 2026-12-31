@@ -149,6 +149,8 @@ export class FolderSync {
   private readonly options: Required<Options>;
   private current: Promise<void> | undefined;
   private changing: Promise<unknown> = Promise.resolve();
+  /** The key of a folder that this device has left goes beside the rest, because the keychain can wait for the person. */
+  private forgetting: Promise<unknown> = Promise.resolve();
   private closed = false;
   private problem: SyncProblem | undefined;
   private waiting: SyncWait[] = [];
@@ -194,7 +196,7 @@ export class FolderSync {
       this.contents.watch(false);
       this.db.setSetting(SYNC_KEY, next);
     });
-    this.credentials.delete(stored.secret);
+    this.forgetting = Promise.all([this.forgetting, this.credentials.forget(stored.secret).catch((error: Error) => console.error(error.message))]);
     return next;
   }
 
@@ -315,7 +317,7 @@ export class FolderSync {
     if (expects === "new") lost();
     const folder = new SyncFolder(dir), key = await (expects === "new" ? folder.create(passphrase) : folder.open(passphrase));
     const before = this.stored(), known = before?.folder === key.folder, numbers = known ? (await folder.list(before.device)).numbers : [], secret = randomUUID();
-    this.credentials.add(secret, key.identity);
+    await this.credentials.add(secret, key.identity);
     try {
       this.db.transaction(() => {
         refuseWhenOn();
@@ -334,7 +336,7 @@ export class FolderSync {
         this.db.sqlite.exec("INSERT OR IGNORE INTO sync_changed SELECT kind, id FROM sync_items WHERE hash IS NOT NULL");
       });
     } catch (error) {
-      this.credentials.delete(secret);
+      await this.credentials.forget(secret);
       throw error;
     }
     this.problem = undefined;
@@ -347,8 +349,8 @@ export class FolderSync {
     if (!stored) return;
     // At once, and not after what is running: that ends by itself when it sees this.
     this.db.transaction(() => { this.save({ on: false, stopped: undefined }); this.contents.watch(false); });
-    this.credentials.delete(stored.secret);
     [this.problem, this.waiting, this.others] = [undefined, [], 0];
+    await this.credentials.forget(stored.secret);
     await this.current;
     if (remove) await this.oneByOne(() => this.takeFilesAway(stored));
   }
@@ -382,6 +384,7 @@ export class FolderSync {
   async close(): Promise<void> {
     this.closed = true;
     await this.current;
+    await this.forgetting;
   }
 
   /** The state of now, for as long as the yes from the beginning holds. */
@@ -394,7 +397,7 @@ export class FolderSync {
   private async work(): Promise<void> {
     const stored = this.closed ? null : this.stored();
     if (!stored?.on) return;
-    const { run } = stored, folder = new SyncFolder(stored.dir), identity = this.credentials.get(stored.secret);
+    const { run } = stored, folder = new SyncFolder(stored.dir), identity = await this.credentials.get(stored.secret);
     if (!identity) throw told(Error, "The key of the sync folder is not on this device any more. Turn sync off, and join the folder again.");
     const key: SyncKey = { identity, folder: stored.folder }, sum = await folder.keySum();
     if (sum === undefined) throw told(Error, "The sync folder cannot be reached, or its key file is not there. Solum tries again.");

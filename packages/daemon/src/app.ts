@@ -14,7 +14,7 @@ import {
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -73,7 +73,7 @@ import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
-import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
+import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
@@ -457,7 +457,7 @@ export async function createSolumContext(
       endOpenAsks(db);
       ctx.modelDownloads.recall();
       // A restore has no row for them, so nobody could take them away in the settings.
-      try{new ApiKeys(db).tidy();}catch(error){console.error((error as Error).message);}
+      void new ApiKeys(db).tidy().catch((error:Error)=>console.error(error.message));
     }
     return ctx;
   } catch (error) {
@@ -987,6 +987,13 @@ async function seeNotices({ ctx, body }: RouteCall) {
   const notices = new Notices(ctx.db, ctx.memoryHub);
   await notices.markSeen(ids);
   return notices.list();
+}
+
+/** A press of the user after the keychain did not answer. What has waited for it goes on at once. `answered` is false when it still says nothing. */
+async function askKeychainAgain({ ctx }: RouteCall) {
+  const answered = await passwordGate(ctx.db.workspaceDir).tryAgain();
+  if (answered) { ctx.channels.hint(); void ctx.calendars.unlocked(); }
+  return { answered, ...await new Notices(ctx.db, ctx.memoryHub).list() };
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -2426,11 +2433,11 @@ async function switchChannel(call: RouteCall) {
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
-function disconnectChannel(call: RouteCall) {
+async function disconnectChannel(call: RouteCall) {
   const { ctx } = call;
   const id = connectedChannel(call);
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
-  ctx.channels.disconnect(id);
+  await ctx.channels.disconnect(id);
   return { disconnected: id };
 }
 
@@ -2586,6 +2593,21 @@ async function commitMemory({ ctx, body }: RouteCall) {
   const proposal = found((await ctx.memoryHub.listProposals()).find((item) => item.id === id), "Proposal");
   authorizeUserAction(ctx, "memory_commit_upper", proposal.path);
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
+}
+
+function putPageBack({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `${reqString(body, "path")}, back to an earlier version`);
+  return putBack(ctx.memoryHub, body);
+}
+
+function deleteMemoryPage({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `${reqString(body, "path")}, to the trash`);
+  return deletePage(ctx.memoryHub, body);
+}
+
+function forgetPageVersions({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `earlier versions of ${optString(body, "path") ?? "all pages"}, for good`);
+  return forgetVersions({ hub: ctx.memoryHub, db: ctx.db }, body);
 }
 
 async function rejectMemory({ ctx, body }: RouteCall) {
@@ -2909,10 +2931,10 @@ async function signOutMcpServer({ ctx, params }: RouteCall) {
   return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
 }
 
-function removeMcpServer({ ctx, params }: RouteCall) {
+async function removeMcpServer({ ctx, params }: RouteCall) {
   const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
-  return { removed: servers.remove(params[0]!) };
+  return { removed: await servers.remove(params[0]!) };
 }
 
 /** The address of a calendar can be its own key, so the log has only its host. The name at the server is none, and says which account it is. */
@@ -3646,6 +3668,14 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/pages", startsPrograms(({ ctx, query }) => listPages(ctx.memoryHub, reqString(query, "instance")))),
   route("GET", "/api/memory/page", startsPrograms(({ ctx, query }) => readPage(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path")))),
   route("POST", "/api/memory/page", ({ ctx, body }) => savePage(ctx.memoryHub, body)),
+  // Only the user puts a page back, deletes it or removes earlier versions. No tool of an agent leads here, see `memory_rollback` in mcp.ts.
+  route("GET", "/api/memory/versions", startsPrograms(({ ctx, query }) => listVersions(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), optCount(query, "limit")))),
+  route("GET", "/api/memory/versions/one", startsPrograms(({ ctx, query }) => readVersion(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), reqString(query, "revision")))),
+  route("POST", "/api/memory/versions/put-back", putPageBack),
+  route("GET", "/api/memory/versions/forget", startsPrograms(({ ctx, query }) => forgettable({ hub: ctx.memoryHub, db: ctx.db }, reqString(query, "instance"), optString(query, "path")))),
+  route("POST", "/api/memory/versions/forget", forgetPageVersions),
+  route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
+  route("POST", "/api/memory/pages/delete", deleteMemoryPage),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
@@ -3743,6 +3773,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/brief/drop", ({ ctx, body }) => { if (!dropFromBrief(ctx.db, reqString(body, "item"))) throw new InputError("The brief has no such item."); return { dropped: true }; }),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
+  route("POST", "/api/passwords/try-again", startsPrograms(askKeychainAgain)),
   // A window asks before it shows a message about what is due, so that no other window and no later start shows it again.
   route("POST", "/api/notices/claim", ({ ctx, body }) => ({ claimed: new DueReminders(ctx.db).claim(reqString(body, "id")) })),
   route("GET", "/api/harness", harnessState),
@@ -3906,7 +3937,7 @@ async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if (error instanceof IncognitoError) return 409;
+  if (error instanceof IncognitoError || error instanceof PasswordsLocked) return 409;
   if (error instanceof NoSpaceError || isDiskFull(error)) return 507;
   if ([StalePageError, StaleBackupError, StaleImportError, StaleAppPluginError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;

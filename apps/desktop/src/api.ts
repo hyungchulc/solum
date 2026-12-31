@@ -1,4 +1,6 @@
 import type { DashboardSummary } from './components/DashboardSummaryCards'
+import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuthor } from '../../../packages/core/src/memory/versions'
+export type { DeletedPage, PageVersion, VersionAuthor }
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
@@ -530,13 +532,28 @@ export interface MemoryPageList {
   dailyNotes:{date:string;path:string;title:string}[]
   /** Where a new note of a day goes. */
   dailyFolder:string
+  /** Whether Solum keeps earlier versions of these pages, or who looks after them instead. */
+  versions?:'kept'|'plugin'|'elsewhere'
 }
 export interface MemoryPage {
   instance:string; path:string; title:string; layer:MemoryPageOutline['layer']; content:string; readOnly:boolean; listed:boolean
   /** Goes back with a change, so that it reaches only this text. */
   seen:string
+  /** Not a page of a memory that is looked after elsewhere, and none that Solum writes itself. */
+  mayDelete?:boolean
   links:ResolvedMemoryLink[]; backlinks:MemoryBacklink[]; backlinkCount:number
 }
+export interface MemoryPageVersion {
+  instance:string; path:string; revision:string
+  /** Null stands for no page. */
+  before:string|null; now:string|null
+  /** Goes back with `putPageBack` once the user has looked at both texts. */
+  seen:string|null
+  isNow:boolean
+  /** Missing when nobody has the text after this change. */
+  diff?:string
+}
+export type MemoryForgetPlan = ForgetPlan&{instance:string;path?:string;setAside:string[]}
 
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
@@ -663,6 +680,8 @@ export const api = {
   dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
+  /** Answers when the keychain has, which can take as long as the person needs to unlock it. */
+  askKeychainAgain: () => request<NoticeList&{answered:boolean}>('passwords/try-again','POST',{},undefined,ASKED),
   recovery: () => request<{recovery:RecoveryState}>('recovery'),
   setSafeMode: (on:boolean) => request<{recovery:RecoveryState}>('recovery/safe-mode','PUT',{on}),
   seeStop: (id:string,as:'told'|'closed') => request<{recovery:RecoveryState}>('recovery/stop','PUT',{id,as}),
@@ -1117,6 +1136,15 @@ export const api = {
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
   /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
+  pageVersions: (instance:string,path:string,limit:number) => request<PageVersionList&{instance:string}>('memory/versions?'+new URLSearchParams({instance,path,limit:String(limit)}),'GET',undefined,undefined,ASKED),
+  pageVersion: (instance:string,path:string,revision:string) => request<MemoryPageVersion>('memory/versions/one?'+new URLSearchParams({instance,path,revision}),'GET',undefined,undefined,ASKED),
+  /** Without `seen` only when the page is still as that change left it. Otherwise the error has the page as it is now in `page`. */
+  putPageBack: (input:{instance:string;path:string;revision:string;seen?:string|null}) => post<{path:string;revision:string}>('memory/versions/put-back',input),
+  deleteMemoryPage: (input:{instance:string;path:string;seen:string}) => post<{path:string;revision:string}>('memory/pages/delete',input),
+  deletedMemoryPages: (instance:string) => request<{instance:string;pages:DeletedPage[]}>('memory/pages/deleted?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  /** What `forgetPageVersions` would remove for good, of one page or of all. */
+  planForget: (instance:string,path?:string) => request<MemoryForgetPlan>('memory/versions/forget?'+new URLSearchParams({instance,...(path!==undefined&&{path})}),'GET',undefined,undefined,ASKED),
+  forgetPageVersions: (input:{instance:string;path?:string;digest:string}) => post<{versions:number;proposals:number;filesLeft:number}>('memory/versions/forget',input),
   /** With `instance`, only to that connection of the memory. */
   switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),

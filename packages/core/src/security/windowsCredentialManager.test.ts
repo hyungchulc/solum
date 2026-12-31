@@ -67,21 +67,21 @@ let dir: string;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 describe("Windows Credential Manager vault", () => {
-  it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", () => {
+  it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), fake = fakeCredentialManager(), vault = new WindowsCredentialVault(workspace, "credentials", fake.run);
     const accountOf = (name: string) => keychainAccount(workspace, "credentials", name);
     for (const [name, value] of [["token", "synthetic-ascii-token_123"], ["hangul", "한글 비밀 값"], ["lines", "first\nsecond"], ["emoji", "secret 🔐"], ["empty", ""]] as const) {
-      vault.set(name, value);
-      expect(vault.get(name)).toBe(value);
+      await vault.set(name, value);
+      expect(await vault.get(name)).toBe(value);
       expect(readFileSync(entryFile(workspace, accountOf(name)), "utf8")).not.toContain(value || "__never__");
       expect(readEntry(workspace, accountOf(name))).toMatchObject({ createdAt: expect.any(Number) });
       // The credential blob carries only the encoded value, never the plain text of a non-ASCII one.
       const stored = Buffer.from(fake.items.get(targetOf(workspace, name))!, "base64").toString("utf8");
       expect(stored).toMatch(/^v[12]:/);
       expect(Buffer.from(fake.items.get(targetOf(workspace, name))!, "base64").length).toBeLessThanOrEqual(MAX_BLOB);
-      vault.delete(name);
-      expect(vault.get(name)).toBeUndefined();
+      await vault.delete(name);
+      expect(await vault.get(name)).toBeUndefined();
       expect(journal(workspace)).toEqual({});
     }
     // The command line is the same fixed script for every request (base64 of UTF-16LE for -EncodedCommand).
@@ -101,7 +101,7 @@ describe("Windows Credential Manager vault", () => {
     expect(fake.calls.some(({ request }) => request.op === "get" && request.target === "com.solum.credentials/other-app")).toBe(false);
   });
 
-  it("canonicalizes symlinked workspaces, keeps workspaces and folders apart, and refuses oversized values first", () => {
+  it("canonicalizes symlinked workspaces, keeps workspaces and folders apart, and refuses oversized values first", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const real = join(dir, "real-workspace"), alias = join(dir, "alias");
     mkdirSync(real, { recursive: true });
@@ -112,38 +112,38 @@ describe("Windows Credential Manager vault", () => {
     expect(keychainAccount(real, "credentials-mcp", "token")).toMatch(/^[a-f0-9]{24}-credentials-mcp-token$/);
 
     const fake = fakeCredentialManager();
-    new Credentials(real, "credentials", new WindowsCredentialVault(real, "credentials", fake.run)).add("token", "via-real");
-    expect(new Credentials(alias, "credentials", new WindowsCredentialVault(alias, "credentials", fake.run)).get("token")).toBe("via-real");
-    expect(new Credentials(real, "credentials", new WindowsCredentialVault(real, "credentials", fake.run)).get("token")).toBe("via-real");
+    await new Credentials(real, "credentials", new WindowsCredentialVault(real, "credentials", fake.run)).add("token", "via-real");
+    expect(await new Credentials(alias, "credentials", new WindowsCredentialVault(alias, "credentials", fake.run)).get("token")).toBe("via-real");
+    expect(await new Credentials(real, "credentials", new WindowsCredentialVault(real, "credentials", fake.run)).get("token")).toBe("via-real");
     expect(Object.keys(journal(real))).toEqual([keychainAccount(real, "credentials", "token")]);
 
     const bounded = fakeCredentialManager(), vault = new WindowsCredentialVault(real, "credentials", bounded.run);
-    expect(() => vault.set("big", "x".repeat(256 * 1024 + 1))).toThrow(/too long/);
+    await expect(() => vault.set("big", "x".repeat(256 * 1024 + 1))).rejects.toThrow(/too long/);
     expect(bounded.calls).toHaveLength(0);
   });
 
-  it("keeps a value longer than a credential blob encrypted in a file that only the credential opens", () => {
+  it("keeps a value longer than a credential blob encrypted in a file that only the credential opens", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), fake = fakeCredentialManager(), vault = new WindowsCredentialVault(workspace, "credentials-mcp", fake.run), folder = entryDir(workspace, "credentials-mcp");
     const accountOf = (name: string) => keychainAccount(workspace, "credentials-mcp", name);
     const long = JSON.stringify({ access: "synthetic-access-".repeat(900), refresh: "갱신".repeat(400) });
     // Exactly the longest `v1:` value that still fits into a generic credential blob.
     const fits = "a".repeat(MAX_BLOB - 3), over = "a".repeat(MAX_BLOB - 2);
-    vault.set("fits", fits);
+    await vault.set("fits", fits);
     expect(Buffer.from(fake.items.get(targetOf(workspace, "fits", "credentials-mcp"))!, "base64").toString("utf8")).toBe("v1:" + fits);
     expect(sealedFiles(workspace, "credentials-mcp")).toEqual([]);
-    vault.set("over", over);
+    await vault.set("over", over);
     expect(sealedFiles(workspace, "credentials-mcp")).toEqual([expect.stringMatching(new RegExp(`^${accountOf("over")}\\.[0-9a-f]{16}\\.sealed$`))]);
-    expect([vault.get("fits"), vault.get("over")]).toEqual([fits, over]);
+    expect([await vault.get("fits"), await vault.get("over")]).toEqual([fits, over]);
 
     // A long value, larger than a blob and with text that is not printable ASCII, is sealed too.
-    vault.set("tokens", long);
-    expect(vault.get("tokens")).toBe(long);
+    await vault.set("tokens", long);
+    expect(await vault.get("tokens")).toBe(long);
     for (const value of [long, "x".repeat(9000)]) {
-      vault.set("tokens", value);
-      expect(vault.get("tokens")).toBe(value);
+      await vault.set("tokens", value);
+      expect(await vault.get("tokens")).toBe(value);
     }
-    vault.set("tokens", long);
+    await vault.set("tokens", long);
     const sealedName = readdirSync(folder).find((file) => file.startsWith(accountOf("tokens")) && file.endsWith(".sealed"))!;
     const sealedPath = join(folder, sealedName);
     expect(statSync(sealedPath).mode & 0o777).toBe(0o600);
@@ -160,48 +160,48 @@ describe("Windows Credential Manager vault", () => {
     expect(sealedNames[1]).toMatch(new RegExp(`^${accountOf("tokens")}\\.[0-9a-f]{16}\\.sealed$`));
 
     // A changed file, and the one of another item, are refused and not taken for something else.
-    vault.set("other", long + " ");
+    await vault.set("other", long + " ");
     const good = readFileSync(sealedPath), bad = Buffer.from(good);
     bad[bad.length - 1]! ^= 1;
     const otherSealed = join(folder, readdirSync(folder).find((file) => file.startsWith(accountOf("other")) && file.endsWith(".sealed"))!);
     for (const file of [bad, good.subarray(0, 20), Buffer.alloc(0), readFileSync(otherSealed)]) {
       writeFileSync(sealedPath, file);
-      expect(() => vault.get("tokens")).toThrow("not one that Solum saved");
+      await expect(() => vault.get("tokens")).rejects.toThrow("not one that Solum saved");
     }
     writeFileSync(sealedPath, good);
-    expect(vault.get("tokens")).toBe(long);
+    expect(await vault.get("tokens")).toBe(long);
     // A short one in its place, removing it, and what a crash has left take the file along.
-    vault.set("tokens", "short");
-    expect([vault.get("tokens"), existsSync(sealedPath)]).toEqual(["short", false]);
-    vault.tidy([], new Date(Date.now() + 1000));
-    expect([sealedFiles(workspace, "credentials-mcp").length, vault.get("other")]).toEqual([0, undefined]);
-    vault.set("tokens", long); vault.delete("tokens");
+    await vault.set("tokens", "short");
+    expect([await vault.get("tokens"), existsSync(sealedPath)]).toEqual(["short", false]);
+    await vault.tidy([], new Date(Date.now() + 1000));
+    expect([sealedFiles(workspace, "credentials-mcp").length, await vault.get("other")]).toEqual([0, undefined]);
+    await vault.set("tokens", long); await vault.delete("tokens");
     expect([sealedFiles(workspace, "credentials-mcp"), fake.items.has(targetOf(workspace, "tokens", "credentials-mcp"))]).toEqual([[], false]);
   });
 
-  it("fails closed on Credential Manager errors, a foreign or malformed item, a damaged index entry, and a save that does not read back", () => {
+  it("fails closed on Credential Manager errors, a foreign or malformed item, a damaged index entry, and a save that does not read back", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace");
     const account = keychainAccount(workspace, "credentials", "token"), target = targetOf(workspace, "token");
 
     const failing = fakeCredentialManager();
     failing.setFailGet(true);
-    expect(() => new WindowsCredentialVault(workspace, "credentials", failing.run).get("token")).toThrow(/cannot be read from Windows Credential Manager/);
+    await expect(() => new WindowsCredentialVault(workspace, "credentials", failing.run).get("token")).rejects.toThrow(/cannot be read from Windows Credential Manager/);
 
     for (const raw of ["something-else", "v2:???", "v2:YR==", "v2:YQ", "v1:bad\u0001", "v3:0123456789abcdef:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy="]) {
       const foreign = fakeCredentialManager();
       foreign.items.set(target, Buffer.from(raw, "utf8").toString("base64"));
-      expect(() => new WindowsCredentialVault(workspace, "credentials", foreign.run).get("token")).toThrow(/not one that Solum saved/);
+      await expect(() => new WindowsCredentialVault(workspace, "credentials", foreign.run).get("token")).rejects.toThrow(/not one that Solum saved/);
     }
 
     const ignoresWrite = fakeCredentialManager();
     ignoresWrite.setIgnoreSet(true);
-    expect(() => new WindowsCredentialVault(workspace, "credentials", ignoresWrite.run).set("token", "value")).toThrow(/could not be saved/);
+    await expect(() => new WindowsCredentialVault(workspace, "credentials", ignoresWrite.run).set("token", "value")).rejects.toThrow(/could not be saved/);
     expect(ignoresWrite.calls.filter(({ request }) => request.op === "get").length).toBe(1);
 
     const deleteBroken = fakeCredentialManager();
     deleteBroken.setFailDelete(true);
-    expect(() => new WindowsCredentialVault(workspace, "credentials", deleteBroken.run).delete("token")).toThrow(/could not be removed/);
+    await expect(() => new WindowsCredentialVault(workspace, "credentials", deleteBroken.run).delete("token")).rejects.toThrow(/could not be removed/);
 
     // A delete that reports success while the item is still there is not trusted.
     const deleteLies = fakeCredentialManager();
@@ -211,16 +211,16 @@ describe("Windows Credential Manager vault", () => {
       if (request.op === "delete") return { status: 0, stdout: JSON.stringify({ ok: true, deleted: true }), stderr: "" };
       return deleteLies.run(args, input);
     };
-    expect(() => new WindowsCredentialVault(workspace, "credentials", lyingRun).delete("token")).toThrow(/could not be removed/);
+    await expect(() => new WindowsCredentialVault(workspace, "credentials", lyingRun).delete("token")).rejects.toThrow(/could not be removed/);
     expect(Object.keys(journal(workspace, "credentials"))).toEqual([account]);
 
     const missing = fakeCredentialManager();
-    expect(() => new WindowsCredentialVault(workspace, "credentials", missing.run).delete("token")).not.toThrow();
+    await new WindowsCredentialVault(workspace, "credentials", missing.run).delete("token");
 
     const unreachable: PowerShellRun = () => ({ status: 1, stdout: "", stderr: "powershell failed" });
-    expect(() => new WindowsCredentialVault(workspace, "credentials", unreachable).get("token")).toThrow(/cannot be read from Windows Credential Manager/);
+    await expect(() => new WindowsCredentialVault(workspace, "credentials", unreachable).get("token")).rejects.toThrow(/cannot be read from Windows Credential Manager/);
     const noisy: PowerShellRun = (args, input) => ({ ...fakeCredentialManager().run(args, input), stderr: "a warning" });
-    expect(() => new WindowsCredentialVault(workspace, "credentials", noisy).set("token", "value")).toThrow(/could not be saved/);
+    await expect(() => new WindowsCredentialVault(workspace, "credentials", noisy).set("token", "value")).rejects.toThrow(/could not be saved/);
 
     // A damaged entry fails closed for that item and is left untouched by tidy; other names are not blocked.
     const corruptAccount = keychainAccount(workspace, "credentials", "orphan");
@@ -229,62 +229,62 @@ describe("Windows Credential Manager vault", () => {
     const fake = fakeCredentialManager();
     fake.items.set(targetOf(workspace, "orphan"), "v1:old");
     const vault = new WindowsCredentialVault(workspace, "credentials", fake.run);
-    expect(() => vault.set("orphan", "value")).toThrow(/index cannot be read/);
-    expect(() => vault.get("orphan")).toThrow(/index cannot be read/);
-    vault.tidy([], new Date(Date.now() + 60_000));
+    await expect(() => vault.set("orphan", "value")).rejects.toThrow(/index cannot be read/);
+    await expect(() => vault.get("orphan")).rejects.toThrow(/index cannot be read/);
+    await vault.tidy([], new Date(Date.now() + 60_000));
     expect(fake.items.size).toBe(1);
     expect(readFileSync(entryFile(workspace, corruptAccount), "utf8")).toBe("{not json");
-    vault.set("new", "value");
+    await vault.set("new", "value");
     expect(fake.items.size).toBe(2);
     expect(readEntry(workspace, keychainAccount(workspace, "credentials", "new"))).toMatchObject({ createdAt: expect.any(Number) });
   });
 
-  it("keeps the previous password and its sealed file when a save fails", () => {
+  it("keeps the previous password and its sealed file when a save fails", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), fake = fakeCredentialManager(), vault = new WindowsCredentialVault(workspace, "credentials", fake.run);
-    vault.set("token", "first");
+    await vault.set("token", "first");
     fake.setFailSet(true);
-    expect(() => vault.set("token", "second")).toThrow(/could not be saved/);
+    await expect(() => vault.set("token", "second")).rejects.toThrow(/could not be saved/);
     fake.setFailSet(false);
-    expect(vault.get("token")).toBe("first");
+    expect(await vault.get("token")).toBe("first");
 
     const long = "long-value-".repeat(400), longer = "longer-value-".repeat(400);
-    vault.set("tokens", long);
+    await vault.set("tokens", long);
     const before = sealedFiles(workspace);
     expect(before).toHaveLength(1);
     fake.setFailSet(true);
-    expect(() => vault.set("tokens", longer)).toThrow(/could not be saved/);
+    await expect(() => vault.set("tokens", longer)).rejects.toThrow(/could not be saved/);
     fake.setFailSet(false);
-    expect(vault.get("tokens")).toBe(long);
+    expect(await vault.get("tokens")).toBe(long);
     expect(sealedFiles(workspace)).toEqual(before);
 
     // A save that cannot be read back removes the new sealed file it wrote and keeps the old one.
-    vault.set("tokens", long);
+    await vault.set("tokens", long);
     const after = sealedFiles(workspace);
     const ignoresWrite = fakeCredentialManager();
     ignoresWrite.items.set(targetOf(workspace, "tokens"), fake.items.get(targetOf(workspace, "tokens"))!);
     ignoresWrite.setIgnoreSet(true);
     const failingVault = new WindowsCredentialVault(workspace, "credentials", ignoresWrite.run);
-    expect(() => failingVault.set("tokens", longer)).toThrow(/could not be saved/);
+    await expect(() => failingVault.set("tokens", longer)).rejects.toThrow(/could not be saved/);
     expect(sealedFiles(workspace)).toEqual(after);
-    expect(vault.get("tokens")).toBe(long);
+    expect(await vault.get("tokens")).toBe(long);
   });
 
-  it("takes away only old, unused items this vault wrote, never other credentials", () => {
+  it("takes away only old, unused items this vault wrote, never other credentials", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace");
     let clock = Date.parse("2026-12-29T00:00:00Z");
     const fake = fakeCredentialManager(), vault = new WindowsCredentialVault(workspace, "credentials", fake.run, () => clock);
     const account = (name: string) => keychainAccount(workspace, "credentials", name);
-    vault.set("orphan", "left by a crash");
-    vault.set("live", "still used");
+    await vault.set("orphan", "left by a crash");
+    await vault.set("live", "still used");
     clock += 2 * 60 * 60 * 1000;
-    vault.set("new-orphan", "just saved");
+    await vault.set("new-orphan", "just saved");
     // Other credentials in the same store, including another workspace's item and an app that is not Solum, are not in our index.
     const otherWorkspace = targetOf(join(dir, "other"), "orphan");
     fake.items.set(otherWorkspace, Buffer.from("v1:other-workspace").toString("base64"));
     fake.items.set("other-app", Buffer.from("v1:not-solum").toString("base64"));
-    vault.tidy(["live"], new Date(clock - 60 * 60 * 1000));
+    await vault.tidy(["live"], new Date(clock - 60 * 60 * 1000));
     expect(fake.items.has(targetOf(workspace, "orphan"))).toBe(false);
     expect(fake.items.has(targetOf(workspace, "live"))).toBe(true);
     expect(fake.items.has(targetOf(workspace, "new-orphan"))).toBe(true);
@@ -295,22 +295,22 @@ describe("Windows Credential Manager vault", () => {
     expect(fake.calls.some(({ request }) => request.op === "list" || request.op === "enumerate")).toBe(false);
   });
 
-  it("keeps an item in the index when removal fails and tries again next time", () => {
+  it("keeps an item in the index when removal fails and tries again next time", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), fake = fakeCredentialManager(), vault = new WindowsCredentialVault(workspace, "credentials", fake.run);
-    vault.set("orphan", "left");
+    await vault.set("orphan", "left");
     const account = keychainAccount(workspace, "credentials", "orphan");
     fake.setFailDelete(true);
-    vault.tidy([], new Date(Date.now() + 60_000));
+    await vault.tidy([], new Date(Date.now() + 60_000));
     expect(fake.items.has(targetOf(workspace, "orphan"))).toBe(true);
     expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
     fake.setFailDelete(false);
-    vault.tidy([], new Date(Date.now() + 60_000));
+    await vault.tidy([], new Date(Date.now() + 60_000));
     expect(fake.items.has(targetOf(workspace, "orphan"))).toBe(false);
     expect(journal(workspace)).toEqual({});
   });
 
-  it.skipIf(process.platform === "win32")("fails closed when the index folder or its base was replaced by a link", () => {
+  it.skipIf(process.platform === "win32")("fails closed when the index folder or its base was replaced by a link", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), elsewhere = join(dir, "elsewhere"), fake = fakeCredentialManager();
     mkdirSync(workspace, { recursive: true });
@@ -318,47 +318,47 @@ describe("Windows Credential Manager vault", () => {
     symlinkSync(elsewhere, join(workspace, ".solum-keyring"));
     expect(hasCredentialManagerIndex(workspace, "credentials")).toBe(true);
     const vault = new WindowsCredentialVault(workspace, "credentials", fake.run);
-    expect(() => vault.set("token", "value")).toThrow(/index cannot be read/);
-    expect(() => vault.get("token")).toThrow(/index cannot be read/);
+    await expect(() => vault.set("token", "value")).rejects.toThrow(/index cannot be read/);
+    await expect(() => vault.get("token")).rejects.toThrow(/index cannot be read/);
     expect(fake.calls).toHaveLength(0);
   });
 });
 
 describe("Credentials with the Windows Credential Manager vault", () => {
-  it("stores in the store, cleans up old unused items through removeUnused, and leaves no password file in the workspace", () => {
+  it("stores in the store, cleans up old unused items through removeUnused, and leaves no password file in the workspace", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), fake = fakeCredentialManager();
     const vault = new WindowsCredentialVault(workspace, "credentials", fake.run), credentials = new Credentials(workspace, "credentials", vault);
-    credentials.add("messenger-token", "synthetic-secret-value");
-    expect(credentials.get("messenger-token")).toBe("synthetic-secret-value");
+    await credentials.add("messenger-token", "synthetic-secret-value");
+    expect(await credentials.get("messenger-token")).toBe("synthetic-secret-value");
     expect(existsSync(join(workspace, "credentials"))).toBe(false);
     expect(fake.items.size).toBe(1);
     expect(readFileSync(entryFile(workspace, keychainAccount(workspace, "credentials", "messenger-token")), "utf8")).not.toContain("synthetic-secret-value");
-    credentials.removeUnused([]);
+    await credentials.removeUnused([]);
     expect(fake.items.size).toBe(1); // new, kept until it is older than the grace time
-    vault.tidy([], new Date(Date.now() + 2 * 60 * 60 * 1000));
+    await vault.tidy([], new Date(Date.now() + 2 * 60 * 60 * 1000));
     expect(fake.items.size).toBe(0);
     // An entry written two hours ago is removed by removeUnused when the database no longer refers to it.
     const oldVault = new WindowsCredentialVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000);
-    new Credentials(workspace, "credentials", oldVault).add("orphan", "left by a crash");
+    await new Credentials(workspace, "credentials", oldVault).add("orphan", "left by a crash");
     expect(fake.items.size).toBe(1);
-    credentials.removeUnused([]);
+    await credentials.removeUnused([]);
     expect(fake.items.size).toBe(0);
-    credentials.add("messenger-token", "synthetic-secret-value");
-    credentials.delete("messenger-token");
-    expect(credentials.get("messenger-token")).toBeUndefined();
+    await credentials.add("messenger-token", "synthetic-secret-value");
+    await credentials.delete("messenger-token");
+    expect(await credentials.get("messenger-token")).toBeUndefined();
     expect(fake.items.size).toBe(0);
   });
 
-  it("moves a password saved as a file into the Credential Manager on first read, and keeps the file when the save fails", () => {
+  it("moves a password saved as a file into the Credential Manager on first read, and keeps the file when the save fails", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const workspace = join(dir, "workspace"), fake = fakeCredentialManager(), file = join(workspace, "credentials", "old-token");
     mkdirSync(join(workspace, "credentials"), { recursive: true, mode: 0o700 });
     writeFileSync(file, "legacy-secret", { mode: 0o600 });
     const credentials = new Credentials(workspace, "credentials", new WindowsCredentialVault(workspace, "credentials", fake.run));
-    expect(credentials.get("old-token")).toBe("legacy-secret");
+    expect(await credentials.get("old-token")).toBe("legacy-secret");
     expect(existsSync(file)).toBe(false);
-    expect(credentials.get("old-token")).toBe("legacy-secret");
+    expect(await credentials.get("old-token")).toBe("legacy-secret");
     expect([...fake.items.values()]).toEqual([Buffer.from("v1:legacy-secret").toString("base64")]);
     expect(journal(workspace)[keychainAccount(workspace, "credentials", "old-token")]?.createdAt).toBeTypeOf("number");
 
@@ -368,30 +368,30 @@ describe("Credentials with the Windows Credential Manager vault", () => {
     const failing = fakeCredentialManager();
     failing.setFailSet(true);
     const second = new Credentials(workspace, "credentials-mcp", new WindowsCredentialVault(workspace, "credentials-mcp", failing.run));
-    expect(() => second.get("other-token")).toThrow(/could not be saved/);
+    await expect(() => second.get("other-token")).rejects.toThrow(/could not be saved/);
     expect(readFileSync(join(other, "other-token"), "utf8")).toBe("kept-until-saved");
   });
 
-  it("replaces a legacy file when adding, fails closed, and uses files only off Windows or under test", () => {
+  it("replaces a legacy file when adding, fails closed, and uses files only off Windows or under test", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const fake = fakeCredentialManager(), workspace = join(dir, "workspace");
     mkdirSync(join(workspace, "credentials"), { recursive: true, mode: 0o700 });
     writeFileSync(join(workspace, "credentials", "token"), "old", { mode: 0o600 });
     const credentials = new Credentials(workspace, "credentials", new WindowsCredentialVault(workspace, "credentials", fake.run));
-    credentials.add("token", "new value");
-    expect(credentials.get("token")).toBe("new value");
+    await credentials.add("token", "new value");
+    expect(await credentials.get("token")).toBe("new value");
     expect(existsSync(join(workspace, "credentials", "token"))).toBe(false);
 
     const failing = fakeCredentialManager();
     failing.setFailSet(true);
     const failingCredentials = new Credentials(workspace, "credentials-mcp", new WindowsCredentialVault(workspace, "credentials-mcp", failing.run));
-    expect(() => failingCredentials.add("token", "secret")).toThrow(/could not be saved/);
+    await expect(() => failingCredentials.add("token", "secret")).rejects.toThrow(/could not be saved/);
     expect(existsSync(join(workspace, "credentials-mcp", "token"))).toBe(false);
 
     // Without a vault the private file is used as before.
     const file = new Credentials(workspace, "credentials-file");
-    file.add("token", "file-secret");
-    expect(file.get("token")).toBe("file-secret");
+    await file.add("token", "file-secret");
+    expect(await file.get("token")).toBe("file-secret");
     expect(readFileSync(join(workspace, "credentials-file", "token"), "utf8")).toBe("file-secret");
   });
 });
@@ -405,73 +405,73 @@ describe("choosing the Credential Manager on Windows", () => {
     return path;
   };
 
-  it("probes through Windows PowerShell and reads nothing but a clean ping answer", () => {
+  it("probes through Windows PowerShell and reads nothing but a clean ping answer", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const root = join(dir, "Windows"), env = { SystemRoot: root };
     expect(findPowerShell(env)).toBeUndefined();
-    expect(credentialManagerAvailable(env)).toBe(false);
+    expect(await credentialManagerAvailable(env)).toBe(false);
     const tool = rootWithPowerShell(root);
     expect(findPowerShell(env)).toBe(tool);
     expect(findPowerShell({})).toBeUndefined();
     expect(findPowerShell({ windir: root })).toBe(tool);
 
     const fake = fakeCredentialManager();
-    expect(credentialManagerAvailable(env, fake.run)).toBe(true);
+    expect(await credentialManagerAvailable(env, fake.run)).toBe(true);
     expect(fake.calls[0]!.request).toEqual({ op: "ping" });
     expect(fake.calls[0]!.args.slice(0, 6)).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
     // A message on stderr, a failed exit, an unreadable answer or a wrong answer is not a usable Credential Manager.
     fake.setStderrOnPing(true);
-    expect(credentialManagerAvailable(env, fake.run)).toBe(false);
+    expect(await credentialManagerAvailable(env, fake.run)).toBe(false);
     fake.setStderrOnPing(false);
     fake.setBrokenStdout(true);
-    expect(credentialManagerAvailable(env, fake.run)).toBe(false);
-    expect(credentialManagerAvailable(env, () => ({ status: 1, stdout: JSON.stringify({ ok: false, code: 5, message: "denied" }), stderr: "" }))).toBe(false);
-    expect(credentialManagerAvailable(env, () => ({ status: 0, stdout: JSON.stringify({ ok: true, op: "other" }), stderr: "" }))).toBe(false);
-    expect(credentialManagerAvailable(env, () => ({ status: 1, stdout: "", stderr: "" }))).toBe(false);
-    expect(credentialManagerAvailable(env, () => ({ status: 0, stdout: JSON.stringify({ ok: true, op: "ping" }), stderr: "" }))).toBe(true);
+    expect(await credentialManagerAvailable(env, fake.run)).toBe(false);
+    expect(await credentialManagerAvailable(env, () => ({ status: 1, stdout: JSON.stringify({ ok: false, code: 5, message: "denied" }), stderr: "" }))).toBe(false);
+    expect(await credentialManagerAvailable(env, () => ({ status: 0, stdout: JSON.stringify({ ok: true, op: "other" }), stderr: "" }))).toBe(false);
+    expect(await credentialManagerAvailable(env, () => ({ status: 1, stdout: "", stderr: "" }))).toBe(false);
+    expect(await credentialManagerAvailable(env, () => ({ status: 0, stdout: JSON.stringify({ ok: true, op: "ping" }), stderr: "" }))).toBe(true);
   });
 
-  it("returns a WindowsCredentialVault only on Windows with a reachable store, keeps files under test or on request, and stays on the store after a restart", () => {
+  it("returns a WindowsCredentialVault only on Windows with a reachable store, keeps files under test or on request, and stays on the store after a restart", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-credmgr-"));
     const root = join(dir, "Windows"), env = { SystemRoot: root };
     rootWithPowerShell(root);
     const workspace = join(dir, "workspace");
     const fake = fakeCredentialManager();
-    const vault = systemVault(workspace, "credentials", "win32", env, fake.run);
+    const vault = await systemVault(workspace, "credentials", "win32", env, fake.run);
     expect(vault).toBeInstanceOf(WindowsCredentialVault);
-    expect(systemVault(workspace, "credentials", "win32", { ...env, SOLUM_CREDENTIALS: "file" }, fake.run)).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "win32", { ...env, NODE_ENV: "test" }, fake.run)).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "win32", { ...env, VITEST: "true" }, fake.run)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", { ...env, SOLUM_CREDENTIALS: "file" }, fake.run)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", { ...env, NODE_ENV: "test" }, fake.run)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", { ...env, VITEST: "true" }, fake.run)).toBeUndefined();
     // No Windows PowerShell: a fresh workspace keeps files, as on a headless Linux system.
-    expect(systemVault(workspace, "credentials", "win32", {}, fake.run)).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "win32", { PATH: dir }, fake.run)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", {}, fake.run)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", { PATH: dir }, fake.run)).toBeUndefined();
     // The other platforms are unaffected.
-    expect(systemVault(workspace, "credentials", "win32", env, () => ({ status: 0, stdout: JSON.stringify({ ok: true, op: "ping" }), stderr: "" }))).toBeInstanceOf(WindowsCredentialVault);
-    expect(systemVault(workspace, "credentials", "linux", env, fake.run)).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "darwin", env, fake.run)).toBeInstanceOf(Object);
+    expect(await systemVault(workspace, "credentials", "win32", env, () => ({ status: 0, stdout: JSON.stringify({ ok: true, op: "ping" }), stderr: "" }))).toBeInstanceOf(WindowsCredentialVault);
+    expect(await systemVault(workspace, "credentials", "linux", env, fake.run)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "darwin", env, fake.run)).toBeInstanceOf(Object);
 
     // First start: the store works and one token is saved there (its index entry exists).
     const credentials = new Credentials(workspace, "credentials", vault!);
-    credentials.add("token", "stored-in-store");
+    await credentials.add("token", "stored-in-store");
     const account = keychainAccount(workspace, "credentials", "token");
     expect(journal(workspace)[account]).toBeDefined();
     expect(hasCredentialManagerIndex(workspace, "credentials")).toBe(true);
     expect(hasCredentialManagerIndex(join(dir, "fresh"), "credentials")).toBe(false);
     // Next start: the probe fails (Windows PowerShell missing or broken), but the folder already used the store.
     const down: PowerShellRun = () => ({ status: 1, stdout: "", stderr: "powershell failed" });
-    expect(credentialManagerAvailable(env, down)).toBe(false);
-    const stuck = systemVault(workspace, "credentials", "win32", env, down);
+    expect(await credentialManagerAvailable(env, down)).toBe(false);
+    const stuck = await systemVault(workspace, "credentials", "win32", env, down);
     expect(stuck).toBeInstanceOf(WindowsCredentialVault);
     // It fails closed: no missing token, no plaintext replacement and no "removed" answer while the item stays.
     const closed = new Credentials(workspace, "credentials", stuck);
-    expect(() => closed.get("token")).toThrow(/Windows Credential Manager/);
-    expect(() => closed.add("token", "new-plaintext")).toThrow(/Windows Credential Manager/);
+    await expect(() => closed.get("token")).rejects.toThrow(/Windows Credential Manager/);
+    await expect(() => closed.add("token", "new-plaintext")).rejects.toThrow(/Windows Credential Manager/);
     expect(existsSync(join(workspace, "credentials", "token"))).toBe(false);
-    expect(() => closed.delete("token")).toThrow(/Windows Credential Manager/);
+    await expect(() => closed.delete("token")).rejects.toThrow(/Windows Credential Manager/);
     expect(journal(workspace)[account]).toBeDefined();
     expect(fake.items.get(targetOf(workspace, "token"))).toBe(Buffer.from("v1:stored-in-store").toString("base64"));
     // The explicit file choice and a folder that never used the store still keep files when it is not reachable.
-    expect(systemVault(workspace, "credentials", "win32", { ...env, SOLUM_CREDENTIALS: "file" }, down)).toBeUndefined();
-    expect(systemVault(workspace, "credentials-mcp", "win32", env, down)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", { ...env, SOLUM_CREDENTIALS: "file" }, down)).toBeUndefined();
+    expect(await systemVault(workspace, "credentials-mcp", "win32", env, down)).toBeUndefined();
   });
 });

@@ -35,7 +35,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const calendarRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/calendar"));
 
 async function connectCalendar(): Promise<void> {
@@ -202,7 +202,7 @@ describe("connection broker Calendar reads and audit (#521)", () => {
     });
     const listCall = calendarRequests().find((request) => request.url.pathname === "/calendar/v3/users/me/calendarList")!;
     expect(listCall.url.searchParams.get("maxResults")).toBe("5");
-    expect(listCall.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(listCall.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const events = await broker.connectionsCall(call({ capability: undefined, action: "listEvents", input: { calendarId: "primary", timeMin: "2026-12-30T00:00:00Z", maxResults: 2 } }));
     expect(events.allowed).toBe(true);
@@ -238,7 +238,7 @@ describe("connection broker Calendar reads and audit (#521)", () => {
     const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_grants").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["BODY-SECRET-9f3a", "guest.secret@example.com", "Guest Secret", "Planning meeting", "Room 1", "Team Calendar", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET, "attacker@example.com"]) {
       expect(stored).not.toContain(secret);
     }
@@ -255,6 +255,6 @@ describe("connection broker Calendar reads and audit (#521)", () => {
     expect(pickle.available).toEqual([expect.objectContaining({ serviceId: "calendar", capabilities: ["read"], scopes: [EVENTS_SCOPE, LIST_SCOPE] })]);
     const everything = JSON.stringify(pickle);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
+    expect(everything).not.toContain((await tokensOf())!.access);
   });
 });
