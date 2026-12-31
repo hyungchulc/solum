@@ -29,6 +29,10 @@ const CAPTURE: &str = "tray-capture";
 const NOTE: &str = "tray-note";
 #[cfg(target_os = "macos")]
 const CAPTURE_ONCE: &str = "tray-capture-one-window";
+const UPDATES: &str = "tray-updates";
+/// The same in the menu of the app, right below what it says about itself.
+#[cfg(target_os = "macos")]
+const APP_UPDATES: &str = "app-updates";
 const QUIT: &str = "tray-quit";
 const POLL: Duration = Duration::from_secs(2);
 const HTTP_TIMEOUT: Duration = Duration::from_millis(800);
@@ -46,6 +50,7 @@ pub struct TrayLabels {
     pub note: String,
     pub pause: String,
     pub resume: String,
+    pub updates: String,
     pub quit: String,
 }
 
@@ -131,6 +136,7 @@ pub struct TrayLabelInput {
     note: String,
     pause: String,
     resume: String,
+    updates: String,
     quit: String,
 }
 
@@ -291,6 +297,17 @@ impl TrayLabels {
                 "Reprendre la capture",
                 "Aufnahme fortsetzen",
             ]),
+            updates: text([
+                "Check for updates",
+                "업데이트 확인",
+                "アップデートを確認",
+                "检查更新",
+                "檢查更新",
+                "Buscar actualizaciones",
+                "Buscar atualizações",
+                "Rechercher des mises à jour",
+                "Nach Updates suchen",
+            ]),
             quit: text([
                 "Quit Solum",
                 "Solum 종료",
@@ -317,6 +334,7 @@ impl TrayLabels {
             note: input.note,
             pause: input.pause,
             resume: input.resume,
+            updates: input.updates,
             quit: input.quit,
         };
         let fields = [
@@ -330,6 +348,7 @@ impl TrayLabels {
             &labels.note,
             &labels.pause,
             &labels.resume,
+            &labels.updates,
             &labels.quit,
         ];
         fields
@@ -600,6 +619,9 @@ struct TrayMenu {
     capture: MenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
     capture_once: Option<MenuItem<tauri::Wry>>,
+    updates: MenuItem<tauri::Wry>,
+    #[cfg(target_os = "macos")]
+    app_updates: Option<MenuItem<tauri::Wry>>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -628,6 +650,8 @@ fn build_menu(
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let updates = MenuItem::with_id(app, UPDATES, &labels.updates, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
     let quit = MenuItem::with_id(app, QUIT, &labels.quit, true, None::<&str>)
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
@@ -646,9 +670,9 @@ fn build_menu(
     } else { None };
     #[cfg(target_os = "macos")]
     let menu = if let Some(once) = &capture_once {
-        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, once, &separator, &quit])
+        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, once, &separator, &updates, &quit])
     } else {
-        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
+        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &updates, &quit])
     }.map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
     let note = MenuItem::with_id(app, NOTE, &labels.note, true, None::<&str>)
@@ -658,7 +682,7 @@ fn build_menu(
     let menu = Menu::with_items(
         app,
         &[
-            &status, &separator, &open, &timeline, &note, &separator, &quit,
+            &status, &separator, &open, &timeline, &note, &separator, &updates, &quit,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -673,9 +697,21 @@ fn build_menu(
             capture,
             #[cfg(target_os = "macos")]
             capture_once,
+            updates,
+            #[cfg(target_os = "macos")]
+            app_updates: app_menu_item(app, labels),
             quit,
         },
     ))
+}
+
+/// In the menu with the name of the app at the top of the screen. The rest of that menu is what Tauri makes.
+#[cfg(target_os = "macos")]
+fn app_menu_item(app: &tauri::AppHandle, labels: &TrayLabels) -> Option<MenuItem<tauri::Wry>> {
+    let first = app.menu()?.items().ok()?.into_iter().next()?;
+    let item = MenuItem::with_id(app, APP_UPDATES, &labels.updates, true, None::<&str>).ok()?;
+    first.as_submenu()?.insert(&item, 1).ok()?;
+    Some(item)
 }
 
 fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
@@ -689,6 +725,11 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     #[cfg(target_os = "macos")]
     if let Some(once) = &menu.capture_once {
         let _ = once.set_enabled(snapshot.reachable && snapshot.capture_enabled);
+    }
+    let _ = menu.updates.set_text(&labels.updates);
+    #[cfg(target_os = "macos")]
+    if let Some(updates) = &menu.app_updates {
+        let _ = updates.set_text(&labels.updates);
     }
     let _ = menu.quit.set_text(&labels.quit);
 }
@@ -825,8 +866,19 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             show_main(app);
             crate::managed_daemon::capture_once_from_tray(app, workspace, system_locale());
         }
+        UPDATES => check_for_updates(app),
+        #[cfg(target_os = "macos")]
+        APP_UPDATES => check_for_updates(app),
         QUIT => app.exit(0),
         _ => {}
+    }
+}
+
+/// The window shows what comes of it, so the page asks as its own button does.
+fn check_for_updates(app: &tauri::AppHandle) {
+    show_main(app);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.eval("window.dispatchEvent(new Event('solum:check-updates'))");
     }
 }
 
@@ -988,6 +1040,7 @@ mod tests {
         assert_eq!(TrayLabels::fallback("es").quit, "Salir de Solum");
         assert_eq!(TrayLabels::fallback("pt-BR").quit, "Encerrar o Solum");
         assert_eq!(TrayLabels::fallback("fr").timeline, "Ouvrir la chronologie");
+        assert_eq!(TrayLabels::fallback("ko").updates, "업데이트 확인");
         assert_eq!(TrayLabels::fallback("de").pause, "Aufnahme pausieren");
         assert_eq!(TrayLabels::fallback("sv").timeline, "Open Timeline");
         assert_eq!(TrayLabels::fallback("en").pause, "Pause capture");
@@ -1029,6 +1082,7 @@ mod tests {
             note: "Write a note or a task".into(),
             pause: "Pause capture".into(),
             resume: "Resume capture".into(),
+            updates: "Check for updates".into(),
             quit: "Quit Solum".into(),
         };
         assert!(TrayLabels::from_input(blank).is_none());
