@@ -7,7 +7,7 @@ import { initializeI18n } from './i18n'
 import { readQrCode } from './qrReader'
 import { WorkspaceApi } from './workspace'
 
-const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],wishes:[],devices:[]}
+const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0,questions:50,awake:false,asked:0},waiting:[],wishes:[],devices:[]}
 const open:DevicesState = {...closed,door:{...closed.door,enabled:true,open:true,address:'https://mac.tail1.ts.net:9443'}}
 const waiting = [{id:'w1',name:'Phone',may:['note','today'] as const,check:'012345',until:'2026-12-01T00:05:00Z'},{id:'w2',name:'Phone',may:['today'] as const,check:'999999',until:'2026-12-01T00:05:00Z'}].map(one=>({...one,may:[...one.may]}))
 const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn(),allowDeviceWish:vi.fn(),refuseDeviceWish:vi.fn(),setDeviceRight:vi.fn()}
@@ -133,4 +133,27 @@ it('takes one right away or gives it back with its switch, and says since when e
   api.setDeviceRight.mockResolvedValueOnce({...open,devices:[{...tablet,may:['done'],mayNot:['note'],since:{done:'2026-12-02T00:00:00Z'}}]})
   await turn('Tablet may: Check off tasks that are due today or overdue'); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','done',true)
   expect(on()).toEqual(['false','true'])
+})
+
+it('says of the chat what it opens and that it costs, and lets the number of questions a day be changed',async()=>{
+  const chat = 'Phone may: Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.'
+  await show({...open,door:{...open.door,asked:12},waiting:[{...waiting[0]!,may:['note','chat']}]})
+  await turn(chat); api.allowDevice.mockResolvedValueOnce(open); await click('Yes, let Phone in')
+  expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note'])
+  cleanup();await show({...open,door:{...open.door,asked:12}})
+  screen.getByText('In the last 24 hours: 12. Each one uses up your plans.')
+  const field = screen.getByLabelText('Questions a day from your devices') as HTMLInputElement, save = screen.getByRole('button',{name:'Save: Questions a day from your devices'}) as HTMLButtonElement
+  expect([field.value,save.disabled]).toEqual(['50',true])
+  fireEvent.change(field,{target:{value:'20'}}); api.changeDevices.mockResolvedValueOnce({...open,door:{...open.door,questions:20}})
+  await act(async()=>{ fireEvent.click(save) })
+  expect(api.changeDevices).toHaveBeenLastCalledWith({questions:20}); expect(field.value).toBe('20')
+})
+
+it('has the switch that keeps the computer awake only where that can be done, and says so while it does it',async()=>{
+  const name = 'Keep this computer awake while devices are let in'
+  await show(open); expect(screen.queryByRole('switch',{name})).toBeNull()
+  cleanup();await show({...open,door:{...open.door,keepsAwake:false}})
+  screen.getByText(/^Only while it is on power/)
+  api.changeDevices.mockResolvedValueOnce({...open,door:{...open.door,awake:true,keepsAwake:true}}); await turn(name)
+  expect(api.changeDevices).toHaveBeenLastCalledWith({awake:true}); screen.getByText('Solum keeps this computer awake now, as long as it is on power.')
 })

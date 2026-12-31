@@ -9,7 +9,7 @@ export class KeepAwake {
   private readonly why = new Set<string>();
   private child?: ChildProcess;
 
-  constructor(private readonly platform: NodeJS.Platform = process.env.VITEST ? "linux" : process.platform, private readonly start: () => ChildProcess = () => spawn("/usr/bin/caffeinate", ["-s", "-w", String(process.pid)], { stdio: "ignore" })) {}
+  constructor(private readonly platform: NodeJS.Platform = process.env.VITEST ? "linux" : process.platform, private readonly start: () => ChildProcess = caffeinate) {}
 
   /** Whether this computer can be kept awake like this at all. */
   get possible(): boolean { return this.platform === "darwin"; }
@@ -25,4 +25,11 @@ export class KeepAwake {
     const over = () => { if (this.child === child) this.child = undefined; };
     child.on("error", over).on("exit", over);
   }
+}
+
+function caffeinate(): ChildProcess {
+  const child = spawn("/usr/bin/caffeinate", ["-s", "-w", String(process.pid)], { stdio: "ignore" });
+  // It must not hold up the end of solumd.
+  child.unref();
+  return child;
 }

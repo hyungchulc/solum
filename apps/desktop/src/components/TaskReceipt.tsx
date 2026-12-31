@@ -46,11 +46,11 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   const {t,locale}=useI18n(),api=useApi()
   const [state,setState]=useState<Inspection>(),[failure,setFailure]=useState(''),[readOk,setReadOk]=useState(false)
   const [review,setReview]=useState<string>(),[accepted,setAccepted]=useState(false),[starting,setStarting]=useState(false),[cancelling,setCancelling]=useState(false)
-  const alive=useRef(false),readSeq=useRef(0),readLock=useRef<number|undefined>(undefined),startLock=useRef(false),cancelLock=useRef(false)
+  const alive=useRef(false),readSeq=useRef(0),readLock=useRef<number|undefined>(undefined),startLock=useRef(false),cancelLock=useRef(false),readFailed=useRef(false)
   const translateNow=useRef(t);translateNow.current=t
   const timeline=!!onReviewHome
   const telling=state?.answer?.state==='due'||state?.answer?.state==='sending'
-  const key=readOk?approvalKey(state,proposal):undefined
+  const approvable=approvalKey(state,proposal),key=readOk?approvable:undefined
   const refresh=useCallback(async(force=false)=>{
     if(timeline||!visible||(!force&&readLock.current!==undefined))return
     const seq=++readSeq.current;readLock.current=seq
@@ -59,15 +59,18 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       if(!alive.current||readSeq.current!==seq)return
       if(next.run.id!==proposal.runId||next.run.recordId!==proposal.recordId)throw new Error(translateNow.current('Task receipt no longer matches this proposal.'))
       setState(next);setReadOk(true)
-    }catch(error){if(alive.current&&readSeq.current===seq){setReadOk(false);setFailure(errorMessage(error))}}
+      // One look that did not work is over with the next one that does. What went wrong at a start stays.
+      if(readFailed.current){readFailed.current=false;setFailure('')}
+    }catch(error){if(alive.current&&readSeq.current===seq){readFailed.current=true;setReadOk(false);setFailure(errorMessage(error))}}
     finally{if(readLock.current===seq)readLock.current=undefined}
   },[api,proposal.runId,proposal.recordId,visible,timeline])
   useEffect(()=>{alive.current=true;setReadOk(false);void refresh();return()=>{alive.current=false;readSeq.current++;readLock.current=undefined}},[refresh])
   useEffect(()=>{
-    if(!visible||timeline||(!review&&!starting&&state?.start!=='running'&&!telling&&!detailed))return
-    const timer=setInterval(()=>void refresh(),2000)
+    if(!visible||timeline||(!approvable&&!starting&&state?.start!=='running'&&!telling&&!detailed))return
+    // Also while it waits for a yes: a paired phone can give it, and then there is nothing to ask here any more.
+    const timer=setInterval(()=>void refresh(),1500)
     return()=>clearInterval(timer)
-  },[refresh,review,starting,state?.start,telling,visible,timeline,detailed])
+  },[refresh,!!approvable,starting,state?.start,telling,visible,timeline,detailed])
   useEffect(()=>{if(review&&review!==key){setReview(undefined);setAccepted(false)}},[key,review])
   const start=async()=>{
     if(startLock.current||!state||!accepted||!review||review!==key)return
