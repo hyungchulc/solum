@@ -1,0 +1,12 @@
+/* Why Solum asks for a permission, in the words of Info.plist. */
+"NSContactsUsageDescription" = "Solum은 요청할 때만 연락처에서 사람을 찾습니다. 연락처를 바꾸지 않으며, 찾은 내용을 보관하거나 보내지 않습니다.";
+"NSCalendarsUsageDescription" = "선택하면 Solum이 이 Mac의 캘린더 연결을 준비합니다. 이 설정 단계에서는 이벤트를 읽거나 보내지 않습니다.";
+"NSCalendarsFullAccessUsageDescription" = "Apple은 이벤트를 읽으려면 캘린더 전체 접근 권한을 요구합니다. 이 설정 단계에서는 이벤트를 읽거나 바꾸거나 보내지 않습니다.";
+"NSRemindersUsageDescription" = "선택하면 Solum이 이 Mac의 미리 알림 연결을 준비합니다. 이 설정 단계에서는 미리 알림을 읽거나 보내지 않습니다.";
+"NSRemindersFullAccessUsageDescription" = "Apple은 미리 알림에 접근하려면 전체 접근 권한을 요구합니다. 이 설정 단계에서는 미리 알림을 읽거나 바꾸거나 보내지 않습니다.";
+"NSLocationUsageDescription" = "Solum은 위치 버튼을 누를 때, 또는 위치 사용을 켜 둔 상태에서 AI와의 채팅에 필요할 때 현재 위치를 한 번 확인합니다. 위치는 보관하지 않으며, 해당 메시지에 동의하기 전에는 어떤 AI에도 전달하지 않습니다.";
+"NSLocationWhenInUseUsageDescription" = "Solum은 위치 버튼을 누를 때, 또는 위치 사용을 켜 둔 상태에서 AI와의 채팅에 필요할 때 현재 위치를 한 번 확인합니다. 위치는 보관하지 않으며, 해당 메시지에 동의하기 전에는 어떤 AI에도 전달하지 않습니다.";
+"NSPhotoLibraryUsageDescription" = "선택하면 Solum이 사진 연결을 준비합니다. 이 설정 단계에서는 사진을 읽거나 바꾸거나 보내지 않습니다.";
+"NSAppleEventsUsageDescription" = "Solum은 선택한 폴더의 Apple 메모만 읽고, 선택한 메일상자에서만 Apple 메일의 메일을 찾으며, 요청할 때만 Apple 연락처에서 사람을 찾습니다. 그 안의 내용을 바꾸거나 보내지 않습니다. 메일의 새 초안은 해당 버튼을 누를 때만 엽니다.";
+"NSMicrophoneUsageDescription" = "Solum은 녹음, 실시간 자막, 음성 메시지 또는 빠른 작성을 직접 시작할 때만 마이크를 사용합니다. 언제든지 중지할 수 있습니다.";
+"NSSpeechRecognitionUsageDescription" = "Solum은 실시간 자막, 음성으로 말한 메시지나 빠른 작성, 받아쓰기로 선택한 녹음에만 음성 인식을 사용합니다. 녹음과, 이 Mac이 인식할 수 있는 말은 이 Mac에서 인식합니다. 그 밖에는 Apple 서버를 사용할 수 있으며, Solum에서 허용한 뒤에만 사용합니다.";

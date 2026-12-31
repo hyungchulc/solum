@@ -16,6 +16,7 @@ import { useI18n } from './i18n'
 import { isCaptionsOverlay } from './captionsOverlay'
 import { CaptionsOverlay } from './components/CaptionsOverlay'
 import { publishTrayLabels,trayLabels } from './nativeTray'
+import { publishMenuLanguage } from './nativeMenu'
 
 function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
 function TimelinePending({starting}:{starting:boolean}) {
@@ -51,6 +52,7 @@ export function DesktopRoot() {
   useEffect(()=>{
     if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isCaptionsOverlay() || isQuickWriteWindow()) return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
+    void publishMenuLanguage(locale).catch(()=>{})
   },[locale,t])
   // It has no connection of its own, so there is none to wait for.
   if (isCaptionsOverlay()) return <CaptionsOverlay/>
