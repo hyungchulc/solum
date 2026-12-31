@@ -87,6 +87,9 @@ export async function ask(start: URL, typed: URL, options: Pick<Parameters<typeo
   throw told(CalendarError, "{host} sends Solum around in a circle.", { host: typed.host });
 }
 
+/** What a server that asks for time gets at most. */
+export const MOST_WAIT_MS = 86_400_000;
+
 /** Undefined when it went well. */
 export function problemOf({ status, headers, url }: Pick<Reached, "status" | "headers"> & { url: URL }): CalendarError | undefined {
   if (status >= 200 && status < 300) return undefined;
@@ -96,6 +99,6 @@ export function problemOf({ status, headers, url }: Pick<Reached, "status" | "he
   error.signIn = refused;
   error.status = status;
   const after = headers["retry-after"], wait = after === undefined ? NaN : /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
-  if (wait > 0) error.waitMs = Math.min(wait, 86_400_000);
+  if (wait > 0) error.waitMs = Math.min(wait, MOST_WAIT_MS);
   return error;
 }

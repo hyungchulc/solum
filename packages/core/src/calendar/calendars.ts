@@ -14,7 +14,7 @@ import { freeEvent } from "./events.js";
 import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type EventWritingInfo, type Field, type Fields, type Written } from "./eventWriting.js";
 import { IcsFeed, type Feed } from "./feed.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, digest, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, MOST_WAIT_MS, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
 import { occurrencesOf, type Occurrence } from "./recurrence.js";
 import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
 
@@ -347,9 +347,12 @@ export class Calendars {
     return true;
   }
 
-  /** Those whose time has come. In an incognito session they wait, because Solum takes in nothing by itself then: only what the user reads by hand. */
+  /**
+   * Those whose time has come. One that waits for longer than anything here does got its time from a clock that was wrong. In an incognito
+   * session they wait, because Solum takes in nothing by itself then: only what the user reads by hand.
+   */
   runDue(): Promise<unknown> {
-    const due = this.closed || isIncognito(this.db) ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND next_at <= ?").all(this.now().toISOString()) as Row[];
+    const due = this.closed || isIncognito(this.db) ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND (next_at <= ? OR next_at > ?)").all(this.now().toISOString(), this.later(MOST_WAIT_MS)) as Row[];
     return Promise.all(due.map(({ id }) => this.sync(id as string)));
   }
 
