@@ -342,10 +342,11 @@ describe("server basics", () => {
     } finally { await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: false } }); }
   });
 
-  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+  it("limits tray status to what is on and a number, and rejects a stale workspace capture toggle", async () => {
     const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
+    await ok("GET", "/api/notices");
     const snapshot = await ok("GET", "/api/tray-status");
-    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before, incognito: false, waiting: expect.any(Number)});
     expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
     expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
       {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
@@ -2455,6 +2456,29 @@ describe("notices", () => {
     ctx.db.updateRecord(task.id, { status: "done" }, "desktop_ui");
     expect(await due()).toEqual([]);
     ctx.db.deleteRecord(task.id);
+  });
+
+  it("are counted for the icon of the app as the bell counts them, until somebody has seen them", async () => {
+    const icon = async () => (await ok("GET", "/api/tray-status")).waiting as number | undefined, unseen = (list: { seen: boolean }[]) => list.filter(({ seen }) => !seen).length;
+    const { onboardingCompleted } = getSettings(ctx.db).general, before = unseen((await ok("GET", "/api/notices")).notices);
+    await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true } });
+    const task = ctx.db.createRecord({ type: "task", title: "Private words", dueAt: new Date(Date.now() + 600).toISOString(), provenance: "user_direct" });
+    try {
+      await new Promise((resolve) => { setTimeout(resolve, 700); });
+      const { notices } = await ok("GET", "/api/notices"), notice = notices.find(({ records }: { records?: { id: string }[] }) => records?.some(({ id }) => id === task.id));
+      expect([await icon(), unseen(notices)]).toEqual([before + 1, before + 1]);
+      expect(JSON.stringify(await ok("GET", "/api/tray-status"))).not.toContain("Private");
+      await ok("POST", "/api/notices/seen", { ids: [notice.id] });
+      expect(await icon()).toBe(before);
+      await ok("PATCH", "/api/settings", { general: { noticeBadge: false } });
+      expect(await icon()).toBe(0);
+      // In Setup there is no bell.
+      await ok("PATCH", "/api/settings", { general: { noticeBadge: true, onboardingCompleted: false } });
+      expect(await icon()).toBe(0);
+    } finally {
+      await ok("PATCH", "/api/settings", { general: { onboardingCompleted } });
+      ctx.db.deleteRecord(task.id);
+    }
   });
 
   it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
