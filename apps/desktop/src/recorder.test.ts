@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
-import { CallSound } from '../../../packages/daemon/src/callSound'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
 import type { MicrophoneEnd } from './microphone'
 import { createConverter, createRecorder, openMicrophone, problemOn, RATE, RecorderProblem } from './recorder'
+
+/** That of solumd. By a name that the compiler does not follow, because the packages that solumd stands on can be built after this one. */
+interface OthersSound { add(at: number, pcm: Uint8Array): void; mix(fresh: Uint8Array, ends: number, resumed?: boolean): Uint8Array; kept(): void }
+const callSound: string = '../../../packages/daemon/src/callSound'
+const { CallSound } = await import(callSound) as { CallSound: new (clock?: () => number) => OthersSound }
 
 const record = { id: 'm', title: 'Weekly' } as OneDbRecord
 let speak: (samples: Float32Array) => void, unplug: (why?: MicrophoneEnd) => void
