@@ -1,0 +1,17 @@
+#!/usr/bin/env node
+// Stands in for the program of a model, with an answer that takes its time.
+const fs = require("node:fs"), args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("2.1.300 (Claude Code)"); process.exit(0); }
+if (args[0] === "--help") { console.log('Options:\n  --permission-mode <mode>  Permission mode (choices: "auto", "bypassPermissions", "dontAsk")\n  --model <model>  Model\n'); process.exit(0); }
+if (args[0] === "auth") process.exit(0);
+const input = fs.readFileSync(0, "utf8"), plans = input.startsWith('{"question"'), judged = input.startsWith('{"earlier"');
+const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
+if (judged) { line({ type: "result", is_error: false, result: JSON.stringify({ adds_to: 0 }), usage: { input_tokens: 5, output_tokens: 2 } }); process.exit(0); }
+const say = ["## Herons\nHerons are **grey** birds ", "that stand in the water.\n\n", "- They eat fish\n- They fly with a bent neck\n\n", "See [a page](https://birds.example/heron) or run `ls`."];
+(async () => {
+  line({ type: "system", subtype: "init", tools: [] });
+  const pieces = plans ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say, partial = args.includes("--include-partial-messages");
+  if (partial) line({ type: "stream_event", event: { type: "message_start" } });
+  for (const text of pieces) { if (partial) line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } }); await wait(2500); }
+  line({ type: "result", is_error: false, result: pieces.join(""), usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01 });
+})();
