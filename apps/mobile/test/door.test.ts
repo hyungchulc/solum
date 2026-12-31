@@ -79,13 +79,13 @@ describe("the app on the phone with the real solumd", () => {
     expect(await handset.phone.pair("https://example.com", "Phone")).toBe("no_code");
     const code = await newCode();
     expect(await handset.phone.pair(code, "Phone")).toBeNull();
-    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead"] }]);
+    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead", "chat"] }]);
     // Closed while the person walks to the computer.
     await handset.start();
     await app("POST", `devices/waiting/${state().asked!.id}`);
     expect(await handset.phone.asks()).toBe("allowed");
     await quiet();
-    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead"] } });
+    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead", "chat"] } });
     expect(await handset.phone.pair(code, "Phone")).toBe("used");
     const [token] = handset.kept.values();
     expect([handset.kept.size, token]).toEqual([1, expect.stringMatching(/^solum_device_/)]);
@@ -181,7 +181,7 @@ describe("the app on the phone with the real solumd", () => {
     const { id } = state().computer!;
     for (const right of ["note", "today"]) await app("PATCH", `devices/${id}`, { right, allowed: false });
     handset.phone.write("Waits"); await quiet(); await handset.phone.look();
-    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead"] }, due: undefined, notes: [{ text: "Waits" }] });
+    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead", "chat"] }, due: undefined, notes: [{ text: "Waits" }] });
     expect(state().notes[0]!.sentAs).toBeUndefined();
     // The person has just said no.
     expect(await handset.phone.askFor("note")).toBe("lately");
