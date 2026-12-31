@@ -11,6 +11,7 @@ import { LANGUAGES } from "../languages.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
+import { AGENT_FILE_LIMITS } from "./agentFiles.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
 import { checkScript, INBOX_SECRET, setupText, TEST_TASK, tunnelCommands } from "./agentInboxSetup.js";
 import { checkTunnels, TAILSCALE_APP } from "./tunnels.js";
@@ -27,6 +28,111 @@ const add = (name = "Pickle") => { const { agent, token } = inbox.add("pickle", 
 const post = (agent: string, text = "Book a table", key: string = crypto.randomUUID()) => inbox.post(agent, { text, key })!;
 /** The code that an agent gets, or "ok". */
 const code = (work: () => unknown) => { try { work(); return "ok"; } catch (error) { if (error instanceof InboxRefusal) return error.code; throw error; } };
+
+describe("a token with an end", () => {
+  const DAY = 86_400_000;
+  it("is good until then and not a moment longer, and one press makes a new one that is good for as long", () => {
+    const { agent, token } = inbox.add("other", "Mine", { days: 30 });
+    expect(agent).toMatchObject({ token: "active", tokenDays: 30, tokenEndsAt: new Date(clock + 30 * DAY).toISOString() });
+    post(agent.id);
+    clock += 30 * DAY - 1;
+    expect([inbox.whose(token), inbox.standing(token)]).toEqual([agent.id, { id: agent.id, expired: false }]);
+    clock++;
+    expect([inbox.whose(token), inbox.standing(token), inbox.standing(token + "x")]).toEqual([null, { id: agent.id, expired: true }, null]);
+    expect(inbox.agent(agent.id)).toMatchObject({ token: "expired", tokenEndsAt: new Date(clock).toISOString() });
+    expect(() => post(agent.id)).toThrow(/no token/);
+    const next = inbox.renew(agent.id)!;
+    expect(next.agent).toMatchObject({ token: "active", tokenDays: 30, tokenEndsAt: new Date(clock + 30 * DAY).toISOString() });
+    expect([inbox.whose(next.token), inbox.standing(token)]).toEqual([agent.id, null]);
+    expect(inbox.renew(agent.id, 0)!.agent).not.toHaveProperty("tokenEndsAt");
+    expect(inbox.renew(agent.id)!.agent).not.toHaveProperty("tokenDays");
+    for (const days of [1, -30, 1e9, 0.5]) expect(() => inbox.renew(agent.id, days)).toThrow(/days must be/);
+  });
+
+  it("is nothing that an agent from before has", () => {
+    const { id, token } = add();
+    db.sqlite.exec("ALTER TABLE inbox_agents DROP COLUMN token_ends_at; ALTER TABLE inbox_agents DROP COLUMN token_days; ALTER TABLE inbox_agents DROP COLUMN icon");
+    inbox = new AgentInbox(db, () => clock);
+    clock += 3_000 * DAY;
+    expect([inbox.whose(token), inbox.agent(id)!.token]).toEqual([id, "active"]);
+  });
+});
+
+it("takes an icon of its own or a small picture, and never an address", () => {
+  const { agent } = inbox.add("other", "Mine", { icon: "rabbit" }), png = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(100, 1)]);
+  const address = (type: string, bytes: Buffer) => `data:${type};base64,${bytes.toString("base64")}`;
+  expect(agent.icon).toBe("rabbit");
+  expect(inbox.setIcon(agent.id, address("image/png", png))!.icon).toBe(address("image/png", png));
+  for (const bad of ["https://example.com/a.png", "nobody", "toString", address("image/jpeg", png), address("image/svg+xml", Buffer.from("<svg/>")), address("image/png", Buffer.concat([png, Buffer.alloc(AGENT_FILE_LIMITS.icon)])), "data:image/png,x", `${address("image/png", png)}"`]) {
+    expect(() => inbox.setIcon(agent.id, bad), bad.slice(0, 40)).toThrow(/cannot be used as an icon/);
+  }
+  expect(() => inbox.add("other", "Two", { icon: "https://example.com/a.png" })).toThrow(/icon/);
+  expect(inbox.setIcon(agent.id, "")).not.toHaveProperty("icon");
+});
+
+describe("files with an answer", () => {
+  const PDF = Buffer.from("%PDF-1.7 made up"), given = (name: string, bytes: Buffer | string) => ({ name, contentBase64: Buffer.from(bytes as string).toString("base64") });
+  const begin = () => { const { id } = add(), task = post(id), { claim } = inbox.claim(id)!; return { id, task, claim }; };
+  const kept = () => db.sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_files").get()!.n;
+
+  it("are kept apart from everything until the user saves one, and then are a record once", async () => {
+    const { id, task, claim } = begin(), answer = { claim, text: "Here", status: "done" as const, files: [given("표.csv", "a,b\n1,2\n"), given("report.pdf", PDF)] };
+    inbox.reply(id, answer);
+    expect(inbox.reply(id, answer).replayed).toBe(true);
+    for (const files of [undefined, [answer.files[0]!], [...answer.files].reverse()]) expect(code(() => inbox.reply(id, { ...answer, files }))).toBe("conflict");
+    const [csv, pdf] = inbox.task(task.id)!.answer!.files!;
+    expect([csv, pdf]).toEqual([{ id: expect.any(String), name: "표.csv", type: "text/plain", size: 8 }, { id: expect.any(String), name: "report.pdf", type: "application/pdf", size: 16 }]);
+    expect([db.listRecords(), db.listAttachments(), readdirSync(db.workspaceDir).includes("uploads")]).toEqual([[], [], false]);
+    const { record } = inbox.saveFile(pdf!.id)!;
+    expect(inbox.saveFile(pdf!.id)).toEqual({ record });
+    expect(db.getRecord(record)).toMatchObject({ type: "artifact", title: "report.pdf", provenance: "agent_service", properties: { agent: "Pickle" }, attachments: [{ name: "report.pdf", mimeType: "application/pdf" }] });
+    expect(readFileSync(join(db.workspaceDir, db.getRecord(record)!.attachments[0]!.relativePath))).toEqual(PDF);
+    expect(inbox.task(task.id)!.answer!.files!.map(({ savedAs }) => savedAs)).toEqual([undefined, record]);
+    // The agent hears nothing of that.
+    expect(inbox.result(id, task.id).answer!.files).toEqual([{ name: "표.csv", size: 8 }, { name: "report.pdf", size: 16 }]);
+    db.deleteRecord(record);
+    expect(inbox.task(task.id)!.answer!.files![1]).not.toHaveProperty("savedAs");
+    expect([inbox.saveFile("gone"), inbox.saveFile(pdf!.id)!.record === record]).toEqual([null, false]);
+    inbox.forget(task.id);
+    expect(kept()).toBe(0);
+  });
+
+  it("go with the agent", () => {
+    const { id, claim } = begin();
+    inbox.reply(id, { claim, text: "Here", status: "done", files: [given("a.txt", "x")] });
+    inbox.remove(id);
+    expect(kept()).toBe(0);
+  });
+
+  it.each([
+    ["a script", "run.command", "#!/bin/sh\nrm -rf /", "run.command.txt"], ["a web page", "invoice.html", "<script>x</script>", "invoice.html.txt"], ["a picture with a program", "a.svg", "<svg onload='x'/>", "a.svg.txt"], ["Markdown", "Notes.MD", "# A", "Notes.MD"],
+    ["a name that is read backwards", "gpj.\u202eexe.pdf", PDF, "gpj.exe.pdf"], ["another ending than it is", "photo.png", PDF, "photo.png.pdf"], ["a way out of the folder", "../../.ssh/authorized_keys", "ssh-rsa", "authorized_keys.txt"], ["a way of Windows", "C:\\x\\con.txt", "x", "_con.txt"],
+    ["nothing", " ", "x", "file.txt"], ["only a dot", "..", "x", "Untitled.txt"], ["a document", "Plan.docx", "PK\x03\x04rest", "Plan.docx"], ["one with macros", "Plan.docm", "PK\x03\x04rest", "Plan.docm.zip"],
+  ])("get a name that says what they are: %s", (_, name, bytes, becomes) => {
+    const { id, task, claim } = begin();
+    inbox.reply(id, { claim, text: "Here", status: "done", files: [given(name, bytes)] });
+    expect(inbox.task(task.id)!.answer!.files!.map(({ name }) => name)).toEqual([becomes]);
+  });
+
+  it("have limits, and one that is refused leaves the task as it was", () => {
+    const { id, task, claim } = begin(), { each, files: most } = AGENT_FILE_LIMITS, big = Buffer.alloc(each, "a");
+    const reply = (files: { name: string; contentBase64: string }[]) => code(() => inbox.reply(id, { claim, text: "Here", status: "done", files }));
+    expect(reply(Array(most + 1).fill(given("a.txt", "x")))).toBe("too_long");
+    expect([reply([given("a.txt", Buffer.concat([big, big.subarray(0, 1)]))]), reply(["a", "b", "c"].map((name) => given(name, big))), reply([given("x".repeat(301), "x")])]).toEqual(["too_long", "too_long", "too_long"]);
+    for (const bytes of [Buffer.from("MZ\x90\x00\x03", "latin1"), Buffer.from("\x7fELF\x02\x01\x01\x00", "latin1"), Buffer.from("\xca\xfe\xba\xbe", "latin1"), Buffer.from("a\0b"), Buffer.alloc(0)]) expect(reply([given("a.txt", bytes)])).toBe("invalid");
+    for (const contentBase64 of ["%%%", "eA", "eB==", "e A=", "data:text/plain;base64,eA=="]) expect(reply([{ name: "a.txt", contentBase64 }])).toBe("invalid");
+    expect([inbox.task(task.id)!.state, kept()]).toEqual(["claimed", 0]);
+    expect(reply([given("a.txt", "x"), given("A.txt", "y")])).toBe("ok");
+    expect(inbox.task(task.id)!.answer!.files!.map(({ name }) => name)).toEqual(["a.txt", "A (2).txt"]);
+  });
+
+  it("are kept with an answer that came too late, because the work is done", () => {
+    const { id, task, claim } = begin();
+    inbox.cancel(task.id);
+    expect(code(() => inbox.reply(id, { claim, text: "Here", status: "done", files: [given("a.txt", "x")] }))).toBe("claim_over");
+    expect(inbox.task(task.id)!.late).toMatchObject([{ text: "Here", files: [{ name: "a.txt" }] }]);
+  });
+});
 
 describe("a task", () => {
   it("goes from the user to the agent and its answer comes back", () => {

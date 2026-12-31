@@ -53,7 +53,7 @@ const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? orderedName(data.models, id, t)
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
-  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
+  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'change_record' ? t('Change an event') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   // With the year, because this can be long ago.
   const time = (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' })
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
@@ -62,6 +62,7 @@ function useTexts(data: ViewProps['data']) {
       case 'mcp-server': return [t(item.level === 'off' ? 'Switched off. What its tools may do counts again when you switch it on.' : item.place && /^https?:/.test(item.place) ? 'This address gets what its tools are given.' : 'Solum starts this program with all your rights when one of its tools is used.'),
         ...(item.secrets ? [t('It gets these secrets of yours: {names}', { names: item.secrets.join(', ') })] : [])]
       case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.'),
+        ...(item.reach === 'any' ? [t('It goes without a question in every message, whatever it is given and whoever gets it, when it fits what you have just written.')] : item.reach ? [t('It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.', { to: item.reach.join(', ') })] : []),
         ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
       case 'agents': return [t('An agent that is connected over MCP can read records, the timeline, meetings, usage and settings. Memory pages need your yes for each agent, under “Memory Forest access”.')]
       case 'agents-write': return [t('Such an agent can also ask to add a record, run a job of Solum or change how Solum looks. Each change waits for your yes.')]

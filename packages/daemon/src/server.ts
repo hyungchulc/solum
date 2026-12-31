@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler } from "@solum/core";
+import { isIncognito, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -11,6 +11,7 @@ import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLau
 import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
+import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
@@ -181,7 +182,8 @@ try {
         stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
-        // Device sync remains disabled in the grouped product; no background timer is installed.
+        // It does something only in a workspace whose user has said yes to a folder. While this build does not offer sync, there is no timer.
+        if(DEVICE_SYNC)stopSync=startSync(live.sync);
         // The inbox opens again only as the user has opened it by a press, and with it the address of Tailscale Funnel that they said yes to.
         // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.
         const inboxStarted=live.inboxServer.start().catch((error:Error)=>console.error(error));

@@ -7,12 +7,12 @@ import { useApi } from '../workspace'
 import { saveFile } from '../desktopFiles'
 import { HiddenKinds } from './PrivateModeTry'
 import { RulesUsed } from './RulesUsed'
-import { countedName } from '../modelChoice'
+import { countedName, EFFORT_NAMES } from '../modelChoice'
 import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTone } from './ui'
 
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
   // The annotation crop reuses the screen-capture words until the annotation UI slice adds its own locale keys (the catalogs are a hot file).
-  chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', addition: 'Whether a message adds to an earlier one', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
+  chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool_fit: 'Whether a call fits the message', addition: 'Whether a message adds to an earlier one', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
   record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', quick_write: 'Quick write', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', retrieval_eval: 'Questions for the search', agent_task: 'Task for an agent', annotation: 'Capture of the screen', agent_history: 'Pages from earlier conversations', chat_summary: 'Summary of older turns on Home', incognito: 'Incognito',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
@@ -23,6 +23,11 @@ const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTon
   running: { label: 'No answer yet, or Solum was stopped', tone: 'neutral' }, ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
   error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' }, unsent: { label: 'Not sent', tone: 'neutral' },
 }
+const YES = {
+  model: 'your choice of this model', list: 'your list for Auto', terms: 'your yes to its terms, by which it may learn from what you send (version {version})', terms_once: 'your yes to its terms for this one time, by which it may learn from what you send',
+  billing: 'your yes to the bill of your own API key (version {version}, {date})', cli_auto: 'your choice of “Auto (approve for me)” for version {version}', cli_bypass: 'your yes to “Bypass permissions” for version {version}',
+  call: 'your yes to exactly this call', tool: 'your standing yes to this tool', chat: 'your choice of this chat', agent: 'your connection with this agent',
+} as const satisfies Record<NonNullable<SentEntry['allowed']>[number]['yes'], MessageKey>
 const DAYS = [1, 7, 30, 0]
 /** Only an answer shows that it got there. */
 const unsureKey = { here: 'Meant for a model on this computer', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs', provider: 'Given to {name}, which sends it to its provider. Whether it got there is not known', host: 'Meant for {name}. Whether it got there is not known' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
@@ -54,6 +59,9 @@ function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap[
     <p>{[entry.usedFor === 'incognito' ? t('Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.') : t('{count} characters', { count: number(entry.characters) }), tokens && t(tokens.source === 'measured' ? '{input} tokens in, {output} out' : 'about {input} tokens in, {output} out', { input: number(tokens.input), output: number(tokens.output) }),
       entry.web && (searched?.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('It could search the web.'))].filter(Boolean).join(' · ')}</p>
     {entry.reason && <p>{said(entry.reason, PICK_TEXTS, locale)}</p>}
+    {/* The reason has the level already where the user's own choice of it counted. */}
+    {entry.effort && !entry.reason?.includes('Thinking: ') && <p>{t('Thinking: {level}', { level: t(EFFORT_NAMES[entry.effort]) })}</p>}
+    {!!entry.allowed?.length && <p>{t('Allowed by: {yes}', { yes: entry.allowed.map(({ yes, version = '', at }) => t(YES[yes], { version, date: at ? dateOf(at).toLocaleDateString(intlLocale(locale)) : '' })).join(' · ') })}</p>}
     {!!entry.rules?.length && <RulesUsed ids={entry.rules} models={models}/>}
     {entry.hasText && <Exact id={entry.id} status={entry.status}/>}
   </li>

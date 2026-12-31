@@ -378,7 +378,7 @@ describe("Auto at a limit", () => {
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("codex");
     // The words name the weekly limit too, but only the event says when.
-    expect(routing!.skipped).toEqual([{ model: "claude", reason: expect.stringContaining("Claude: Its 5-hour limit is used up. It resets on"), limit: { window: "five_hour", resetsAt: reset.toISOString() } }]);
+    expect(routing!.skipped).toEqual([{ model: "claude", reason: expect.stringContaining("Claude: Its 5-hour limit is used up. It resets on"), limit: { window: "five_hour", resetsAt: reset.toISOString() }, asked: true }]);
     expect(new UsageLog(db).list(2)[1]).toMatchObject({ model: "claude", status: "limit", limit: { window: "five_hour", resetsAt: reset.toISOString() }, error: expect.not.stringContaining("hit your") });
 
     db.close();

@@ -140,6 +140,21 @@ Accepted: macOS gives the permission to everything that Solum starts, so a tool 
 - **A message that went out by itself and failed waits again** with the reason, because nobody was there to be told, and it says when it may have arrived.
 - **At most 20 wait.** With one Ollama that answers one request at a time, the short question comes after the running answer, so there an addition is answered next.
 
+## What "always" means for a tool that acts (2026-12-31, issue 844)
+
+- **Always means every later message.** A yes that ends with the message it was given in is none, and being asked again and again teaches people
+  to press without reading. So the yes covers the tool with any input, or with any text to the recipients that the user chose.
+- **The review of #295 still holds:** "do not send" wins over an old yes, a wish of a page is asked about, and a yes for Mia is none for Ben. The
+  last one is compared by Solum. The first two are about meaning, so a model looks at them, in a request that has no answer of a tool in it.
+- **The same model as the chat.** It has the message and the call already, so nothing reaches anybody new, and every limit and privacy setting of
+  the chat counts for this request too. When it may not or cannot answer, the user is asked.
+- **Every covered call of a tool that acts is looked at, also the first one of an answer.** Nothing in the structure of a turn tells "send it"
+  from "do not send it". A tool that only reads is never looked at. It changes nothing, and whether it asks goes by which server has said
+  something before, as until now.
+- **Taken while building, not yet confirmed by the owner:** a call that was made already in the same answer is asked about, and after a no the same tool
+  is asked about until the answer is written. A question despite a yes for good offers only a single yes.
+- **What is allowed for good is neither synced nor restored**, as before. An export has the tool and whether it is free, and not for whom.
+
 ## Without a connection
 
 - **What counts as offline.** Only that the service of a model was not reached, by what its command says at that moment (`saysNotReached` in `providers.ts`), or by the failed connection to an Ollama on another computer. A missing sign-in, a limit, an answer with an error status, a connection that broke off later and a timeout are ordinary failures. In doubt it is one of those. Solum asks no host just to find out. What the window or the system says about the network is a hint to try sooner, or, without any network address, not to try.
@@ -149,4 +164,15 @@ Accepted: macOS gives the permission to everything that Solum starts, so a tool 
 - **Only what is proven not to have arrived waits, or goes out again by itself** (`nobodyGot`). Words that sound like a missing connection are no proof, and then the message is reported as failed or held, with "It may have arrived". Proof is that a request never went out, that the program never started, that an Ollama on another computer refused the connection or its name was not found, or that Claude says exactly this of a single try. For that, Claude tries only once while the setting is `wait` (`once` in `providers.ts`), because it names only its last failure. Any tokens, cost, API time or other output speaks against it. Codex leaves no such proof: it tries again by itself, begins its turn before it connects, and says the same of a connection that broke off. Neither does a search of the web, nor an Ollama that has answered. So these messages do not wait. With Auto, everybody who was asked must provably not have it.
 - **What is asked again right before it goes out:** that the setting still stands as it was given, without a change or a restore in between; that the chat is still there and not kept on this computer; that the same model would get it; that it goes no further than when it was written: with Auto to no other models, in no other order, and not on after a used-up limit if it did not then, never to another place, and with no larger budget or limit (`Reach`, kept with the message and compared again with the one model that is about to be asked); the budget and the limit of that model, which hold here also for a model picked by hand, because nobody is there to see the cost; and that nothing in it has words that the user excludes. Else it is held with the reason, and so is what comes after it in the chat. Only the user takes up a held one, by putting it back into the field and sending it.
 - **Messages with tools do not wait**, because the user decides about each call while it is made.
-- **Messengers** that cannot be reached are asked less and less often too, at most once a minute apart. Captions and the meeting assistant stop by themselves after a failure. Solum has no other checks that go out by themselves: MCP servers are asked only when they are used, and there is no update check or lookup of limits yet.
+- **Messengers** that cannot be reached are asked less and less often too, at most once a minute apart. Captions and the meeting assistant stop by themselves after a failure. Once a day, Solum asks the companies of the user's own API keys which models they have, unless “Tell me about new models” is off, Solum is in Incognito or only this computer may be used. Solum has no other checks that go out by themselves: MCP servers are asked only when they are used, and there is no update check or lookup of limits yet.
+
+## No bottlenecks in work that Solum does by itself (2026-12-29 12:35 KST, issue 219)
+
+The owner: "그 solum에서도 병목은 최소화해야함" (Solum itself must also keep bottlenecks to a minimum). Taken while building it, not yet confirmed by the owner:
+
+- **The order of the nightly list counts only between steps that touch the same thing.** Everything else runs side by side. Which steps stay one after another, and why, is in [blueprint.md](blueprint.md), 3.5.2.
+- **A failure ends only what waits for that step.** "The run ends there" was the default of all steps from the start, so one full disk or one missing folder kept the whole night from its work. The switch at each step now says whether what waits for it still runs. Nothing that was held back for safety goes on by this: what deletes after a failed backup still does not.
+- **Never two passes in one forest at a time**, and never two that write one page. That is no waste to be saved.
+- **A picked model stays picked.** Another one is asked only where the user has chosen Auto or Quota, and only when it is certain that the first one failed. A yes to one exact model (a pass, a worker of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
+- **An agent elsewhere holds up nobody.** Each task in the inbox has a claim of its own, so one that is slow or silent keeps only its own task. Solum never gives that out again by itself, because it could be done twice.
+- **No new place to look.** Why something waits stands where the work is shown already: live activity, its details, and the steps in the Scheduler. What waits for a yes stands together at the top of the bell.

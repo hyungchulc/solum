@@ -590,7 +590,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
       for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
         const all = JSON.parse(tools as string) as McpToolChoice[];
-        save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
+        save.run(JSON.stringify(all.map(({ warned: _, targets: __, reach: ___, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
       }
     }
     // Neither are calendars. Their passwords are not in the backup either.
@@ -601,7 +601,9 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_lists'").get()) {
       sqlite.exec("UPDATE calendar_task_lists SET writes = 0, new_since = NULL, mark = NULL, missing = 0, missing_go = NULL; UPDATE calendar_tasks SET wish = NULL WHERE wish = 'delete'");
     }
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_places'").get()) sqlite.exec("DELETE FROM calendar_task_places");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_writes'").get()) sqlite.exec("DELETE FROM calendar_writes; UPDATE calendar_event_writes SET wish = NULL WHERE wish = 'delete'");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_changes'").get()) sqlite.exec("DELETE FROM calendar_changes");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);

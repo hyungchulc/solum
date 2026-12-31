@@ -21,7 +21,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, attachmentLine, ONLY_TEXT_HERE, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -34,6 +34,7 @@ import {
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
+import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
@@ -46,7 +47,7 @@ import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
-import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
+import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
@@ -65,7 +66,7 @@ import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, prev
 import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
-import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, useSuggestion } from "./modelUpdateRoutes.js";
+import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, trySuggestion, useSuggestion } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
 import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
@@ -82,7 +83,7 @@ import { approveForestProposal, listForestProposals, pruneForestProposals, rejec
 import { inboxForestToolsOf } from "./forestInbox.js";
 import { connectionGrantsStatus, accountScopedConnectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, cliProbeHistory, probeCliPermissions, pruneCliPermissionAudit, pruneCliPermissionProbes, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
-import { bindGoogleWorkspaceLifetime, connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
+import { bindGoogleWorkspaceLifetime, connectGoogleService, disconnectGoogle, googleConnectionOf, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { googleStatus } from "./googleStatus.js";
@@ -239,7 +240,7 @@ const FOLDER_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
 const ATTACHMENT_KINDS = ["file", "image", "folder"] as const;
 const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
   "send_message", "send_email", "http_post", "shell_exec", "delete_record", "memory_commit_upper", "vm_command",
-  "agent_service_call", "settings_change", "create_record", "run_job",
+  "agent_service_call", "settings_change", "create_record", "change_record", "run_job",
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
@@ -282,6 +283,7 @@ export async function createSolumContext(
     /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
+    /** Test seam: a build that offers device sync, whatever `DEVICE_SYNC` says. It is no yes to anything. */ deviceSync?: boolean;
     /** What the start is doing, for the window of the app. */ progress?: OnStart;
   } = {},
 ): Promise<SolumContext> {
@@ -443,7 +445,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -1184,15 +1186,51 @@ const sameWorkspace = ({ ctx, workspaceSeen }: RouteCall) => {
   if (workspaceSeen !== ctx.workspaceKey) throw new HttpError(409, "The shared conversation is for another workspace. Refresh it.");
 };
 /** What has become of a change by the assistant or an agent. */
-const recordChange: Handler = (call) => { sameWorkspace(call); return new ChangeReceipts(call.ctx.db).look(call.params[0]!, call.params[1]!); };
-/** Takes exactly that change back, and only while the record is as the change left it. What it says then is the state after that. */
-const undoRecordChange: Handler = (call) => {
+const recordChange: Handler = (call) => {
   sameWorkspace(call);
-  const { ctx, params: [id, receipt] } = call, receipts = new ChangeReceipts(ctx.db);
+  const { ctx, params: [id, receipt] } = call, now = new ChangeReceipts(ctx.db).look(id!, receipt!), change = ctx.calendars.changeOf(id!, receipt!), info = change && ctx.calendars.changeInfo(change);
+  // What a calendar has made of it since, such as another day in its row, does not keep it from being taken back there.
+  return now.state === "changed" && info && info.undo && !info.guests ? { ...now, state: "current" } : now;
+};
+/** Takes exactly that change back, and only while the record is as the change left it. What it says then is the state after that. */
+const undoRecordChange: Handler = async (call) => {
+  sameWorkspace(call);
+  const { ctx, params: [id, receipt] } = call, receipts = new ChangeReceipts(ctx.db), calendarChange = ctx.calendars.changeOf(id!, receipt!);
+  // It has gone to a calendar as well, or is on its way there, so it is taken back there too.
+  if (calendarChange) {
+    if (!(await undoInCalendar(ctx, calendarChange))) throw refuse(409, "This was changed after that, so it was not undone. Look at what differs.");
+    return receipts.look(id!, receipt!);
+  }
   if (receipts.look(id!, receipt!).made === "create") authorizeUserAction(ctx, "delete_record", id!);
   const now = receipts.undo(id!, receipt!, UI_ACTOR);
   if (now.state === "changed" || now.state === "unverified") throw refuse(409, "This was changed after that, so it was not undone. Look at what differs.");
   return now;
+};
+
+/** Of an event in a calendar: what the app has to know before it is changed. Null for every other record. */
+const calendarEvent: Handler = ({ ctx, params }) => { found(ctx.db.getRecord(params[0]!), "Record"); return { event: ctx.calendars.eventFacts(params[0]!) }; };
+/** Changes or deletes an event that repeats or has guests, in its calendar too, for as much of the row as the user has said. It answers once the calendar has heard of it, or when that takes too long. */
+async function changeCalendarEvent({ ctx, params, body }: RouteCall) {
+  const id = params[0]!, op = reqEnum(body, "op", ["edit", "delete"] as const), scope = reqEnum(body, "scope", ["one", "following", "all"] as const), guests = optString(body, "guests");
+  const patch = op === "edit" ? recordPatch(asObject(body.changes, "changes")) : undefined, seen = body.seen === undefined ? undefined : recordPatch(asObject(body.seen, "seen"));
+  const record = found(ctx.db.getRecord(id), "Record"), account = ctx.calendars.accountOfEvent(id);
+  if (patch?.title !== undefined && !patch.title.trim()) throw new InputError("title must not be empty.");
+  if (op === "delete") authorizeUserAction(ctx, "delete_record", `${scope === "one" ? "one time" : scope === "following" ? "this and the following times" : "all"} of an event, in its calendar too: ${id}`);
+  if (guests !== undefined) authorizeUserAction(ctx, "send_message", `the guests of an event may get a message from its calendar: ${id}`);
+  const made = found(ctx.calendars.changeEvent(id, { op, scope, ...(patch && { patch }), ...(seen && { seen }), ...(guests !== undefined && { guests }) }, UI_ACTOR, { by: "user" }), "Record");
+  if (made.id && account) await ctx.calendars.heard(account);
+  return { record: ctx.db.getRecord(id), title: record.title, change: made.id ? ctx.calendars.changeInfo(made.id) ?? null : null };
+}
+/** Takes such a change back, here and in the calendar. False when it cannot be done any more. */
+async function undoInCalendar(ctx: SolumContext, change: string, guests?: string): Promise<boolean> {
+  if (guests !== undefined) authorizeUserAction(ctx, "send_message", `the guests of an event may get a message from its calendar: ${change}`);
+  const { undone, account } = ctx.calendars.undoEvent(change, UI_ACTOR, guests);
+  if (undone && account) await ctx.calendars.heard(account);
+  return undone;
+}
+const undoCalendarChange: Handler = async ({ ctx, params, body }) => {
+  const undone = await undoInCalendar(ctx, params[0]!, optString(body, "guests"));
+  return { undone, change: ctx.calendars.changeInfo(params[0]!) ?? null };
 };
 
 const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
@@ -1496,7 +1534,7 @@ async function noAiReason(ctx:SolumContext,chosen:string):Promise<keyof typeof N
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; change?:HomeChange; project?:ProjectDecision;
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; /** Told by the form of the message, so no AI was needed and it may be a turn that stays here. */ noteHere?:boolean; change?:HomeChange; project?:ProjectDecision;
 };
 /** The labels of sources in an answer, without those of sources that nobody has given it. */
 function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record:number)=>void):string{
@@ -1548,10 +1586,22 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
+  // Where a model elsewhere can judge the message, that one decides about a note. Otherwise only a request in plain form is one.
+  const own=directReply&&conversationId&&!ctx.recoveryOnly?noteAsked(message):undefined;
+  const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
+  const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||chosen.startsWith("ollama/")?ownNote(LOCAL_MODEL):undefined;
+  if(noted)return noted;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+      // Nobody has got it, so nobody can judge it either.
+      if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
+      throw error;
+    })
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
+  // Auto has found nobody elsewhere, or nobody could be reached.
+  const late=canonicalHome&&(!run||run.note===undefined&&(run.modelId===LOCAL_MODEL||run.onDevice))?ownNote(run?.modelId??LOCAL_MODEL,run?.routing):undefined;
+  if(late)return late;
   // Before anything is taken from it, because a page that has changed is read again here. An answer that is there already was checked with it.
   if(!run?.directReply)await run?.revalidate();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
@@ -2105,7 +2155,7 @@ async function decideCall(call: RouteCall) {
   // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
   ctx.toolRuns.get(id)?.run.take?.(id, approved, body);
   if (approved && optBoolean(body, "always")) {
-    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
+    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false, optEnum(body, "covers", TOOL_YES));
     notePermissions(ctx, "user");
   }
   const chat = letGo(ctx, id);
@@ -2187,16 +2237,17 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   }
   const { reply, modelUsed, usage, usageId, pages, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])];
   if (answer.note !== undefined || answer.change) {
+    const here = !!answer.noteHere && !answer.change;
     const over = () => new HttpError(409, answer.change ? "The change is no longer part of a direct current turn. Nothing was changed." : "The note is no longer part of a direct current turn. Nothing was saved.");
-    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)) throw over();
-    if(getSettings(ctx.db).privacy.homeLocalOnly)throw over();
+    if (!canonicalToken || !conversationId || take || onDevice && !here || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message,here)) throw over();
+    if(!here&&getSettings(ctx.db).privacy.homeLocalOnly)throw over();
     // What is saved or changed and the turn that shows it are stored together or not at all, so a message that is sent once does it once.
     const saved = ctx.db.transaction(() => {
-      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw over();
+      if(!home||!here&&(home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly)||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message,here))throw over();
       requireHomePolicy(ctx.db,home);
       const step = answer.change ? changeStep(makeChange(ctx.db, answer.change)) : noteStep(ctx, answer.note!), withReceipt: ToolStep[] = [...allSteps, step];
       const chats = new Conversations(ctx.db), conversation = chats.addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withReceipt, onDevice, context: [], files: [] }, undefined,
-        () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message));
+        () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message,here));
       // Thrown and not returned, so that the note or the change goes too.
       if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
       if (step.savedNote) new RecordTrash(ctx.db).registerSavedNote(step.savedNote.recordId,step.savedNote.receiptId,conversationId);
@@ -2854,13 +2905,25 @@ async function summarize({ ctx, params, body, signal }: RouteCall) {
   const seen = asObject(body.seen, "seen");
   if (record.title !== seen.title || record.body !== seen.body) throw new StaleRecordError(record);
   const lines = transcriptOf(record.body);
-  return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }) };
+  return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice"), day: dayOfMeeting(ctx.db, record) }, { signal }) };
 }
 
 /** Only those that the user has ticked, and only in words that are in the summary now. */
 function meetingTasks({ ctx, params, body }: RouteCall) {
   assertNotIncognito(ctx.db);
-  return found(makeMeetingTasks(ctx.db, params[0]!, optStrings(body, "todos") ?? []), "Meeting");
+  return found(makeMeetingTasks(ctx.db, params[0]!, optStrings(body, "todos") ?? [], todoDetails(body)), "Meeting");
+}
+
+/** What the user has written for a to-do in place of what the summary says. */
+function todoDetails(body: Input): TodoDetails[] {
+  if (body.details === undefined) return [];
+  if (!Array.isArray(body.details) || body.details.length > 50) throw new InputError("details must be a list of at most 50.");
+  return body.details.map((item) => {
+    const input = asObject(item, "details"), title = optString(input, "title"), who = optString(input, "who"), due = optString(input, "due");
+    if ((title?.length ?? 0) > 2000 || (who?.length ?? 0) > 80) throw new InputError("title or who is too long.");
+    if (due && !isWholeDay(due)) throw told(InputError, "The due date must be a day, such as 2026-12-31.");
+    return { key: reqString(input, "key"), ...(title !== undefined && { title }), ...(who !== undefined && { who }), ...(due !== undefined && { due }) };
+  });
 }
 
 function undoTasks({ ctx, params, body }: RouteCall) {
@@ -2991,7 +3054,13 @@ async function removeMcpServer({ ctx, params }: RouteCall) {
 
 /** The address of a calendar can be its own key, so the log has only its host. The name at the server is none, and says which account it is. */
 function addCalendar({ ctx, body, signal }: RouteCall) {
-  const kind = reqEnum(body, "kind", ["ics", "caldav"] as const), address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
+  if (body.kind === "google") {
+    // An account that is signed in under Connections. This reads which calendars and lists there are. Each of them is chosen by itself, and changing something there is a consent of its own at Google.
+    const accountId = reqString(body, "accountId");
+    authorizeUserAction(ctx, "settings_change", `read the calendars and task lists of the Google account ${googleConnectionOf(ctx.db, accountId).accountId}`);
+    return ctx.calendars.addGoogle(accountId, signal);
+  }
+  const kind = reqEnum(body, "kind", ["ics", "caldav", "google"] as const) as "ics" | "caldav", address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
   authorizeUserAction(ctx, "settings_change", `read the calendars at ${host}${username ? ` of ${username}` : ""}`);
   return ctx.calendars.add({ kind, address, username, name: optString(body, "name"), password: optString(body, "password") }, signal);
 }
@@ -3030,6 +3099,11 @@ async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
       const missing = reqEnum(body, "missing", ["trash", "keep"] as const);
       authorizeUserAction(ctx, "settings_change", `${missing === "keep" ? "keep" : "put into the trash"} the ${one.missing} ${what} that are missing in ${where}`);
       return change({ missing });
+    }
+    if (tasks && body.place !== undefined) {
+      const place = reqString(body, "place"), on = optBoolean(body, "on") ?? true;
+      authorizeUserAction(ctx, "settings_change", `${on ? "put" : "put no"} new tasks of the ${place.replace(":", " ")} into ${where}`);
+      return ctx.calendars.changeTasks(id, one.id, { place, on });
     }
     // One at a time. Its title is not the log's business, so it is named by its id here.
     const kind = tasks ? "task" : "event", record = found(one.asks.find(({ id: asked }) => asked === reqString(body, kind)), tasks ? "Task" : "Event").id, there = reqEnum(body, "there", ["delete", "keep"] as const);
@@ -3094,7 +3168,7 @@ function inboxStatus({ inbox, inboxServer, funnel }: SolumContext) {
 function addInboxAgent({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", INBOX_KINDS), name = reqString(body, "name");
   authorizeUserAction(ctx, "settings_change", `let the agent ${name} (${kind}) take tasks from the inbox`);
-  const { agent, token } = ctx.inbox.add(kind, name);
+  const { agent, token } = ctx.inbox.add(kind, name, { days: optCount(body, "days"), icon: optString(body, "icon") });
   return { id: agent.id, token, ...inboxStatus(ctx) };
 }
 
@@ -3308,11 +3382,16 @@ const managedTask = (handler: (task:TaskLifecycle,call:RouteCall)=>unknown):Hand
 };
 
 const ROUTES: Route[] = [
-  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list() })),
+  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list(), places: ctx.calendars.taskPlaces() })),
   route("POST", "/api/calendars", startsPrograms(async (call) => ({ account: await addCalendar(call) }))),
   route("PATCH", "/api/calendars/:id", startsPrograms(async (call) => ({ account: found(await changeCalendar(call), "Calendar") }))),
   route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),
   route("POST", "/api/calendars/:id/look", startsPrograms(async ({ ctx, params, signal }) => ({ account: found(await ctx.calendars.look(params[0]!, signal), "Calendar") }))),
+  route("GET", "/api/records/:id/calendar", calendarEvent),
+  route("POST", "/api/records/:id/calendar", startsPrograms(changeCalendarEvent)),
+  route("POST", "/api/records/:id/calendar/guests", startsPrograms(({ ctx, params, signal }) => ctx.calendars.eventGuests(params[0]!, signal))),
+  route("POST", "/api/calendar-changes/:id/guests", startsPrograms(({ ctx, params, signal }) => ctx.calendars.changeGuests(params[0]!, signal))),
+  route("POST", "/api/calendar-changes/:id/undo", startsPrograms(undoCalendarChange)),
   route("POST", "/api/calendars/:id/sync", startsPrograms((call) => ({ account: syncCalendar(call) }))),
   route("GET", "/api/apple-notes", appleNotesStatus),
   route("DELETE", "/api/apple-notes", startsPrograms(disconnectAppleNotes)),
@@ -3392,13 +3471,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/local-agents/entries/preview", startsPrograms(previewAgentEntry)),
   route("POST", "/api/local-agents/entries/apply", startsPrograms(applyAgentEntry)),
   route("POST", "/api/inbox/agents", addInboxAgent),
-  route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the user's own note on", (inbox, id, _name, _ctx, body) => {
-    const note = optString(body, "note");
-    // An empty one takes the note away, so a missing one must not.
-    if (note === undefined) throw new InputError("note is required.");
-    inbox.setNote(id, note);
+  route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the icon of or the user's own note on", (inbox, id, _name, _ctx, body) => {
+    const note = optString(body, "note"), icon = optString(body, "icon");
+    // An empty one takes it away, so a missing one must not.
+    if (note === undefined && icon === undefined) throw new InputError("note or icon is required.");
+    if (icon !== undefined) inbox.setIcon(id, icon);
+    if (note !== undefined) inbox.setNote(id, note);
   })),
-  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
+  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id, _name, _ctx, body) => ({ id, token: found(inbox.renew(id, optCount(body, "days")), "Agent").token }))),
   route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id, name, ctx) => {
     const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "token_revoked");
     inbox.revoke(id);
@@ -3408,6 +3488,10 @@ const ROUTES: Route[] = [
     const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "removed");
     return { removed: inbox.remove(id), revokedConnections };
   })),
+  route("POST", "/api/inbox/files/:id/save", ({ ctx, params }) => {
+    assertNotIncognito(ctx.db);
+    return { ...found(ctx.inbox.saveFile(params[0]!), "File"), ...inboxStatus(ctx) };
+  }),
   route("GET", "/api/inbox/tasks/:id", ({ctx,params}) => ({task:found(ctx.inbox.task(params[0]!), "Task")})),
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
@@ -3662,6 +3746,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/models/suggestions/summary", modelSuggestionSummary),
   route("GET", "/api/models/suggestions/state", modelSuggestionState),
   route("POST", "/api/models/suggestions/use", useSuggestion),
+  route("POST", "/api/models/suggestions/try", trySuggestion),
   route("POST", "/api/models/suggestions/ignore", ignoreSuggestion),
   route("POST", "/api/models/suggestions/dismiss", dismissSuggestion),
   route("POST", "/api/models/suggestions/dismiss-all", dismissAllSuggestions),
@@ -3828,6 +3913,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/sync", syncStatus),
   route("POST", "/api/sync/look", startsPrograms(lookAtSync)),
   route("POST", "/api/sync", startsPrograms(startSyncing)),
+  route("PATCH", "/api/sync", startsPrograms(changeSync)),
   route("DELETE", "/api/sync", startsPrograms(stopSyncing)),
   route("POST", "/api/sync/now", startsPrograms(syncNow)),
   route("DELETE", "/api/sync/devices/:id", startsPrograms(forgetSyncDevice)),
@@ -4142,9 +4228,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const taskAuthorized = managedWorkspace;
   if (taskRoute && !taskAuthorized) throw new HttpError(403, "Authenticated workspace Task request required.");
   if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) {
-    if (!managedWorkspace) throw new HttpError(403, "Authenticated workspace sync request required.");
-    // The product gate: device sync is still staged off in this build (`FolderSync` is created disabled as well).
-    throw new HttpError(403, "Device sync is not available in this build.");
+    gateSync(ctx, managedWorkspace);
   }
   // Recovery-only mode deliberately has no usable database. No chat/Task route is
   // allowed above, so fail closed while permitting the owner's recovery choices.
