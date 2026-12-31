@@ -372,3 +372,44 @@ describe("the pause", () => {
     expect(chat.sent.slice(13)).toEqual(["그 전에 온 메시지 2개에는 답하지 못했어요.\n\nAnswer 13"]);
   });
 });
+
+it("sends the answer of a job to the one chat that was picked, and to no other, no changed and no paused one", async () => {
+  const asked: AskedInChat[] = [], mine = service(true), runtime = new ChannelRuntime(db, async (message) => { asked.push(message); return { reply: "It is the second one." }; }, { imessage: () => mine.connector }, () => now);
+  const about = { asked: "Plan my day.", here: false, may: () => {} }, check = () => runtime.run(new AbortController().signal);
+  await runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON]);
+  const { id } = runtime.jobChats()[0]!;
+  expect(runtime.jobChats()).toEqual([{ id, messenger: "iMessage", name: "Me", people: [PERSON], on: true }]);
+  await runtime.post(id, "**First** the dentist, then the bank.", about);
+  expect(mine.sent).toEqual(["First the dentist, then the bank."]);
+  // In a chat with oneself it comes back, and is no message.
+  mine.connector.receive = async (_chat, cursor) => ({ messages: [{ id: "echo", sender: PERSON, text: mine.sent[0]!, sentAt: now + 5 }], cursor });
+  await check();
+  expect(asked).toEqual([]);
+  // Whoever answers there can be about it.
+  now += 60_000;
+  mine.connector.receive = async (_chat, cursor) => ({ messages: [{ id: "q", sender: PERSON, text: "Which one is first?", sentAt: now }], cursor });
+  await check();
+  expect(asked[0]!.earlier).toMatchObject([{ asked: "Plan my day.", answered: "First the dentist, then the bank.", here: false }]);
+  mine.sent.length = 0;
+
+  // Refused right before it goes, also when it was fine a moment ago.
+  let looks = 0;
+  await expect(runtime.post(id, "No", { ...about, may: () => { if (++looks > 1) throw new Error("paused"); } })).rejects.toThrow("paused");
+  const { people } = mine.connector;
+  mine.connector.people = async () => [PERSON, "somebody@example.com"];
+  await expect(runtime.post(id, "No", about)).rejects.toThrow("people in this chat have changed");
+  mine.connector.people = people;
+  // Nobody knows about this one, and the caller is told so.
+  const { send } = mine.connector;
+  mine.connector.send = async () => { throw new ChannelError("timeout"); };
+  await expect(runtime.post(id, "Maybe", about)).rejects.toMatchObject({ unclear: true });
+  mine.connector.send = async () => { throw new ChannelError("too long", true); };
+  await expect(runtime.post(id, "No", about)).rejects.not.toHaveProperty("unclear");
+  mine.connector.send = send;
+  await runtime.setEnabled("imessage", false);
+  await expect(runtime.post(id, "No", about)).rejects.toThrow("switched off");
+  runtime.disconnect("imessage");
+  await runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON]);
+  await expect(runtime.post(id, "No", about)).rejects.toThrow("not connected any more");
+  expect(mine.sent).toEqual([]);
+});

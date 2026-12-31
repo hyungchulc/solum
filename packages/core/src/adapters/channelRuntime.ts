@@ -4,6 +4,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { SentLog } from "../models/sentLog.js";
 import { lockJob } from "../scheduler/jobLock.js";
+import type { OwnJobChat } from "../scheduler/ownJobs.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import { PermissionStore } from "../security/permissions.js";
 import { Credentials } from "../security/credentials.js";
@@ -601,6 +602,40 @@ export class ChannelRuntime {
     if (this.talks.get(`${id}\n${connection.chat.id}`) === talk) talk.add({ at: this.now(), asked: text, answered: reply, here: !!answer.here });
   }
 
+  /** The chats that a job of the user can write to. A connection that is made anew is another one, also for the same chat. */
+  jobChats(): OwnJobChat[] {
+    return getDefaultChannelAdapters().flatMap(({ id, name: messenger }) => {
+      const connection = this.isAvailable(id) ? this.connection(id) : null;
+      return connection ? [{ id: connection.id, messenger, name: connection.chat.name, people: connection.chat.people, on: connection.enabled }] : [];
+    });
+  }
+
+  /**
+   * Sends the answer of a job to the one chat that the user has picked for it. Nobody has written there, so nothing of the turns is touched.
+   * `may` throws when it may not go out, and is asked again before each part. An error with `unclear` means that some of it may be there.
+   */
+  async post(chatId: string, text: string, { asked, here, may }: { asked: string; here: boolean; may: () => void }, signal = new AbortController().signal): Promise<void> {
+    const row = this.db.sqlite.prepare("SELECT channel FROM channel_connections WHERE id = ?").get(chatId), id = row?.channel as ChannelId | undefined, connection = id && this.isAvailable(id) ? this.connection(id) : null;
+    if (!id || !connection || connection.id !== chatId) throw told(ChannelError, "The chat of this job is not connected any more. Choose another one for it.", undefined, true);
+    if (!connection.enabled) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
+    if (this.haltedAt(id) !== undefined) throw paused();
+    const connector = this.connector(id, connection), talk = this.talk(id, connection), reply = plainMarkdown(text);
+    let state: "failed" | "sending" | "unsure" = "failed";
+    may();
+    try {
+      await this.requireSamePeople(connection, connector, () => {}, signal);
+      may();
+      if (!this.isCurrent(id, connection)) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
+      const sent = await this.deliver(id, connection, connector, reply, undefined, (now) => { state = now; }, () => { state = "failed"; }, signal, may);
+      if (!sent) throw told(ChannelError, "The chat of this job is switched off in Connections.");
+    } catch (error) {
+      throw state === "failed" ? error : Object.assign(error as Error, { unclear: true });
+    }
+    talk.said(reply, this.now());
+    // So that an answer there can be about it.
+    if (this.talks.get(`${id}\n${connection.chat.id}`) === talk) talk.add({ at: this.now(), asked, answered: reply, here });
+  }
+
   /** Says so in the chat once, whatever becomes of that, and answers nothing until somebody goes on. */
   private async pause(id: ChannelId, connection: Connection, connector: ChannelConnector, talk: ChannelTalk, turn: ChannelMessage[], signal: AbortSignal) {
     const sentence = channelWords(this.db, turn.map(({ text }) => text).join("\n")).paused;
@@ -622,7 +657,7 @@ export class ChannelRuntime {
   }
 
   /** Sends one text to the one chat, and says whether all of it went out. It throws when the user has to know. `mark` says what became of it, and `back` that it can be done again from the start. */
-  private async deliver(id: ChannelId, connection: Connection, connector: ChannelConnector, reply: string, thread: string | undefined, mark: (state: "sending" | "failed" | "unsure") => unknown, back: () => unknown, signal: AbortSignal): Promise<boolean> {
+  private async deliver(id: ChannelId, connection: Connection, connector: ChannelConnector, reply: string, thread: string | undefined, mark: (state: "sending" | "failed" | "unsure") => unknown, back: () => unknown, signal: AbortSignal, may: () => void = () => {}): Promise<boolean> {
     const { chat } = connection;
     const actor = `channel:${id}`;
     // The message itself allows nothing. What allows the answer is the user's choice of this one chat.
@@ -641,7 +676,8 @@ export class ChannelRuntime {
       if (index) {
         // What is out stays out. The rest goes only where the user still wants it, and to nobody else.
         const same = await connector.people(chat.id, signal).then((people) => sameChat(people, chat.people), () => false);
-        const wanted = this.isCurrent(id, connection);
+        let wanted = this.isCurrent(id, connection);
+        try { may(); } catch { wanted = false; }
         if (!same || !wanted) {
           mark("unsure");
           this.sent.end(entry, "stopped");
@@ -679,7 +715,9 @@ export class ChannelRuntime {
             this.sent.end(entry, "unsent");
             throw problem;
           }
-          if (this.isCurrent(id, connection)) continue;
+          let wanted = this.isCurrent(id, connection);
+          try { may(); } catch { wanted = false; }
+          if (wanted) continue;
           mark("failed");
           this.sent.end(entry, "unsent");
           return false;

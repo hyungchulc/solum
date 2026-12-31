@@ -15,6 +15,7 @@ import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
+import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
@@ -726,6 +727,23 @@ describe("a restore", () => {
     expect(await after.getJob(job.id)).toMatchObject({ enabled: false });
     expect((await after.nextRuns())[job.id]).toBeUndefined();
     expect(await after.toggleJob(job.id, true)).toMatchObject({ enabled: true });
+  });
+
+  it("starts nothing of what a job waited for between the backup and now, also once it is switched on again", async () => {
+    const wish = { name: "Mine", prompt: "What is next?", modelId: "claude", onDevice: false, schedule: "@event-ended", timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: false }, event: { about: "", everyMinutes: 15 }, stop: { runs: 3 } };
+    const engine = new SchedulerEngine(db), job = engine.createOwnJob(wish, engine.previewOwnJob(wish).yes), ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    db.createRecord({ id: "e", type: "event", title: "Over", startAt: ago(60), endAt: ago(5), provenance: "user_direct" });
+    db.sqlite.exec(`UPDATE scheduler_cursors SET handled_until = '${ago(90)}'; UPDATE records SET created_at = '${ago(100)}' WHERE id = 'e'`);
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true, jobsOff: [job.id] });
+    const after = new SchedulerEngine(db), hub = new MemoryHub(db.workspaceDir);
+    await hub.init();
+    for (const { id, enabled } of await after.listJobs()) if (enabled) await after.toggleJob(id, false);
+    expect(after.ownJobs()).toEqual([{ ...wish, id: job.id, version: 1 }]);
+    expect(await after.runDue(hub)).toEqual([]);
+    await after.toggleJob(job.id, true);
+    expect(await after.runDue(hub)).toEqual([]);
   });
 
   it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
