@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
@@ -62,10 +62,7 @@ else if (data?.question) say(data.question.includes("SEARCH") ? '{"tool":"consid
 else say("# Today\\nNothing but the dentist.");`);
   runnable(join(bin, "claude"));
   put("plan", { tool: "plan_job", title: "오늘 일정 정리", prompt: "오늘 일정을 정리한다.", cron: "0 8 * * *", timeZone: "", reads: ["records"], result: ["note", "notice"] });
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
+  port = await freePort();
   url = `http://127.0.0.1:${port}`;
   await start();
   for (const { id, enabled } of (await jobs()).filter((job: any) => job.type !== "own")) if (enabled) await call("POST", `/api/scheduler/${id}/toggle`, { enabled: false });
