@@ -1,7 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { Notices } from "../notices.js";
@@ -33,7 +34,7 @@ beforeEach(async () => {
   // Each test says which jobs there are to be.
   db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0").run();
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const at = (time: string, day = 2) => new Date(`2030-01-0${day}T${time}:00.000Z`);
 /** Due at this time of the day, and not looked at since midnight. */
@@ -105,7 +106,7 @@ describe("jobs that have nothing to do with each other", () => {
   });
 
   it("answer on time with real programs, one of which takes its time", async () => {
-    const program = (name: string, script: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\n${script}`); chmodSync(join(bin, name), 0o755); };
+    const program = (name: string, script: string) => runnable(join(bin, name), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\n${script}`);
     program("claude", `setTimeout(() => console.log(JSON.stringify({ type: "result", is_error: false, result: "Slow", usage: { input_tokens: 1, output_tokens: 1 } })), 3000);`);
     program("codex", `console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Quick" } })); console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }));`);
     own("Slow"); own("Quick", "codex"); answer("backup", async () => fine); due("backup");
