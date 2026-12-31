@@ -55,6 +55,7 @@ export const sv: SummaryTexts = {
   "leaves.inbox.unknown": "Inkorgen för agenter i molnet (som Pickle eller Muse) kontrollerades inte här. Om den är öppen går en uppgift som du lämnar där genom din tunnel till agenten. Det du skriver i en uppgift lämnar då den här datorn och finns i listan över det som har skickats. Under Anslutningar ser du om den är öppen.",
   "leaves.inbox.closed": "Inkorgen för agenter i molnet är stängd: ingen uppgift lämnar datorn den vägen.",
   "leaves.mcp.none": "Ingen MCP-server med verktyg är tillagd och på.",
+  "leaves.home-looks": "Hem kan titta i anslutna tjänster och appar som du har tillåtit: {count}. Sökord går till tjänsten, och det som hittas, till exempel ett mejl, går till modellen som svarar.",
   "leaves.mcp.some": "MCP-servrar med verktyg som Solum får anropa: {servers} på (program på den här datorn: {programs}, på en nätverksadress: {remote}). Verktyg som frågar före varje anrop: {ask}. Verktyg som får köras utan att fråga: {free}. Ett verktyg kan skicka allt det får vart som helst.",
   "leaves.messengers.none": "Ingen meddelandetjänst är ansluten.",
   "leaves.messenger.imessage": messenger("iMessage är anslutet via BlueBubbles Server."),

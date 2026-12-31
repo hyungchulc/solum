@@ -142,7 +142,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
       ],
       write: [gscope("drive.file", "Files you open with Solum's picker, or that Solum creates.", "non-sensitive")],
     },
-    note: "Reading with drive.file only (files you open with Solum's picker, or that Solum creates) is built; drive.readonly and drive.metadata.readonly stay advanced and off, and writing, deleting and sharing are not yet.",
+    note: "Reading with drive.file only is built: the files that you choose in Google's picker, for each account; drive.readonly and drive.metadata.readonly stay advanced and off, and writing, deleting and sharing are not yet.",
   },
   {
     id: "docs", name: "Google Docs", available: ["read"],
@@ -256,11 +256,11 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
   { id: "microsoft365", name: "Microsoft 365", os: "cross", status: "planned", auth: "Microsoft Graph, OAuth 2.0 through Entra ID", share: "broker", services: [], note: "Outlook Calendar and To Do are named in #143 and #144. The family connection is not built." },
   { id: "apple-calendar", name: "Apple Calendar", os: "macos", status: "planned", auth: "EventKit permission on this Mac", share: "broker", services: [], note: "#143. Connected only after a signed-in test on the owner's Mac." },
   { id: "apple-reminders", name: "Apple Reminders", os: "macos", status: "planned", auth: "EventKit reminders permission on this Mac", share: "broker", services: [], note: "#144. Connected only after a signed-in test on the owner's Mac." },
-  { id: "apple-contacts", name: "Apple Contacts", os: "macos", status: "planned", auth: "Automation permission for Contacts.app, and the Contacts permission, on this Mac", share: "broker", services: [], note: "#490. The user can look people up under Connections (appleContacts.ts). Nothing of it is a service that an agent can use." },
+  { id: "apple-contacts", name: "Apple Contacts", os: "macos", status: "planned", auth: "Automation permission for Contacts.app, and the Contacts permission, on this Mac", share: "broker", services: [], note: "#490. The user can look people up under Connections (appleContacts.ts), and Home can when the user lets it (homeLooks.ts). Nothing of it is a service that an agent can use." },
   { id: "apple-location", name: "Location", os: "macos", status: "planned", auth: "Core Location, one-shot foreground only", share: "local_only", services: [], note: "#490. No background tracking and no stored history." },
-  { id: "apple-mail", name: "Apple Mail", os: "macos", status: "planned", auth: "Automation permission for Mail.app on this Mac", share: "broker", services: [], note: "#489. The user can search chosen mailboxes and open a draft in Mail under Connections (appleMail.ts). Nothing of it is a service that an agent can use." },
+  { id: "apple-mail", name: "Apple Mail", os: "macos", status: "planned", auth: "Automation permission for Mail.app on this Mac", share: "broker", services: [], note: "#489. The user can search chosen mailboxes and open a draft or a reply in Mail under Connections (appleMail.ts), and Home can search when the user lets it (homeLooks.ts). Nothing of it is a service that an agent can use." },
   { id: "apple-messages", name: "Apple Messages", os: "macos", status: "planned", auth: "No supported API for Messages history", share: "local_only", services: [], note: "#489. macOS has a scripting way to write with Messages, and none to read. BlueBubbles (iMessage) stays the only route, separate from this tile." },
-  { id: "apple-notes", name: "Apple Notes", os: "macos", status: "planned", auth: "Automation permission for Notes.app on this Mac", share: "broker", services: [], note: "#491. The user can read and copy chosen folders under Connections (appleNotes.ts). Nothing of it is a service that an agent can use." },
+  { id: "apple-notes", name: "Apple Notes", os: "macos", status: "planned", auth: "Automation permission for Notes.app on this Mac", share: "broker", services: [], note: "#491. The user can read and copy chosen folders under Connections (appleNotes.ts), and Home can read them when the user lets it (homeLooks.ts). Nothing of it is a service that an agent can use." },
 ];
 
 export const connectorDefinition = (id: string): ConnectorDefinition | undefined => CONNECTOR_CATALOG.find((connector) => connector.id === id);

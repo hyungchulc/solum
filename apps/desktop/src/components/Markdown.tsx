@@ -53,7 +53,7 @@ type CitationActions = ReadonlyMap<string,()=>void>
 const Citations=createContext<CitationActions|undefined>(undefined)
 function citationText(text:string,citations?:CitationActions):ReactNode[] {
   if(!citations?.size)return [text]
-  return text.split(/(\[(?:[RM#]?[1-9][0-9]*|(?:[0-9]{1,2}:)?[0-9]{1,3}:[0-5][0-9])\])/g).map((part,index)=>citations.has(part)?<button key={index} type="button" className="chat-citation" onClick={citations.get(part)}>{part}</button>:part)
+  return text.split(/(\[(?:[RMC#]?[1-9][0-9]*|(?:[0-9]{1,2}:)?[0-9]{1,3}:[0-5][0-9])\])/g).map((part,index)=>citations.has(part)?<button key={index} type="button" className="chat-citation" onClick={citations.get(part)}>{part}</button>:part)
 }
 function inline(text:string,pages?:PageLinks,depth=0,citations?:CitationActions):ReactNode[] {
   const nodes:ReactNode[] = []
