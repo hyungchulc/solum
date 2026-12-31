@@ -235,7 +235,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "brief_items",
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "disk_space", "due_told",
   "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
-  // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
+  // Who has written to a messenger without being answered, until the user has said yes or no: a question of Solum, not something of the user's.
+  "channel_others",
+  // What agents have asked to change. It waits for a day at most, is listed for another one when nobody answered, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",

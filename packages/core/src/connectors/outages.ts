@@ -33,7 +33,7 @@ export type OutageCause = "sign_in" | "away";
 export type OutageKind = "messages" | "calendar" | "service" | "tools";
 export interface Outage {
   id: string; source: string; account: string; kind: OutageKind; cause: OutageCause; since: string;
-  /** What the person calls it, or what it is called everywhere. Never an address of mail. */
+  /** What the person calls it, or what it is called everywhere. The name of a chat can be a number or an address, so it is only shown, and no row has it. */
   name: string;
   /** What of it is out of reach, when that is only a part. */
   parts?: string[];
@@ -56,10 +56,12 @@ type Row = Record<string, string | number | null>;
 const rows = (sqlite: DatabaseSync, table: string, sql: string, ...values: string[]): Row[] =>
   sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) ? sqlite.prepare(sql).all(...values) as Row[] : [];
 
+const messengerName = (channel: string) => getDefaultChannelAdapters().find((known) => known.id === channel)!.name;
 const messenger = (channel: string): Watched => ({
   kind: "messages",
-  on: (sqlite) => rows(sqlite, "channel_connections", "SELECT id FROM channel_connections WHERE channel = ? AND enabled = 1", channel)
-    .map(({ id }) => ({ account: id as string, name: getDefaultChannelAdapters().find((known) => known.id === channel)!.name })),
+  // One row is one chat. Of more than one, the user has to know which.
+  on: (sqlite) => rows(sqlite, "channel_connections", "SELECT id, chat, count(*) OVER () AS chats FROM channel_connections WHERE channel = ? AND enabled = 1 ORDER BY rowid", channel)
+    .map(({ id, chat, chats }) => ({ account: id as string, name: Number(chats) > 1 ? `${messengerName(channel)}: ${(JSON.parse(chat as string) as { name: string }).name}` : messengerName(channel) })),
 });
 
 /** One of the registry, with its state where `ConnectorStore` keeps it. A service that was never read, or that the user has turned off, has not stopped. */
@@ -168,7 +170,7 @@ export class Outages {
   list(): Outage[] {
     const now = this.now(), found: Outage[] = [];
     for (const [source, { kind, on }] of Object.entries(WATCHED)) {
-      const connected = on(this.sqlite);
+      const connected = on(this.sqlite), mine: Outage[] = [];
       for (const { account } of this.sqlite.prepare("SELECT account FROM connection_outages WHERE source = ?").all(source)) if (!connected.some((one) => one.account === account)) this.end(source, account as string);
       for (const { account, name, parts, lastRead, refused, at } of connected) {
         const known = this.row(source, account);
@@ -176,8 +178,11 @@ export class Outages {
         else if (refused === false && known?.cause === "sign_in") this.end(source, account);
         const row = this.row(source, account);
         if (!row || row.over_at !== null || row.cause === "away" && failedFor(row, now) < TELL_AFTER_MS) continue;
-        found.push({ id: row.id as string, source, account, kind, cause: row.cause as OutageCause, since: row.since as string, name, ...(parts && { parts }), ...(lastRead && { lastRead }) });
+        mine.push({ id: row.id as string, source, account, kind, cause: row.cause as OutageCause, since: row.since as string, name, ...(parts && { parts }), ...(lastRead && { lastRead }) });
       }
+      // All chats of a messenger have one login, and stop together with it. That is one outage, and one thing to mend.
+      const together = kind === "messages" && mine.length > 1 && mine.length === connected.length && mine.every(({ cause }) => cause === mine[0]!.cause);
+      found.push(...(together ? [{ ...mine[0]!, name: messengerName(source) }] : mine));
     }
     return found;
   }
