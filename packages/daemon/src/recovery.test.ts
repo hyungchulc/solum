@@ -24,7 +24,7 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   // A memory plugin has no way to close what it keeps open, and Windows deletes no such file before the tests have ended.
-  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 }).catch((error) => { if (process.platform !== "win32") throw error; });
+  await rm(workspaceDir, { recursive: true, force: true }).catch((error) => { if (process.platform !== "win32") throw error; });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {

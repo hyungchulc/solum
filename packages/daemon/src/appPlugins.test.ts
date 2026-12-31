@@ -217,9 +217,11 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
     await lost;
     // On Windows Node ends what it has started itself when it is ended, and only the folder is left.
     expect(alive(pid)).toBe(process.platform !== "win32");
+    // Windows gives the number of a program that has ended to another one at once, so it says nothing from here on.
+    if (process.platform === "win32") pid = 0;
     expect(readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))).toHaveLength(1);
     running = await solumd();
-    await vi.waitFor(() => expect([alive(pid), readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))]).toEqual([false, []]), 10_000);
+    await vi.waitFor(() => expect([pid > 0 && alive(pid), readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))]).toEqual([false, []]), 10_000);
     // It is on as before, and nothing has started it again.
     expect((await ask("GET", "app-plugins")).plugins).toMatchObject([{ enabled: true }]);
   } finally {
