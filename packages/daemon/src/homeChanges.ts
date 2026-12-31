@@ -1,4 +1,4 @@
-import { buildQuickCaptureRecord, ChangeReceipts, computerZone, HOME_CHANGE_TEXTS, instantOfWall, repeatFor, type CreateRecordInput, type OneDb, type OneDbRecord, type RecordStatus, type ToolStep, type UpdateRecordInput } from "@solum/core";
+import { buildQuickCaptureRecord, ChangeReceipts, computerZone, HOME_CHANGE_TEXTS, instantOfWall, nightEnd, repeatFor, type CreateRecordInput, type OneDb, type OneDbRecord, type RecordStatus, type ToolStep, type UpdateRecordInput, usualEnd } from "@solum/core";
 import { refuse } from "./refuse.js";
 import { optRepeat, RECORD_STATUSES } from "./validate.js";
 
@@ -78,7 +78,7 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
   const unclear: Refused = { refused: "unclear" };
   if (!call || typeof call !== "object" || Array.isArray(call)) return unclear;
   const { tool, title: given, when, until, status, repeat: again, ...more } = call, title = typeof given === "string" ? wordsFrom(message, given) : undefined;
-  const from = moment(when), to = moment(until);
+  const from = moment(when), to = nightEnd(from, moment(until));
   // Only of something that is there. The other half comes from each record that can be meant.
   const half = (value: unknown) => tool === "change_record" && typeof value === "string" && TIME.test(value), halves = half(when) || half(until);
   if (Object.keys(more).length || !title || /[\r\n]/.test(title) || (when !== undefined && !from && !half(when)) || (until !== undefined && (halves ? when === undefined || !to && !half(until) : !to || !from || isDay(from) !== isDay(to) || to < from))) return unclear;
@@ -88,18 +88,18 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
     // Checked as the record itself would be, so what Solum cannot repeat, or has no first day, is asked again and never made as something else.
     let repeat: CreateRecordInput["repeat"];
     try { repeat = optRepeat(call, "repeat"); if (repeat) repeatFor("", from, repeat); } catch { return unclear; }
-    return { made: "create", record: tool === "create_task" ? { ...draft, type: "task", ...(from && { dueAt: from }), ...(repeat && { repeat }) } : { ...draft, type: "event", startAt: from, ...(to && { endAt: to }) } };
+    return { made: "create", record: tool === "create_task" ? { ...draft, type: "task", ...(from && { dueAt: from }), ...(repeat && { repeat }) } : { ...draft, type: "event", startAt: from, ...((to ?? usualEnd(from)) && { endAt: to ?? usualEnd(from) }) } };
   }
   if (tool !== "change_record" || again !== undefined || (status === undefined && when === undefined) || (status !== undefined && !RECORD_STATUSES.includes(status as RecordStatus))) return unclear;
   const fits = named(db, title);
   if (!fits.length) return { refused: "unknown" };
   const changes = fits.map((record) => {
-    const { id, type, startAt, endAt, dueAt } = record, from = until === undefined || halves ? completed(when, type === "event" ? startAt : dueAt) : moment(when), to = half(until) ? completed(until, from) : moment(until);
+    const { id, type, startAt, endAt, dueAt } = record, from = until === undefined || halves ? completed(when, type === "event" ? startAt : dueAt) : moment(when), to = nightEnd(from, half(until) ? completed(until, from) : moment(until));
     if (when !== undefined && !from || until !== undefined && (!to || isDay(to) !== isDay(from!) || to < from!)) return undefined;
     const patch: UpdateRecordInput = { ...(status !== undefined && { status: status as RecordStatus }) };
     if (from && type !== "event") patch.dueAt = from;
     if (from && type === "event") {
-      const end = to ?? (endAt && startAt ? moved(startAt, from, endAt) : undefined);
+      const end = to ?? (endAt && startAt ? moved(startAt, from, endAt) : !startAt || isDay(startAt) ? usualEnd(from) : undefined);
       // An end that would be wrong or be lost is not the user's wish.
       if (endAt && !end) return undefined;
       Object.assign(patch, { startAt: from, ...(end && { endAt: end }) });

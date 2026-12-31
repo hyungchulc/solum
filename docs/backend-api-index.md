@@ -148,6 +148,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
 | GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
+| GET | `/api/telemetry` | — | read | — | #170 | Telemetry preview, local only (nothing is sent in this build): the consent gate, the exact allowlisted field list (`schema`), the next payload while opted in (else `null`), the last payload and send history. Creates no file |
+| PUT | `/api/telemetry/consent` | yes | write | — | #170 | Saves or revokes the explicit local telemetry consent `{ share, crash, termsVersion }` (`telemetry.consent` + `privacy.telemetryShare`); revoking deletes the install ID, crash summaries and send history. Nothing is sent |
+| POST | `/api/telemetry/install-id/reset` | yes | write | — | #170 | Replaces the random install ID while consent is on; does nothing while it is off. Nothing is sent |
 | GET | `/api/settings` | — | read | — | — | `{ settings }` |
 | PATCH | `/api/settings` | — | write | — | — | Changes settings (typed patch) |
 | POST | `/api/settings/reset` | — | write | — | — | Restores default settings |
@@ -176,6 +179,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/recovery/stop` | — | write | — | — | The app shows the last stop (`as: "told"`), or the user has closed it (`as: "closed"`) |
 | POST | `/api/recovery/errors` | yes | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); no workspace needed, and not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
+
+The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TELEMETRY_ROUTES` spread in `app.ts` rather than literal `route(...)` lines, so the grep count above does not include them. They are local preview and local consent only: this build has no telemetry sender (transport is #134, server #172).
 
 ### 3.2 Records, capture, search & timeline (69)
 
@@ -215,6 +220,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
 | POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
 | POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
+| GET | `/api/speech/setup` | yes (app) | pure | — | #828 | What a computer without a speech recognition of its own needs for a transcript: `{ setup }` with `ready`, the program whisper.cpp, the models, the free space and a running download. `setup` is `null` in the Mac app. Looks for the program by its files and starts nothing |
+| POST | `/api/speech/program` | yes (app) | write | — | #828 | The yes to the whisper.cpp that was found: `path` and `digest` as they were shown (409 otherwise). Starts it for its help. In the audit log and in the list of permissions |
+| DELETE | `/api/speech/program` | yes (app) | write | — | #828 | Takes that back. What runs with it ends |
+| POST | `/api/speech/models` | yes (app) | write | ⚠ huggingface.co | #828 | Gets one of the two models: `model` and `bytes`, which has to be its exact size (409 otherwise). In the audit log. Not in incognito |
+| POST | `/api/speech/models/stop` | yes (app) | write | — | #828 | Stops that. What has come stays, and the next try goes on there |
+| DELETE | `/api/speech/models/:id` | yes (app) | write | — | #828 | Deletes a model. 409 while a recording is transcribed |
 | GET | `/api/quick-write` | yes | pure | — | #185 | What the window of Quick write needs of the settings at a press: `general`, `appearance`, the excluded apps, private mode, incognito, and whether this Mac recognizes speech |
 | POST | `/api/quick-write` | yes | write | ⚠ sent text | #185 | Has the model of the settings write a text from `request`, `selection`, `draft`, `window` and `app`: outbound, recorded in the sent log. No tools, and nothing is stored. Refused while Quick write is off and for an excluded app |
 | POST | `/api/quick-write/clean-up` | yes | write | ⚠ sent text | #185 | Has a model set the punctuation of dictated `words`: outbound, recorded in the sent log |
@@ -810,7 +821,8 @@ Beyond the 81 `startsPrograms` routes (`yes` in the tables), these handlers chec
 `POST` of `/api/connection-grants*`, and approve/reject of `/api/forest-proposals/:id`), the seven writes/evaluate/search of `/api/team/*`
 (not `GET /api/team/rbac`; the member-session branch of `POST /api/team/search`, #607, is authenticated by `X-Solum-Member-Session` instead). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
 `completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
-`POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. In **recovery-only mode**, every non-GET route still allowed
+`POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. For the app: `retry` above, `GET /api/speech/setup`, both of `/api/speech/program` and the three `/api/speech/models*`
+routes also work in a `solumd` that is not managed, with `X-Solum-Request: 1` and the exact `X-Solum-Workspace`. In **recovery-only mode**, every non-GET route still allowed
 (`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs
 the managed credential, `X-Solum-Request: 1` and the exact `X-Solum-Workspace` (403 otherwise).
 

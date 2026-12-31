@@ -7,6 +7,7 @@ import type { MeetingSpeechState, OneDbRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { requestSpeechPermission, SPEECH_SETTINGS } from '../speechPermission'
 import { useApi } from '../workspace'
+import { SpeechSetup } from './SpeechSetup'
 import { errorMessage } from './ui'
 
 const LOOK_MS = 2000, LOOKS = 15
@@ -133,7 +134,8 @@ export function MeetingSpeech({ meeting, hasTranscript, spoken, visible, refresh
   if(!speech||!completion)return problem?<div role="alert">{problem} <button type="button" className="btn" onClick={()=>{looks.current=0;setProblem('');void look()}}>{t('Check again')}</button></div>:null
   if(completion.state==='done'||completion.state==='no_summary')return <p className="muted">{t(completion.state==='done'?'A local automatic summary was saved.':'The transcript was saved, but nothing stood out for a summary.')}</p>
   if(hasTranscript)return null
-  if(!speech.here)return completion.state!=='cancelled'?<p className="muted">{t('This Solum cannot transcribe a recording by itself. Add a transcript from elsewhere.')}</p>:null
+  if(!speech.here)return completion.state!=='cancelled'?<><p className="muted">{t('This Solum cannot transcribe a recording by itself. Add a transcript from elsewhere.')}</p>
+    <SpeechSetup ready={async()=>{looks.current=0;await Promise.allSettled([refreshLatest.current(),look()])}}/></>:null
   const working=!!speech.progress&&!stale
   const waiting=(completion.state==='transcribing'||completion.state==='waiting_transcript'&&!speech.canAsk)&&!stale&&!working
   const asks = why === 'permission' || why === 'denied' || why === 'restricted'

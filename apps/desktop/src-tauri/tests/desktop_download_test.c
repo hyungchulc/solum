@@ -37,7 +37,7 @@ int main(int argc,char **argv){
     join(file,dir,"fixture 3.txt");join(escape,outside,"protected.txt");int fd=open(escape,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"keep",4)==4);close(fd);
     assert(symlink(escape,file)==0);assert(save(dir,"fixture.txt","three",out)==0&&!strcmp(out,"fixture 4.txt"));content(escape,"keep");
     assert(save(dir,"../escape.txt","bad",out)==1&&save(dir,".hidden","bad",out)==1);
-    assert(solum_write_download(dir,"big.txt",(const unsigned char*)"x",16u*1024u*1024u+1,out,256)==1);
+    assert(solum_write_download(dir,"big.txt",(const unsigned char*)"x",256u*1024u*1024u+1,out,256)==1);
     join(symlink_dir,argv[1],"fake-downloads");assert(symlink(outside,symlink_dir)==0);assert(save(symlink_dir,"bad.txt","bad",out)==1);
     join(ancestor,argv[1],"fake-parent");assert(symlink(argv[1],ancestor)==0);join(symlink_dir,ancestor,"Downloads");assert(save(symlink_dir,"bad.txt","bad",out)==1);
     // Rebind the nominal folder after the payload was fsynced. Never publish

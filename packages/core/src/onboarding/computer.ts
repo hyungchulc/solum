@@ -7,7 +7,7 @@ export interface ComputerAbilities {
   system: "mac" | "windows" | "linux" | "other";
   /** Solum has a way to take what is on the screen. Captures of an import or a backup are shown everywhere. */
   capture: boolean;
-  /** The system itself writes down what is said, and the sound goes nowhere. Whether it does so in a language is another question. */
+  /** What is said can be written down on this computer. On a Mac the system does it. Elsewhere solumd says so once whisper.cpp and a model are there (#828). */
   speech: boolean;
   /** Notes, Contacts, Mail and the other apps of Apple. */
   appleApps: boolean;

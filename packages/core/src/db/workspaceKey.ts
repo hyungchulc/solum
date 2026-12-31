@@ -16,4 +16,4 @@ export function workspaceKey(db: OneDb): string {
 }
 
 /** With the generation that was read already, together with something else. A copy in another folder has another key. */
-export const keyOf = ({ workspaceDir }: OneDb, generation: string) => createHash("sha256").update(JSON.stringify([workspaceDir, generation])).digest("hex").slice(0, 32);
+export const keyOf = ({ workspaceDir }: { workspaceDir: string }, generation: string) => createHash("sha256").update(JSON.stringify([workspaceDir, generation])).digest("hex").slice(0, 32);

@@ -13,7 +13,7 @@ export const OWN_PROPERTIES = [
   "agent", "answer", "app", "appName", "apple_notes_created", "apple_notes_folder", "apple_notes_id", "apple_notes_modified", "attachments_not_copied",
   "bundleId", "calendar", "calendarEvent", "calendarTask", "capturedAt", "demo", "device", "job", "kind", "link", "meetingAt", "meetingTodo",
   "memoryIndexed", "missingRecordingMs", "nativeMemoryIndexes", "plugin", "pluginFile", "pluginKey", "repriseFile", "repriseFrame", "repriseMovie",
-  "repriseSeen", "repriseSourceHash", "secretsRemoved", "soundRemovedAt", "source", "sourceId", "taskAdmissionId", "taskExecutionTarget", "timeZone", "url",
+  "repriseSeen", "repriseSourceHash", "secretsRemoved", "soundRemovedAt", "source", "sourceId", "taskAdmissionId", "taskExecutionTarget", "taskMissing", "timeZone", "url",
 ] as const;
 export type OwnProperty = (typeof OWN_PROPERTIES)[number];
 
@@ -56,7 +56,8 @@ export function ownPropertiesOf(record: OwnRecord): readonly OwnProperty[] {
   if (source === "agent") keys.add("agent");
   if (source === "device") keys.add("device");
   if (provenance === "tool_output" && properties.job !== undefined) keys.add("job");
-  if (source === "chat") keys.add("taskAdmissionId");
+  // What Home wrote on the Task it made out of a chat request: the run it belongs to, and which part of it did not come back.
+  if (source === "chat") { keys.add("taskAdmissionId"); keys.add("taskMissing"); }
   if (type === "task") keys.add("taskExecutionTarget");
   if (source === "example") keys.add("demo");
   // What was read off the screen, or brought from Reprise: the program knows its captures by these.

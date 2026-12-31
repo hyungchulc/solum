@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
   placeOfSource,
 } from "@solum/core";
@@ -124,10 +124,11 @@ function rest({ db, scheduler: jobs, sync }: SolumContext): Found[] {
   const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...models.providerPriority])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
   // While the scheduler is paused, it does not run by itself. It does again after that.
   const backups = jobs.backupsByThemselves();
-  const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db), calls = meetingChoice(db);
+  const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db), speech = speechProgramChoice(db), calls = meetingChoice(db);
   return [
     ...(asked.length ? [{ id: "models", kind: "models", name: "", level: "on", auto, models: asked, tracked: false } as const] : []),
     ...(capture.on ? [{ id: "capture", kind: "capture", name: "", level: "on", tracked: false, since: capture.since } as const] : []),
+    ...(speech ? [{ id: "speech-program", kind: "speech-program", name: "whisper.cpp", level: "on", place: speech.path, digest: speech.digest, since: speech.since, tracked: false } as const] : []),
     // With the names of the apps whose calls are recorded without asking.
     ...(calls.notice ? [{ id: "meetings:notice", kind: "meetings", name: CALL_APPS.filter(({ id }) => calls.own.includes(id)).map(({ name }) => name).join(", "), level: calls.own.length ? "free" : "on", tracked: false } as const] : []),
     ...(calls.others ? [{ id: CALL_SOUND, kind: "meetings", name: "", level: "on", tracked: false } as const] : []),
@@ -181,10 +182,14 @@ export function listPermissions(ctx: SolumContext): PermissionList {
   };
 }
 
-/** With the name of a server that is still there, because its id says nothing to anybody. */
+/** With the name of a server that is still there, and of the service of a connection, because an id says nothing to anybody. */
 export function permissionLog({ db }: SolumContext, page: { before?: number; limit?: number }): { entries: PermissionLogEntry[]; next?: number } {
   const { entries, ...rest } = new PermissionStore(db).history(page), servers = new Map(new McpServers(db).list().map(({ id, name }) => [`mcp_server:${id}`, name]));
-  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? (entry.capability === "change_solum" ? entry.name.replace(/^mcp_\w+:/, "") : entry.name) })), ...rest };
+  return { entries: entries.map((entry) => {
+    if (entry.capability !== "change_solum") return { ...entry, name: servers.get(entry.subject) ?? entry.name };
+    const [kind, connector, service] = entry.target?.split(":") ?? [];
+    return { ...entry, name: entry.name.replace(/^(?:mcp_\w+|inbox):/, ""), ...(kind === "connection" && service && { target: `connection:${connectorService(connector!, service)?.name ?? service}` }) };
+  }), ...rest };
 }
 
 /** Takes back the yes that Home may search this memory plugin. */
@@ -251,6 +256,8 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   cli: ({ db }, { id }) => new CliPermissionStore(db).setPreset(id.slice("cli:".length) as CliPermissionCli, "manual"),
   models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),
   capture: async (ctx) => { chooseCapture(ctx.db, false); await ctx.followSettings(); },
+  // What runs with it asks for the yes all the time, and ends.
+  "speech-program": ({ db }) => chooseSpeechProgram(db),
   meetings: async (ctx, { id }) => { chooseMeetings(ctx.db, id === CALL_SOUND ? { others: false } : { notice: false }); await ctx.followSettings(); },
   backup: ({ scheduler }) => scheduler.stopBackups(),
   sync: ({ sync }) => sync.stop({ remove: false }),
