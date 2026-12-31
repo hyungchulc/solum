@@ -667,9 +667,10 @@ describe("whether the address reaches this computer", () => {
   beforeAll(async () => {
     keys = await mkdtemp(path.join(os.tmpdir(), "solum-keys-"));
     writeFileSync(path.join(keys, "c"), `[req]\ndistinguished_name=d\nx509_extensions=e\nprompt=no\n[d]\nCN=${HOST}\n[e]\nsubjectAltName=DNS:${HOST}\nbasicConstraints=critical,CA:true\n`);
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "c", "-keyout", "key", "-out", "cert"], { cwd: keys, stdio: "ignore" });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "c", "-keyout", "key", "-out", "cert"], { cwd: keys, stdio: "ignore", timeout: 100_000 });
     ca = readFileSync(path.join(keys, "cert"), "utf8");
-  });
+    // Windows looks through a program before it first runs, and that has taken more than half a minute.
+  }, 120_000);
   afterAll(() => rm(keys, { recursive: true, force: true, maxRetries: 10 }));
   beforeEach(async () => {
     asked = [];
