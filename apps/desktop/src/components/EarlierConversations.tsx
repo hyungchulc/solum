@@ -142,7 +142,7 @@ export function EarlierConversations({ data, refresh }: ViewProps) {
   })
   return <div className="space-y-4 p-4">
     <p className="muted">{t('Your earlier conversations with Claude Code and Codex on this computer can become pages of your memory, so that Solum does not start with nothing. Solum reads only what you choose here, and each page waits for your yes.')}</p>
-    {kept && <p role="status">{kept.length ? t('Taken back. These pages were changed since and stay: {pages}', { pages: kept.join(', ') }) : t('Taken back.')}</p>}
+    {kept && <p role="status">{kept.length ? t('Taken back. These pages stay, because they were changed since or their earlier version is gone: {pages}', { pages: kept.join(', ') }) : t('Taken back.')}</p>}
     {runs?.map(run => <Run key={run.receipt + run.state} data={data} run={run} busy={!!busy} act={{
       stop: () => void act('stop', async () => setRuns(await api.stopHistories(run.receipt))),
       goOn: maker => void act('go', async () => setRuns(await api.goOnWithHistories(run.receipt, maker))),

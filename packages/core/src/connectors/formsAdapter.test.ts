@@ -23,7 +23,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const formsRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/forms/"));
 
 async function connectForms(): Promise<void> {
@@ -219,7 +219,7 @@ describe("connection broker Forms reads and audit (#521)", () => {
     const first = (form.result as FormResult).items[0]!;
     expect(first).toEqual({ itemId: "i1", title: INJECTED.slice(0, 30 - "Private Survey".length), type: "text", required: true, provenance: "forms" });
     const formCall = formsRequests().find((request) => request.url.pathname === "/forms/v1/forms/form_1")!;
-    expect(formCall.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(formCall.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
     expect(formCall.url.searchParams.get("fields")).not.toMatch(/responderUri|linkedSheetId|respondentEmail/);
 
     const responses = await broker.connectionsCall(call({ capability: undefined, action: "listResponses", input: { formId: "form_1", maxChars: INJECTED.length + 5, pageSize: 5 } }));
@@ -255,7 +255,7 @@ describe("connection broker Forms reads and audit (#521)", () => {
     const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_grants").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["FORM-SECRET-3a9d", "Private Survey", "Second question", SECOND, "Yes", RESPONDER_EMAIL, "owner@example.com", "edit2=", "secret/viewform", "sheet_9", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET]) {
       expect(stored).not.toContain(secret);
     }
@@ -277,6 +277,6 @@ describe("connection broker Forms reads and audit (#521)", () => {
     expect(pickle.available).toEqual([expect.objectContaining({ serviceId: "forms", capabilities: ["read"], scopes: [FORMS_BODY_READONLY, FORMS_RESPONSES_READONLY] })]);
     const everything = JSON.stringify(pickle);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
+    expect(everything).not.toContain((await tokensOf())!.access);
   });
 });

@@ -351,6 +351,8 @@ describe("Google Workspace status summary API (#521, slice 5a)", () => {
     writeFileSync(tokensPath(),JSON.stringify({...advancedToken,scopes:[...advancedToken.scopes,DRIVE_READONLY_SCOPE]}));
     google.store.markAuthenticated("google", { serviceId: "drive", scopes: [DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE], capabilities: ["read"] });
     await ok("POST", "/api/connectors/google/drive/picked", { fileId: "file-SECRET-id-4", name: "One-More.csv", mimeType: "text/csv" }, { asked: true });
+    // A look at the state reads no token: it knows what the last use of the sign-in has found.
+    await google.look();
     const advanced = await ok("GET", ROUTE);
     expect(rowsOf(advanced).drive).toMatchObject({ state: "authenticated", scopesCount: 2, grantedRead: true, hasAdvancedDriveReadonly: true });
     expect(advanced.picker.pickedCount).toBe(4);
@@ -419,6 +421,8 @@ it("shows legacy or missing account identity as reauthorization required without
   writeFileSync(tokensPath(),JSON.stringify(token));
   unlinkSync(path.join(workspaceDir,"credentials-connectors","google-account-subject"));
   const before=fake.requests.length, audits=auditCount();
+  // A look at the state reads no token. The first use finds it out.
+  await google.look();
   const status=await ok("GET",ROUTE);
   expect(status.connected).toBe(false);
   expect(rowsOf(status).gmail).toMatchObject({state:"needs_reauth",scopesCount:0,grantedRead:false});

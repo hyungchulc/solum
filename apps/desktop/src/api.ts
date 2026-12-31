@@ -1,4 +1,6 @@
 import type { DashboardSummary } from './components/DashboardSummaryCards'
+import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuthor } from '../../../packages/core/src/memory/versions'
+export type { DeletedPage, PageVersion, VersionAuthor }
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
@@ -76,7 +78,7 @@ import type { EventWritingChange } from '../../../packages/core/src/calendar/eve
 import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
-import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
+import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
@@ -215,9 +217,10 @@ export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { Brief, BriefItem }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
-export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
+export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
-export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:AgentMade[]}
+/** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
+export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:ExpiredAsk[]; moreExpired?:number; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -530,13 +533,28 @@ export interface MemoryPageList {
   dailyNotes:{date:string;path:string;title:string}[]
   /** Where a new note of a day goes. */
   dailyFolder:string
+  /** Whether Solum keeps earlier versions of these pages, or who looks after them instead. */
+  versions?:'kept'|'plugin'|'elsewhere'
 }
 export interface MemoryPage {
   instance:string; path:string; title:string; layer:MemoryPageOutline['layer']; content:string; readOnly:boolean; listed:boolean
   /** Goes back with a change, so that it reaches only this text. */
   seen:string
+  /** Not a page of a memory that is looked after elsewhere, and none that Solum writes itself. */
+  mayDelete?:boolean
   links:ResolvedMemoryLink[]; backlinks:MemoryBacklink[]; backlinkCount:number
 }
+export interface MemoryPageVersion {
+  instance:string; path:string; revision:string
+  /** Null stands for no page. */
+  before:string|null; now:string|null
+  /** Goes back with `putPageBack` once the user has looked at both texts. */
+  seen:string|null
+  isNow:boolean
+  /** Missing when nobody has the text after this change. */
+  diff?:string
+}
+export type MemoryForgetPlan = ForgetPlan&{instance:string;path?:string;setAside:string[]}
 
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
@@ -573,6 +591,8 @@ export const api = {
   saveSidebarLayout: (layout:import('../../../packages/core/src/settings/sidebarLayout').SidebarLayout,signal?:AbortSignal) => request<unknown>('layouts/sidebar','PUT',layout,signal,ASKED),
   exportSidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar/export','GET',undefined,signal),
   importSidebarLayout: (document:import('../../../packages/core/src/settings/layoutPresets').LayoutExportDocument<unknown>,signal?:AbortSignal) => request<unknown>('layouts/sidebar/import','POST',document,signal,ASKED),
+  saveDashboardLayout: (layout:import('../../../packages/core/src/settings/dashboardLayout').DashboardLayout,signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','PUT',layout,signal,ASKED),
+  resetDashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard/reset','POST',{presetId:'default'},signal,ASKED),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
@@ -663,6 +683,8 @@ export const api = {
   dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
+  /** Answers when the keychain has, which can take as long as the person needs to unlock it. */
+  askKeychainAgain: () => request<NoticeList&{answered:boolean}>('passwords/try-again','POST',{},undefined,ASKED),
   recovery: () => request<{recovery:RecoveryState}>('recovery'),
   setSafeMode: (on:boolean) => request<{recovery:RecoveryState}>('recovery/safe-mode','PUT',{on}),
   seeStop: (id:string,as:'told'|'closed') => request<{recovery:RecoveryState}>('recovery/stop','PUT',{id,as}),
@@ -823,7 +845,7 @@ export const api = {
   agentAsks: () => request<AgentAskList>('agent-asks'),
   /** Counts only for exactly what was shown. A yes does it at once. */
   answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean}&AgentAskList>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
-  /** The user has looked at what a stop left unclear. */
+  /** The user has looked at what a stop left unclear, or lets the agent ask again for what nobody answered. */
   clearAgentAsk: (ask:string) => request<AgentAskList>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
@@ -1106,9 +1128,12 @@ export const api = {
   connectChannel:(channel:ChannelAdapterInfo['id'],login:ChannelLogin,{id:chat,people}:ChannelChat,names:string[]) =>
     // The question on the card says that answers may come from the records.
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names,records:true}),
-  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
-  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{records}),
-  disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  /** `chat` is the ID of a connected chat, not the one that the messenger has for it. */
+  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{enabled}),
+  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{records}),
+  disconnectChannel:(channel:ChannelAdapterInfo['id'],chat:string) => request<{disconnected:string}>('channels/'+channel+'/chats/'+id(chat),'DELETE'),
+  /** A no to somebody who has written in a chat where Solum does not answer. */
+  leaveOtherChat:(channel:ChannelAdapterInfo['id'],other:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/others/'+id(other),'DELETE'),
   /** Of one connection of a memory only. `author` is one of `authors` in an answer. Both days are part of it. It can start the program of a connected memory. */
   recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
@@ -1117,6 +1142,15 @@ export const api = {
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
   /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
+  pageVersions: (instance:string,path:string,limit:number) => request<PageVersionList&{instance:string}>('memory/versions?'+new URLSearchParams({instance,path,limit:String(limit)}),'GET',undefined,undefined,ASKED),
+  pageVersion: (instance:string,path:string,revision:string) => request<MemoryPageVersion>('memory/versions/one?'+new URLSearchParams({instance,path,revision}),'GET',undefined,undefined,ASKED),
+  /** Without `seen` only when the page is still as that change left it. Otherwise the error has the page as it is now in `page`. */
+  putPageBack: (input:{instance:string;path:string;revision:string;seen?:string|null}) => post<{path:string;revision:string}>('memory/versions/put-back',input),
+  deleteMemoryPage: (input:{instance:string;path:string;seen:string}) => post<{path:string;revision:string}>('memory/pages/delete',input),
+  deletedMemoryPages: (instance:string) => request<{instance:string;pages:DeletedPage[]}>('memory/pages/deleted?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  /** What `forgetPageVersions` would remove for good, of one page or of all. */
+  planForget: (instance:string,path?:string) => request<MemoryForgetPlan>('memory/versions/forget?'+new URLSearchParams({instance,...(path!==undefined&&{path})}),'GET',undefined,undefined,ASKED),
+  forgetPageVersions: (input:{instance:string;path?:string;digest:string}) => post<{versions:number;proposals:number;filesLeft:number}>('memory/versions/forget',input),
   /** With `instance`, only to that connection of the memory. */
   switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
