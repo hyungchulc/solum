@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstatSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
@@ -10,6 +9,7 @@ import { languageFor, type Language } from "../languages.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { getSettings } from "../settings/settings.js";
 import type { OneDbRecord } from "../types.js";
+import { openPlain } from "../openPlain.js";
 import { pickedNotes } from "./summary.js";
 import { MISSING_PARTS, SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
 
@@ -198,7 +198,7 @@ export class MeetingCompletion {
     // Hash asynchronously outside the write transaction; revalidate the source fingerprint/consent under lock later.
     let digest:string;
     try{
-      const file=await open(before.owned.path,constants.O_RDONLY|constants.O_NOFOLLOW);
+      const file=await openPlain(before.owned.path);
       try{
         const hasher=createHash("sha256"), buffer=Buffer.alloc(256*1024);
         const sameFile=async()=>{const stat=await file.stat({bigint:true});return stat.isFile()&&
