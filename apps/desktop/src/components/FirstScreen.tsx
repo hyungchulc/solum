@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { CalendarDays } from 'lucide-react'
-import { DASHBOARD_CARD_DEFAULT_SPANS, type DashboardCard, type DashboardCardKind } from '../../../../packages/core/src/settings/dashboardLayout'
+import { DASHBOARD_CARD_DEFAULT_SPANS, withWidgetCards, type DashboardCard, type DashboardCardKind } from '../../../../packages/core/src/settings/dashboardLayout'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import type { Bootstrap, Notice, OneDbRecord } from '../api'
 import { useFirstScreenLayout } from '../firstScreenLayout'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
+import { useWidgets } from '../widgets'
 import { useApi } from '../workspace'
 import { CompactUsage } from './CompactUsage'
 import { DashboardPicker } from './Dashboard'
@@ -17,10 +18,13 @@ import { MorningBrief } from './MorningBrief'
 import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, shortDate, StatusDot } from './ui'
+import { WidgetCard } from './WidgetCard'
 
 const names = {
-  'live-activity': 'What Solum is doing', 'today-calendar': 'Today', 'onedb-board': 'Tasks', notifications: 'Notices', notes: 'Latest notes', connections: 'Connections', usage: 'Usage',
+  'live-activity': 'What Solum is doing', 'today-calendar': 'Today', 'onedb-board': 'Tasks', notifications: 'Notices', notes: 'Latest notes', connections: 'Connections', usage: 'Usage', widget: 'Widget',
 } as const satisfies Record<DashboardCardKind, MessageKey>
+/** Columns of the grid. */
+const WIDTHS = { small: 1, medium: 2, large: 4 } as const
 type Place = NoticePage | 'One DB' | 'Connections'
 /** How soon something that changed by itself, such as a file of another app that became a record, is on the screen. */
 const LOOK_MS = 60_000
@@ -114,17 +118,26 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
  * The first screen: what goes on now, what today has, and what waits. It only shows and leads on. Everything on it comes from what the
  * app has already, and it goes on by itself: the time each second, what runs with each look at it, and the rest within a minute.
  */
-export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chat }: {
+export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, writeNote, askInChat, chat }: {
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
   open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
+  /** Opens the quick note. */
+  writeNote?: () => void
+  /** Opens the chat beside this screen: with a question in its field, or for a change of this widget. */
+  askInChat?: (what: { question: string } | { change: { id: string; title: string } }) => void
   /** The button for the chat. */
   chat: ReactNode
 }) {
-  const { t } = useI18n(), arrangement = useFirstScreenLayout(), { layout } = arrangement
+  const { t } = useI18n(), stored = useFirstScreenLayout()
+  // Whether a widget is there is known here, and where it stands and whether it is hidden in the layout.
+  const { widgets, failed, look } = useWidgets(data, stored.layout?.cards.flatMap(card => card.hidden && card.widgetId ? [card.widgetId] : [])), widgetOf = (card: DashboardCard) => widgets?.find(({ id }) => id === card.widgetId)
+  const layout = useMemo(() => stored.layout && widgets ? withWidgetCards(stored.layout, widgets.map(({ id }) => id)) : stored.layout, [stored.layout, widgets]), arrangement = { ...stored, layout }
   const shown = layout?.cards.filter(card => !card.hidden) ?? [], empty = !!layout && !shown.length
   const now = useNow(shown.some(({ kind }) => kind === 'today-calendar'))
   const [arranging, setArranging] = useState(false), arrange = useRef<HTMLButtonElement>(null)
-  const nameOf = (card: DashboardCard) => card.label ?? t(names[card.kind])
+  const nameOf = (card: DashboardCard) => card.label ?? widgetOf(card)?.widget.title ?? t(names[card.kind])
+  // In incognito, the chat keeps nothing, so a widget is changed by hand there.
+  const inChat = data.incognito?.session ? undefined : askInChat
   const latest = useRef(refresh); latest.current = refresh
   // What a task or a job has made is there when it ends, and not only with the next look.
   const running = activity.running + activity.waiting, before = useRef(running)
@@ -150,12 +163,12 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   // Its button is at the end, and what it opens is at the top, where it stays while the cards below it change.
   const done = () => { flushSync(() => setArranging(false)); arrange.current?.focus({ preventScroll: true }) }
   return <div className="first-screen">
-    {arranging && <FirstScreenEditor arrangement={arrangement} nameOf={nameOf} done={done}/>}
+    {arranging && <FirstScreenEditor arrangement={arrangement} nameOf={nameOf} done={done} widgets={{ all: widgets ?? [], look, ask: inChat }}/>}
     {empty && <p className="muted">{t('Every part is hidden. Under “Arrange the first screen”, the eye shows one again.')}</p>}
     <div className="first-grid"><MorningBrief data={data} open={open} go={go}/>{shown.map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
-      style={{ gridColumn: `span ${card.span ?? DASHBOARD_CARD_DEFAULT_SPANS[card.kind]}` }} aria-label={card.label ?? t(names[card.kind])}>
-      <h3>{card.kind === 'today-calendar' && <CalendarDays aria-hidden="true"/>}<span dir="auto">{card.label ?? t(names[card.kind])}</span></h3>
-      {card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
+      style={{ gridColumn: `span ${card.span ?? (card.kind === 'widget' ? WIDTHS[widgetOf(card)?.widget.size ?? 'medium'] : DASHBOARD_CARD_DEFAULT_SPANS[card.kind])}` }} aria-label={nameOf(card)}>
+      <h3>{card.kind === 'today-calendar' && <CalendarDays aria-hidden="true"/>}<span dir="auto">{nameOf(card)}</span></h3>
+      {card.kind === 'widget' ? <WidgetCard made={widgetOf(card)} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
     </section>)}</div>
     {layout && !arranging && <div className="flex justify-end mt-4"><button ref={arrange} type="button" className="btn" onClick={() => setArranging(true)}>{t('Arrange the first screen')}</button></div>}
     {chat}
