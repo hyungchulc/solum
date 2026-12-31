@@ -1,1 +1,5 @@
-{ "NSCameraUsageDescription": "コンピューターに表示された接続コードをカメラで読み取ります。" }
+{
+  "ios": {
+    "NSCameraUsageDescription": "コンピューターに表示された接続コードをカメラで読み取ります。"
+  }
+}
