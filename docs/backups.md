@@ -40,6 +40,12 @@ A `.partial` folder that this workspace has no note about stays, and the Backups
 
 When this happens to a scheduled backup, or to one that you started in the Scheduler, the run is in the history of the job as failed, and a notice says so.
 
+### Earlier versions of memory pages
+
+A backup has the memory with everything that Solum keeps of it: the pages, what each one was before every change, pages in the trash, and the texts of decided proposals. How long these stay in the workspace is up to you. At first they stay without an end. "Keep earlier versions of memory pages for (days)" and "Keep the trash for (days)" in Settings, Advanced set a number of days, and Memory removes them at once ("Remove earlier versions for good").
+
+None of that reaches a backup that is there already. A word that you have removed from the workspace is still in every backup from before, until that backup goes. Scheduled ones go by the number that you keep. Delete the ones that you made yourself in their folder. The same holds for `before-restore-…` and `damaged-…` in the workspace, which Solum never deletes: Memory names them when you remove earlier versions. A restore brings back the earlier versions that the backup has, and the numbers of days are then the longer ones, see [below](#settings-after-a-restore).
+
 ## Encrypted backups
 
 "Encrypt new backups" asks for a passphrase of at least 12 characters, twice. Nobody can recover it, and Solum does not keep it. Without it, the backups that are made with it are lost.
@@ -108,6 +114,7 @@ Some things are changed on purpose:
 - **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Auto.
 - **When the earlier database is missing or too damaged to read, an old backup is not current consent.** Records and history are restored, but access for agents, capture, scheduled and automatic work, external model routing, Home web access and automatic Task proposals, telemetry and automatic deletion remain off or local-only until the owner chooses again. The restore receipt records `consentReset: true`; no unknown prior exclusion list or revocation is claimed recovered.
 - **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. A run that was going on when the backup was made is shown as stopped. A pass that keeps a Memory Forest is always off, because Solum is an agent there only after a new yes. The Backups panel names the steps that are off.
+- **No agent on this computer is let in**, because it may have been taken back since. The entry of Solum in its settings stays and lets nobody in. Add it again under Connections. The keys and the launcher in `agents` are in no backup.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **On a server with a team**, somebody reads only what both the backup and the workspace of before let them read, or everybody is switched off when that cannot be told: [team access](team-access.md#export-removal-and-restore).
 - **No device is paired**, and the port for devices is closed, because one of then can be lost by now. Pair them again.
@@ -122,7 +129,7 @@ Some things are changed on purpose:
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
 - **Saved cases of Answer Eval** keep the model that you picked only when this workspace has the same case: the same question, the same right answer and the same model. One that was edited, set to another model or deleted since the backup, and every case when the earlier database cannot be read, is answered by nobody until you pick a model for it again. Their results come back as they were. The **questions of Retrieval Eval** come back too. The model that writes them stays picked only when it was the same one here.
-- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone. See [permissions](permissions.md).
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone, and so is the list of what was not answered in time. See [permissions](permissions.md).
 - **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet.
 - **What models have cost** since the backup still counts for your budget and limits. What their programs have last reported about the limits of your accounts stays as it is known here.
 - **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).
@@ -139,7 +146,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 
 | Setting | After a restore |
 | --- | --- |
-| The user's own jobs in the Scheduler | They come back as they were in the backup, and all of them are off until you switch each one on |
+| The user's own jobs in the Scheduler | They come back as they were in the backup, and all of them are off until you switch each one on. What they waited for before that starts nothing, and a chat that one writes to is off as well |
 | Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
 | Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |
@@ -153,7 +160,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 | What Quota keeps of a subscription | The larger part |
 | Budget and limits of tokens, for a month and for a day | The smaller one. 0 is no limit, so the other one counts |
 | The memory in use | As in the backup, but a plugin only if it is in use here too, or else the one of now |
-| Days until old pictures are made smaller, and until captures, sound, the trash and the list of what was sent are deleted | The longer time, and never if one of them says never |
+| Days until old pictures are made smaller, and until captures, sound, the trash, earlier versions of memory pages and the list of what was sent are deleted | The longer time, and never if one of them says never |
 | Seconds between captures | The longer time |
 
 A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, stays as it is here.

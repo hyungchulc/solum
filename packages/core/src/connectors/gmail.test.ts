@@ -19,7 +19,7 @@ const plainPayload = (text: string, headers: Record<string, string>) => ({ mimeT
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: GmailReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 
 async function connect(): Promise<void> {
   await google.saveClient({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
@@ -95,7 +95,7 @@ describe("Gmail reading", () => {
     expect(list.url.searchParams.get("q")).toBe("from:ann");
     expect(list.url.searchParams.get("maxResults")).toBe("3");
     expect(list.url.searchParams.get("pageToken")).toBeNull();
-    expect(list.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(list.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
     const meta = fake.requests.find((request) => request.url.pathname === "/gmail/v1/users/me/messages/m1")!;
     expect(meta.url.searchParams.get("format")).toBe("metadata");
     expect(meta.url.searchParams.getAll("metadataHeaders")).toEqual(["From", "To", "Cc", "Subject", "Date"]);
@@ -301,20 +301,20 @@ describe("Gmail errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on(/^\/gmail\/v1\/users\/me\/messages$/, (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: { messages: [] } };
     });
     expect(await reader.search("from:ann")).toMatchObject({ messages: [] });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "gmail")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.search("from:ann")).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "gmail")?.state).toBe("needs_reauth");
   });

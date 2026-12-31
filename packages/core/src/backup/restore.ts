@@ -32,6 +32,7 @@ import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recovery
 import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { clearRestoredLocalAgents } from "../adapters/localAgents.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
@@ -127,7 +128,7 @@ const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
   ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
   ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
   ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
-  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0],
+  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
 ];
 
 /** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */
@@ -603,6 +604,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);
+    clearRestoredLocalAgents(sqlite);
     clearRestoredForestGrants(sqlite);
     clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);

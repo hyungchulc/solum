@@ -82,6 +82,7 @@ describe("privacy at a glance", () => {
     expect(byId["can-leave.web-search"]!.tag).toBe("optional");
     expect(byId["can-leave.gate"]).toMatchObject({ key: "leaves.gate.standard", setting: "privacy.gateStrictness" });
     expect(byId["kept.captures"]).toMatchObject({ key: "kept.captures.forever", setting: "advanced.dataRetentionDays" });
+    expect(byId["kept.versions"]).toMatchObject({ key: "kept.versions.forever", setting: "advanced.versionRetentionDays", screen: "memory" });
     expect(byId["kept.requests"]).toMatchObject({ key: "kept.requests.days", params: { days: 30 }, setting: "privacy.sentRetentionDays" });
     expect(byId["kept.exact-words"]).toMatchObject({ key: "kept.exact-words.off", setting: "privacy.keepSentText" });
     expect(byId["never.telemetry"]!.tag).toBe("local");
@@ -106,6 +107,7 @@ describe("privacy at a glance", () => {
       s.advanced.dataRetentionDays = 14;
       s.advanced.soundRetentionDays = 7;
       s.advanced.trashRetentionDays = 90;
+      s.advanced.versionRetentionDays = 21;
       s.privacy.sentRetentionDays = 0;
       s.privacy.keepSentText = true;
       s.privacy.gateStrictness = "strict";
@@ -120,6 +122,7 @@ describe("privacy at a glance", () => {
     expect(one["kept.captures"]).toMatchObject({ key: "kept.captures.days", params: { days: 14 } });
     expect(one["kept.sound"]).toMatchObject({ key: "kept.sound.days", params: { days: 7 } });
     expect(one["kept.trash"]).toMatchObject({ key: "kept.trash.days-captures", params: { days: 90, captureDays: 14 } });
+    expect(one["kept.versions"]).toMatchObject({ key: "kept.versions.days", params: { days: 21 } });
     expect(one["kept.requests"]!.key).toBe("kept.requests.forever");
     expect(one["kept.exact-words"]!.key).toBe("kept.exact-words.on");
     expect(one["can-leave.gate"]!.key).toBe("leaves.gate.strict");

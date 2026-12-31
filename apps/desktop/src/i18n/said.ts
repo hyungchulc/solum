@@ -1,4 +1,4 @@
-import { MOMENT, PICK_TEXTS, sizeText, SIZES, SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
+import { MOMENTS, PICK_TEXTS, sizeText, SIZES, SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
 import { formatMoment, initializeI18n, intlLocale, translate, type MessageKey, type SupportedLocale } from './index'
 
 /** The type checker wants every one of them in the catalogs. */
@@ -18,7 +18,7 @@ export function inLocale(text: SolumText, locale: SupportedLocale = localeNow())
   if (!texts.has(text.key)) return undefined
   const params: Record<string, string> = {}
   for (const [name, value] of Object.entries(text.params ?? {})) {
-    const parts = (Array.isArray(value) ? value : [value]).map(part => typeof part === 'object' ? inLocale(part, locale) : name === MOMENT && !Number.isNaN(Date.parse(String(part))) ? formatMoment(locale, String(part)) : SIZES.has(name) && Number.isFinite(Number(part)) ? sizeText(Number(part), intlLocale(locale)) : word(locale, name, String(part)))
+    const parts = (Array.isArray(value) ? value : [value]).map(part => typeof part === 'object' ? inLocale(part, locale) : MOMENTS.includes(name) && !Number.isNaN(Date.parse(String(part))) ? formatMoment(locale, String(part)) : SIZES.has(name) && Number.isFinite(Number(part)) ? sizeText(Number(part), intlLocale(locale)) : word(locale, name, String(part)))
     if (parts.includes(undefined)) return undefined
     params[name] = parts.join('\n')
   }

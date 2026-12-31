@@ -19,7 +19,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
   useEffect(() => {
     let gone = false
     void api.calendars().then(({ accounts }) => { if (!gone) setCalendars(accounts.filter(account => account.enabled).flatMap(account => [...account.calendars, ...account.taskLists].filter(one => one.chosen)).length) }).catch(() => {})
-    void api.devices().then(({ door, devices: all }) => { if (!gone) setDevices(door.enabled ? all.filter(device => device.may.includes('note')).length : 0) }).catch(() => {})
+    void api.devices().then(({ door, devices: all }) => { if (!gone) setDevices(door.enabled ? all.filter(device => device.may.some(right => right === 'note' || right === 'files')).length : 0) }).catch(() => {})
     return () => { gone = true }
   }, [api])
   const plugins = (data.appPlugins ?? []).filter(plugin => plugin.enabled && plugin.permissions.some(({ name, allowed }) => name === 'records.create' && allowed)).length
@@ -27,7 +27,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
   const field = (tab: SettingsSection, key: string) => () => goTo(tab, `settings-${tab}-${key}`)
   const rows: { source: RecordMaker; on: boolean | number | null; hint: MessageKey; go?: () => void }[] = [
     { source: 'calendar', on: calendars, hint: 'Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.', go: openConnections },
-    { source: 'device', on: devices, hint: 'Notes that you write on a paired device that may write notes.', go: openConnections },
+    { source: 'device', on: devices, hint: 'Notes, photos and files from a paired device that may send them.', go: openConnections },
     { source: 'plugin', on: plugins, hint: 'Tasks and notes from plugins that may add records.', go: openConnections },
     // The strict gate leaves agents what they may read, and only takes the changes away.
     { source: 'agent', on: connections.mcpServerEnabled && privacy.gateStrictness !== 'strict', hint: 'Each record waits for your yes. With the strict gate, agents cannot ask.', go: field('privacy', 'gateStrictness') },

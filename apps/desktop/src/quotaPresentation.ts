@@ -1,6 +1,9 @@
-import type {QuotaRow} from '../../../packages/core/src/models/quotaStatus'
+import type {QuotaRow,QuotaStatus} from '../../../packages/core/src/models/quotaStatus'
+import {withoutAccount} from '../../../packages/core/src/models/accountIds'
+import type {Bootstrap} from './api'
+import {countedName} from './modelChoice'
 import {LIMIT_NAMES} from '../../../packages/core/src/models/limits'
-import {intlLocale,formatNumber,translate,type SupportedLocale} from './i18n'
+import {intlLocale,formatNumber,translate,type MessageKey,type SupportedLocale} from './i18n'
 
 /** Keep the exact number for native progress semantics/a11y, while a compact
  * display never rounds a genuinely nonzero balance to zero or partial to full. */
@@ -27,3 +30,11 @@ export function quotaGroupName(locale:SupportedLocale,name:string):string {
   const prefix='Models within this group:'
   return name.startsWith(prefix) ? translate(locale,'Models within this group:')+name.slice(prefix.length) : name
 }
+
+/** What stands where a number would. A limit that is used up is a number, so it is none of these. */
+export const withoutQuota=(status?:QuotaStatus):MessageKey=>status?.signedIn===false?'Not signed in':status?.failed?'The check failed':'No quota reported'
+
+/** The command cursor-agent can also lead to Grok Build, which has a sign-in and a limit apart from those of grok. An account of a program that
+ * Solum asks nothing else is no model, so its name comes with its usage. */
+export const quotaName=(models:Bootstrap['models'],id:string,status:QuotaStatus|undefined,t:(key:MessageKey,params?:Record<string,string|number>)=>string):string=>status?.grokBuild?'Grok Build (cursor-agent)'
+  :status?.name&&!models.some(model=>model.id===id)?`${countedName(models,withoutAccount(id),t)} (${status.name})`:countedName(models,id,t)

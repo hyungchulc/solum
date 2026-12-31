@@ -1,6 +1,6 @@
 import {
   liveSteps,liveThrough,type AnswerLive,type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type MemoryLayer, type OneDb, type RecordSearchFilters,
-  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type OwnJobSettings, buildDashboard, HOME_CHANGE_TEXTS, SentLog,
+  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, SentLog,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
@@ -105,12 +105,12 @@ const PLAN_RULES=DIRECT_RULES+`
 This time another request writes the answer, with tools of its own. When no host action of this list helps, reply {"done":true} and no answer.`;
 export interface HomeReadResult {
   modelId:string; pinnedName?:string|null;effort?:Effort;routing?:Routing;onDevice?:boolean; records:ChatRecordReceipt[]; memories:ChatMemorySnapshot[];
-  snippets:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:OwnJobSettings; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
+  snippets:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:JobDraft; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
   guard:(to:Destination)=>void;
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results, a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;live?:AnswerLive},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;live?:AnswerLive},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
@@ -201,7 +201,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     return call?.tool==="save_note"?wordsFrom(question.message,call.text):undefined;
   };
   // Like the note, decided from the current message alone, so that nothing which was read or said before can make a job.
-  const considerJob=async():Promise<OwnJobSettings|undefined>=>{
+  const considerJob=async():Promise<JobDraft|undefined>=>{
     const offer=modelId===LOCAL_MODEL?undefined:question.jobOffer?.();
     if(!offer)return;
     const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_job"]}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_JOB_RULES.length+offer.prompt.length,bare:true,
@@ -272,6 +272,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const allowsDirect=!!question.directReply&&!webRequested;
     const promptOf=(earlier:object[])=>JSON.stringify({question:question.message,earlier,...(!question.directReply&&{summary:summary?.text}),results:snippets,
       ...(project&&{place:"Solum shows under your answer to which project of the user this message belongs. Do not tell the user that you made or changed one."}),
+      ...(question.unseen&&{attached:question.unseen}),
       ...(question.situation&&{situation:question.situation}),
       ...(steps.length&&{observations:steps.map(({tool,outcome,text})=>({tool,outcome,text}))}),
       ...(where&&{location:where.note}),

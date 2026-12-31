@@ -69,7 +69,7 @@ export class ChannelTalk {
   /** Right after Solum has written `text` there. `signs` are those of the message that it answers. */
   said(text: string, now: number, messages: readonly ChannelMessage[] = [], signs = this.signs) {
     this.solum = [...this.solum, plain(text)].slice(-MOST_TURNS);
-    this.person = [...this.person, ...messages.map((message) => plain(message.text))].slice(-MOST_TURNS);
+    this.person = [...this.person, ...messages.flatMap((message) => plain(message.text) || [])].slice(-MOST_TURNS);
     this.saidAt = now;
     this.signs = signs;
   }
@@ -83,9 +83,11 @@ export class ChannelTalk {
     return text.length / Math.max(1, (sentAt - this.saidAt) / 1000) > HAND_CHARS_PER_SECOND;
   }
 
-  /** How many turns in a row look like those of a program, with this one. */
+  /** How many turns in a row look like those of a program, with this one. A picture alone says nothing about who sent it. */
   signsWith(messages: readonly ChannelMessage[]): number {
-    return messages.length && messages.every((message) => this.byProgram(message)) ? this.signs + 1 : 0;
+    const written = messages.filter(({ text }) => text);
+    if (!written.length) return this.signs;
+    return written.every((message) => this.byProgram(message)) ? this.signs + 1 : 0;
   }
 
   /**
