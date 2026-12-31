@@ -456,8 +456,8 @@ describe("the user's own devices", () => {
     expect(data).toMatchObject({ day: "2030-01-02", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, until: new Date(2030, 0, 16).toISOString(), more: false });
     expect(data.items.map(({ id: _, ...item }: any) => item)).toEqual([
       { type: "event", title: "Trip", allDay: true, startAt: "2030-01-01", endAt: "2030-01-03", done: false }, { type: "task", title: "This morning", allDay: false, dueAt: at(2, 8), done: false },
-      { type: "task", title: "Done", allDay: true, dueAt: "2030-01-04", done: true }, { type: "event", title: "Flight", allDay: false, startAt: at(5, 9), endAt: at(5, 11), timeZone: "Asia/Seoul", done: false },
-      { type: "task", title: "Last day", allDay: true, dueAt: "2030-01-15", done: false }]);
+      { type: "task", title: "Done", allDay: true, dueAt: "2030-01-04", done: true }, { type: "event", title: "Flight", allDay: false, startAt: at(5, 9), endAt: at(5, 11), timeZone: "Asia/Seoul", done: false, tell: new Date(2030, 0, 5, 8, 50).toISOString() },
+      { type: "task", title: "Last day", allDay: true, dueAt: "2030-01-15", done: false, tell: "2030-01-15T09:00" }]);
     expect(data.items[3].id).toBe(flight); expect(JSON.stringify(data)).not.toContain("private");
     // The same again has no body. A change, and the next day, bring all of it.
     const mark = first.headers.etag!, raw = await look({ "If-None-Match": `W/${mark}, "x"` });

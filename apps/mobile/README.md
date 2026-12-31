@@ -12,6 +12,7 @@ One page:
 - **What is due** today or overdue, by the day of the computer, with the time at which it was looked up. The list of another day never stands under **Today**.
 - **Check a task off,** also without a connection. The phone shows it as done at once and tells the computer when it can. The answer of the computer counts: a task that was moved or deleted there meanwhile stays as it is there, and the app says so.
 - **The next two weeks,** when you have allowed that.
+- **Reminders,** off at first, under **Settings**. The phone tells you by itself, also without a connection, at the times that Solum has on your computer. It plans the next 60 each time it has reached the computer. So something that you did or moved on the computer can still ring until then, and each reminder says from when it is. A press on **Done** checks the task off. On an iPhone that opens the app.
 - **Share into Solum** from other apps: a page or a text becomes a note with its title and address, after you have looked at it.
 
 The computer is often asleep, or Tailscale is off. That is normal, and the notes wait. They are sent when you write one, when you open the app, and now and then in the background when the system allows it. Nothing depends on the last one.
@@ -54,7 +55,7 @@ Choose your team under **Signing & Capabilities** for both targets, `Solum` and 
 ## For developers
 
 - `src/phone` is everything without a screen. It uses nothing of React Native, so `pnpm test` runs it with the real `solumd` of this repository over HTTP. Install and build the packages at the root first.
-- `src/system` is what the phone gives: storage, keychain, language, background. `src/screens` is what one sees.
+- `src/system` is what the phone gives: storage, keychain, language, background, notifications. Reminders are notifications of the phone itself. Nothing is registered at Apple, Google or Expo for them, and the iPhone app asks for no right to get any from outside. On Android they need the right to be exact, `USE_EXACT_ALARM`, for which Google asks a reason in its store. `src/screens` is what one sees.
 - The packages have their own lockfile, so that the desktop app and `solumd` install nothing of this. `ios` and `android` are made from `app.json` and are not in the repository.
 - **Shared, not copied:** the rules of the quick note (`packages/core/src/capture/quickCapture.ts`) and the texts of the desktop app (`apps/desktop/src/i18n`). `metro.texts.js` leaves out the texts that the app does not show.
 - `patches/expo-sharing.patch` adds the title of a shared page, which that package leaves out on both systems. Look at it with each new version.
