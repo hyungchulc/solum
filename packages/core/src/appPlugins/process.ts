@@ -1,8 +1,10 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { reasonOf, told } from "../texts.js";
 import type { PluginCopy } from "./folder.js";
@@ -246,6 +248,8 @@ export async function endLeftPlugins(): Promise<void> {
       if (!name.startsWith("solum-plugin-") || (uid !== undefined && lstatSync(home).uid !== uid) || !lstatSync(home).isDirectory()) continue;
       const owner = join(home, OWNER_FILE), { solumd, plugin } = JSON.parse(readFileSync(owner, "utf8")) as { solumd: number; plugin: number };
       if (!Number.isSafeInteger(solumd) || !Number.isSafeInteger(plugin) || plugin <= 1) continue;
+      // Windows can take a moment to end it and to let go of its folder.
+      for (let looks = 0; uid === undefined && looks < 20 && alive(plugin); looks++) await sleep(100);
       if (alive(plugin)) {
         if (uid === undefined) continue;
         const { stdout } = await run("ps", ["-o", "ppid=,lstart=", "-p", String(plugin)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C", ...(process.env.TZ && { TZ: process.env.TZ }) } });
@@ -253,7 +257,7 @@ export async function endLeftPlugins(): Promise<void> {
         if (Number(parent) === solumd || !began) continue;
         if (Math.abs(Date.parse(began) - lstatSync(owner).mtimeMs) <= START_MS) process.kill(plugin, "SIGKILL");
       }
-      if (!alive(solumd)) rmSync(home, { recursive: true, force: true, maxRetries: 2 });
+      if (!alive(solumd)) await rm(home, { recursive: true, force: true, maxRetries: 8 });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error(`What a plugin has left at ${home} could not be cleared: ${(error as Error).message}`);
     }

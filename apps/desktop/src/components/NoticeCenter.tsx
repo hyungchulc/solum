@@ -21,7 +21,7 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Storage'|'Stop'|'Log'|'Dashboard'
-const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',job_long:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
 /** Something is held up until the user says yes or no. These stand together, before all news. */
 const waitsForYes = (notice:Notice) => notice.kind==='proposal'||notice.kind==='forest_ask'||notice.kind==='task_waiting'||notice.kind==='job_done'&&!!notice.waits||notice.kind==='agent_change'&&!notice.expired&&!notice.unclear
 /** With nothing cut off, only the log has more to say about a stop. */
@@ -85,6 +85,7 @@ function useWords(memory:MemorySystemKind) {
         return others.length?{title:t('{count} jobs did not run on time',{count:formatNumber(locale,notice.jobs.length)}),detail:lateReason(notice,t,locale)+' '+notice.jobs.map(name).join(', ')}
           :{title:t('{job} did not run on time',{job:name(first)}),detail:lateText({...notice,...first},t,locale)}
       }
+      case 'job_long': return {title:t('A job is taking very long'),detail:t('{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}

@@ -1,5 +1,6 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "コンピューターに表示された接続コードをカメラで読み取ります。"
+    "NSCameraUsageDescription": "コンピューターに表示された接続コードを読み取るとき、またはノートに入れる写真を撮るときにカメラを使います。",
+    "NSMicrophoneUsageDescription": "話してメモするときにマイクを使います。"
   }
 }

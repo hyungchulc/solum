@@ -62,13 +62,32 @@ export function partsOfTranscript<Line extends SpokenLine>(lines: readonly Line[
 }
 
 const DECIDED = /\b(?:decided?|decision|agreed?|approved?|settled|we(?:'ll| will) go with|concluded)\b|결정|합의|승인|결론|하기로 (?:했|하)|決定|決め|合意|承認/i;
-const TO_DO = /\b(?:action items?|to-?dos?|follow(?:ing)? up|(?:i|we|you|he|she|they)(?:'ll| will)|needs? to|has to|have to|due|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|by tomorrow)\b|해야|하겠|할게|까지|담당|부탁|맡|までに|します|お願い|担当/i;
+// Not every "todo", which is "all" in Spanish and Portuguese.
+const TO_DO = /\b(?:action items?|to-dos?|(?:the|my|your|our) todos?|todo lists?|todos?(?=\s*:)|follow(?:ing)? up|(?:i|we|you|he|she|they)(?:'ll| will)|needs? to|has to|have to|due|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|by tomorrow)\b|해야|하겠|할게|까지|담당|부탁|맡|までに|します|お願い|担当/i;
 const NOTABLE = /\b(?:important|problem|issue|risk|goal|result|deadline|budget|launch|\d+ ?%)\b|중요|문제|위험|목표|결과|마감|예산|출시|重要|問題|目標|結果|締め切り|予算/i;
 const OPEN = /\b(?:open question|not (?:yet )?(?:sure|clear|decided|settled)|(?:haven't|have not|hasn't|has not) (?:yet )?(?:decided|agreed|settled)|unclear|undecided|to be (?:decided|confirmed)|tb[dc]|need to (?:find out|clarify)|remains? open)\b|미정|아직 (?:안|못) (?:정|결정)|(?:정해|결정되)지 않|확인이 필요|모르겠|未定|決まっていな|確認が必要|分から(?:ない|ず)|わから(?:ない|ず)/i;
 /** The one who speaks takes it on. */
 const MYSELF = /\b(?:I(?:'|’)ll|I will|I am going to|I(?:'|’)m going to|let me)\b|제가|내가|할게|하겠습니다|私が|僕が|俺が|わたしが/i;
 /** What a program calls somebody whom it does not know, and words that name nobody. */
 const NOBODY = /^(?:(?:speaker|speech|unknown|participant|화자|참석자|발화자|話者|参加者)[\s_-]*\d*|i|me|we|us|you|he|she|they|someone|somebody|everyone|everybody|all|team|the team|nobody|none|n\/?a|저|나|제가|내가|우리|저희|모두|누군가|私|僕|私たち|みんな|誰か)$/i;
+
+/** The same in the other languages of the app. No native speaker has read these yet. `*` stands for any ending. */
+const heard = (words: string, chinese: string) => {
+  // Japanese writes some of the Chinese words with another meaning, and has kana around them.
+  const spoken = new RegExp(`(?<!\\p{L})(?:${words.replaceAll("*", "\\p{L}*")})(?!\\p{L})`, "iu"), signs = new RegExp(chinese), kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  return { test: (text: string) => spoken.test(text) || (signs.test(text) && !kana.test(text)) };
+};
+const ALSO_OPEN = heard("unklar|noch offen|offene frage*|(?:noch )?nicht (?:entschieden|beschlossen|geklärt)|por decidir|(?:todavía|aún) no (?:hemos decidido|está (?:claro|decidido))|no está claro|por definir"
+  + "|em aberto|ainda não (?:decidimos|está (?:claro|decidido)|foi decidido)|não está claro|pas (?:encore )?(?:décidé|clair)|à (?:décider|confirmer|définir)", "还没决定|還沒決定|未决定|未決定|还不确定|還不確定|不清楚|待确认|待確認|待定");
+const ALSO_DECIDED = heard("beschlossen|beschluss|entschieden|entscheidung*|vereinbart|geeinigt|genehmigt"
+  + "|decidimos|decidido*|decisi[óo]n|acordamos|acordado|(?<!de )acuerdo|aprobamos|aprobad*|quedamos en|decis[ãa]o|combinamos|combinado|(?<!de )acordo|aprovamos|aprovad*"
+  + "|décid[ée]*|décidons|décision*|convenu*|approuv*|validé*", "决定|同意|批准|达成一致|達成共識|确定|確定");
+const ALSO_TO_DO = heard("muss|musst|müssen|müsst|ich werde|wir werden|kümmere|kümmert|kümmern|zuständig|zu erledigen|bis (?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|morgen)"
+  + "|(?:tengo|tienes|tiene|tenemos|tienen|hay) que|debe|deben|debemos|voy a|vamos a|me encargo|se encarga|para el (?:lunes|martes|miércoles|jueves|viernes|sábado|domingo)"
+  + "|(?:tenho|tem|temos|têm) que|preciso|precisa|precisam|precisamos|vou|responsável|até (?:segunda|terça|quarta|quinta|sexta|sábado|domingo|amanhã)"
+  + "|(?:je|tu) dois|doit|doivent|devons|il faut|je vais|on va|nous allons|s[’']occupe|à faire|(?:d[’']ici|avant) (?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|demain)", "需要|必须|必須|负责|負責|跟进|跟進|待办|待辦|我会|我會|我们会|我們會");
+const ALSO_NOTABLE = heard("wichtig*|problem*|risik*|ziel|ziele|ergebnis*|frist*|importante*|problema*|riesgo*|objetivo*|resultado*|plazo*|presupuesto*|lanzamiento*|risco*|prazo*|orçamento*|lançamento*"
+  + "|problème*|risque*|objectif*|résultat*|échéance*|délai*|lancement*", "问题|风险|風險|目标|结果|結果|截止|预算|預算|发布|發布");
 
 /** Without a model: sentences that sound like a decision or something to do. Nothing in it was not said, but it can miss things. */
 export function pickedNotes(lines: readonly Numbered[], day?: string, whole = lines.length === 1): Record<NotePart, MeetingItem[]> {
@@ -77,7 +96,7 @@ export function pickedNotes(lines: readonly Numbered[], day?: string, whole = li
     // Solum calls what it has heard itself "Speech". That is nobody's name.
     const { text } = line, speaker = line.speaker === "Speech" ? "" : line.speaker, places = placeOf({ number: index + 1, ...line }, whole);
     for (const sentence of text.split(/(?<=[.!?。！？])\s*(?=\S)/u)) {
-      const part = OPEN.test(sentence) ? "questions" : DECIDED.test(sentence) ? "decisions" : TO_DO.test(sentence) ? "todos" : NOTABLE.test(sentence) ? "points" : undefined;
+      const part = OPEN.test(sentence) || ALSO_OPEN.test(sentence) ? "questions" : DECIDED.test(sentence) || ALSO_DECIDED.test(sentence) ? "decisions" : TO_DO.test(sentence) || ALSO_TO_DO.test(sentence) ? "todos" : NOTABLE.test(sentence) || ALSO_NOTABLE.test(sentence) ? "points" : undefined;
       if (!part || notes[part].length >= MOST.items) continue;
       const due = part === "todos" && day ? deadlineIn(sentence, day) : undefined, mine = part === "todos" && speaker && !NOBODY.test(speaker) && MYSELF.test(sentence);
       notes[part].push({ text: (speaker && `${speaker}: `) + readItem(sentence.slice(0, MOST.length)).text, places, ...(mine && { who: { name: speaker } }), ...(due && { due }) });
