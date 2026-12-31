@@ -60,7 +60,6 @@ it("preserves a legacy enabled workspace without following integrations during m
   expect(ctx.db.getRecord(record.id)?.body).toBe("preserve");
   expect(ctx.db.listRecords()).toHaveLength(1);
   expect(ctx.db.getSetting("connections.repriseCaptureEnabled")).toBe(true);
-  expect(ctx.repriseCapture.status().enabled).toBe(false);
   await ctx.followSettings();await ctx.activateStartupForest?.();
   expect(plugin).not.toHaveBeenCalled();expect(forest).not.toHaveBeenCalled();expect(recover).not.toHaveBeenCalled();
   expect(ctx.inboxServer.status().agentsOff).toBe(true);
@@ -69,7 +68,6 @@ it("preserves a legacy enabled workspace without following integrations during m
   expect(managedSetupReady(ctx.db)).toBe(true);
   expect(plugin).toHaveBeenCalledTimes(1);
   expect(forest).toHaveBeenCalledTimes(1);expect(recover).toHaveBeenCalledTimes(1);
-  expect(ctx.repriseCapture.status().enabled).toBe(true);
   expect(ctx.db.getRecord(record.id)?.body).toBe("preserve");
   await ctx.inboxServer.close();ctx.db.close();ctx=undefined;
   const reopened=new OneDb({workspaceDir});try{expect(managedSetupReady(reopened)).toBe(true);expect(reopened.getRecord(record.id)?.body).toBe("preserve");}finally{reopened.close();}

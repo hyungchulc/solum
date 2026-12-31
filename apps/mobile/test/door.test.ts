@@ -1,0 +1,222 @@
+// The app without its screens, against the real solumd over HTTP. Only the way between them and the phone are made up.
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "../../../packages/daemon/src/app";
+import { isOfToday } from "../src/phone/due";
+import { NOTE_LIMIT, type PhoneState } from "../src/phone/phone";
+import type { Fetch } from "../src/phone/requests";
+import { Handset, sqlOf } from "./world";
+
+const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
+let folder: string, ctx: SolumContext, server: http.Server, port: number, said: string[], handset: Handset;
+/** What becomes of a request: it comes through, the phone has no way out, or the way breaks before the answer is back. */
+let way: "open" | "closed" | "lost", asked: string[];
+
+const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
+const over: Fetch = (url, { method, headers, body, signal }) => new Promise((resolve, reject) => {
+  const { origin, pathname, search } = new URL(url), now = way;
+  asked.push(`${method} ${pathname}`);
+  if (origin !== ADDRESS || now === "closed") { reject(new TypeError("Network request failed")); return; }
+  const req = http.request({ host: "127.0.0.1", port, method, path: pathname + search, agent: false, signal, headers: { ...headers, Host: `${NAME}:9443`, ...(body !== undefined && { "Content-Length": String(Buffer.byteLength(body)) }) } }, (res) => {
+    let raw = "";
+    res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => {
+      if (now === "lost") reject(new TypeError("The network connection was lost."));
+      else resolve({ status: res.statusCode!, headers: { get: (name) => res.headers[name] as string ?? null }, text: async () => raw });
+    });
+  });
+  req.on("error", reject).end(body);
+});
+async function app(method: string, route: string, body?: unknown) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  const data = await response.json() as any;
+  expect(response.status, JSON.stringify(data)).toBe(200);
+  return data;
+}
+const newCode = async () => (await app("POST", "devices/code")).code as string;
+const notes = () => ctx.db.listRecords({ type: "note" }).filter(({ properties }) => properties.device).reverse();
+const state = (): PhoneState => handset.phone.state;
+async function pair() {
+  expect(await handset.phone.pair(await newCode(), "Phone")).toBeNull();
+  expect(await handset.phone.asks()).toBe("waiting");
+  await app("POST", `devices/waiting/${state().asked!.id}`);
+  expect(await handset.phone.asks()).toBe("allowed");
+  await quiet();
+}
+/** Nothing of the app is on its way any more. */
+const quiet = () => vi.waitFor(() => { expect(state()).toMatchObject({ sending: false, looking: false }); });
+
+beforeEach(async () => {
+  said = []; asked = []; way = "open";
+  for (const name of ["log", "warn", "error"] as const) vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); });
+  folder = await mkdtemp(path.join(os.tmpdir(), "solum-phone-"));
+  await mkdir(path.join(folder, "workspace"));
+  port = await freePort();
+  ctx = await createSolumContext({ workspaceDir: path.join(folder, "workspace"), port: 0, seedDemo: false });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await app("PATCH", "devices", { enabled: true, port, address: ADDRESS });
+  handset = new Handset(path.join(folder, "phone.sqlite"), over);
+  await handset.start();
+});
+afterEach(async () => {
+  await quiet();
+  handset.close();
+  vi.restoreAllMocks();
+  await ctx.deviceServer.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+  await rm(folder, { recursive: true, force: true, maxRetries: 10 });
+});
+
+describe("the app on the phone with the real solumd", () => {
+  it("is let in after the same number and a yes, and keeps its token only where passwords are", async () => {
+    expect(await handset.phone.pair("https://example.com", "Phone")).toBe("no_code");
+    const code = await newCode();
+    expect(await handset.phone.pair(code, "Phone")).toBeNull();
+    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today"] }]);
+    // Closed while the person walks to the computer.
+    await handset.start();
+    await app("POST", `devices/waiting/${state().asked!.id}`);
+    expect(await handset.phone.asks()).toBe("allowed");
+    await quiet();
+    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today"] } });
+    expect(await handset.phone.pair(code, "Phone")).toBe("used");
+    const [token] = handset.kept.values();
+    expect([handset.kept.size, token]).toEqual([1, expect.stringMatching(/^solum_device_/)]);
+    for (const file of ["phone.sqlite", "phone.sqlite-wal"]) expect((await readFile(path.join(folder, file))).includes(token!.slice(13)), file).toBe(false);
+  });
+
+  it("says when the answer at the computer was no, and lets the computer of before go on", async () => {
+    await pair();
+    const { id } = state().computer!;
+    expect(await handset.phone.pair(await newCode(), "Phone")).toBeNull();
+    await app("DELETE", `devices/waiting/${state().asked!.id}`);
+    expect(await handset.phone.asks()).toBe("refused");
+    expect(state()).toMatchObject({ asked: undefined, computer: { id } });
+    expect(handset.kept.size).toBe(1);
+    handset.phone.write("Still here");
+    await quiet();
+    expect(notes().map(({ title }) => title)).toEqual(["Still here"]);
+  });
+
+  it("keeps twenty notes of a flight over a restart, and they are there once although answers are lost", async () => {
+    await pair();
+    way = "closed";
+    for (let number = 1; number <= 20; number++) handset.phone.write(`Note ${number} #flight`);
+    await quiet();
+    expect(state()).toMatchObject({ trouble: "unreachable" });
+    await handset.start();
+    expect(state().notes).toHaveLength(20);
+    // The computer saves the first one, and the phone does not hear of it. Then the app is closed again.
+    way = "lost";
+    await handset.phone.send();
+    expect([state().notes.length, notes().length]).toEqual([20, 1]);
+    await handset.start();
+    way = "open";
+    await handset.phone.open();
+    expect(state()).toMatchObject({ notes: [], trouble: undefined });
+    expect(notes().map(({ title }) => title)).toEqual(Array.from({ length: 20 }, (_, at) => `Note ${at + 1}`));
+    expect(notes()[0]).toMatchObject({ tags: ["flight"], properties: { device: "Phone" } });
+  });
+
+  it("keeps what is half written over a restart, on this phone only, until it is saved", async () => {
+    await pair(); handset.phone.keepDraft("note", "Half a sent"); await handset.phone.open(); await quiet();
+    await handset.start();
+    expect([handset.phone.draft("note"), notes()]).toEqual(["Half a sent", []]);
+    handset.phone.keepDraft("note", "");
+    await handset.start();
+    expect(handset.phone.draft("note")).toBe("");
+  });
+
+  it("stops asking after End, says so, and loses nothing. The next pairing sends what was never sent, and asks about the rest", async () => {
+    await pair();
+    way = "lost"; handset.phone.write("Perhaps there"); await quiet();
+    way = "closed"; handset.phone.write("Not sent"); await quiet();
+    way = "open";
+    await app("DELETE", `devices/${state().computer!.id}`);
+    await handset.phone.open();
+    expect(state()).toMatchObject({ trouble: "ended", dueTrouble: "ended", computer: { ended: true }, due: undefined });
+    expect([state().notes.length, handset.kept.size]).toEqual([2, 0]);
+    asked = [];
+    await handset.phone.open(); handset.phone.write("Written afterwards"); await quiet();
+    expect(asked).toEqual([]);
+
+    await pair();
+    expect(notes().map(({ title }) => title)).toEqual(["Perhaps there", "Not sent", "Written afterwards"]);
+    expect(state().notes).toMatchObject([{ text: "Perhaps there", unsure: true }]);
+    handset.phone.drop(state().notes[0]!.key);
+    expect(state().notes).toEqual([]);
+  });
+
+  it("changes a note only while it was never sent", async () => {
+    way = "closed";
+    const key = handset.phone.write("Mlik")!;
+    expect(handset.phone.rewrite(key, "Milk")).toBe(true);
+    way = "open"; await pair();
+    expect(notes().map(({ title }) => title)).toEqual(["Milk"]);
+    way = "lost"; const sent = handset.phone.write("On its way")!; await quiet();
+    expect(handset.phone.rewrite(sent, "Another text")).toBe(false);
+    way = "open"; await handset.phone.send();
+    expect(notes().map(({ title }) => title)).toEqual(["Milk", "On its way"]);
+  });
+
+  it("shows what is due, with the day of the computer, and asks for it again only when it is another list", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2030, 0, 2, 12) });
+    try {
+      ctx.db.createRecord({ type: "task", title: "Late", dueAt: "2030-01-01", provenance: "user_direct" });
+      ctx.db.createRecord({ type: "event", title: "Dinner", startAt: new Date(2030, 0, 2, 19).toISOString(), provenance: "user_direct" });
+      await pair();
+      expect(state().due).toMatchObject({ day: "2030-01-02", at: expect.any(Number), items: [{ title: "Late", overdue: true }, { title: "Dinner", overdue: false }] });
+      const { etag, at } = state().due!;
+      expect(new Date(at).getHours()).toBe(12);
+      vi.setSystemTime(new Date(2030, 0, 2, 13));
+      await handset.phone.look();
+      expect(state().due).toMatchObject({ etag, items: [{ title: "Late" }, { title: "Dinner" }] });
+      expect(new Date(state().due!.at).getHours()).toBe(13);
+      vi.setSystemTime(new Date(2030, 0, 3, 0, 1));
+      way = "closed"; await handset.phone.look();
+      expect([state().dueTrouble, isOfToday(state().due!, Date.now())]).toEqual(["unreachable", false]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a note when the right was taken away, forgets the list of what is due, and can ask for the right", async () => {
+    await pair();
+    const { id } = state().computer!;
+    for (const right of ["note", "today"]) await app("PATCH", `devices/${id}`, { right, allowed: false });
+    handset.phone.write("Waits"); await quiet(); await handset.phone.look();
+    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: [] }, due: undefined, notes: [{ text: "Waits" }] });
+    expect(state().notes[0]!.sentAs).toBeUndefined();
+    // The person has just said no.
+    expect(await handset.phone.askFor("note")).toBe("lately");
+    await app("PATCH", `devices/${id}`, { right: "note", allowed: true });
+    expect(await handset.phone.askFor("note")).toBe("allowed");
+    await quiet();
+    expect([state().notes.length, notes().map(({ title }) => title)]).toEqual([0, ["Waits"]]);
+  });
+
+  it("goes on with the others when the computer does not take one", async () => {
+    way = "closed";
+    expect(handset.phone.write("a".repeat(NOTE_LIMIT + 1))).toBeNull();
+    expect(handset.phone.write(" \n ")).toBeNull();
+    // One of a later or earlier version of the app, that Solum does not take.
+    handset.phone.write("Before\0 it"); handset.phone.write("After it"); await quiet();
+    const file = sqlOf(handset.file);
+    file.run("UPDATE notes SET text = ' ' WHERE text = 'Before it'"); file.close();
+    way = "open"; await pair();
+    expect(state().notes).toMatchObject([{ text: " ", refused: true }]);
+    expect(notes().map(({ title }) => title)).toEqual(["After it"]);
+  });
+
+  it("writes no note, title or token into a log", async () => {
+    ctx.db.createRecord({ type: "task", title: "Very private", dueAt: "2020-01-01", provenance: "user_direct" });
+    await pair();
+    for (const now of ["lost", "closed", "open"] as const) { way = now; handset.phone.write("My secret"); await handset.phone.open(); await quiet(); }
+    await app("DELETE", `devices/${state().computer!.id}`); await handset.phone.open();
+    expect(said.join("\n")).not.toMatch(/My secret|Very private|solum_device_|solum_pair_/);
+  });
+});
