@@ -46,8 +46,8 @@ class Recording {
   async stop(name: string): Promise<Picked | null> {
     const { recorder } = this;
     if (!recorder) return null;
+    clearInterval(this.clock); this.show(OFF);
     try {
-      clearInterval(this.clock);
       await recorder.stop();
       const { uri } = recorder;
       return uri && new File(uri).size ? { ...await moveIn(new File(uri), extension, name + extension), spoken: true } : null;
@@ -56,7 +56,7 @@ class Recording {
 
   async discard(): Promise<void> {
     const { recorder } = this;
-    clearInterval(this.clock);
+    clearInterval(this.clock); this.show(OFF);
     try { await recorder?.stop(); } catch { /* It goes anyway. */ }
     try { if (recorder?.uri) new File(recorder.uri).delete(); } catch { /* The system cleans up there. */ }
     await this.end();
