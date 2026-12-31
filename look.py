@@ -7,7 +7,7 @@ def post(text):
         except Exception as error: print("not said:", error, flush=True); time.sleep(1)
 os.chdir("native/managed-launch")
 out = subprocess.run("cargo test --locked --no-run 2>&1", shell=True, capture_output=True, text=True).stdout
-programs = re.findall(r"\((\S*target/debug/deps/\S+)\)", out)
+programs = re.findall(r"\((\S*target/debug/\S+)\)", out)
 tests = []
 for program in programs:
     listed = subprocess.run([os.path.join(os.getcwd(), program), "--list"], capture_output=True, text=True).stdout
