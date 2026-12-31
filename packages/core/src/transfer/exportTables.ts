@@ -154,6 +154,8 @@ export const EXPORTED: Record<string, Kept> = {
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
   answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device", not: "revision" },
   answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },
+  // What the search of the memory is asked, who wrote it, and where the right page came. The hash of the page is only for the comparison.
+  retrieval_questions: { file: "search-questions", plain: "id created_at system path question made_by case_id asked_at rank left_out", flags: "other_language", not: "page_hash" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
   extensions: { file: "extensions", plain: "id kind name title source added_at", json: "spec", flags: "leaving" },
   // The files of a skill that Solum installed, with their content as Base64.
