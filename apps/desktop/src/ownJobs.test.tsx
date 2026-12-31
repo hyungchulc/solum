@@ -58,7 +58,9 @@ afterEach(async () => {
 })
 
 function show() {
-  const refresh = async () => { data = await api.bootstrap(); view.rerender(ui()) }
+  let latest = 0
+  // As in the app: what was asked for earlier and comes later is not taken.
+  const refresh = async () => { const mine = ++latest, state = await api.bootstrap(); if (mine === latest) { data = state; view.rerender(ui()) } }
   const ui = () => <WorkspaceApi value={api}><SchedulerView data={data} refresh={refresh}/></WorkspaceApi>
   const view = render(ui())
 }
@@ -113,7 +115,8 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   const change = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
   await waitFor(() => expect(change.disabled).toBe(false))
   fireEvent.click(change)
-  await within(section()).findByText('Monday to Friday at 7:30 AM')
+  // In the job itself: the window for the change, which is still open for a moment, says it too.
+  await within(job).findByText('Monday to Friday at 7:30 AM')
   expect(await api.ownJobs()).toMatchObject([{ schedule: '30 7 * * 1-5', version: 2, result: { note: true, notice: false } }])
 
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Morning' }))
