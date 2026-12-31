@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api } from './api'
@@ -34,7 +34,8 @@ beforeEach(() => {
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
   vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [] })
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+// A page that is still there would go on after the window is gone.
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('tray labels', () => {
   it('takes every menu string from the catalogs', () => {

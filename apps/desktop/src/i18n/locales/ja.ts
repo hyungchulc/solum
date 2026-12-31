@@ -6825,5 +6825,6 @@ export const ja = {
   "another microphone is used now": "別のマイクに変わりました",
   "Left out of answers and translations, because an app that you have excluded was in front": "除外したアプリが手前にあったため、回答と翻訳には使いません",
   "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.": "音声はこの Mac で認識し、言葉は短い間が空くたびに表示されます。音声はどこにも送らず、すぐに削除します。",
-  "What is said while an app that you have excluded is in front is left out.": "除外したアプリが手前にある間に話された内容は使いません。",
+  "What is said while an app that you have excluded is in front is left out, and so is what is said while Solum cannot tell which app is in front.": "除外したアプリが手前にある間に話された内容は使いません。どのアプリが手前にあるか分からない間に話された内容も使いません。",
+  "Left out of answers and translations, because Solum could not tell which app was in front": "どのアプリが手前にあったか分からないため、回答と翻訳には使いません",
 } satisfies Record<MessageKey, string>

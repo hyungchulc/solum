@@ -177,7 +177,8 @@ it('goes on with the next microphone for a recording and the captions when a hea
   expect([open(), plugged, recorder.get(), speech.get()]).toMatchObject([1, tracks[1], { step: 'recording', moved: 'Built-in' }, { step: 'listening', moved: 'Built-in' }])
   // The engine says what it had, and its next round is with the new one.
   expect(engine.stop).toHaveBeenCalledOnce(); engine.onend!(); await pass(500); expect(newest().start.mock.calls).toEqual([[tracks[1]]])
-  seconds(1); expect([recorder.get().ms, recorder.get().problem]).toEqual([2000, undefined])
+  // Half a second was without any microphone, and is silence now.
+  seconds(1); expect([recorder.get().ms, recorder.get().problem]).toEqual([2500, undefined])
   // The same one again is no news.
   next('Built-in'); tracks[1]!.onended!(); await pass(0)
   expect([plugged, recorder.get().moved]).toEqual([tracks[2], 'Built-in'])

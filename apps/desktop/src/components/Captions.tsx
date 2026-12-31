@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore,
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
 import { CAPTION_LANGUAGES, SPOKEN } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
-import { listened, useCaptionsOverlay } from '../captionsOverlay'
+import { LEFT_OUT, listened, useCaptionsOverlay } from '../captionsOverlay'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
@@ -98,8 +98,10 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   const place = able?.key === placeKey ? able : undefined, local = place && place.by !== 'away', cannot = place?.by === 'none', onMac = place?.by === 'mac'
   const beside = recorded && !onMac
   const listen = () => speech.start(data.workspaceKey, spoken, local === true, ...(onMac ? [ownEngine] as const : []))
-  const { known: knowsFront, ids: apart } = useSaidBesideExcluded(heard, data.settings.privacy.excludeApps), leftOut = (line: SaidLine) => !playing && apart.has(line.id)
-  useEffect(() => { translator?.want(said.slice(start, ahead).filter(line => playing || !apart.has(line.id)), said) }, [translator, said, start, ahead, apart, playing])
+  const { watches, apart } = useSaidBesideExcluded(heard, data.settings.privacy.excludeApps)
+  /** Nothing is said of one that is only known in a moment. */
+  const leftOut = (line: SaidLine) => { const why = playing ? undefined : apart.get(line.id); return why === 'waiting' ? undefined : why }
+  useEffect(() => { translator?.want(said.slice(start, ahead).filter(line => playing || !apart.has(line.id)), said, playing ? undefined : apart) }, [translator, said, start, ahead, apart, playing])
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
@@ -114,7 +116,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   // Not while Solum is incognito, because the other window stands above everything.
   useCaptionsOverlay(overApps && !data.incognito?.session, {
     language: data.settings.general.language, appearance: look, step: heard.step, playing: playing?.title, translatedTo: translator && names(to), translating: !!translator?.busy(),
-    lines: lines.map(line => ({ ...line, other: translator?.of(line), ...(leftOut(line) && { apart: true }) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
+    lines: lines.map(line => ({ ...line, other: translator?.of(line), apart: leftOut(line) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
     unseen: document.visibilityState === 'hidden',
     listen: listening || playing ? undefined : !hasMac && !speech.supported() ? 'never' : cannot ? 'first' : local === undefined ? 'wait' : !listened.before ? 'first' : local ? 'here' : 'away',
     beside,
@@ -167,7 +169,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
     </div>
     <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
       {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
-      {lines.map(line => { const other = translator?.of(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}{leftOut(line) && <small>{t('Left out of answers and translations, because an app that you have excluded was in front')}</small>}</p> })}
+      {lines.map(line => { const other = translator?.of(line), why = leftOut(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}{why && <small>{t(LEFT_OUT[why])}</small>}</p> })}
       {interim && <p className="captions-interim">{interim}</p>}
     </div>
     <TurnAnswers help={help} models={data.models} openRecord={openRecord}/>
@@ -208,7 +210,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
         <p className="muted">{help.canSearch ? t('{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.', { model: model?.name ?? modelId }) : t('Only Claude and Codex can search the web here.')}</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={help.tools} disabled={!listening || !help.canUseTools} onChange={event => help.setTools(event.target.checked)}/>{t('Use my tools')}</label>
         <p className="muted">{help.toolNames.length ? <>{t('{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.', { model: model?.name ?? modelId })} <span className="break-words">{help.toolNames.join(' · ')}</span></> : t('Switch a tool that changes nothing on under Connections first.')}</p>
-        <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}{knowsFront && ' ' + t('What is said while an app that you have excluded is in front is left out.')}</p>
+        <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}{watches && ' ' + t('What is said while an app that you have excluded is in front is left out, and so is what is said while Solum cannot tell which app is in front.')}</p>
       </fieldset>
       <fieldset><legend>{t('Look')}</legend>
         {choice('captionSize', 'Text size', SIZES.map(size => [size, String(size)] as const))}

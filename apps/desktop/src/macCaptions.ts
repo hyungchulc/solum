@@ -1,6 +1,6 @@
 import { askMac, whyOf, type Mac } from './macSpeech'
 import { BYTES_PER_SECOND, createConverter, samplesOf } from './recorder'
-import type { Recognition, RecognitionEngine } from './speech'
+import type { Recognition, RecognitionEngine, Said } from './speech'
 import { createEar, type Ear } from './voiceEar'
 import { joinSpoken } from './voiceText'
 
@@ -15,9 +15,12 @@ const WAITING = 8, BUSY_MS = 2000, FAILURES = 3
 /** Something was said there, and nobody knows what. */
 export const NOT_UNDERSTOOD = '[…]'
 
-interface Piece { bytes: Uint8Array; level: number }
+interface Piece { bytes: Uint8Array; level: number; /** When it came. */ at: number }
+interface Sentence { bytes: Uint8Array[]; said: Said }
 const msOf = (pieces: readonly Piece[]) => pieces.reduce((sum, { bytes }) => sum + bytes.length, 0) / BYTES_PER_SECOND * 1000
-const words = (text: string, isFinal: boolean) => Object.assign([{ transcript: text }], { isFinal })
+/** Sound can only come late, so the earliest guess of when it began is the best one. */
+const saidIn = (pieces: readonly Piece[]): Said => { let ms = 0; return { from: Math.min(...pieces.map(({ bytes, at }) => at - (ms += bytes.length / BYTES_PER_SECOND * 1000))), to: pieces.at(-1)!.at } }
+const words = (text: string, isFinal: boolean, said?: Said) => Object.assign([{ transcript: text }], { isFinal, said })
 
 /**
  * The helper of the Mac app, for the captions, in the shape of the engine of a browser. That one opens a microphone of its own on macOS and
@@ -42,7 +45,7 @@ export function macEngine(api: Mac['api'], listen = samplesOf): RecognitionEngin
     private pieces: Piece[] = []
     /** Somebody has said something in `pieces`. */
     private said = false
-    private queue: Uint8Array[][] = []
+    private queue: Sentence[] = []
     private asking = false; private stopping = false; private left = false; private failures = 0
 
     start(track?: MediaStreamTrack) {
@@ -70,7 +73,7 @@ export function macEngine(api: Mac['api'], listen = samplesOf): RecognitionEngin
       const { ear, convert, pieces } = this
       if (!ear || !convert || this.stopping || this.over.signal.aborted) return
       const happened = ear.hear(samples)
-      pieces.push({ bytes: new Uint8Array(convert(samples).slice().buffer), level: samples.reduce((sum, value) => sum + value * value, 0) / samples.length })
+      pieces.push({ bytes: new Uint8Array(convert(samples).slice().buffer), level: samples.reduce((sum, value) => sum + value * value, 0) / samples.length, at: Date.now() })
       if (happened === 'begins') { this.said = true; this.tell() }
       if (happened === 'ends') { this.cut(pieces.length); return }
       if (!ear.speaks()) { while (pieces.length && msOf(pieces) - msOf(pieces.slice(0, 1)) >= BEFORE_MS) pieces.shift(); return }
@@ -89,14 +92,14 @@ export function macEngine(api: Mac['api'], listen = samplesOf): RecognitionEngin
       const piece = this.pieces.splice(0, count), said = this.said
       this.said = false
       if (!said || !piece.length) { this.tell(); return }
-      this.queue.push(piece.map(({ bytes }) => bytes))
+      this.queue.push({ bytes: piece.map(({ bytes }) => bytes), said: saidIn(piece) })
       if (this.queue.length > WAITING) { this.queue.shift(); this.left = true }
       void this.work()
     }
     /** What is settled now, and whether more of it is coming. An answer waits for that. */
-    private tell(text = '') {
+    private tell(text = '', said?: Said) {
       const more = this.said || this.asking || this.queue.length > 0
-      this.onresult?.({ resultIndex: 0, results: [...(text ? [words(text, true)] : []), ...(more ? [words('…', false)] : [])] })
+      this.onresult?.({ resultIndex: 0, results: [...(text ? [words(text, true, said)] : []), ...(more ? [words('…', false)] : [])] })
     }
     /** One at a time, as the helper takes them, and so in their order. */
     private async work() {
@@ -106,7 +109,7 @@ export function macEngine(api: Mac['api'], listen = samplesOf): RecognitionEngin
         const piece = this.queue.shift()!, { signal } = this.over
         let text = '', busy = false
         try {
-          const answer = await askMac(api, this.lang, piece, signal)
+          const answer = await askMac(api, this.lang, piece.bytes, signal)
           this.failures = 0
           if ('lines' in answer) text = joinSpoken([...answer.lines, ...(answer.gaps ? [NOT_UNDERSTOOD] : [])])
           else {
@@ -126,7 +129,7 @@ export function macEngine(api: Mac['api'], listen = samplesOf): RecognitionEngin
         if (busy) { this.queue.unshift(piece); await new Promise(resolve => setTimeout(resolve, BUSY_MS)); if (signal.aborted) return; continue }
         if (this.left) { this.left = false; text = joinSpoken([NOT_UNDERSTOOD, text]) }
         this.asking = this.queue.length > 0
-        this.tell(text)
+        this.tell(text, piece.said)
         this.asking = true
       }
       this.asking = false

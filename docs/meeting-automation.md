@@ -98,9 +98,9 @@ and whoever comes gets a new one.
 | A recording and the captions at once | Each opened a microphone of its own. | One stream for both, where the engine takes a track (Chromium from version 135), and in the Mac app, where its [helper](#the-captions-of-the-mac-app-492) recognizes the speech. The engine of WebKit takes no stream. It is used only where the helper cannot do it, after a yes, and Solum then says before the press that it opens the microphone once more. |
 | One of them stops | The other went on, with its own microphone. | The other goes on with the shared one. The last one to leave stops the tracks. A paused recording keeps it. |
 | The permission is taken away | A recording ended only if the track did, and said that the microphone was gone. | Where the engine reports it (`permissions`), everybody ends at once and says why. A return of the permission starts nothing. |
-| The device is gone (`ended`) | The recording ended and kept what it had. | The recording and the captions go on with the one that the computer has then, and say which one that is. Solum tries six times, a second apart. If there is none, or the answer is no, they end and keep what they have. A spoken message goes on too, and is not sent by itself, because a moment of it is missing. A conversation ends. An engine with a microphone of its own has to report `audio-capture`; one that only ends takes what the system has in its next round (not tried on a Mac). |
+| The device is gone (`ended`) | The recording ended and kept what it had. | The recording and the captions go on with the one that the computer has then, and say which one that is. Solum tries six times, a second apart. If there is none, or the answer is no, they end and keep what they have. The moment without a microphone is silence in the recording, with the sound of the others at its place. If it was longer than five seconds, it is not in the recording, as after a sleep, and that is said. A spoken message goes on too, and is not sent by itself, because a moment of it is missing. A conversation ends. An engine with a microphone of its own has to report `audio-capture`; one that only ends takes what the system has in its next round (not tried on a Mac). |
 | The list of devices changes (`devicechange`) | Nobody looked. | A device that is not in the list any more counts as gone, also when nobody said so. One that is only new changes nothing: the recording stays with the one that it has. |
-| Nothing comes from the device, not even silence | The missing time was said. | After ten seconds it is opened once more, and the missing time is still said. |
+| Nothing comes from the device, not even silence | The missing time was said. | After ten seconds it is opened once more, and the missing time is still said. The sound of the others in that time is missing too. |
 | The device is muted | "no sound" after ten seconds. | Unchanged. |
 | The computer sleeps | A recording went on after it, and what came later moved up without a word. | It still goes on, because nobody ended it. How much is missing is said while it records and at the end. It is not cut into the sound, so the times of a transcript after it are that much too early. The captions go on after it with their next round. |
 | Another workspace | Both ended. | Unchanged. |
@@ -132,9 +132,22 @@ The words come later than from an engine that hears them live, by the pause and 
 costs the Mac in an hour, was not tried.
 
 **Excluded apps (#15).** While the captions of the Mac app listen and the list of excluded apps is not empty, the page asks twice a second
-which app is in front (`app_in_front`, NSWorkspace, no permission, and nothing of its windows). A line gets every app that was in front since
-the line before it. If one of them is on the list, the line stays on the screen, and neither answers nor translations get it. The names are only in
-the memory of the page, and go when nobody listens. Where nobody can say which app is in front, nothing is left out, and nothing promises it.
+which app is in front (`app_in_front`, NSWorkspace, no permission, and nothing of its windows). A line goes by the apps that were in front
+while it was said, however late its words come. If one of them is on the list, the line stays on the screen, and no model gets it. The names are
+only in the memory of the page (the last 1000 changes), and go when nobody listens.
+
+- The page keeps with each piece when it was heard, also when it waits for the helper for minutes. A piece has 0.8 seconds before the first
+  word and the pause after the last one, and between two looks both apps count, so an app that comes or goes within about a second and a half
+  of the words counts for them too.
+- The engine of a browser does not say when something was said. There all counts from two seconds before the line before it came. If that
+  engine is later than this, an app from the time between is missed. An app that is in front for less than half a second can be missed
+  everywhere.
+- What is not known is left out too, and the line says so: a look that fails or has no answer for three seconds, and a sleep. The next look
+  goes on. In a Mac app where it never works, no line goes to a model while the list has an app. Outside of the Mac app nobody can say
+  which app is in front, so there nothing is left out, and nothing promises it.
+- `solumd` gets these lines as `apart` ones, because an excluded word can begin in one of them and go on in the next. It looks for the words
+  as it was said, and as it reads without these lines. Between two lines that go out, the model reads "(kept back by the user)" in the place
+  of each one that stays here, also of one with an excluded word.
 
 ## Speaking a message (#184)
 

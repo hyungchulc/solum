@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { SolumSettings } from '../../../packages/core/src/types'
@@ -34,7 +34,7 @@ const calls = (command: string) => native.invoke.mock.calls.filter(([name]) => n
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 8)) })
 const tell = async (event: string, payload: unknown) => { await act(async () => native.heard.get(event)?.({ payload })); await settle() }
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
-const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 }))
+const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, from: 0, to: 0 }))
 
 beforeEach(() => {
   vi.stubGlobal('__TAURI_INTERNALS__', tauri); vi.stubGlobal('__TAURI_EVENT_PLUGIN_INTERNALS__', { unregisterListener: () => {} })
@@ -129,9 +129,9 @@ describe('the captions that the main window sends', () => {
   const close = vi.fn()
   let state: SpeechState, changed: () => void, start: ReturnType<typeof vi.spyOn>, stop: ReturnType<typeof vi.spyOn>
   const hear = async (next: Partial<SpeechState>) => { act(() => { state = { ...state, ...next }; changed() }); await settle() }
-  const page = (extra: { overApps?: boolean; incognito?: object; key?: string } = {}) => {
-    const { overApps = true, incognito, key = 'key' } = extra
-    const data = { workspaceKey: key, models: [{ id: 'claude', name: 'Claude', kind: 'cli', available: true }], settings: DEFAULT_SOLUM_SETTINGS, incognito } as unknown as Bootstrap
+  const page = (extra: { overApps?: boolean; incognito?: object; key?: string; /** Nobody can say which app is in front here. */ excludeApps?: string[] } = {}) => {
+    const { excludeApps = [], overApps = true, incognito, key = 'key' } = extra
+    const data = { workspaceKey: key, models: [{ id: 'claude', name: 'Claude', kind: 'cli', available: true }], settings: { ...DEFAULT_SOLUM_SETTINGS, privacy: { ...DEFAULT_SOLUM_SETTINGS.privacy, excludeApps } }, incognito } as unknown as Bootstrap
     return <WorkspaceApi value={api as unknown as Api}><Captions key={key} data={data} defaultModel="claude" asked={0} overApps={overApps} save={async () => {}} savePause={() => {}} close={close} openRecord={() => {}}/></WorkspaceApi>
   }
   const leave = async () => { act(() => { window.dispatchEvent(new Event('blur')) }); await settle() }
@@ -198,6 +198,13 @@ describe('the captions that the main window sends', () => {
     expect(last()).toMatchObject({ ready: false, asking: false, answer: { about: 'When do we ship?', text: 'About When do we ship?', model: 'Claude' } })
     await press({ kind: 'stop' }); expect(stop).toHaveBeenCalled()
     await press({ kind: 'close' }); expect(close).toHaveBeenCalledOnce()
+  })
+  it('say there too which lines stay here because of the app in front, and give no answer to them', async () => {
+    render(page({ excludeApps: ['1Password'] })); await settle(); await leave()
+    await hear({ step: 'listening', session: 1, lines: said('My code is blue') }); await waitFor(() => expect(last()).toMatchObject({ ready: false, lines: [{ text: 'My code is blue', apart: 'unknown' }] }))
+    await press({ kind: 'answer' }); expect(answerTurn).not.toHaveBeenCalled(); const sent = last()!; cleanup()
+    render(<CaptionsOverlay/>); await settle(); await tell('solum:captions-view', sent); screen.getByText(/because Solum could not tell which app was in front$/)
+    await tell('solum:captions-view', { ...sent, lines: [{ ...sent.lines[0]!, apart: 'excluded' }] }); screen.getByText(/because an app that you have excluded was in front$/)
   })
   it('are sent again to a window that was not there yet, and remember where it stands', async () => {
     render(page()); await settle(); await leave()

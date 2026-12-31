@@ -1,56 +1,75 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef } from 'react'
 import { leftAlone, type QuickWriteApp } from '../../../packages/core/src/capture/quickWrite'
 import { useComputer } from './computer'
 import { isNativeQuickCapture } from './nativeQuickCapture'
 import type { SpeechState } from './speech'
 
 const LOOK_MS = 500
+/** With more than this from one look to the next, such as after a sleep or without an answer, nobody knows what was in front meanwhile. */
+const BLIND_MS = 3000
+/** How many apps one after the other are remembered. What was said before the oldest of them is not known any more. */
+const KEPT = 1000
 interface Span { app: QuickWriteApp; from: number; to: number }
+/** What was in front while a line was said, and whether that is all of it. */
+interface Beside { apps: QuickWriteApp[]; all: boolean }
 
 /** Only the Mac app can say it, and it needs no permission for that: the name of the app in front and nothing of its windows. */
 export const askAppInFront = async (): Promise<QuickWriteApp | null> => (await import('@tauri-apps/api/core')).invoke<QuickWriteApp | null>('app_in_front')
 
+/** Why a line stays here: an excluded app was in front, nobody knows which one was, or it is only known in a moment. */
+export type Apart = 'excluded' | 'unknown' | 'waiting'
+
 /**
  * What was said while an app was in front that the user has excluded (#15). Solum asks only while the captions listen, and keeps the names
- * only here and only until they stop. A line can have begun right after the one before, so all that was in front since then counts.
- * `known` is false where nobody can say which app is in front, and then nothing is left out.
+ * only here and only until they stop. A line can come long after it was said, so it goes by when that was. What is not known is left out
+ * too. `watches` is false outside of the Mac app, where nobody can say which app is in front: there nothing is left out.
  */
-export function useSaidBesideExcluded(heard: SpeechState, excludeApps: string[], ask = askAppInFront): { known: boolean; ids: ReadonlySet<number> } {
-  const listens = heard.step !== 'off', mac = useComputer().system === 'mac', wanted = mac && excludeApps.length > 0, [known, setKnown] = useState(false)
-  const spans = useRef<Span[]>([]), apps = useRef(new Map<number, QuickWriteApp[]>()), upTo = useRef(0)
+export function useSaidBesideExcluded(heard: SpeechState, excludeApps: string[], ask = askAppInFront): { watches: boolean; apart: ReadonlyMap<number, Apart> } {
+  const mac = useComputer().system === 'mac', watches = heard.step !== 'off' && mac && excludeApps.length > 0 && isNativeQuickCapture()
+  const spans = useRef<Span[]>([]), found = useRef(new Map<number, Beside>()), /** When the last look began. All until then is settled. */ looked = useRef(-Infinity), waits = useRef(false)
+  const [looks, tell] = useReducer((count: number) => count + 1, 0)
   useEffect(() => {
-    spans.current = []; apps.current = new Map(); upTo.current = Date.now(); setKnown(false)
-    if (!listens || !wanted || !isNativeQuickCapture()) return
-    let live = true, asking = false
+    if (!watches) return
+    let live = true, asking = false, /** When the look before began, if it was one. */ before: number | undefined
     const look = async () => {
       if (asking) return
       asking = true
-      try {
-        const app = await ask(), now = Date.now(), last = spans.current.at(-1)
-        if (!live || !app) return
-        setKnown(true)
-        if (last?.app.id === app.id && last.app.name === app.name) last.to = now
-        else {
-          // Both count between the two looks, because nobody knows when one took the place of the other.
-          spans.current = [...spans.current.slice(-200), { app, from: last?.to ?? now, to: now }]
-          if (last) last.to = now
-        }
-      } catch { live = false; clearInterval(timer) } finally { asking = false }
+      const asked = Date.now()
+      let app: QuickWriteApp | null = null, late: ReturnType<typeof setTimeout> | undefined
+      try { app = await Promise.race([ask(), new Promise<null>(resolve => { late = setTimeout(() => resolve(null), BLIND_MS) })]) } catch { /* As when nobody knows. */ }
+      clearTimeout(late); asking = false
+      if (!live) return
+      const now = Date.now(), last = spans.current.at(-1), goesOn = last && before !== undefined && now - before <= BLIND_MS
+      if (app && goesOn && last.app.id === app.id && last.app.name === app.name) last.to = asked
+      else if (app) {
+        // Both count between the two looks, because nobody knows when one took the place of the other.
+        if (goesOn) last.to = now
+        spans.current = [...spans.current.slice(1 - KEPT), { app, from: goesOn ? before! : now, to: asked }]
+      }
+      before = app ? asked : undefined; looked.current = asked
+      if (waits.current) tell()
     }
     const timer = setInterval(() => void look(), LOOK_MS)
     void look()
-    return () => { live = false; clearInterval(timer) }
-  }, [listens, wanted, heard.session, ask])
+    return () => { live = false; clearInterval(timer); spans.current = []; found.current = new Map(); looked.current = -Infinity }
+  }, [watches, heard.session, ask])
   // By the list as it is now, and not as it was when the line came.
   return useMemo(() => {
-    const ids = new Set<number>()
-    for (const { id, at } of heard.lines) {
-      if (!apps.current.has(id)) {
-        apps.current.set(id, spans.current.filter(({ from, to }, index, all) => from <= at && (to >= upTo.current || index === all.length - 1)).map(({ app }) => app))
-        upTo.current = at
-      }
-      if (apps.current.get(id)!.some(app => leftAlone(app, { excludeApps }))) ids.add(id)
+    const apart = new Map<number, Apart>(), kept = new Map<number, Beside>()
+    waits.current = false
+    for (const { id, from, to } of watches ? heard.lines : []) {
+      const during = found.current.get(id) ?? beside(spans.current, from, to), settled = to <= looked.current
+      if (settled) kept.set(id, during)
+      if (during.apps.some(app => leftAlone(app, { excludeApps }))) apart.set(id, 'excluded')
+      else if (!during.all) apart.set(id, settled ? 'unknown' : 'waiting')
+      waits.current ||= !settled
     }
-    return { known, ids }
-  }, [heard.lines, excludeApps, known])
+    found.current = kept
+    return { watches, apart }
+  }, [heard.lines, excludeApps, watches, looks])
+}
+
+function beside(spans: Span[], from: number, to: number): Beside {
+  const during = spans.filter(span => span.from <= to && span.to >= from)
+  return { apps: during.map(({ app }) => app), all: during.length > 0 && during[0]!.from <= from && during.at(-1)!.to >= to && during.every((span, index) => !index || span.from <= during[index - 1]!.to) }
 }

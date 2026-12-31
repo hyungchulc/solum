@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, MessageCircleQuestion, Square } from 'lucide-react'
 import { CAPTION_LIMITS, WEB_MODELS, type TurnSource } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, ToolCall, ToolStep } from '../api'
-import { linesBefore } from '../captions'
+import { linesBefore, type StaysHere } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
@@ -19,7 +19,7 @@ const KEPT = 20
  * Answers to what was said last. What an answer was about is not sent again, and nothing is stored. By itself it asks only while
  * `byItself` is on, once for each pause, and never again after a failure.
  */
-export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, session, apart }: { /** Said while an app was in front that the user has excluded. Never part of a question. */ apart: ReadonlySet<number>; /** Solum is incognito: no tools, and records and memory only when the user lets it. */ session?: { reads: boolean };  heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
+export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, session, apart }: { /** Said while an app was in front that the user has excluded. Only looked at, and never part of a question. */ apart: StaysHere; /** Solum is incognito: no tools, and records and memory only when the user lets it. */ session?: { reads: boolean };  heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
   const api = useApi()
   const [allowed, setAllowed] = useState<string>(), [asking, setAsking] = useState(false)
   const [given, setGiven] = useState<Given[]>([]), [problem, setProblem] = useState<unknown>()
@@ -35,11 +35,11 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
   const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !session && !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */
   const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (decision: Decision) => void }>()
-  const fresh = heard.lines.filter(({ id }) => id > done && !apart.has(id)), last = fresh.at(-1)
+  const unasked = heard.lines.filter(({ id }) => id > done), fresh = unasked.slice(0, unasked.reduce((end, { id }, index) => apart.has(id) ? end : index + 1, 0)), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
   const newest = fresh.slice(-CAPTION_LIMITS.lines).reverse(), full = newest.findIndex(({ text }) => (room -= text.length) < 0)
-  const turn = newest.slice(0, full < 0 ? newest.length : full).reverse()
+  const fits = newest.slice(0, full < 0 ? newest.length : full).reverse(), first = fits.findIndex(({ id }) => !apart.has(id)), turn = first < 0 ? [] : fits.slice(first)
 
   /** Taken away first, so that whatever comes late belongs to nobody. */
   const letGo = () => { const mine = running.current; running.current = undefined; mine?.abort(); setDeciding(undefined) }
@@ -47,12 +47,13 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
   const stop = () => { letGo(); setAsking(false); setAllowed(undefined) }
   const ask = async () => {
     if (!turn.length || running.current) return
-    const mine = running.current = new AbortController(), upTo = turn.at(-1)!, before = linesBefore(heard.lines, heard.lines.indexOf(turn[0]!))
+    const mine = running.current = new AbortController(), upTo = turn.at(-1)!, around = linesBefore(heard.lines, heard.lines.indexOf(turn[0]!), apart), after = heard.lines[heard.lines.indexOf(upTo) + 1]?.text
+    const away = [...around.apart ?? [], ...turn.flatMap(({ id }, index) => apart.has(id) ? [index] : [])]
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
     let changed = false
     try {
-      let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools, toolsGrant: offered.grant }) }, mine.signal)
+      let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before: around.before, ...(after !== undefined && { after }), ...(away.length && { apart: away }), modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools, toolsGrant: offered.grant }) }, mine.signal)
       while (result.waiting) {
         const { waiting } = result
         const decision = running.current === mine ? await new Promise<Decision | undefined>(decide => {

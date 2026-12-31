@@ -4,11 +4,17 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SolumSettings } from './api'
+import type { MessageKey } from './i18n'
 import type { ResolvedTheme } from './theme'
 import { createNativeCaptureController, createNativeCapturePreference, isNativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import type { SpeechProblem } from './speech'
 
-export interface OverlayLine { id: number; text: string; /** Its translation, or null when the line was not sent. */ other?: string | null; /** An excluded app was in front, so neither answers nor translations get it. */ apart?: boolean }
+/** Said under a line that stays here. */
+export const LEFT_OUT = {
+  excluded: 'Left out of answers and translations, because an app that you have excluded was in front',
+  unknown: 'Left out of answers and translations, because Solum could not tell which app was in front',
+} as const satisfies Record<string, MessageKey>
+export interface OverlayLine { id: number; text: string; /** Its translation, or null when the line was not sent. */ other?: string | null; /** Neither answers nor translations get it, because of the app in front. */ apart?: keyof typeof LEFT_OUT }
 export interface OverlayView {
   language: SolumSettings['general']['language']
   appearance: SolumSettings['appearance']

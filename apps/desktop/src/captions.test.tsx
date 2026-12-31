@@ -41,9 +41,9 @@ const show = async (look: Partial<SolumSettings['appearance']> = {}, more: { spe
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const box = () => screen.getByRole('region', { name: 'Live captions' })
 const shown = () => [...box().querySelectorAll('.captions-lines p')].map(line => line.textContent)
-const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 }))
+const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, from: 0, to: 0 }))
 /** What is left of it when the oldest lines are forgotten. */
-const later = (from: number, ...texts: string[]) => texts.map((text, index) => ({ id: from + index, text, at: 0 }))
+const later = (from: number, ...texts: string[]) => texts.map((text, index) => ({ id: from + index, text, from: 0, to: 0 }))
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
@@ -99,23 +99,36 @@ it('listens with the helper of the Mac app where it can, beside a recording too,
 
 it('leaves what was said while an excluded app was in front out of answers and translations, by the list as it is now', async () => {
   vi.useFakeTimers(); let front: object | null = { id: 'us.zoom.xos', name: 'Zoom' }
-  const invoke = vi.fn(async (command: string) => { if (command === 'app_in_front') return front; throw new Error(command) })
+  const invoke = vi.fn(async (command: string) => { if (command !== 'app_in_front') throw new Error(command); if (front) return front; throw new Error('Nobody knows') })
   vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
-  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) }), say = (...texts: string[]) => hear({ lines: [...state.lines, ...texts.map((text, index) => ({ id: state.lines.length + index, text, at: Date.now() }))] })
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  /** It took this long to say it, and comes at once. */
+  const say = (ms: number, ...texts: string[]) => hear({ lines: [...state.lines, ...texts.map((text, index) => ({ id: state.lines.length + index, text, from: Date.now() - ms, to: Date.now() }))] })
+  const note = 'Left out of answers and translations, because an app that you have excluded was in front', unknown = 'Left out of answers and translations, because Solum could not tell which app was in front'
   try {
-    await show({ captionTarget: 'ko-KR', captionLines: 6 }, { excludeApps: ['1Password'] }); await wait(1000); expect(invoke).not.toHaveBeenCalled()
-    hear({ step: 'listening', session: 1 }); await vi.dynamicImportSettled(); await wait(1000); say('When do we ship?')
-    await wait(400); front = { id: 'com.1password.1password', name: '1Password' }; await wait(1000); say('My code is blue'); say('and seven')
-    front = { id: 'us.zoom.xos', name: 'Zoom' }; await wait(1000); say('Still about that'); await wait(1000); say('On Friday?')
-    const note = 'Left out of answers and translations, because an app that you have excluded was in front'
-    // The line after it began while the app was still there.
+    const page = await show({ captionTarget: 'ko-KR', captionLines: 6 }, { excludeApps: ['1Password'] }); await wait(1000); expect(invoke).not.toHaveBeenCalled()
+    hear({ step: 'listening', session: 1 }); await vi.dynamicImportSettled(); await wait(1200); say(900, 'When do we ship?')
+    // Nobody has looked since it was said, so it waits for that. Nothing is said about it, because that takes a moment only.
+    expect([shown(), button('Answer').disabled]).toEqual([['When do we ship?'], true]); await wait(500); expect(button('Answer').disabled).toBe(false)
+    front = { id: 'com.1password.1password', name: '1Password' }; await wait(1000); say(400, 'My code is blue', 'and seven')
+    front = { id: 'us.zoom.xos', name: 'Zoom' }; await wait(500); say(300, 'Still about that'); await wait(1500); say(400, 'On Friday?'); await wait(500)
+    // The app can still have been there when the line after it began.
     expect(shown()).toEqual(['When do we ship?', 'My code is blue' + note, 'and seven' + note, 'Still about that' + note, 'On Friday?'])
-    await act(async () => { fireEvent.click(button('Answer')) }); expect(api.answerTurn.mock.calls[0]![0]).toMatchObject({ lines: ['When do we ship?', 'On Friday?'] })
-    await act(async () => { fireEvent.click(button('Translate')) }); await wait(100); expect(api.translateCaptions.mock.calls.flatMap(([{ lines }]) => lines)).toEqual(['When do we ship?', 'On Friday?'])
+    await act(async () => { fireEvent.click(button('Answer')) })
+    expect(api.answerTurn.mock.calls[0]![0]).toMatchObject({ lines: ['When do we ship?', 'My code is blue', 'and seven', 'Still about that', 'On Friday?'], apart: [1, 2, 3] })
+    await act(async () => { fireEvent.click(button('Translate')) }); await wait(100)
+    expect(api.translateCaptions.mock.calls.map(([ask]) => ask)).toMatchObject([{ lines: ['When do we ship?'], before: [], after: 'My code is blue' }, { lines: ['On Friday?'], before: ['When do we ship?', 'My code is blue', 'and seven', 'Still about that'], apart: [-1, -2, -3] }])
+    fireEvent.click(button('Stop translating'))
+    // A look that fails ends nothing: what is said meanwhile is left out, and what is said once it works again is not.
+    front = null; await wait(1000); say(400, 'Who knows?'); await wait(500); expect([shown().at(-1), button('Answer').disabled]).toEqual(['Who knows?' + unknown, true])
+    front = { id: 'us.zoom.xos', name: 'Zoom' }; await wait(1500); say(400, 'And who tests?'); await wait(500); expect([shown().at(-1), button('Answer').disabled]).toEqual(['And who tests?', false])
+    screen.getByText(/What is said while an app that you have excluded is in front is left out, and so is what is said while Solum cannot tell/)
     // Nobody is asked any more once nobody listens.
     hear({ step: 'off', lines: [] }); await wait(100); invoke.mockClear(); await wait(3000); expect(invoke).not.toHaveBeenCalled()
-    // Where nobody can say it, nothing is left out, and nothing promises that.
-    front = null; hear({ step: 'listening', session: 2 }); await wait(1000); say('Hello'); expect([shown(), screen.queryByText(/is in front is left out/)]).toEqual([['Hello'], null])
+    // Where it never works, everything stays here, and the screen says why.
+    front = null; hear({ step: 'listening', session: 2 }); await wait(1000); say(500, 'Hello'); await wait(500); expect([shown(), button('Answer').disabled]).toEqual([['Hello' + unknown], true])
+    // Without an excluded app nobody has to know it.
+    page.unmount(); await show({}, { excludeApps: [] }); await wait(100); expect([shown(), button('Answer').disabled, screen.queryByText(/is in front is left out/)]).toEqual([['Hello'], false, null])
   } finally { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() }
 })
 
@@ -248,7 +261,7 @@ it('gives records to a model, and lets it search, only for this session and this
     fireEvent.click(button('Answer')); await act(async () => {})
     const [asked] = api.answerTurn.mock.calls.at(-1)!
     expect(asked).toMatchObject({ modelId: 'claude', onDevice: false }); expect(['records' in asked, 'web' in asked]).toEqual([false, false])
-    hear({ lines: [...state.lines, { id: state.lines.length, text: 'More', at: 0 }] })
+    hear({ lines: [...state.lines, { id: state.lines.length, text: 'More', from: 0, to: 0 }] })
   }
   // An answer from a search that names no page says so.
   api.answerTurn.mockResolvedValueOnce({ help: { answer: 'Perhaps.', modelUsed: 'claude', withheld: [], rules: [], searched: ['heron'], sources: [] } })
@@ -450,7 +463,7 @@ it('lets a model use tools only while that is on, and shows each call that needs
     () => { fireEvent.change(model, { target: { value: 'auto' } }); fireEvent.change(model, { target: { value: 'claude' } }) }, () => hear({ step: 'off' })]
   for (const [index, end] of ends.entries()) {
     if (!tools().checked) fireEvent.click(tools())
-    hear({ lines: [...state.lines, { id: index + 1, text: 'And then?', at: 0 }] })
+    hear({ lines: [...state.lines, { id: index + 1, text: 'And then?', from: 0, to: 0 }] })
     waits(); fireEvent.click(button('Answer')); await screen.findByRole('group', { name: 'Allow this call?' })
     end(); await act(async () => {})
     expect([screen.queryByRole('group', { name: 'Allow this call?' }), api.dropCall.mock.calls.length, api.decideTurnCall.mock.calls.length]).toEqual([null, index + 1, 1])
@@ -468,7 +481,7 @@ it('lets a model use tools only while that is on, and shows each call that needs
   fireEvent.click(tools()); api.mcpServers.mockResolvedValue(look('free', true, 'm4'))
   api.answerTurn.mockRejectedValueOnce(new Error('Your tools have changed')); fireEvent.click(button('Answer'))
   await screen.findByText('Your tools have changed'); await waitFor(() => expect(tools().checked).toBe(false))
-  fireEvent.click(tools()); hear({ lines: [...state.lines, { id: 1, text: 'And now?', at: 0 }] }); fireEvent.click(button('Answer')); await act(async () => {})
+  fireEvent.click(tools()); hear({ lines: [...state.lines, { id: 1, text: 'And now?', from: 0, to: 0 }] }); fireEvent.click(button('Answer')); await act(async () => {})
   expect(api.answerTurn.mock.calls.at(-1)![0]).toMatchObject({ toolsGrant: 'm4' })
   // Allowed for good from the question. The answer comes all the same, and only then the tools count as other ones.
   api.decideTurnCall.mockClear(); hear({ step: 'listening', session: 9, lines: said('When does the heron fly?') }); fireEvent.click(tools()); waits(); fireEvent.click(button('Answer')); await screen.findByRole('group', { name: 'Allow this call?' })

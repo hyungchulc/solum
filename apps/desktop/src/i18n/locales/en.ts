@@ -6823,6 +6823,7 @@ export const en = {
   "another microphone is used now": "another microphone is used now",
   "Left out of answers and translations, because an app that you have excluded was in front": "Left out of answers and translations, because an app that you have excluded was in front",
   "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.": "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.",
-  "What is said while an app that you have excluded is in front is left out.": "What is said while an app that you have excluded is in front is left out.",
+  "What is said while an app that you have excluded is in front is left out, and so is what is said while Solum cannot tell which app is in front.": "What is said while an app that you have excluded is in front is left out, and so is what is said while Solum cannot tell which app is in front.",
+  "Left out of answers and translations, because Solum could not tell which app was in front": "Left out of answers and translations, because Solum could not tell which app was in front",
 } as const
 export type MessageKey = keyof typeof en

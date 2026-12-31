@@ -152,6 +152,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     pieces: Uint8Array<ArrayBuffer>[]; sent: number; made: number
     /** When the last sample of `made` was heard, and the same for every rest that solumd has not come past yet. No piece goes over one. */
     at: number; rests: { made: number; at: number }[]
+    /** Another microphone has taken over, and nothing has come from it yet. */
+    moved?: boolean
     record?: OneDbRecord
     /** solumd was asked to end it, and the answer was lost. */
     asked?: boolean
@@ -174,6 +176,17 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   const msOf = (bytes: number) => Math.floor(bytes / BYTES_PER_SECOND * 1000)
 
   const rest = (mine: Run) => { if (mine.since !== undefined) { mine.ran += Date.now() - mine.since; mine.since = undefined; mine.rests.push({ made: mine.made, at: mine.at }) } }
+  /** The first sound of another microphone, with silence for the moment without any: what the others said in it has its place there. A longer one is said, and nothing goes on over it. */
+  const afterMove = (mine: Run, bytes: Uint8Array<ArrayBuffer>, now: number) => {
+    if (!mine.moved) return bytes
+    mine.moved = false
+    const missing = now - Math.max(mine.at, mine.since!) - msOf(bytes.length)
+    if (missing > GAP_MS) mine.rests.push({ made: mine.made, at: mine.at })
+    if (missing <= 0 || missing > GAP_MS) return bytes
+    const quiet = Math.round(missing * RATE / 1000) * 2, both = new Uint8Array(quiet + bytes.length)
+    both.set(bytes, quiet)
+    return both
+  }
   const gapOf = (mine: Run) => {
     const gapMs = mine.ran + (mine.since === undefined ? 0 : Date.now() - mine.since) - msOf(mine.made)
     return { gapMs: gapMs > GAP_MS ? gapMs : undefined }
@@ -305,7 +318,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
             if (samples.some(value => Math.abs(value) > 0.002)) heardAt = now
             // Here, and not where it is sent, so that it holds also while a request hangs.
             const room = Math.min(MOST_BYTES - mine.made, waitingBytes - (mine.made - mine.sent))
-            const bytes = new Uint8Array(convert(samples).slice().buffer).subarray(0, room)
+            const bytes = afterMove(mine, new Uint8Array(convert(samples).slice().buffer), now).subarray(0, room)
             mine.pieces.push(bytes)
             mine.made += bytes.length; mine.at = now
             set({ ms: msOf(mine.made), quiet: now - heardAt > QUIET_MS, ...gapOf(mine) })
@@ -317,7 +330,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
             if (why === 'incognito') stopNow()
             else if (state.step === 'starting') giveUpStarting(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.' : 'The microphone could not be opened.'))
             else end(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone any more. What was recorded until then is kept.' : 'The microphone is gone. What was recorded until then is kept.'))
-          }, stop.signal, 'recording', name => { if (run === mine) set({ moved: name ?? state.moved }) }).then(found => { if (run !== mine) found.close(); resolve(found) }, reject)
+          }, stop.signal, 'recording', name => { if (run === mine) { mine.moved = true; set({ moved: name ?? state.moved }) } }).then(found => { if (run !== mine) found.close(); resolve(found) }, reject)
         })
         if (run !== mine) return
         microphone = opened
