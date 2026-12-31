@@ -172,7 +172,7 @@ import type { ModelReferenceSummary } from '../../../packages/core/src/models/mo
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
-import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
+import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
@@ -367,7 +367,8 @@ export interface Bootstrap {
   grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
-  repriseStatus: RepriseCaptureStatus
+  /** Of the screen. */
+  capture: CaptureStatus
   incognito: IncognitoState
   /** What this computer can do. Missing from older daemons, and then nothing is hidden. */
   computer?: ComputerAbilities
@@ -1215,7 +1216,10 @@ export const api = {
   async testGate(input:Omit<ExecutionGateRequest,'actor'|'summary'>) {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
-  capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
+  capture:async() => (await request<{capture:CaptureStatus}>('capture')).capture,
+  changeCapture:async(change:{on:boolean}|{paused:boolean}) => (await request<{capture:CaptureStatus}>('capture','PATCH',change,undefined,ASKED)).capture,
+  /** What macOS allows now. With `ask` it asks the user first, if it has not done that yet. */
+  capturePermission:async(ask:boolean) => (await request<{capture:CaptureStatus}>('capture/permission','POST',{ask},undefined,ASKED)).capture,
   importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
   /** The one that solumd is doing, or the last one since it has started. */
   repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,

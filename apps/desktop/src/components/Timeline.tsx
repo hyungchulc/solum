@@ -20,6 +20,7 @@ import { createTimelinePictureLoader, type PictureSnapshot } from '../timelinePi
 import type { Mark } from '../timelineDraw'
 import type { Api } from '../api'
 import { useApi } from '../workspace'
+import { RecordingOffer } from './ScreenRecording'
 import { errorMessage } from './ui'
 
 const SIZES: StripSizes = { step: 136, gap: 116, gapMs: 5 * 60_000 }
@@ -360,7 +361,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
             {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>
         </figure>
-        : place ? <div className="timeline-empty"><h3>{t(capture ? 'Nothing is captured yet' : 'No captures')}</h3><p>{t(capture ? 'What Solum captures from the screen appears here in the order of its time.' : 'Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p></div>
+        : place ? <div className="timeline-empty"><h3>{t(capture ? 'Nothing is captured yet' : 'No captures')}</h3><p>{t(capture ? 'What Solum captures from the screen appears here in the order of its time.' : 'Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p>{capture && <RecordingOffer settingsLink={!nativeOverlay} stored={goToNewest}/>}</div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
       {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}

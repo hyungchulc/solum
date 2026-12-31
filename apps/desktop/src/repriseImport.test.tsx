@@ -14,7 +14,7 @@ const sizeOf = (more: Partial<RepriseSize> = {}): RepriseSize => ({
   here: 0, unread: false, needs: { text: 4_200_000, files: 6_600_000_000 }, freeBytes: 5_000_000_000, ...more,
 })
 const refresh = vi.fn(async () => undefined)
-const show = async () => { render(<RepriseImport status={{ enabled: false, note: '' } as never} refresh={refresh as never}/>); await act(async () => undefined) }
+const show = async () => { render(<RepriseImport refresh={refresh as never}/>); await act(async () => undefined) }
 const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 

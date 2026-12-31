@@ -48,7 +48,7 @@ afterEach(() => { cleanup(); showWorkspace(undefined); send.mockClear(); refresh
 it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
   await open()
   for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'Only the exact call you allowed goes without a question. Any other call asks again.', 'In the words of the server: Sends a mail', 'Asks each time', 'Memory pages need your yes for each agent',
-    'Since when is not known · Solum does not write down when it is used', 'This version captures nothing yet']) expect(text()).toContain(words)
+    'Since when is not known · Solum does not write down when it is used', 'Solum keeps pictures and text of the window in front, unless you pause it.']) expect(text()).toContain(words)
   expect(text()).toMatch(/Last recorded use: Dec 3, 2026/); expect(text()).toMatch(/Already so on Dec 2, 2026.*, when this log began · No use recorded since (Nov 30|Dec 1)/)
   expect([...document.querySelectorAll('h3')].map(({ textContent }) => textContent)).toEqual(['Tools of MCP servers', 'Other agents over MCP', 'This computer', 'What has no standing permission'])
 })
@@ -139,7 +139,7 @@ it('sends a yes for good with whether the user was warned, in the chat and in a 
   await Promise.allSettled([api.decideCall('1', true, { warned: true }), api.decideCall('2', false), api.decideTurnCall('3', true, undefined, { warned: false })])
   expect([sent('chat/calls/1'), sent('chat/calls/2'), sent('chat/calls/3')]).toEqual([[{ approved: true, always: true, warned: true }], [{ approved: false }], [{ approved: true, always: true, warned: false }]])
   const go = vi.fn(), settings = structuredClone(DEFAULT_SOLUM_SETTINGS)
-  render(<SettingsModal data={{ workspaceKey: "key", settings, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
+  render(<SettingsModal data={{ workspaceKey: "key", settings, models: [], memoryStatuses: [], jobs: [], capture: { supported: false, state: "off", permission: "unknown" } } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
   await click('Look at it'); expect(go).toHaveBeenCalled()
 })
 

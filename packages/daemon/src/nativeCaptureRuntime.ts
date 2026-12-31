@@ -1,20 +1,6 @@
-import { captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type OneDb } from "@solum/core";
+import { captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
 import type { NativeCapturePort } from "./nativeCaptureOwner.js";
 
-/** Why nothing is recorded although it is switched on. */
-export type CaptureWait = "starting" | "permission" | "incognito" | "disk" | "helper";
-export interface CaptureStatus {
-  /** Only the Mac app has the part that looks at the screen. */
-  supported: boolean;
-  state: "off" | "paused" | "waiting" | "recording";
-  why?: CaptureWait;
-  /** What macOS said last. Unknown until somebody has asked. */
-  permission: "allowed" | "missing" | "unknown";
-  /** Since when it is switched on. */
-  since?: string;
-  /** The last capture that was stored since Solum started. */
-  last?: string;
-}
 type Timer = ReturnType<typeof setTimeout>;
 interface Clock { after: (delay: number, callback: () => void) => Timer; cancel: (timer: Timer) => void }
 const realClock: Clock = {

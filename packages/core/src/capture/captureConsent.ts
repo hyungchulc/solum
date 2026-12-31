@@ -22,6 +22,21 @@ export interface CaptureChoice {
   since?: string;
 }
 
+/** Why nothing is recorded although it is switched on. */
+export type CaptureWait = "starting" | "permission" | "incognito" | "disk" | "helper";
+export interface CaptureStatus {
+  /** Only the Mac app has the part that looks at the screen. */
+  supported: boolean;
+  state: "off" | "paused" | "waiting" | "recording";
+  why?: CaptureWait;
+  /** What macOS said last. Unknown until somebody has asked. */
+  permission: "allowed" | "missing" | "unknown";
+  /** Since when it is switched on. */
+  since?: string;
+  /** The last capture that was stored since Solum started. */
+  last?: string;
+}
+
 /**
  * The switch among the settings can also be set by a restore, an older version or the settings route. Off ends the yes in the same
  * step, whoever sets it, and on is no yes: that is only given where the user has read what it means.
