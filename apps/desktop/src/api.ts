@@ -90,6 +90,7 @@ import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRe
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
+import type { DeviceReads } from '../../../packages/core/src/adapters/deviceRecords'
 import type { Device, DeviceDoor, DeviceRight, DeviceWish, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
@@ -943,6 +944,8 @@ export const api = {
   allowDeviceWish: (wish:string,may:DeviceRight[]) => post<DevicesState>('devices/wishes/'+id(wish),{may}),
   refuseDeviceWish: (wish:string) => request<DevicesState>('devices/wishes/'+id(wish),'DELETE'),
   setDeviceRight: (device:string,right:DeviceRight,allowed:boolean) => request<DevicesState>('devices/'+id(device),'PATCH',{right,allowed}),
+  /** Which records it may see, once it has that right. */
+  setDeviceReads: (device:string,reads:DeviceReads) => request<DevicesState>('devices/'+id(device),'PATCH',{reads}),
   endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
   /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
