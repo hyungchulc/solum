@@ -60,6 +60,9 @@ const NEXT_MONTH = /다음\s*달|来月|來月|下个?月|下個月|next month|k
 const MONTH_END = /월말|(?:이번|이|다음)?\s*달\s*말|月末|月底|end of (?:the |this |next )?month|fin(?:al)? de(?:l)? (?:este |mes)|fim do mês|fin du mois|ende des monats|monatsende/u;
 const OF_MONTH = /(?<![\p{L}\d])the (\d{1,2})(?:st|nd|rd|th)(?![\p{L}\d])|(?<![\d월月년年]\s*)(?<!\d)(\d{1,2})\s*(?:일(?!\s*(?:간|안|이내|내|후|뒤|동안|정도))|日(?!\s*(?:間|以内|後|内|之内|后)))/gu;
 
+/** "From the 5th to the 7th" in Korean and Japanese. The month is only said once. */
+const RANGE = /^(.*?)\s*(?:부터|から|[~〜]|[-–](?=\s*\d{1,2}\s*[일日]))\s*(.*\S)$/u, IN_MONTH = /(?<!\d)(\d{1,2})\s*[월月](?!.*[월月])/u;
+
 const lastOf = (year: number, month: number) => Date.UTC(year, month + 1, 0);
 function dayOf(year: number, month: number, date: number): number | undefined {
   const ms = Date.UTC(year, month - 1, date), found = new Date(ms);
@@ -80,6 +83,13 @@ export function daySaid(words: string, meeting: string): SpokenDay | undefined {
   };
   const full = [...text.matchAll(FULL)];
   if (full.length) return only(full.map(([, y, m, d]) => dayOf(Number(y), Number(m), Number(d))), false);
+  const [, before = "", last = ""] = RANGE.exec(text) ?? [];
+  if (last) {
+    // What is to be done from one day to another is due on the last one.
+    const month = IN_MONTH.exec(before)?.[1], own = last.replace(/(?<!\d|[월月]\s*)(\d{1,2})(?=\s*[일日])/u, (date) => (month && !/[월月주週年년]/u.test(last) ? `${month}월 ${date}` : date));
+    const said = daySaid(own, meeting);
+    if (said || /\d/.test(last)) return said;
+  }
   // Without a year, it is the next time that this day comes.
   const coming = (month: number, date: number, own?: string) => {
     if (own) return dayOf(Number(own), month, date);
