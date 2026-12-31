@@ -158,7 +158,8 @@ it("goes on after a stop, a crash in the middle and a busy forest, and brings no
   const receipt = await start({ until: "2026-09-02" }), stop = new AbortController();
   mode("busy", "cut");
   await make(receipt);
-  expect(await run()).toMatchObject({ state: "failed", done: 0, steps: 205, problem: { error: expect.stringContaining("no readable answer") }, forest: { unsure: true } });
+  expect(await run()).toMatchObject({ state: "failed", done: 0, steps: 205, // Windows has no signals, so there a program that was killed looks like one that ended with an error.
+    problem: { error: expect.stringContaining(process.platform === "win32" ? "does not take in messages" : "no readable answer") }, forest: { unsure: true } });
   expect(lanes()).toHaveLength(1);
   goOnWithHistoryPages(db, receipt);
   // Ends after the step that it is in.
