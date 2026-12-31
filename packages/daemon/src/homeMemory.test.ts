@@ -85,7 +85,7 @@ afterEach(async () => {
   ctx.db.close();
   vi.restoreAllMocks(); vi.unstubAllEnvs();
   MEMORY_WAIT.ms = 30_000;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("a memory that changes while an answer is made (#719)", () => {

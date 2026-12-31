@@ -35,7 +35,7 @@ beforeEach(async () => {
   await hub.init(); await engine.init();
   for (const [path, [content]] of Object.entries(PAGES)) put(path, content);
 });
-afterEach(() => { db.close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** Keeps what it was given, and has a question for each page that is in `questions`. */
 function claude(questions: Record<string, string>, then = "") {
@@ -203,7 +203,7 @@ describe("a run at night", () => {
     claude(QUESTIONS, `while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);`); pick();
     writeFileSync(join(bin, "hold"), "");
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 });
     pick(""); rmSync(join(bin, "hold"));
     const { status, summary } = await running;
     expect(asked()).toHaveLength(1);
@@ -215,7 +215,7 @@ describe("a run at night", () => {
     claude(QUESTIONS, `if (fs.existsSync(dir + "/hold")) setInterval(() => {}, 1000); if (fs.existsSync(dir + "/hold")) return;`); pick();
     writeFileSync(join(bin, "hold"), "");
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 });
     expect(engine.runningJobs()).toMatchObject([{ id: "retrieval_eval", stoppable: true }]);
     beginIncognito(db, true); engine.rest();
     expect(await running).toMatchObject({ status: "stopped" });

@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -13,6 +12,7 @@ import { budgetStatus } from "../models/usage.js";
 import type { PrivateCover } from "../privacy/privateMode.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
+import { askInstalled } from "../startProgram.js";
 import { reasonOf, textOf, told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import { ForestError, runForest, type ForestRunner } from "./agentForest.js";
 import { ForestAgent, type ForestAgentInfo } from "./forestAgent.js";
@@ -472,7 +472,7 @@ export class ForestPasses {
   /** Nothing of the user is in it. The first line keeps agents that bring their conversations into the forest from bringing this one. */
   private async promptFor(pass: ForestPass, copy: string, { days, calls, minutes }: { days?: string[]; calls: number; minutes: number }): Promise<string> {
     const guide = await new Promise<string>((done, fail) => {
-      execFile("forest", ["guide", "routine"], { timeout: 60_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => (error ? fail(told(ForestError, "The forest program did not answer: {reason}", { reason: error.message.slice(0, 300) })) : done(stdout)));
+      askInstalled("forest", ["guide", "routine"], { timeout: 60_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => (error ? fail(told(ForestError, "The forest program did not answer: {reason}", { reason: error.message.slice(0, 300) })) : done(stdout)));
     });
     const zone = /^timezone\s*=\s*"([^"\n]+)"/m.exec(readFileSync(join(copy, "forest.toml"), "utf8"))?.[1];
     let now = new Date().toISOString();

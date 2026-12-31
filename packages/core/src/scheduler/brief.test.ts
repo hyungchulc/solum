@@ -47,7 +47,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "The revie
   updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
   for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) await engine.toggleJob(id, false);
 });
-afterEach(() => { db.close(); vi.useRealTimers(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); vi.useRealTimers(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("the morning brief", () => {
   it("has the events, what is overdue, what waits and what failed, each with its source, and nothing else", async () => {

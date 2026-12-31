@@ -46,14 +46,19 @@ function chatOf({ id: number, first_name, last_name, username }: Chat): ChannelC
 /** What Solum shows to find a chat, see `newCode` in the app. */
 const CODE = /^solum-[0-9a-f]{16}$/;
 
-/** Parts that a messenger takes, cut at the end of a line or a word where there is one. */
+const SIGNS = new Intl.Segmenter();
+/** Where a sentence ends in Japanese and Chinese, which have no space there. */
+const afterSentence = (text: string) => Math.max(...[..."。！？"].map((end) => text.lastIndexOf(end))) + 1;
+
+/** Parts that a messenger takes, cut at the end of a line, a word or a sentence where there is one. */
 export function messageParts(text: string, max = MAX_TEXT): string[] {
   const parts: string[] = [];
   let rest = text.trim();
   while (rest.length > max) {
     const head = rest.slice(0, max + 1);
-    const cut = [head.lastIndexOf("\n"), head.lastIndexOf(" ")].find((at) => at > max / 2)
-      // Never between the two halves of one character.
+    const cut = [head.lastIndexOf("\n"), head.lastIndexOf(" "), afterSentence(rest.slice(0, max))].find((at) => at > max / 2)
+      // Never within what is one sign on the screen, such as a flag. One that is longer than a part is cut, but not between the two halves of a character.
+      ?? (SIGNS.segment(rest.slice(0, max + 50)).containing(max)?.index || undefined)
       ?? (/[\uD800-\uDBFF]/.test(rest[max - 1]!) ? max - 1 : max);
     parts.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();

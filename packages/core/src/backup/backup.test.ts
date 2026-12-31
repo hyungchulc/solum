@@ -15,7 +15,7 @@ import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.j
 import { homeLooks, setHomeLook } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
-import { OneDb } from "../db/oneDb.js";
+import { DATA_FORMAT, OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
@@ -23,7 +23,7 @@ import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { DueReminders } from "../reminders/due.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
-import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
+import { CONNECTED_DIRS_KEY, createBackup, isBackingUp, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
 import { encryptBackups } from "./encryption.js";
 import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -50,6 +50,24 @@ const prepared = () => join(workspace, "restore", JSON.parse(readFileSync(join(w
 const restart = async () => { db.close(); const result = await applyRestore(workspace); db = new OneDb({ workspaceDir: workspace }); return result; };
 
 describe("a backup", () => {
+  it("says while it is made that it is, and not after it, also when it fails", async () => {
+    const made = createBackup(db, folder);
+    expect(isBackingUp(db)).toBe(true);
+    await made;
+    expect(isBackingUp(db)).toBe(false);
+    await expect(createBackup(db, "")).rejects.toThrow("Choose a folder");
+    expect(isBackingUp(db)).toBe(false);
+  });
+
+  it("whose database a newer Solum has made is refused, before anything is set aside", async () => {
+    db.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT + 1}`);
+    const { name } = await createBackup(db, folder);
+    db.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT}`);
+    await expect(verifyBackup(db, folder, name)).rejects.toThrow("from a newer version of Solum");
+    await expect(prepareRestore(db, folder, name)).rejects.toThrow("from a newer version of Solum");
+    expect(restoreStatus(workspace)).toBeNull();
+  });
+
   it("has the database, the files that it lists, and the memory, but no passwords", async () => {
     note("a");
     const file = attach("a", "hello");
@@ -761,7 +779,7 @@ describe("a restore", () => {
     db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
     db.sqlite.exec(`INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, writes, new_since, mark, missing, missing_go) VALUES ('l', 'c', 'https://calendar.example/t/', 'Errands', 1, 1, '2026-01-01T00:00:00.000Z', 'm', 3, 'trash');
       INSERT INTO calendar_tasks (list_id, uid, href, record_id, seen, wish) VALUES ('l', 'a', '/t/a.ics', 'a', '{}', 'delete'), ('l', 'b', '/t/b.ics', 'b', '{}', 'keep');
-      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
+      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
       INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep');
       INSERT INTO calendar_task_places VALUES ('view:x', 'l', '2026-01-01T00:00:00.000Z'); INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'e', 'a', '', 'a', 'x', '2099-01-01', '{}', 'waiting', '[]', NULL)`);
     const tools = [{ name: "send", mode: "free", warned: true, reach: "any" }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
