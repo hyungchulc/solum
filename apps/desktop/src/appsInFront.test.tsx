@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -101,4 +101,17 @@ it('leaves out what was said while nobody could look, and goes on after a questi
   await hear(0.6, 0); words.push('Four'); await hear(0.5, 0.5); vi.setSystemTime(Date.now() + 60_000); await hear(0.5, 0.5); await hear(1.3, 0); await say('Five', zoom); await pass(5000)
   expect(lines().filter(line => line.includes(unknown)).map(line => line.replace(unknown, ''))).toEqual(['Two', 'Four'])
   expect([sent(translateCaptions.mock.calls), sent(answerTurn.mock.calls)]).toEqual([['One', 'Three', 'Five'], ['One', 'Three', 'Five']])
+})
+
+it('waits with a line that was said wholly while a look took long, and does not go by the app before it', async () => {
+  const { useSaidBesideExcluded } = await import('./appsInFront')
+  let answer: ((app: typeof zoom) => void) | undefined, slow = false
+  const ask = () => slow ? new Promise<typeof zoom>(resolve => { answer = resolve }) : Promise.resolve(front as typeof zoom)
+  const heard = (lines: object[]) => ({ step: 'listening', session: 1, lines }) as never, began = Date.now()
+  const { result, rerender } = renderHook(({ lines }) => useSaidBesideExcluded(heard(lines), ['1Password'], ask), { initialProps: { lines: [] as object[] } })
+  await pass(900); slow = true; await pass(300); const asked = Date.now()
+  await pass(1200); slow = false; front = secret; await act(async () => { answer!(secret) })
+  rerender({ lines: [{ id: 1, text: 'My code is blue', from: asked + 200, to: asked + 1000 }] })
+  expect([asked > began, result.current.apart.get(1)]).toEqual([true, 'waiting'])
+  await pass(1000); expect(result.current.apart.get(1)).toBe('excluded')
 })

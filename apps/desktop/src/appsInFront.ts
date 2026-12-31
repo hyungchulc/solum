@@ -61,7 +61,8 @@ export function useSaidBesideExcluded(heard: SpeechState, excludeApps: string[],
       const during = found.current.get(id) ?? beside(spans.current, from, to), settled = to <= looked.current
       if (settled) kept.set(id, during)
       if (during.apps.some(app => leftAlone(app, { excludeApps }))) apart.set(id, 'excluded')
-      else if (!during.all) apart.set(id, settled ? 'unknown' : 'waiting')
+      // Not even when it looks covered: while a look takes long, the app before counts until its answer, and the line can be of the next one.
+      else if (!settled || !during.all) apart.set(id, settled ? 'unknown' : 'waiting')
       waits.current ||= !settled
     }
     found.current = kept
