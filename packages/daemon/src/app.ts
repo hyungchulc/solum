@@ -81,7 +81,7 @@ import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyApple
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
 import { HeldDownload } from "./heldDownload.js";
-import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
+import { answerAsk, askForConnection, clearAsk, listAsks } from "./agentChanges.js";
 import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
@@ -457,7 +457,7 @@ export async function createSolumContext(
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
       resting: () => isIncognito(db),
-      connectionTools: accountScopedConnectionToolsOf(db,()=>ctx,true), forestTools: () => inboxForestToolsOf(ctx),
+      connectionTools: accountScopedConnectionToolsOf(db,()=>ctx,true,(decision,accountId,ttlMs)=>askForConnection(ctx,decision,accountId,ttlMs)), forestTools: () => inboxForestToolsOf(ctx),
     });
     const funnel = new InboxFunnel(inbox, () => inboxServer.listening());
     const ctx: SolumContext = {
@@ -4050,7 +4050,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/api/agent-asks", ({ ctx }) => listAsks(ctx)),
   // A job can start the program of a model.
-  route("POST", "/api/agent-asks/:id", startsPrograms(({ ctx, params, body }) => answerAsk(ctx, params[0]!, body))),
+  route("POST", "/api/agent-asks/:id", startsPrograms(({ ctx, params, body, taskAuthorized }) => answerAsk(ctx, params[0]!, body, taskAuthorized))),
   route("DELETE", "/api/agent-asks/:id", ({ ctx, params }) => clearAsk(ctx, params[0]!)),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   // Nothing goes out and nothing is kept.

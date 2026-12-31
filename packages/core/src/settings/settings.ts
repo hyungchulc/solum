@@ -105,9 +105,9 @@ export const AGENT_ASK_WAITS = ["hour", "evening", "day"] as const satisfies rea
 
 /** What lets agents in, and lets them ask for changes. */
 const AGENT_SWITCHES: ReadonlySet<string> = new Set(["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "privacy.gateStrictness"]);
-/** When one of them is moved, no change of an agent waits any more, so that a question from before does not count again only because it is on again. */
+/** When one of them is moved, no change of an agent waits any more, so that a question from before does not count again only because it is on again. The inbox has switches of its own. */
 function endAgentAsks({ sqlite }: OneDb, paths: readonly string[]) {
-  if (paths.some((path) => AGENT_SWITCHES.has(path)) && sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks'").get()) sqlite.exec("DELETE FROM agent_asks WHERE state = 'waiting'");
+  if (paths.some((path) => AGENT_SWITCHES.has(path)) && sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks'").get()) sqlite.exec("DELETE FROM agent_asks WHERE state = 'waiting' AND way <> 'inbox'");
 }
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */

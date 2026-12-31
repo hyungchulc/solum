@@ -6728,5 +6728,18 @@ export const en = {
   "There are no settings of a project in this file that Solum can use.": "There are no settings of a project in this file that Solum can use.",
   "This is too much for one file. Choose less of it.": "This is too much for one file. Choose less of it.",
   "This file is not here any more. Export it again.": "This file is not here any more. Export it again.",
+  "Use a connection": "Use a connection",
+  "An agent of the inbox": "An agent of the inbox",
+  "An agent wants to use a connection": "An agent wants to use a connection",
+  "It gets nothing before your yes.": "It gets nothing before your yes.",
+  "It gets this and nothing else. What it reads goes to where the agent runs. You can take it back in Connections at any time.": "It gets this and nothing else. What it reads goes to where the agent runs. You can take it back in Connections at any time.",
+  "Send": "Send",
+  "Connection": "Connection",
+  "It may": "It may",
+  "For how long": "For how long",
+  "{time} from your yes on": "{time} from your yes on",
+  "What the agent says about it": "What the agent says about it",
+  "Allow": "Allow",
+  "Allow: {what}": "Allow: {what}",
 } as const
 export type MessageKey = keyof typeof en

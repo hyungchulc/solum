@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
-  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
+  AGENT_ASK_LIMITS, AgentAsks, CONNECTION_ASK, CONNECTION_BROKER_LIMITS, connectionAskWaits, connectorDefinition, connectorService, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
+  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type ConnectionRequestDecision, type ConnectionWish, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
 } from "@solum/core";
 import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
-import { refuse } from "./refuse.js";
+import { connectionBrokerOf } from "./connectionGrants.js";
+import { googleConnectionOf } from "./connectors.js";
+import { HttpError, refuse } from "./refuse.js";
 import { reqEnum, reqString, type Input } from "./validate.js";
 
 /** Who speaks over MCP, as far as it says so itself. */
@@ -160,7 +162,48 @@ const CHANGES: Record<string, Change> = {
     make: ({ db }, patch: SettingsPatch) => ({ settings: { appearance: putSettings(db, patch).appearance } }),
     again: ({ db }) => ({ settings: { appearance: getSettings(db).appearance } }),
   },
+  [CONNECTION_ASK]: {
+    // Once it has the right, the same request hears that. When that is over, it is a new question.
+    action: "settings_change", keepMs: 0, target: ({ agentId, connectorId, serviceId }: ConnectionWish) => `connection:${connectorId}:${serviceId}:${agentId}`,
+    shown: ({ db }, wish: ConnectionWish) => {
+      const { scopesInWords = [], capabilities = wish.capabilities, connector, service, account } = connectionNow(db, wish);
+      return { kind: "connection", connection: { connector, service, ...(account && { account }), capabilities, scopes: scopesInWords, ttlMs: wish.ttlMs }, ...(wish.reason && { reason: wish.reason }) };
+    },
+    make: ({ db }, wish: ConnectionWish, { agent }) => {
+      const { scopes, capabilities = wish.capabilities } = connectionNow(db, wish), { agentId, connectorId, serviceId } = wish;
+      connectionBrokerOf(db, wish.accountId).grantConnection({ agentId, connectorId, serviceId, capabilities, ...(scopes && { scopes }), ...(agent && { agentName: agent }), expiresAt: new Date(Date.now() + wish.ttlMs) });
+      return {};
+    },
+    again: () => ({}),
+  },
 };
+
+/** What a yes would allow at this moment. The broker decides it again each time, and throws here when there is nothing to say yes to. */
+function connectionNow(db: SolumContext["db"], wish: ConnectionWish) {
+  const { connectorId, serviceId, accountId } = wish;
+  if (!connectionAskWaits(db, wish)) throw new Error("This agent does not ask for this any more.");
+  if (connectorId === "google" && !googleConnectionOf(db, accountId).accountEvidence().bound) throw new Error("This account is not connected any more.");
+  const broker = connectionBrokerOf(db, accountId), decision = broker.authorizeConnectionRequest(wish);
+  if (decision.decision !== "needs_approval") throw new Error(decision.reason);
+  return { ...decision, connector: connectorDefinition(connectorId)?.name ?? connectorId, service: connectorService(connectorId, serviceId)?.name ?? serviceId, account: (connectorId === "google" ? googleConnectionOf(db, accountId).store : new ConnectorStore(db)).account(connectorId)?.account };
+}
+
+/**
+ * Asks the user for an agent of the inbox, once for the same connection however often it tries and whatever reason it gives. Says to the agent what came of
+ * it. It gives nothing: that is up to `answerAsk`.
+ */
+export function askForConnection(ctx: SolumContext, { agentId, connectorId, serviceId, capabilities, requestReason }: ConnectionRequestDecision, accountId: string, ttlMs: number = CONNECTION_BROKER_LIMITS.defaultTtlMs): string {
+  const asks = new AgentAsks(ctx.db), wish: ConnectionWish = { agentId: agentId!, connectorId: connectorId!, serviceId: serviceId!, accountId, capabilities: capabilities!, ttlMs, ...(requestReason && { reason: requestReason }) };
+  if (!connectionAskWaits(ctx.db, wish)) return "";
+  const key = digestOf(["inbox", CONNECTION_ASK, agentId, connectorId, serviceId, accountId, [...wish.capabilities].sort()]);
+  asks.settle();
+  const row = asks.find(key);
+  if (row?.state === "refused") return `The user has been asked and does not want this now. Do not ask again before ${new Date(row.until).toISOString()}.`;
+  if (row?.state === "expired" && asks.tell(row.id)) return "The user did not answer this in time, and nothing waits. If it still matters, ask again, and the user is asked anew.";
+  const { privacy, scheduler } = getSettings(ctx.db), name = ctx.inbox.agent(wish.agentId)?.name;
+  const waits = asks.add({ way: "inbox", agent: name, tool: CONNECTION_ASK, key, input: wish, until: (now) => askUntil(privacy.agentAskWait, now, scheduler.timeZone) });
+  return waits ? `The user has been asked in Solum, once for all your tries. The question waits until ${new Date(waits.until).toISOString()} at most. Look at connections_list later.` : "Too many questions wait for the user already, so this one does not. Try again later.";
+}
 
 const digestOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -219,7 +262,7 @@ function expiredAsk({ db, scheduler }: SolumContext, { id, at, way, agent, known
   return {
     id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(heard && { told: true }),
     // The job can be gone by now.
-    change: brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief.kind === "event" || brief.kind === "task" ? { kind: brief.kind, ...expiredTitle(db.getRecord(brief.recordId)) } : brief,
+    change: brief.kind === "connection" ? { kind: "connection", service: connectorService(brief.connectorId, brief.serviceId)?.name ?? brief.serviceId } : brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief.kind === "event" || brief.kind === "task" ? { kind: brief.kind, ...expiredTitle(db.getRecord(brief.recordId)) } : brief,
   };
 }
 const expiredTitle = (record: OneDbRecord | null) => (record ? { title: record.title } : {});
@@ -264,18 +307,21 @@ export function clearAsk(ctx: SolumContext, id: string) {
 }
 
 /** The answer of the user, to exactly what was shown, for this one time. */
-export async function answerAsk(ctx: SolumContext, id: string, body: Input): Promise<{ done: boolean } & ReturnType<typeof listAsks>> {
+export async function answerAsk(ctx: SolumContext, id: string, body: Input, owner = false): Promise<{ done: boolean } & ReturnType<typeof listAsks>> {
   const { db } = ctx, answer = reqEnum(body, "answer", ["once", "refuse"] as const), digest = reqString(body, "digest");
   const asks = new AgentAsks(db), store = new PermissionStore(db), find = () => asks.waiting().find((item) => item.id === id), over = () => refuse(409, asks.expired().some((item) => item.id === id) ? "This was not answered in time, so nothing was done. It is under “Not answered in time”, where you can let the agent ask again." : "This does not wait any more, so nothing was done.");
   asks.settle();
   const row = find();
   if (!row) throw over();
   const change = CHANGES[row.tool]!, input = row.input as never, target = change.target(input);
+  // The permissions of an account are given by the app alone, as in Connections.
+  if (row.tool === CONNECTION_ASK && answer === "once" && !owner && ((row.input as ConnectionWish).accountId !== LEGACY_CONNECTOR_ACCOUNT_ID || new ConnectorStore(db).accounts("google").some(({ accountId }) => accountId !== LEGACY_CONNECTOR_ACCOUNT_ID)))
+    throw new HttpError(403, "Authenticated workspace Google account request required.");
   let taken = false;
   /** Runs in the transaction of what it decides about. So what counts is how things are then, and when it throws, nothing was done and nothing is used up. */
   const take = () => {
     const now = find();
-    if (!now || !mayAsk(ctx, now.way)) throw over();
+    if (!now || now.way !== "inbox" && !mayAsk(ctx, now.way)) throw over();
     if (look(ctx, now)?.digest !== digest) throw refuse(409, "It has changed since you saw it, so nothing was done. Look at it again.");
     if (!asks.take(id)) throw over();
     store.noteAnswer(answer === "once", `${row.way}:${row.agent ?? ""}`, target);
@@ -295,6 +341,6 @@ export async function answerAsk(ctx: SolumContext, id: string, body: Input): Pro
     if (taken) asks.lose(id);
     throw error;
   }
-  if (answer === "once") try { store.noteFeature("used", { id: "agents-write", name: row.tool }, row.way); } catch (error) { console.error(`The log of permissions could not be written: ${(error as Error).message}`); }
+  if (answer === "once" && row.way !== "inbox") try { store.noteFeature("used", { id: "agents-write", name: row.tool }, row.way); } catch (error) { console.error(`The log of permissions could not be written: ${(error as Error).message}`); }
   return { done: answer === "once", ...listAsks(ctx) };
 }

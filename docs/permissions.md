@@ -217,6 +217,9 @@ refused as before, and nobody is asked.
 - **In the log:** the yes or no of the user with the way in, the name and the kind of change, and each use. Never the content. A
   question that waits or runs out is not in it.
 
+An agent of the inbox that asks to use a connection waits in the same place, see [connectors.md](connectors.md). The switches for MCP and the strict gate do not end
+that, because the inbox has switches of its own.
+
 ## Per-agent Memory Forest read permission (#524)
 
 A cloud agent (Pickle, Muse, a named MCP client or a local CLI agent) reads Memory Forest pages only after the user said
