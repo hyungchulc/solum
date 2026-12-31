@@ -211,6 +211,8 @@ export const RESTORED: {
     "appleLocation.connection": "narrower",
     // And for recording the screen.
     "capture.consent": "narrower",
+    // And for the program that turns recordings into text here: another computer can have another one at the same place.
+    "speech.program": "narrower",
     // And for where Home may look among what is connected here.
     "homeLooks.allowed": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.

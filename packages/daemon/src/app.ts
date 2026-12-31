@@ -1366,6 +1366,16 @@ const withLocalSpeech = (work: (speech: LocalSpeech, call: RouteCall) => Promise
   await work(speech, call);
   return { setup: await speech.state() };
 };
+/** With the path and the file that the user has seen. Before this, the program was not started once. */
+const useSpeechProgram = withLocalSpeech(async (speech, { ctx, body }) => {
+  await speech.use(reqString(body, "path"), reqString(body, "digest"), (path) => authorizeUserAction(ctx, "settings_change", `turn recordings into text with ${path}`));
+  notePermissions(ctx, "user");
+});
+const forgetSpeechProgram = withLocalSpeech(async (speech, { ctx }) => {
+  authorizeUserAction(ctx, "settings_change", "turn no more recordings into text with whisper.cpp");
+  await speech.forget();
+  notePermissions(ctx, "user");
+});
 /** With the size that the user has seen. It is the yes to exactly that. */
 const getSpeechModel = withLocalSpeech(async (speech, { ctx, body }) => {
   await speech.start(reqString(body, "model"), optCount(body, "bytes") ?? -1, ({ file, bytes }) => authorizeUserAction(ctx, "http_post", `get the speech model ${file} from huggingface.co, ${bytes} bytes`));
@@ -3797,6 +3807,8 @@ const ROUTES: Route[] = [
   }),
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
   route("GET", "/api/speech/setup", speechSetup),
+  route("POST", "/api/speech/program", useSpeechProgram),
+  route("DELETE", "/api/speech/program", forgetSpeechProgram),
   route("POST", "/api/speech/models", getSpeechModel),
   route("POST", "/api/speech/models/stop", stopSpeechModel),
   route("DELETE", "/api/speech/models/:id", removeSpeechModel),

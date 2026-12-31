@@ -4,11 +4,12 @@ import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from "node:f
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import {
-  getSettings, isDiskFull, isIncognito, ModelError, openPlain, READ_NOW, requireRoom, roomOn, SPEECH_MODELS, SPEECH_MODELS_AT, textOf, told,
+  chooseSpeechProgram, getSettings, isDiskFull, isIncognito, ModelError, openPlain, READ_NOW, requireRoom, roomOn, SPEECH_MODELS, SPEECH_MODELS_AT, speechProgramChoice, textOf, told,
   type OneDb, type ReadRoom, type SpeechModel, type SpeechModelDownload, type SpeechSetup,
 } from "@solum/core";
 import type { SpeechJob, SpeechProgram } from "./nativeSpeechOwner.js";
-import { findWhisper, heardParts, keyOfFile, linesOf, runWhisper, sameFile, whisperArguments, whisperFolder, whisperLanguage, whisperPlaces, WHISPER_PIECE_MS, WORDS_FILE, type WhereWhisper, type WhisperProgram } from "./whisper.js";
+import { refuse } from "./refuse.js";
+import { askWhisper, findWhisper, heardParts, keyOfFile, linesOf, openPlace, readProgram, runWhisper, sameFile, whisperArguments, whisperFolder, whisperLanguage, whisperPlaces, WHISPER_PIECE_MS, WORDS_FILE, type FoundWhisper, type WhereWhisper, type WhisperLook, type WhisperProgram } from "./whisper.js";
 
 /** In the workspace, where every name down to the sound is plain ASCII. No backup, export or other device has it. */
 export const SPEECH_MODELS_FOLDER = "speech-models";
@@ -56,14 +57,18 @@ async function ask(get: typeof fetch, model: SpeechModel, from: number, signal: 
 export interface LocalSpeechTools { where: WhereWhisper; places?: string[]; fetch: typeof fetch; room: ReadRoom; models: readonly SpeechModel[]; stalledMs: number; pieceMs: number }
 
 /**
- * What a computer without a speech recognition of its own needs to turn a recording into text: whisper.cpp, which Solum only looks for, and
- * a model, which it gets after a yes to its size. Both are looked at when somebody asks. In between, a file that is another one than at
- * that look counts as gone.
+ * What a computer without a speech recognition of its own needs to turn a recording into text: whisper.cpp, which Solum looks for
+ * and starts only after a yes to that file, and a model, which it gets after a yes to its size. Both are looked at when somebody asks. In
+ * between, a file that is another one than at that look counts as gone.
  */
 export class LocalSpeech implements SpeechProgram {
   private readonly tools: LocalSpeechTools;
+  /** The one that the user has said yes to, once its file was compared. */
   private program?: WhisperProgram;
-  private some = false;
+  /** What else is there. */
+  private seen: WhisperLook = {};
+  /** By their paths, what was started after a yes and was no use, so that it is not offered again. */
+  private readonly useless = new Map<string, string>();
   private readonly models = new Map<string, { path: string; key: string }>();
   /** Files that are not what their name says, so that the same one is read only once. */
   private readonly wrong = new Set<string>();
@@ -82,8 +87,13 @@ export class LocalSpeech implements SpeechProgram {
   readonly words = WORDS_FILE;
   get pieceMs() { return this.tools.pieceMs; }
   get path() { return this.program?.path ?? ""; }
+  /** The yes is looked up each time, so that one that is taken back ends what runs. */
+  private mayStart(): WhisperProgram | undefined {
+    const { program } = this, choice = program && speechProgramChoice(this.db);
+    return choice && choice.path === program.path && choice.digest === program.digest && sameFile(program.path, program.key) && !openPlace(program.path, this.tools.where) ? program : undefined;
+  }
   private model() { return this.tools.models.map(({ id }) => this.models.get(id)).find((model) => model && sameFile(model.path, model.key)); }
-  current(): boolean { return !this.closed && !!this.program && sameFile(this.program.path, this.program.key) && !!this.model(); }
+  current(): boolean { return !this.closed && !!this.mayStart() && !!this.model(); }
   pick(id: string, language: string) { this.picked = { id, language }; }
   /**
    * The app gives every recording the language of the captions, or its own when nobody has chosen one for those. The second is a guess, and
@@ -94,9 +104,9 @@ export class LocalSpeech implements SpeechProgram {
   }
 
   run({ dir, sound, lengthMs, language, again, ready, abort, told: tell }: SpeechJob) {
-    const { program, tools: { where, pieceMs } } = this, model = this.model(), known = whisperLanguage(language), words = join(dir, WORDS_FILE);
+    const { tools: { where, pieceMs } } = this, program = this.mayStart(), model = this.model(), known = whisperLanguage(language), words = join(dir, WORDS_FILE);
     const no = (code: string) => ({ over: Promise.resolve({ version: 1, status: "failed", code }), stop: () => {} });
-    if (!program || !model || !sameFile(program.path, program.key)) return no("helperUnavailable");
+    if (!program || !model) return no("helperUnavailable");
     if (!known) return no("invalidLocale");
     const args = whisperArguments({ platform: where.platform, cwd: dir, sound, model: model.path, language: known, program, slow: again });
     if (!args) return no("invalidFile");
@@ -119,15 +129,17 @@ export class LocalSpeech implements SpeechProgram {
 
   // What the window asks.
   private get folder() { return join(this.db.workspaceDir, SPEECH_MODELS_FOLDER); }
-  /** Looks again for both. It starts a program that it finds only to ask what that can do. */
+  /** Looks again for both. It only reads files, and starts nothing. */
   look(): Promise<void> {
     return this.looking ??= this.lookNow().finally(() => { this.looking = undefined; });
   }
   private async lookNow() {
     if (this.closed) return;
     const { where, places } = this.tools, unpacked = places ? [] : await readdir(whisperFolder(where), { withFileTypes: true }).then((all) => all.filter((entry) => entry.isDirectory()).map(({ name }) => name).slice(0, 20), () => []);
-    const found = await findWhisper(where, this.db.workspaceDir, places ?? whisperPlaces(where, unpacked), this.program);
-    this.program = found.program; this.some = found.some;
+    const choice = speechProgramChoice(this.db), known = this.program ?? this.seen.found, same = choice && await readProgram(choice.path, where, known);
+    const program = same && same.digest === choice.digest && !openPlace(same.path, where) ? { ...same, quiet: choice.quiet, noGpu: choice.noGpu } : undefined;
+    this.seen = program ? {} : await findWhisper(where, places ?? whisperPlaces(where, unpacked), { known, useless: this.useless });
+    this.program = program;
     for (const model of this.tools.models) await this.lookAt(model);
   }
   /** A model is there when it is a file of ours, or one that somebody has put there, with the size and the checksum of the makers. */
@@ -157,6 +169,24 @@ export class LocalSpeech implements SpeechProgram {
     return folder;
   }
 
+  /** The user has seen this path and this file, and wants it used. Only now it is started, first for its help. */
+  async use(path: string, digest: string, authorize: (path: string) => void = () => {}): Promise<void> {
+    await this.look();
+    const { found } = this.seen, { where } = this.tools, used = this.mayStart();
+    // Pressed twice.
+    if (used?.path === path && used.digest === digest) return;
+    if (this.closed || !found || found.path !== path || found.digest !== digest) throw refuse(409, "It has changed since you saw it, so nothing was done. Look at it again.");
+    authorize(path);
+    const program = await askWhisper(found, where, this.db.workspaceDir);
+    if (program && !this.closed) chooseSpeechProgram(this.db, { path, digest, quiet: program.quiet, noGpu: program.noGpu });
+    else if (!program && sameFile(path, found.key)) this.useless.set(path, found.key);
+    await this.lookAnew();
+  }
+  /** Takes the yes back. What runs with it ends. */
+  async forget(): Promise<void> { chooseSpeechProgram(this.db); await this.lookAnew(); }
+  /** One that is under way can have begun before the answer. */
+  private async lookAnew() { await this.looking; await this.look(); }
+
   async setup(): Promise<SpeechSetup> {
     // A window asks every second while a model comes, and nothing else changes then.
     if (!this.work) await this.look();
@@ -164,9 +194,12 @@ export class LocalSpeech implements SpeechProgram {
   }
   /** What the last look has found, and how far a download is. */
   async state(): Promise<SpeechSetup> {
-    const { where, models, room } = this.tools;
+    const { where, models, room } = this.tools, used = this.mayStart(), { found, unusable, refused } = this.seen;
+    const program: Pick<SpeechSetup, "program" | "path" | "digest" | "changed" | "open" | "unsure"> = used ? { program: "used", path: used.path }
+      : found ? { program: "found", path: found.path, digest: found.digest, ...(speechProgramChoice(this.db) && { changed: true }) }
+      : unusable ? { program: "unusable", path: unusable } : refused ? { program: "refused", ...refused } : { program: "missing" };
     return {
-      ready: this.current(), program: this.program ? "found" : this.some ? "unusable" : "missing", folder: whisperFolder(where),
+      ready: this.current(), ...program, folder: whisperFolder(where),
       models: await Promise.all(models.filter(checkable).map(async ({ id, name, bytes, file }) => ({ id, name, bytes, there: this.models.has(id), partBytes: this.models.has(id) ? 0 : (await lstat(join(this.folder, `${file}.part`)).catch(() => undefined))?.size ?? 0 }))),
       freeBytes: (await room(this.db.workspaceDir))?.free ?? null, ...(this.job && { download: { ...this.job } }),
     };

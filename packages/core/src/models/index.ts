@@ -7,6 +7,7 @@ export * from "./ollamaInventory.js";
 export * from "./modelName.js";
 export * from "./localModels.js";
 export * from "./speechModels.js";
+export * from "./speechProgram.js";
 export * from "./harness.js";
 export * from "./chatSources.js";
 export * from "./chatTools.js";

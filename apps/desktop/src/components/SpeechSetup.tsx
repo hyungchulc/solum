@@ -10,15 +10,20 @@ const LOOK_MS = 1000
 const PRODUCT = 'whisper.cpp', SITE = 'huggingface.co'
 /** The first one is the more exact one. */
 const KINDS: Record<string, MessageKey> = { 'large-v3-turbo-q5_0': 'Understands more, and takes longer.', 'small-q5_1': 'For a slow computer. It mishears more.' }
+const REFUSED = [
+  'Solum does not start this program, because others can change it here: {place}. Put it where only you can write, such as in this folder: {folder}.',
+  'Solum does not start this program, because it cannot tell who can change files here: {place}. Put it into this folder: {folder}.',
+] as const satisfies readonly MessageKey[]
 const FOUND = {
-  found: '{product} is on this computer.',
+  used: 'Solum uses this {product}:',
+  found: 'There is a program with the name of {product} here. Solum has not started it:',
   missing: 'Get {product} from its makers and unpack it into this folder: {folder}. Solum also finds it where programs usually are.',
   unusable: 'There is a program with the name of {product}, but it does not start or is too old. Get a newer one and unpack it into this folder: {folder}.',
-} as const satisfies Record<Setup['program'], MessageKey>
+} as const satisfies Partial<Record<Setup['program'], MessageKey>>
 
 /**
- * What this computer still needs to turn a recording into text by itself. Shows nothing where the system does it. Solum gets only the
- * model, and only after a press on the button that names its size. `ready` comes once when both are there.
+ * What this computer still needs to turn a recording into text by itself. Shows nothing where the system does it. A program that is here is
+ * started only after a press beside its whole path, and Solum gets only the model, after a press on the button that names its size. `ready` comes once when both are there.
  */
 export function SpeechSetup({ ready, all }: { ready: () => unknown; /** Also when nothing is missing, with a way to delete a model. */ all?: boolean }) {
   const { t, locale } = useI18n(), api = useApi()
@@ -46,15 +51,21 @@ export function SpeechSetup({ ready, all }: { ready: () => unknown; /** Also whe
   }, [api, running])
 
   if (!setup || setup.ready && !all) return null
-  const size = (bytes: number) => formatBytes(locale, bytes), { program, folder, models, download, freeBytes } = setup
+  const size = (bytes: number) => formatBytes(locale, bytes), { program, path, digest, folder, models, download, freeBytes } = setup, here = program === 'used' || program === 'found'
   const some = models.some(({ there }) => there)
   return <section className="space-y-2" aria-label={t('Text from speech on this computer')}>
     {!setup.ready && <p>{t('{product} is a free program that turns a recording into text on this computer. It needs a model for that. The recording is sent nowhere.', { product: PRODUCT })}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      <p className="break-words" role={program === 'unusable' ? 'alert' : undefined}>{t(FOUND[program], { product: PRODUCT, folder })}</p>
-      {program !== 'found' && <><a className="btn" href={WHISPER_PAGE} target="_blank" rel="noreferrer">{t('Get {product}', { product: PRODUCT })}</a>
+      <p className="break-words" role={program === 'unusable' || program === 'refused' ? 'alert' : undefined}>{program === 'refused' ? t(REFUSED[setup.unsure ? 1 : 0], { place: setup.open ?? '', folder }) : t(FOUND[program], { product: PRODUCT, folder })}</p>
+      {!here && <><a className="btn" href={WHISPER_PAGE} target="_blank" rel="noreferrer">{t('Get {product}', { product: PRODUCT })}</a>
         <button type="button" className="btn" disabled={!!busy} onClick={() => void run('look', async () => take(await api.speechSetup()))}>{t('Check again')}</button></>}
     </div>
+    {path !== undefined && <p className="break-all"><code>{path}</code></p>}
+    {program === 'found' && path !== undefined && digest !== undefined && <>
+      {setup.changed && <p role="alert">{t('This is another file than the one that you said yes to.')}</p>}
+      <p className="muted">{t('It runs with all your rights and gets the recordings that become text. Your yes is only for this file at this place.')}</p>
+      <button type="button" className="btn" disabled={!!busy} onClick={() => void run('use', async () => take(await api.useSpeechProgram(path, digest)))}>{t('Use this program')}</button></>}
+    {program === 'used' && all && <button type="button" className="btn" disabled={!!busy} onClick={() => void run('forget', async () => take(await api.forgetSpeechProgram()))}>{t('Stop using this program')}</button>}
     <ul className="local-models">{models.map(model => {
       const job = download?.model === model.id ? download : undefined, rest = model.bytes - model.partBytes, going = job?.state === 'running', part = !going && model.partBytes > 0
       return <li key={model.id} className="local-model" aria-label={model.name}>

@@ -1,20 +1,23 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { once } from "node:events";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUDIO, beginIncognito, MeetingCompletion, OneDb, Recordings, SPEECH_MODELS, SPEECH_MODELS_AT, transcriptOf, updateSettings, type SpeechModel } from "@solum/core";
+import { AUDIO, beginIncognito, chooseSpeechProgram, MeetingCompletion, OneDb, Recordings, SPEECH_MODELS, SPEECH_MODELS_AT, SPEECH_PROGRAM_KEY, speechProgramChoice, transcriptOf, updateSettings, type SpeechModel } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { LocalSpeech, SPEECH_MODELS_FOLDER, type LocalSpeechTools } from "./localSpeech.js";
 import { DaemonSpeechOwner, NativeSpeechService } from "./nativeSpeechOwner.js";
 import { fakeWhisper, type WhisperCall } from "./whisper.testProgram.js";
+import { signal, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 const content = Buffer.alloc(300_000, "made-up model "), sha256 = createHash("sha256").update(content).digest("hex");
 const MODEL: SpeechModel = { id: "tiny", file: "ggml-tiny.bin", name: "Made up", bytes: content.length, sha256 };
 let dir: string, db: OneDb, speech: LocalSpeech, service: NativeSpeechService, whisper: ReturnType<typeof fakeWhisper>;
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-local-speech-test-")));
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "solum-local-speech-test-")));
   db = new OneDb({ workspaceDir: join(dir, "작업 공간") }); updateSettings(db, { privacy: { meetingAutoSummary: "solum-local" }, general: { language: "ko" } });
   whisper = fakeWhisper(join(dir, "프로그램 with space"));
 });
@@ -23,9 +26,11 @@ afterEach(async () => { await service?.close(); await speech?.close(); db.close(
 const folder = () => join(db.workspaceDir, SPEECH_MODELS_FOLDER);
 const put = (bytes = content, name = MODEL.file) => { mkdirSync(folder(), { recursive: true }); writeFileSync(join(folder(), name), bytes); };
 const make = (tools: Partial<LocalSpeechTools> = {}) => speech = new LocalSpeech(db, { places: [whisper.program], models: [MODEL], fetch: () => { throw new Error("No network."); }, ...tools });
-/** With the program and the model there. */
+/** As the button of the window: a yes to what it shows. */
+const yes = async () => { const { program, path, digest } = await speech.setup(); if (program !== "used") await speech.use(path!, digest!); };
+/** With the program and the model there, and a yes to the program. */
 async function ready(tools: Partial<LocalSpeechTools> = {}) {
-  put(); make(tools); await speech.look();
+  put(); make(tools); await yes();
   service = new NativeSpeechService(db, new DaemonSpeechOwner(db, speech, () => true));
 }
 /** A tone, so that it is not silent. It has a pause in each half minute, and `quiet` seconds of nothing at the end. */
@@ -134,7 +139,7 @@ describe("a recording with whisper.cpp", () => {
   it.skipIf(process.platform === "win32")("finds one that was unpacked into the folder that the window names", async () => {
     const home = join(dir, "집"); put(); fakeWhisper(join(home, ".local", "share", "whisper.cpp", "whisper.cpp-1.9.5", "build", "bin"));
     speech = new LocalSpeech(db, { models: [MODEL], where: { platform: "linux", home, env: {} } });
-    expect(await speech.setup()).toMatchObject({ ready: true, program: "found", folder: join(home, ".local", "share", "whisper.cpp") });
+    expect(await speech.setup()).toMatchObject({ ready: false, program: "found", folder: join(home, ".local", "share", "whisper.cpp") });
   });
   it("does no spoken messages, which need an answer at once", async () => {
     await ready(); expect(service.available).toBe(true); expect(service.hears).toBe(false);
@@ -142,7 +147,77 @@ describe("a recording with whisper.cpp", () => {
   });
 });
 
+describe("the program", () => {
+  /** Whatever the user does with a recording while there is no yes. */
+  const record = async () => { service = new NativeSpeechService(db, new DaemonSpeechOwner(db, speech, () => true)); const { id } = recorded(5); await run(id); expect(linesIn(id)).toEqual([]); return id; };
+  it("is not started before a yes, whatever is looked at or recorded", async () => {
+    put(); make(); await speech.look();
+    const state = await speech.setup(); await speech.setup(); await speech.state();
+    expect(state).toMatchObject({ ready: false, program: "found", path: realpathSync.native(whisper.program), digest: createHash("sha256").update(readFileSync(whisper.program)).digest("hex") });
+    expect([speech.current(), state.changed]).toEqual([false, undefined]);
+    await record();
+    expect([whisper.starts(), calls()]).toEqual([[], []]);
+  });
+  it("is started only after a yes to that path and that file", async () => {
+    put(); make(); const { path, digest } = await speech.setup() as { path: string; digest: string };
+    for (const [at, sum] of [[path + "x", digest], [path, "0".repeat(64)], ["", ""]] as const) await expect(speech.use(at, sum)).rejects.toThrow("changed since you saw it");
+    await expect(speech.use(path, digest, () => { throw new Error("denied"); })).rejects.toThrow("denied");
+    expect([whisper.starts(), speechProgramChoice(db)]).toEqual([[], undefined]);
+    await speech.use(path, digest);
+    expect(whisper.starts()).toEqual(["-h"]); expect(await speech.setup()).toMatchObject({ ready: true, program: "used", path });
+    // The next start of solumd does not even ask for its help again.
+    await speech.close(); make(); await speech.look(); expect(speech.current()).toBe(true); expect(whisper.starts()).toEqual(["-h"]);
+    // Nobody else starts because of one that comes earlier on the PATH later.
+    const other = fakeWhisper(join(dir, "earlier")); await speech.close(); make({ places: [other.program, whisper.program] });
+    expect(await speech.setup()).toMatchObject({ program: "used", path }); expect(other.starts()).toEqual([]);
+  });
+  it("needs a new yes when it is another file, also at the same place and with the same size", async () => {
+    await ready(); const { digest } = speechProgramChoice(db)!, path = speech.path;
+    writeFileSync(path, readFileSync(path).map((byte, at, all) => at === all.length - 2 ? 32 : byte));
+    expect(speech.current()).toBe(false); await record();
+    const state = await speech.setup();
+    expect(state).toMatchObject({ ready: false, program: "found", path, changed: true }); expect(state.digest).not.toBe(digest);
+    expect(whisper.starts()).toEqual(["-h"]);
+    await expect(speech.use(path, digest)).rejects.toThrow("changed since you saw it"); expect(whisper.starts()).toEqual(["-h"]);
+    await yes(); expect(speech.current()).toBe(true);
+  });
+  it("is another one too when it is a copy at another place", async () => {
+    await ready(); const copy = fakeWhisper(join(dir, "copy")); cpSync(whisper.program, copy.program); rmSync(whisper.program);
+    expect(speech.current()).toBe(false); expect(await speech.setup()).toMatchObject({ ready: false, program: "missing" });
+    await speech.close(); make({ places: [copy.program] }); expect(await speech.setup()).toMatchObject({ ready: false, program: "found", changed: true });
+  });
+  it.skipIf(process.platform === "win32")("is neither offered nor started any more where others can change it", async () => {
+    await ready(); const folder = dirname(whisper.program); chmodSync(folder, 0o777);
+    expect(speech.current()).toBe(false); expect(await speech.setup()).toMatchObject({ ready: false, program: "refused", path: whisper.program, open: folder });
+    await expect(speech.use(whisper.program, speechProgramChoice(db)!.digest)).rejects.toThrow("changed since you saw it");
+    await record(); expect(whisper.starts()).toEqual(["-h"]);
+    // It is the same file, and nobody could change it in the meantime for all that Solum knows, so the yes counts again.
+    chmodSync(folder, 0o755); expect(await speech.setup()).toMatchObject({ ready: true });
+  });
+  it("is not kept when it turns out to be something else", async () => {
+    put(); whisper = fakeWhisper(join(dir, "too old"), "whisper-cli", "usage: whisper-cli [options]\n"); make(); await yes();
+    expect(await speech.setup()).toMatchObject({ ready: false, program: "unusable", path: realpathSync.native(whisper.program) });
+    expect([whisper.starts(), speechProgramChoice(db)]).toEqual([["-h"], undefined]);
+  });
+  it("ends at once when the yes is taken back, and stays away", async () => {
+    await ready(); say("hold"); const { id } = recorded(5); service.offer(id); const work = service.running();
+    await vi.waitFor(() => expect(calls()).toHaveLength(1), 10_000);
+    // As the list of permissions does it.
+    chooseSpeechProgram(db); await work;
+    expect(gone(calls()[0]!.pid)).toBe(true); expect([speech.current(), copies(), linesIn(id)]).toEqual([false, [], []]);
+    const started = whisper.starts().length; expect(await speech.setup()).toMatchObject({ ready: false, program: "found" }); await record(); expect(whisper.starts()).toHaveLength(started);
+    await yes(); expect(speech.current()).toBe(true); await speech.forget(); expect(speech.current()).toBe(false);
+  });
+  it("has no yes from another workspace, another disk or a broken note", async () => {
+    await ready(); const note = db.getSetting<object>(SPEECH_PROGRAM_KEY)!;
+    for (const other of [{ ...note, workspace: "other" }, { ...note, folder: "1" }, { ...note, digest: 1 }, {}, "yes", null]) { db.setSetting(SPEECH_PROGRAM_KEY, other); expect(speech.current()).toBe(false); }
+    db.setSetting(SPEECH_PROGRAM_KEY, note); expect(speech.current()).toBe(true);
+  });
+});
+
 describe("the model", () => {
+  /** The program is there and may be used. That is another question. */
+  beforeEach(() => { const path = realpathSync.native(whisper.program); chooseSpeechProgram(db, { path, digest: createHash("sha256").update(readFileSync(path)).digest("hex"), quiet: true, noGpu: true }); });
   const url = SPEECH_MODELS_AT + MODEL.file;
   type Step = { status?: number; body?: Buffer; to?: string; cut?: number; hold?: boolean };
   /** A made-up Hugging Face. It sends on once, as the real one does, and knows ranges. */
@@ -169,7 +244,7 @@ describe("the model", () => {
   });
   it("comes only after a yes to its exact size, from one address, and is used from then on", async () => {
     const fetched = site(); make({ fetch: fetched as unknown as typeof fetch });
-    expect(await speech.setup()).toMatchObject({ ready: false, program: "found", models: [{ id: "tiny", bytes: MODEL.bytes, there: false, partBytes: 0 }] });
+    expect(await speech.setup()).toMatchObject({ ready: false, program: "used", models: [{ id: "tiny", bytes: MODEL.bytes, there: false, partBytes: 0 }] });
     for (const [id, bytes] of [["tiny", MODEL.bytes - 1], ["tiny", -1], ["other", MODEL.bytes]] as const) await expect(speech.start(id, bytes)).rejects.toThrow("Stale request");
     await expect(speech.start("tiny", MODEL.bytes, () => { throw new Error("denied"); })).rejects.toThrow("denied");
     expect(fetched).not.toHaveBeenCalled(); expect(speech.current()).toBe(false);
@@ -263,9 +338,16 @@ describe("the routes", () => {
       for (const headers of [{}, { "X-Solum-Request": "1" }, { "X-Solum-Workspace": context.workspaceKey }] as Record<string, string>[]) {
         expect((await api("speech/setup", "GET", undefined, headers)).status).toBe(403);
         expect((await api("speech/models", "POST", { model: "tiny", bytes: MODEL.bytes }, headers)).status).toBeGreaterThanOrEqual(400);
+        for (const method of ["POST", "DELETE"]) expect((await api("speech/program", method, method === "POST" ? { path: whisper.program, digest: "x" } : undefined, headers)).status).toBeGreaterThanOrEqual(400);
       }
-      const { setup } = await (await api("speech/setup")).json() as { setup: { ready: boolean; program: string } };
+      const { setup } = await (await api("speech/setup")).json() as { setup: { ready: boolean; program: string; path: string; digest: string } };
       expect(setup).toMatchObject({ ready: false, program: "found" });
+      const listed = async () => (await (await api("permissions")).json() as { permissions: { id: string; kind: string; place?: string; revision: string }[] }).permissions.find(({ kind }) => kind === "speech-program");
+      expect((await api("speech/program", "POST", { path: setup.path, digest: "0".repeat(64) })).status).toBe(409);
+      expect([whisper.starts(), await listed()]).toEqual([[], undefined]);
+      expect((await (await api("speech/program", "POST", { path: setup.path, digest: setup.digest })).json() as { setup: object }).setup).toMatchObject({ program: "used", path: setup.path });
+      expect(whisper.starts()).toEqual(["-h"]); expect(await listed()).toMatchObject({ name: "whisper.cpp", level: "on", place: setup.path });
+      expect(context.db.sqlite.prepare("SELECT COUNT(*) AS n FROM security_audit WHERE target LIKE 'turn recordings into text with %'").get()!.n).toBe(1);
       const can = async () => (await (await api("bootstrap")).json() as { computer: { speech: boolean } }).computer.speech;
       if (process.platform !== "darwin") expect(await can()).toBe(false);
       expect((await api("speech/models", "POST", { model: "tiny", bytes: 5 })).status).toBe(409); expect(fetched).not.toHaveBeenCalled();
@@ -280,6 +362,13 @@ describe("the routes", () => {
       await post("recording/end", { lease, completed: true, language: "ko-KR" });
       await vi.waitFor(async () => expect(await (await api(`records/${record.id}/auto-summary`)).json()).toMatchObject({ completion: { state: "done" }, speech: { here: true } }), 10_000);
       expect(transcriptOf(context.db.getRecord(record.id)!.body)[0]).toMatchObject({ ms: 0, text: "우리는 이 견본을 내기로 했어요." });
+      // The list of what is allowed takes it back too, and both are in its log.
+      const { id, revision } = (await listed())!; expect(await (await api("permissions/revoke", "POST", { items: [{ id, revision }] })).json()).toMatchObject({ failed: [] });
+      expect([await listed(), await can()]).toEqual([undefined, process.platform === "darwin"]);
+      const { entries } = await (await api("permissions/log")).json() as { entries: { subject: string; event: string }[] };
+      expect(entries.filter(({ subject }) => subject === "speech-program").map(({ event }) => event).sort()).toEqual(["granted", "revoked"]);
+      await api("speech/program", "POST", { path: setup.path, digest: setup.digest }); expect(await listed()).toBeDefined();
+      expect((await (await api("speech/program", "DELETE")).json() as { setup: object }).setup).toMatchObject({ program: "found" }); expect(await listed()).toBeUndefined();
       expect((await api("speech/models/tiny", "DELETE")).status).toBe(200); expect(await can()).toBe(process.platform === "darwin");
     } finally {
       await context.nativeSpeech?.close(); await context.localSpeech?.close();
@@ -287,3 +376,24 @@ describe("the routes", () => {
     }
   }, 30_000);
 });
+
+it("is not started by a real solumd that finds it on its PATH, not at the start and not by what the settings or a meeting ask", async () => {
+  const free = createServer().listen(0, "127.0.0.1"); await once(free, "listening");
+  const { port } = free.address() as AddressInfo; await new Promise((done) => free.close(done));
+  let log = "";
+  const daemon = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
+    cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe", ...stoppable.stdio],
+    env: { ...surroundings, PATH: dirname(whisper.program), HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, "real"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", SOLUM_CREDENTIALS: "file" },
+  });
+  for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
+  try {
+    await vi.waitFor(() => expect(log).toContain("listening on"), { timeout: 30_000, interval: 50 });
+    let key = ""; const get = async (path: string) => (await fetch(`http://127.0.0.1:${port}/api/${path}`, { headers: { "X-Solum-Request": "1", ...(key && { "X-Solum-Workspace": key }) } })).json() as Promise<any>;
+    key = (await get("bootstrap")).workspaceKey;
+    const { setup } = await get("speech/setup");
+    expect(setup).toMatchObject({ ready: false, program: "found", path: realpathSync.native(whisper.program) });
+    await get("settings"); await get("permissions"); await get("bootstrap"); await get("speech/setup");
+    expect(whisper.starts()).toEqual([]);
+  } finally { if (daemon.exitCode === null) { const gone = once(daemon, "exit"); signal(daemon, "SIGTERM"); await gone; } }
+  expect(whisper.starts()).toEqual([]);
+}, 60_000);

@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, chownSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findWhisper, fromHelp, heardParts, linesOf, readsLikeWhisper, whisperArguments, whisperEnvironment, whisperFolder, whisperLanguage, whisperPlaces, type WhereWhisper } from "./whisper.js";
+import { askWhisper, findWhisper, fromHelp, heardParts, isOwnGroup, linesOf, openPlace, readsLikeWhisper, whisperArguments, whisperEnvironment, whisperFolder, whisperLanguage, whisperPlaces, type WhereWhisper } from "./whisper.js";
 import { fakeWhisper, WHISPER_HELP } from "./whisper.testProgram.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
-beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-whisper-test-"))); });
+beforeEach(() => { dir = realpathSync.native(mkdtempSync(join(tmpdir(), "solum-whisper-test-"))); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 const here = (): WhereWhisper => ({ platform: process.platform, home: dir, env: process.env });
 const WINDOWS: WhereWhisper = { platform: "win32", home: "C:\\Users\\홍 길동", env: { LOCALAPPDATA: "C:\\Users\\홍 길동\\AppData\\Local", ProgramFiles: "C:\\Program Files", PATH: "\"D:\\My Tools\";C:\\Windows\\system32;relative;", SystemRoot: "C:\\Windows", HTTPS_PROXY: "http://proxy", SECRET_KEY: "x" } };
@@ -43,23 +44,66 @@ describe("where whisper.cpp is", () => {
     expect(fromHelp(WHISPER_HELP.replace(/ {2}-oj, .*\n/, ""))).toBeUndefined();
     expect(fromHelp("")).toBeUndefined();
   });
-  it("is found, and again without a second start as long as it is the same file", async () => {
-    const { program } = fakeWhisper(join(dir, "with space 도구")), first = await findWhisper(here(), dir, [join(dir, "nowhere"), program]);
-    expect(first).toEqual({ program: { path: realpathSync.native(program), key: expect.any(String), quiet: true, noGpu: true }, some: false });
-    expect((await findWhisper(here(), dir, [program], first.program)).program).toBe(first.program);
+  it("is found by its file alone, and started only when somebody asks it", async () => {
+    const { program, starts } = fakeWhisper(join(dir, "with space 도구")), path = realpathSync.native(program), first = await findWhisper(here(), [join(dir, "nowhere"), program]);
+    expect(first).toEqual({ found: { path, key: expect.any(String), digest: createHash("sha256").update(readFileSync(path)).digest("hex") } });
+    // The same file is not read a second time.
+    expect((await findWhisper(here(), [program], { known: first.found })).found).toBe(first.found);
+    expect(starts()).toEqual([]);
+    expect(await askWhisper(first.found!, here(), dir)).toEqual({ ...first.found, quiet: true, noGpu: true });
+    expect(starts()).toEqual(["-h"]);
   });
-  it("is not started under its old name until the file itself reads like it", async () => {
-    const trace = join(dir, "started"); mkdirSync(join(dir, "other"));
-    const other = { program: runnable(join(dir, "other", "main"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(trace)}, "");\n`) };
-    expect(await findWhisper(here(), dir, [other.program])).toEqual({ some: false });
-    expect(existsSync(trace)).toBe(false);
+  it("is no news under its old name until the file itself reads like it", async () => {
+    mkdirSync(join(dir, "other"));
+    const other = runnable(join(dir, "other", "main"), `#!${process.execPath}\n`);
+    expect(await findWhisper(here(), [other])).toEqual({});
     if (process.platform === "win32") return; // There the file is the small .exe of the tests, which has no such words.
     const old = fakeWhisper(join(dir, "old"), "main");
-    expect((await findWhisper(here(), dir, [other.program, old.program])).program?.path).toBe(old.program);
+    expect((await findWhisper(here(), [other, old.program])).found?.path).toBe(old.program); expect(old.starts()).toEqual([]);
   });
-  it("says that something with its name is no use", async () => {
-    const { program } = fakeWhisper(join(dir, "too old"), "whisper-cli", "usage: whisper-cli [options]\n  -m FNAME, --model FNAME\n");
-    expect(await findWhisper(here(), dir, [program])).toEqual({ some: true });
+  it("is passed over once it was no use, as long as it is that file", async () => {
+    const { program } = fakeWhisper(join(dir, "too old"), "whisper-cli", "usage: whisper-cli [options]\n  -m FNAME, --model FNAME\n"), { found } = await findWhisper(here(), [program]), useless = new Map([[found!.path, found!.key]]);
+    expect(await askWhisper(found!, here(), dir)).toBeUndefined();
+    expect(await findWhisper(here(), [program], { useless })).toEqual({ unusable: found!.path });
+    const good = fakeWhisper(join(dir, "good")); expect((await findWhisper(here(), [program, good.program], { useless })).found?.path).toBe(realpathSync.native(good.program));
+  });
+  it("is not started when it has become another file", async () => {
+    const { program, starts } = fakeWhisper(join(dir, "tool")), { found } = await findWhisper(here(), [program]);
+    await new Promise((resolve) => setTimeout(resolve, 20)); appendFileSync(found!.path, "\n// more");
+    expect(await askWhisper(found!, here(), dir)).toBeUndefined(); expect(starts()).toEqual([]);
+  });
+  it.skipIf(process.platform === "win32")("is refused where somebody else could change the file or a folder on its way", async () => {
+    const { program, starts } = fakeWhisper(join(dir, "a", "b")), look = () => findWhisper(here(), [program]), refused = async (open: string) => { expect(await look()).toEqual({ refused: { path: program, open } }); };
+    chmodSync(program, 0o757); await refused(program); chmodSync(program, 0o755);
+    chmodSync(join(dir, "a", "b"), 0o777); await refused(join(dir, "a", "b"));
+    // Everybody could put another library beside it there, also in a folder like /tmp.
+    chmodSync(join(dir, "a", "b"), 0o1777); await refused(join(dir, "a", "b")); chmodSync(join(dir, "a", "b"), 0o755);
+    chmodSync(join(dir, "a"), 0o707); await refused(join(dir, "a"));
+    chmodSync(join(dir, "a"), 0o1777); expect(await look()).toHaveProperty("found"); chmodSync(join(dir, "a"), 0o755);
+    // Another one that is fine comes before it, wherever it is in the list.
+    const good = fakeWhisper(join(dir, "good")); chmodSync(program, 0o757);
+    expect((await findWhisper(here(), [program, good.program])).found?.path).toBe(good.program);
+    // It was fine when it was found.
+    chmodSync(program, 0o755); const { found } = await look(); chmodSync(join(dir, "a"), 0o777); expect(await askWhisper(found!, here(), dir)).toBeUndefined();
+    chmodSync(join(dir, "a"), 0o755);
+    // For everybody but the owner and the system, the owner is somebody else.
+    const { uid } = statSync(program); if (uid) expect(openPlace(program, here(), uid + 1)?.open).toBe(program);
+    expect(starts()).toEqual([]);
+  });
+  it.skipIf(process.platform !== "linux" || process.getuid?.() !== 0)("is refused when it is somebody else's", async () => {
+    const { program } = fakeWhisper(join(dir, "theirs")); chownSync(program, 12345, 0);
+    expect(await findWhisper(here(), [program])).toEqual({ refused: { path: program, open: program } });
+  });
+  it("may be in a folder that a group can write to only when nobody else is in that group", () => {
+    const me = { uid: 1000, name: "me" }, groups = "root:x:0:\nme:x:1000:\nshared:x:1001:me,you\nyou:x:1002:me\n", users = "root:x:0:0::/root:/bin/sh\nme:x:1000:1000::/home/me:/bin/sh\nyou:x:1002:1002::/home/you:/bin/sh\n";
+    expect([1000, 1001, 1002, 0, 7].map((gid) => isOwnGroup(gid, me, groups, users))).toEqual([true, false, false, false, false]);
+    expect(isOwnGroup(1000, me, groups.replace("me:x:1000:", "me:x:1000:you"), users)).toBe(false);
+    expect(isOwnGroup(1000, me, groups, users + "guest:x:1003:1000::/:/bin/sh\n")).toBe(false);
+  });
+  it("is refused on Windows outside of the folders of which it is known who can write there", () => {
+    const at = (path: string) => openPlace(path, WINDOWS);
+    for (const fine of ["C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp\\whisper-cli.exe", "c:\\users\\홍 길동\\whisper.cpp\\whisper-cli.exe", "C:\\Program Files\\whisper.cpp\\whisper-cli.exe"]) expect(at(fine)).toBeUndefined();
+    for (const open of ["C:\\whisper", "D:\\My Tools", "C:\\Users\\Public", "C:\\Users\\홍 길동2", "C:\\ProgramData\\x", "\\\\server\\share"]) expect(at(`${open}\\whisper-cli.exe`)).toEqual({ open: open.startsWith("\\") ? `${open}\\` : open, unsure: true });
   });
   it("finds the words of whisper.cpp also across two reads", () => {
     const file = join(dir, "program"), mark = Buffer.from("--output-json"), big = Buffer.alloc(3 * 1024 * 1024);

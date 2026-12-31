@@ -10,7 +10,7 @@ import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionS
  * such as system notifications, is not here.
  */
 export type PermissionKind =
-  | "mcp-server" | "mcp-tool" | "agents" | "agents-write" | "agents-http" | "local-agent" | "inbox" | "inbox-agent" | "devices" | "device" | "channel" | "folder" | "plugin" | "app-plugin" | "forest" | "cli" | "models" | "capture" | "backup" | "sync" | "rule";
+  | "mcp-server" | "mcp-tool" | "agents" | "agents-write" | "agents-http" | "local-agent" | "inbox" | "inbox-agent" | "devices" | "device" | "channel" | "folder" | "plugin" | "app-plugin" | "forest" | "cli" | "models" | "capture" | "speech-program" | "backup" | "sync" | "rule";
 
 /** One thing that is allowed now, read from the feature itself. */
 export interface Permission {

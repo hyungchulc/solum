@@ -8,12 +8,13 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const MB = 1e6, large = 'Whisper large-v3-turbo', small = 'Whisper small'
+const PATH = 'C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp\\Release\\whisper-cli.exe', found = { program: 'found', digest: 'a'.repeat(64) } as const
 const setup = (more: Partial<Setup> = {}, there: string[] = [], part = 0): Setup => ({
-  ready: false, program: 'found', folder: 'C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp', freeBytes: 900 * MB,
+  ready: false, program: 'used', path: PATH, folder: 'C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp', freeBytes: 900 * MB,
   models: [{ id: 'large-v3-turbo-q5_0', name: large, bytes: 547 * MB, there: there.includes(large), partBytes: part }, { id: 'small-q5_1', name: small, bytes: 181 * MB, there: there.includes(small), partBytes: 0 }], ...more,
 })
 const downloading = (doneBytes: number) => setup({ download: { model: 'large-v3-turbo-q5_0', state: 'running', step: 'downloading', doneBytes, totalBytes: 547 * MB } })
-const api = { speechSetup: vi.fn(async (): Promise<Setup | null> => null), getSpeechModel: vi.fn(async (_model: string, _bytes: number) => downloading(0)), stopSpeechModel: vi.fn(async () => setup()), removeSpeechModel: vi.fn(async (_model: string) => setup()) }
+const api = { useSpeechProgram: vi.fn(async (_path: string, _digest: string) => setup()), forgetSpeechProgram: vi.fn(async () => setup(found)), speechSetup: vi.fn(async (): Promise<Setup | null> => null), getSpeechModel: vi.fn(async (_model: string, _bytes: number) => downloading(0)), stopSpeechModel: vi.fn(async () => setup()), removeSpeechModel: vi.fn(async (_model: string) => setup()) }
 const ready = vi.fn()
 const show = async (first: Setup | null, all = false) => { api.speechSetup.mockResolvedValue(first); render(<WorkspaceApi value={api as unknown as Api}><SpeechSetup ready={ready} all={all}/></WorkspaceApi>); await act(async () => {}) }
 const press = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
@@ -27,11 +28,27 @@ it('shows nothing where the system does it, and nothing more when both are there
   await show(setup({ ready: true }, [large])); expect(body()).toBe(''); expect(ready).not.toHaveBeenCalled()
 })
 it('says where the program is to get and to put, and looks again after a press', async () => {
-  await show(setup({ program: 'missing' }))
+  await show(setup({ program: 'missing', path: undefined }))
   expect(body()).toContain('unpack it into this folder: C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp')
   expect((screen.getByRole('link') as HTMLAnchorElement).href).toBe('https://github.com/ggml-org/whisper.cpp/releases')
   api.speechSetup.mockResolvedValue(setup({ program: 'unusable' })); await press('Check again'); expect(screen.getByRole('alert').textContent).toContain('does not start or is too old')
   await wait(60_000); expect(api.speechSetup).toHaveBeenCalledTimes(2)
+})
+it('shows the whole path of a program that is here, and has it started only by a press beside that', async () => {
+  await show(setup(found))
+  expect(screen.getByText(PATH).tagName).toBe('CODE'); expect(body()).toContain('Solum has not started it'); expect(body()).toContain('only for this file at this place'); expect(body()).not.toContain('another file')
+  await wait(60_000); expect(api.useSpeechProgram).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Stop using this program' })).toBeNull()
+  await press('Use this program'); expect(api.useSpeechProgram).toHaveBeenCalledExactlyOnceWith(PATH, 'a'.repeat(64))
+  expect(body()).toContain('Solum uses this whisper.cpp'); expect(screen.queryByRole('button', { name: 'Use this program' })).toBeNull()
+})
+it('says when it is another file now, and why one is refused, without a button to start it', async () => {
+  await show(setup({ ...found, changed: true })); expect(screen.getByRole('alert').textContent).toBe('This is another file than the one that you said yes to.'); cleanup()
+  await show(setup({ program: 'refused', path: '/srv/tools/whisper-cli', open: '/srv/tools' }))
+  expect(screen.getByRole('alert').textContent).toContain('others can change it here: /srv/tools.'); expect(body()).toContain('/srv/tools/whisper-cli'); expect(screen.queryByRole('button', { name: 'Use this program' })).toBeNull(); cleanup()
+  await show(setup({ program: 'refused', path: 'D:\\x\\whisper-cli.exe', open: 'D:\\x', unsure: true })); expect(screen.getByRole('alert').textContent).toContain('cannot tell who can change files here: D:\\x.')
+})
+it('has a way to use the program no more in the settings', async () => {
+  await show(setup({ ready: true }, [large]), true); await press('Stop using this program'); expect(api.forgetSpeechProgram).toHaveBeenCalledOnce(); expect(ready).toHaveBeenCalledOnce(); expect(screen.getByRole('button', { name: 'Use this program' })).toBeTruthy()
 })
 it('gets a model only after a press on the button with its size, shows how far it is, and says when all is there', async () => {
   await show(setup()); expect(body()).toContain('comes from huggingface.co'); expect(api.getSpeechModel).not.toHaveBeenCalled()

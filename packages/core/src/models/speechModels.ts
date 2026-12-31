@@ -36,8 +36,20 @@ export interface SpeechModelDownload {
 /** What is there of the two parts that a computer without speech recognition of its own needs, and what is missing. */
 export interface SpeechSetup {
   ready: boolean;
-  /** "unusable": something with that name is there, and is not whisper.cpp or too old. */
-  program: "found" | "missing" | "unusable";
+  /**
+   * "used": the user has said yes to it. "found": there is one, and it was only looked at, not started. "refused": there is only one that
+   * somebody else could change. "unusable": the user has said yes, and then it was not whisper.cpp, or too old.
+   */
+  program: "used" | "found" | "refused" | "unusable" | "missing";
+  /** Where it is, whole. */
+  path?: string;
+  /** Of one that was found: the SHA-256 of the file. The yes is for both. */
+  digest?: string;
+  /** The yes was for another file. */
+  changed?: true;
+  /** Of a refused one: the file or folder that others can change. With `unsure`, nobody can say who can, as in some places on Windows. */
+  open?: string;
+  unsure?: true;
   /** Where Solum looks besides the usual places, for a program that somebody puts there by hand. */
   folder: string;
   /** `there`: it is here, and it is the very file that its makers list. */

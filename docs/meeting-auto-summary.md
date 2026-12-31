@@ -71,9 +71,24 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
 Solum brings neither the program nor a model. `localSpeech.ts` looks for both, and `DaemonSpeechOwner` does everything else as with the
 helper of the Mac: the private copy, its note, pieces of at most a minute, the claim, Stop, incognito, and the end of `solumd`.
 
-- **The program** is a `whisper-cli` on the PATH or in the usual places, or in the folder that the window names. It counts when its `-h` has
-  every option that Solum uses. The older name `main` counts only when the file itself has the words of whisper.cpp in it, and nothing with
-  that name is started before.
+- **The program** is a `whisper-cli` on the PATH or in the usual places, or in the folder that the window names. Solum looks for it by its
+  files alone. Before the yes it starts nothing: not when `solumd` starts, not when the settings or a meeting are opened, and not for a recording. The older
+  name `main` counts only when the file itself has the words of whisper.cpp in it.
+- **The yes.** The window shows the whole path, and only **Use this program** beside it starts the program, first with `-h`. When that does
+  not name every option that Solum uses, there is no yes and the window says so. Otherwise the path, the SHA-256 of the file and what it can
+  do are kept (`speech.program`), so a later start of `solumd` does not ask it again. Another file at that place, also a newer version, or
+  the same one at another place needs a new yes, and one that comes earlier on the PATH changes nothing. The yes names the workspace and its
+  folder on this disk. A restore brings it back nowhere, and no export and no sync has it. **Stop using this program**, or **Take back** in Security
+  → What you have allowed, ends it, also for a recording that is being transcribed.
+- **Who else could change it.** Solum refuses a program when somebody else could change the file or a folder on its way, and says which one,
+  also after the yes. On macOS and Linux all of them have to belong to the user or the system, and only the user may write there. Two groups
+  do not count as somebody else: the user's own one on Linux with nobody else in it, and the administrators of a Mac, who can change every
+  file anyway and to whom Homebrew gives its folders. Further up, a shared folder like `/tmp` is fine, where nobody can replace what is not
+  theirs, but not when the program is right in it. Windows does not tell Solum who may write where. By default only the user and
+  administrators can in the folder of the user and in `Program Files`, so a program is used there, and refused everywhere else. Rights that
+  somebody has changed there by hand are not seen, and neither are extra access lists of macOS.
+- **What the yes does not cover.** The libraries beside the program (`libwhisper.so`, `ggml.dll` and such) are not part of the SHA-256. In a
+  folder that only the user can write to, only the user's own programs can change them.
 - **The model** is one of two: `large-v3-turbo` packed (574 MB) or `small` packed (190 MB). Solum gets it from
   `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/`, after a press on the button with its size. That site sends on to its own
   stores; every step has to be https at `huggingface.co` or `hf.co`. The size and the SHA-256 are in the code (`speechModels.ts`), and a file

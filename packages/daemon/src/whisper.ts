@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
-import { closeSync, lstatSync, readSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, lstatSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
-import { constants, setPriority } from "node:os";
+import { constants, setPriority, userInfo } from "node:os";
 import { posix, win32 } from "node:path";
-import { endTree, inGroup, openPlainSync, READ_NOW } from "@solum/core";
+import { endTree, inGroup, openPlain, openPlainSync, READ_NOW } from "@solum/core";
 
 /**
  * whisper.cpp, where the system has no speech recognition that Solum can use. Solum brings no copy of it: it looks for the program that
- * somebody has installed, as it does for Ollama. The program gets one sound file and one model, and writes what it heard into a file
+ * somebody has installed, and only reads files for that. Nothing of it is started before the user has seen the whole path and said yes to that
+ * file. The program gets one sound file and one model, and writes what it heard into a file
  * beside them. https://github.com/ggml-org/whisper.cpp/tree/master/examples/cli
  */
 export interface WhereWhisper { platform: NodeJS.Platform; home: string; env: NodeJS.ProcessEnv }
@@ -43,16 +45,65 @@ export function whisperEnvironment({ platform, env }: Pick<WhereWhisper, "platfo
   return Object.fromEntries([...names.map((name) => [name, env[name]]), ["PATH", path]].filter(([, value]) => value !== undefined));
 }
 
-/** A program that was looked at, and what the file was then. */
-export interface WhisperProgram { path: string; key: string; /** Newer versions can leave out "[music]" and work without the graphics card. */ quiet: boolean; noGpu: boolean }
+/** A file that could be it, and what it was when it was read. `digest` is the SHA-256 of all of it, and `key` tells without reading it again that it is still the same. */
+export interface FoundWhisper { path: string; key: string; digest: string }
+/** One that the user has said yes to. */
+export interface WhisperProgram extends FoundWhisper { /** Newer versions can leave out "[music]" and work without the graphics card. */ quiet: boolean; noGpu: boolean }
 const keyOf = ({ dev, ino, size, mtimeNs, ctimeNs, mode }: { [K in "dev" | "ino" | "size" | "mtimeNs" | "ctimeNs" | "mode"]: bigint }) => [dev, ino, size, mtimeNs, ctimeNs, mode].join(":");
 export function sameFile(path: string, key: string): boolean {
   try { return realpathSync(path) === path && keyOf(lstatSync(path, { bigint: true })) === key; } catch { return false; }
 }
 export async function keyOfFile(path: string): Promise<string> { return keyOf(await lstat(path, { bigint: true })); }
 
+/** A file or folder on the way to a program that somebody else could change. `unsure`: nobody can say who can. */
+export interface OpenPlace { open: string; unsure?: true }
+/** Whether a group is only this user, as Linux makes one for each user with the same name, and lets it write by default. */
+export function isOwnGroup(gid: number, me: { uid: number; name: string }, groups: string, users: string): boolean {
+  const all = groups.split("\n").map((line) => line.split(":")).filter((of) => Number(of[2]) === gid && of.length > 3);
+  return !!all.length && all.every(([name, , , members]) => name === me.name && members!.split(",").every((one) => !one || one === me.name))
+    && users.split("\n").map((line) => line.split(":")).every((of) => of.length < 4 || Number(of[3]) !== gid || Number(of[2]) === me.uid);
+}
+/** Members of this group of macOS can become root, and Homebrew lets it write into its folders. */
+const MAC_ADMINS = 80;
+function mayWriteToo(gid: number, platform: NodeJS.Platform, uid: number): boolean {
+  if (platform === "darwin") return gid === MAC_ADMINS;
+  try { return isOwnGroup(gid, { uid, name: userInfo().username }, readFileSync("/etc/group", "utf8"), readFileSync("/etc/passwd", "utf8")); } catch { return false; }
+}
+/**
+ * The nearest file or folder on the way to `path`, a real path, that somebody else could change, and with it what would be started. Only the
+ * system and this user may own any of it. A shared folder such as /tmp, where everybody may only touch what is theirs, counts as open when
+ * the program is right in it, but not further up. Windows has no such bits, and Node does not say who has which rights there. By default
+ * only this user and administrators can write to the folder of the user and to those for programs. Of every other place nobody knows.
+ */
+export function openPlace(path: string, { platform, home, env }: WhereWhisper, uid = process.getuid?.() ?? -1): OpenPlace | undefined {
+  if (platform === "win32") {
+    const own = [home, env.ProgramFiles, env["ProgramFiles(x86)"]].filter((folder) => folder !== undefined && win32.isAbsolute(folder)).map((folder) => { try { return realpathSync.native(folder!); } catch { return folder!; } });
+    const inside = (folder: string) => { const rest = win32.relative(folder, path); return !!rest && !win32.isAbsolute(rest) && !/^\.\.(?:\\|$)/.test(rest); };
+    return own.some(inside) ? undefined : { open: win32.dirname(path), unsure: true };
+  }
+  try {
+    for (let at = path, up = 0; ; at = posix.dirname(at), up++) {
+      const { uid: owner, gid, mode } = lstatSync(at), shared = up > 1 && !!(mode & 0o1000);
+      if (owner !== 0 && owner !== uid || !shared && (mode & 0o002 || mode & 0o020 && !mayWriteToo(gid, platform, uid))) return { open: at };
+      if (at === posix.dirname(at)) return undefined;
+    }
+  } catch { return { open: path, unsure: true }; }
+}
+
+/** All of it, read once. Undefined when it changes meanwhile, or is no file that could be it. */
+export async function readProgram(path: string, { platform }: Pick<WhereWhisper, "platform">, known?: FoundWhisper): Promise<FoundWhisper | undefined> {
+  try {
+    const info = await lstat(path, { bigint: true }), key = keyOf(info);
+    if (await realpath(path) !== path || !info.isFile() || info.size > MOST_PROGRAM || platform !== "win32" && !(info.mode & 0o111n)) return undefined;
+    if (known?.path === path && known.key === key) return known;
+    const file = await openPlain(path, READ_NOW), hash = createHash("sha256"), buffer = Buffer.alloc(CHUNK);
+    try { for (let at = 0; ;) { const { bytesRead } = await file.read(buffer, 0, CHUNK, at); if (!bytesRead) break; hash.update(buffer.subarray(0, bytesRead)); at += bytesRead; } } finally { await file.close(); }
+    return sameFile(path, key) ? { path, key, digest: hash.digest("hex") } : undefined;
+  } catch { return undefined; }
+}
+
 const MARKS = ["--output-json", "ggml-base.en.bin"], CHUNK = 1024 * 1024, MOST_PROGRAM = 512 * 1024 * 1024;
-/** Whether the words of whisper.cpp's own help are in the file. Asked before a program called `main` is started at all. */
+/** Whether the words of whisper.cpp's own help are in the file. Without them, a program that is only called `main` is no news. */
 export function readsLikeWhisper(path: string): boolean {
   const file = openPlainSync(path, READ_NOW), left = new Set(MARKS), buffer = Buffer.alloc(CHUNK + 64);
   try {
@@ -68,17 +119,21 @@ export function readsLikeWhisper(path: string): boolean {
   } finally { closeSync(file); }
 }
 
+/** The only way in which it is started, also for its help. Whoever calls this has the user's yes to this very file. */
+const start = ({ path }: FoundWhisper, args: readonly string[], where: WhereWhisper, cwd: string, stdio: "ignore" | ["ignore", "pipe", "pipe"]) =>
+  spawn(path, args, { cwd, env: whisperEnvironment(where), stdio, windowsHide: true, detached: inGroup() });
+
 const HELP_MS = 15_000, HELP_BYTES = 64 * 1024;
 /** What it says of itself with `-h`. It gets no file and no model. */
-function helpOf(path: string, where: WhereWhisper, cwd: string): Promise<string> {
+function helpOf(program: FoundWhisper, where: WhereWhisper, cwd: string): Promise<string> {
   return new Promise((resolve) => {
     let said = "";
     try {
-      const child = spawn(path, ["-h"], { cwd, env: whisperEnvironment(where), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: inGroup() });
+      const child = start(program, ["-h"], where, cwd, ["ignore", "pipe", "pipe"]);
       const end = () => endTree(child), last = () => endTree(child, { atExit: true }), timer = setTimeout(end, HELP_MS), done = (what: string) => { clearTimeout(timer); process.removeListener("exit", last); resolve(what); };
       process.once("exit", last);
       // Which of the two it is depends on the version.
-      for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (part: string) => { said += part; if (said.length > HELP_BYTES) { said = ""; end(); } });
+      for (const stream of [child.stdout!, child.stderr!]) stream.setEncoding("utf8").on("data", (part: string) => { said += part; if (said.length > HELP_BYTES) { said = ""; end(); } });
       child.once("error", () => done(""));
       child.once("close", () => done(said));
     } catch { resolve(""); }
@@ -90,26 +145,31 @@ export function fromHelp(said: string): Pick<WhisperProgram, "quiet" | "noGpu"> 
   return NEEDED.every(has) ? { quiet: has("--suppress-nst"), noGpu: has("--no-gpu") } : undefined;
 }
 
-/** The first one that proves to be whisper.cpp. `some`: there was one with that name which did not. */
-export async function findWhisper(where: WhereWhisper, cwd: string, places = whisperPlaces(where), known?: WhisperProgram): Promise<{ program?: WhisperProgram; some: boolean }> {
-  let some = false;
-  const seen = new Set<string>();
+/** What it can do, or nothing when it is not whisper.cpp or too old. Starts it, so only after the yes. */
+export async function askWhisper(program: FoundWhisper, where: WhereWhisper, cwd: string): Promise<WhisperProgram | undefined> {
+  if (!sameFile(program.path, program.key) || openPlace(program.path, where)) return undefined;
+  const can = fromHelp(await helpOf(program, where, cwd));
+  return can && sameFile(program.path, program.key) ? { ...program, ...can } : undefined;
+}
+
+/** What is at the places, by its files alone. Starts nothing. `found` is the first one that could be used, and the two others only when there is none. */
+export interface WhisperLook { found?: FoundWhisper; /** It was started after a yes, and was no use. */ unusable?: string; refused?: { path: string } & OpenPlace }
+export async function findWhisper(where: WhereWhisper, places = whisperPlaces(where), { known, useless }: { known?: FoundWhisper; useless?: ReadonlyMap<string, string> } = {}): Promise<WhisperLook> {
+  const look: WhisperLook = {}, seen = new Set<string>();
   for (const place of places) {
     try {
       const path = await realpath(place), info = await lstat(path, { bigint: true });
       if (seen.has(path) || !info.isFile() || where.platform !== "win32" && !(info.mode & 0o111n)) continue;
       seen.add(path);
-      const key = keyOf(info);
-      if (known?.path === path && known.key === key) return { program: known, some };
-      // A program that is only called `main` counts, and is started, once its file has the words of whisper.cpp. Another one is no news either.
-      const old = /[\\/]main(?:\.exe)?$/i.test(place);
-      if (old && !readsLikeWhisper(path)) continue;
-      const can = fromHelp(await helpOf(path, where, cwd));
-      if (can && sameFile(path, key)) return { program: { path, key, ...can }, some };
-      some = true;
+      if (/[\\/]main(?:\.exe)?$/i.test(place) && !readsLikeWhisper(path)) continue;
+      const open = openPlace(path, where);
+      if (open) { look.refused ??= { path, ...open }; continue; }
+      if (useless?.get(path) === keyOf(info)) { look.unusable ??= path; continue; }
+      const found = await readProgram(path, where, known);
+      if (found) return { found };
     } catch { /* Not there, or not for us. */ }
   }
-  return { some };
+  return look;
 }
 
 /** What whisper.cpp calls the languages that it knows. */
@@ -182,7 +242,7 @@ export function runWhisper({ program, where, cwd, args, timeoutMs, ready, abort,
   let stop = () => {};
   const over = new Promise<Awaited<ReturnType<typeof runWhisper>["over"]>>((resolve) => {
     if (abort.aborted || !ready()) { resolve({ how: "stopped" }); return; }
-    const child = (() => { try { return spawn(program.path, args, { cwd, env: whisperEnvironment(where), stdio: "ignore", windowsHide: true, detached: inGroup() }); } catch { return undefined; } })();
+    const child = (() => { try { return start(program, args, where, cwd, "ignore"); } catch { return undefined; } })();
     if (!child) { resolve({ how: "unstartable" }); return; }
     let ended: "stopped" | "timedOut" | undefined;
     const end = (how: "stopped" | "timedOut") => { ended ??= how; if (child.exitCode === null && child.signalCode === null) endTree(child); };

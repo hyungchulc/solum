@@ -769,6 +769,9 @@ export const api = {
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   /** What a computer without a speech recognition of its own needs for a transcript. `null` where the system does it. */
   speechSetup: async() => (await request<{setup:SpeechSetup|null}>('speech/setup','GET',undefined,undefined,ASKED)).setup,
+  /** The path and the file that are shown beside the button. */
+  useSpeechProgram: async(path:string,digest:string) => (await request<{setup:SpeechSetup}>('speech/program','POST',{path,digest},undefined,ASKED)).setup,
+  forgetSpeechProgram: async() => (await request<{setup:SpeechSetup}>('speech/program','DELETE',undefined,undefined,ASKED)).setup,
   /** `bytes` is the size on the button. */
   getSpeechModel: async(model:string,bytes:number) => (await request<{setup:SpeechSetup}>('speech/models','POST',{model,bytes},undefined,ASKED)).setup,
   stopSpeechModel: async() => (await request<{setup:SpeechSetup}>('speech/models/stop','POST',{},undefined,ASKED)).setup,
