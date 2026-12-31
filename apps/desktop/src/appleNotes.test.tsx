@@ -14,7 +14,7 @@ const allowed:AppleNotesStatus = {...never,state:'allowed',at:'2026-12-30T10:00:
 const note = {source:'x.md',kind:'note' as const,title:'Trip',action:'create' as const,target:'Trip',tags:[],within:[],links:0,files:0,missing:[],unclear:[],differences:[]}
 const shown = {preview:{receipt:'r',format:'markdown',destination:'records',conflicts:'skip',counts:{create:1,copy:0,update:0,duplicate:0,conflict:0},notes:[note],leftOut:[],others:0,readOnly:false},
   notes:[{source:'x.md',id:'n1',title:'Trip',folder:'Plans',text:'Pack a bag',attachments:['ticket.pdf','']}],left:[{id:'n2',reason:'locked'}]} satisfies AppleNotesPreview
-const api = {appleNotes:vi.fn(),appleNotesFolders:vi.fn(),chooseAppleNotesFolders:vi.fn(),searchAppleNotes:vi.fn(),previewAppleNotes:vi.fn(),copyAppleNotes:vi.fn(),stopAppleNotes:vi.fn(),disconnectAppleNotes:vi.fn(),remove:vi.fn()}
+const api = {appleHomeLooks:vi.fn(async()=>({looks:[] as string[]})),changeAppleHomeLook:vi.fn(),appleNotes:vi.fn(),appleNotesFolders:vi.fn(),chooseAppleNotesFolders:vi.fn(),searchAppleNotes:vi.fn(),previewAppleNotes:vi.fn(),copyAppleNotes:vi.fn(),stopAppleNotes:vi.fn(),disconnectAppleNotes:vi.fn(),remove:vi.fn()}
 const asks = () => [api.appleNotesFolders,api.searchAppleNotes,api.previewAppleNotes,api.copyAppleNotes].reduce((sum,one)=>sum+one.mock.calls.length,0)
 const refresh = vi.fn()
 const show = async(status:AppleNotesStatus) => { api.appleNotes.mockResolvedValue({status}); await act(async()=>{ render(<WorkspaceApi value={api as unknown as Api}><AppleNotes refresh={refresh}/></WorkspaceApi>) }) }

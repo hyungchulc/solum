@@ -98,11 +98,11 @@ function find(mail, wanted) {
     const number = box.messages.length
     count += number
     if (!number) return
-    // Without words only the newest are wanted. Each mailbox has its part of the time that is left.
-    const now = Date.now(), most = query ? wanted.each : wanted.most + 1
+    // Without words or days only the newest are wanted. Each mailbox has its part of the time that is left.
+    const now = Date.now(), narrow = query || wanted.since || wanted.until, most = narrow ? wanted.each : wanted.most + 1
     if (now >= end) { unseen += number; return }
     const { found, looked } = number <= wanted.whole ? { found: whole(box), looked: number } : newest(box, number, most, now + (end - now) / (boxes.length - i))
-    if (query || looked < most) unseen += number - Math.min(looked, number)
+    if (narrow || looked < most) unseen += number - Math.min(looked, number)
     for (const one of found) {
       if (seen[one.id]) continue
       seen[one.id] = true
@@ -113,6 +113,8 @@ function find(mail, wanted) {
   const found = [], until = Date.now() + wanted.textMs
   let texts = 0, more = false, untold = 0
   for (const one of mails) {
+    // Times are written alike, so their order is that of their letters. A mail without one is of no day.
+    if ((wanted.since && !(one.date >= wanted.since)) || (wanted.until && !(one.date && one.date < wanted.until))) continue
     let fits = !query || plain(one.subject).includes(query) || plain(one.from).includes(query)
     if (!fits) {
       if (quiet.marks || texts >= wanted.texts || Date.now() > until) { untold++; continue }

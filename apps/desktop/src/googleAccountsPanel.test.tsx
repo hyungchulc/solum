@@ -117,3 +117,16 @@ it('opens with the account that a notice is about',async()=>{
   await waitFor(()=>expect(screen.getByLabelText('Google account')).toHaveProperty('value',b))
   expect(openedConnection.get()).toBeUndefined()
 })
+
+it('lets Home look in one service of one account, off until then and with what may go to a model beside it',async()=>{
+  const having=(home:boolean)=>({...first,services:first.services.map(service=>({...service,home}))})
+  vi.mocked(api.googleAccounts).mockResolvedValue({accounts:[having(false),second]})
+  const change=vi.spyOn(api,'letHomeLookInGoogle').mockImplementation(async()=>{vi.mocked(api.googleAccounts).mockResolvedValue({accounts:[having(true),second]});return {account:having(true)}})
+  render(<GoogleAccountsPanel workspaceKey="fixture" managed/>);await click('Google Workspace')
+  select('Google account',a);expect(screen.queryByRole('switch')).toBeNull();select('Google service','gmail')
+  const home=()=>screen.getByRole('switch',{name:'Let Home look here'})
+  expect(home().getAttribute('aria-checked')).toBe('false')
+  screen.getByText(/may then get mails of this account.*Google gets the words/)
+  await act(async()=>{fireEvent.click(home())})
+  expect(change).toHaveBeenCalledExactlyOnceWith(a,'gmail',true,expect.any(AbortSignal));expect(home().getAttribute('aria-checked')).toBe('true')
+})

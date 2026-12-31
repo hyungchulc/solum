@@ -135,6 +135,10 @@ describe("a search", () => {
     ] });
     // Without words no text is asked for.
     expect(words()).not.toContain("mail.content");
+    // Home asks for days, and what it is shown takes nothing away from what the user has on the screen.
+    const shelf = new Map<number, string>(), days = { since: "2026-12-19T00:00:00.000Z", until: "2026-12-20T09:00:00.000Z" };
+    expect((await mail.search("", never, { days, found: shelf })).mails.map(({ id }) => id)).toEqual([11]);
+    expect([[...shelf], (await mail.open(60, never)).subject, await keyOf(mail.open(60, never, shelf))]).toEqual([[[11, INBOX]], "Old", "Search Apple Mail again before you open this mail."]);
   });
 
   it("finds words in the sender, the subject and the text, composed or not, in any case, whatever is in them", async () => {

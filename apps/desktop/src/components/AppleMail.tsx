@@ -8,6 +8,7 @@ import { inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
 import { appleStates } from './appleStates'
 import { DirectiveWarning } from './DirectiveWarning'
+import { AppleHomeLookSwitch } from './HomeLook'
 import { StatusPill, errorMessage, stamp, useAction } from './ui'
 
 const REFUSED: MessageKey = 'macOS does not let Solum use Apple Mail. Open System Settings, Privacy & Security, Automation, allow Mail for Solum, and try again.'
@@ -56,7 +57,7 @@ export function AppleMail({ flag }: { flag: boolean }) {
   const waiting = !!busy && busy !== 'choose', chosen = status?.chosen ?? [], [state, tone] = appleStates[status?.state ?? 'unknown']
   return <section className="space-y-3">
     <h2>{t('Apple Mail')}</h2>
-    <p className="muted">{t('Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose and only when you press a button here. Solum keeps nothing of what it finds, and no model and no agent gets it. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.')}</p>
+    <p className="muted">{t('Look for a mail in the Mail app on this Mac, only in the mailboxes that you choose. Solum looks only when you press a button here, or when you ask in Home and have let it look here. It makes no copy of the mails, and no agent gets them. Solum sends nothing through Mail: it can only open a draft there, and sending it is up to you.')}</p>
     <article className="card space-y-3" aria-label={t('Apple Mail')}>
       <div className="flex items-center gap-2 flex-wrap"><Mail className="text-accent"/><h3>{t('Apple Mail')}</h3>
         {status && <StatusPill tone={!status.supported || waiting ? 'neutral' : tone}>{t(!status.supported ? 'Only on a Mac' : waiting ? 'Waiting' : state)}</StatusPill>}</div>
@@ -78,6 +79,7 @@ export function AppleMail({ flag }: { flag: boolean }) {
         </div>
         {waiting && <p role="status" className="muted">{t(busy === 'mailboxes' ? 'Waiting for Apple Mail. If macOS asks whether Solum may control Mail, answer there.' : 'Waiting for Apple Mail…')}</p>}
 
+        {!mailboxes && !!chosen.length && <AppleHomeLookSwitch source="apple-mail"/>}
         {!mailboxes && !!chosen.length && <form className="flex flex-wrap gap-2 border-t pt-3" onSubmit={event => { event.preventDefault(); if (!busy) void search() }}>
           <input className="field flex-1 min-w-48" aria-label={t('Words in the sender, the subject or the text')} placeholder={t('Words in the sender, the subject or the text, or nothing for the newest')} maxLength={200} value={query} disabled={!!busy} onChange={event => setQuery(event.target.value)}/>
           <button className="btn" disabled={!!busy}>{t('Search')}</button></form>}

@@ -1,6 +1,7 @@
 import { McpError } from "../adapters/mcpReach.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
+import { forgetHomeLooks } from "./homeLooks.js";
 import { AppleApp, type AppleAppOptions, type AppleAppState } from "./appleApp.js";
 import { appleMailDraft, type AppleMailDraft } from "./appleMailDraft.js";
 import { APPLE_MAIL_SCRIPT } from "./appleMailScript.js";
@@ -131,22 +132,26 @@ export class AppleMail {
     return this.status();
   }
 
-  /** The newest mails, or those with these words in the sender, in the subject, or in the text of the newest ones. */
-  search(query: string, signal: AbortSignal): Promise<AppleMailHits> {
+  /**
+   * The newest mails, or those with these words in the sender, in the subject, or in the text of the newest ones. `days` are the first
+   * moment and the first one after it, as Home asks. `found` keeps what was shown apart from what the user has on the screen meanwhile.
+   */
+  search(query: string, signal: AbortSignal, { days = {}, found = this.found }: { days?: { since?: string; until?: string }; found?: Map<number, string> } = {}): Promise<AppleMailHits> {
     return this.app.during(signal, async (signal) => {
-      const { chosen } = this.connected(), { found: most, query: long, whole, each, texts } = APPLE_MAIL_LIMITS;
+      const { chosen } = this.connected(), { found: at, query: long, whole, each, texts } = APPLE_MAIL_LIMITS;
       if (!chosen.length) throw told(TypeError, "Choose a mailbox of Apple Mail first.");
       const { mails, all, missing, more, unseen, untold, marks } = await this.app.ask<{ mails: ReadMail[]; all: number; missing: string[]; more: boolean; unseen: number; untold: number; marks: boolean }>(
-        { what: "find", boxes: chosen.map(({ id }) => id), query: query.slice(0, long), most, whole, each, texts, lookMs: 25_000, textMs: 12_000 }, signal);
-      this.found = new Map(mails.map(({ id, box }) => [id, box]));
+        { what: "find", boxes: chosen.map(({ id }) => id), query: query.slice(0, long), ...days, most: at, whole, each, texts, lookMs: 25_000, textMs: 12_000 }, signal);
+      if (found === this.found) found.clear();
+      for (const { id, box } of mails) found.set(id, box);
       return { mails: mails.map(({ id, box, subject, from, date }) => ({ id, mailbox: box, subject: nfc(subject), sender: nfc(from), ...(date && { receivedAt: date }) })), all, missing: missing.length, more, unseen, unread: untold, marked: marks };
     });
   }
 
   /** One mail that the last search has shown. */
-  open(id: number, signal: AbortSignal): Promise<OpenAppleMail> {
+  open(id: number, signal: AbortSignal, found: ReadonlyMap<number, string> = this.found): Promise<OpenAppleMail> {
     return this.app.during(signal, async (signal) => {
-      const box = this.found.get(id);
+      const box = found.get(id);
       if (!this.connected().chosen.some((mailbox) => mailbox.id === box)) throw told(TypeError, "Search Apple Mail again before you open this mail.");
       const { mail } = await this.app.ask<{ mail: { subject: string; from: string; date: string | null; text: string; more: boolean; files: string[] | null; marks: boolean } | null }>({ what: "read", box, id, chars: APPLE_MAIL_LIMITS.chars }, signal);
       if (!mail) throw told(AppleMailError, "This mail is not in that mailbox any more. Search again.");
@@ -174,6 +179,7 @@ export class AppleMail {
     this.seen.clear();
     this.found.clear();
     this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(APPLE_MAIL_KEY);
+    forgetHomeLooks(this.db, "apple-mail");
     return this.status();
   }
 

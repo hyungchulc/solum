@@ -35,6 +35,7 @@ import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
+import { appleHomeLooks, changeAppleHomeLook, HomeConnected } from "./homeConnected.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { mayKeepProjects } from "./homeProjects.js";
@@ -1480,9 +1481,15 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; change?:HomeChange; project?:ProjectDecision;
 };
 /** The labels of sources in an answer, without those of sources that nobody has given it. */
-function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record:number)=>void):string{
+function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(record:number)=>void):string{
   const memorySources=memories.reduce((sum,{citations})=>sum+citations.length,0);
-  return text.replace(/\[([RM])(\d+)\]/g,(label,kind:string,n:string)=>{
+  return text.replace(/\[([RMC])(\d+)\]/g,(label,kind:string,n:string)=>{
+    if(kind==="C"){
+      const sources=steps.flatMap(({sources=[]})=>sources),source=sources.find(source=>source.label===label);
+      if(source&&cited)source.cited=true;
+      // Without any, it is no label of Solum but something that the answer says.
+      return source||!sources.length?label:"[?]";
+    }
     const index=Number(n)-1;
     if(!Number.isSafeInteger(index)||index<0||index>=(kind==="R"?records.length:memorySources))return "[?]";
     if(kind==="R")cited?.(index);
@@ -1529,7 +1536,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal),taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
@@ -1560,11 +1567,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
       {kind:"files",names:files.map(({name})=>name)},
       {kind:"memory",names:run?run.memories.flatMap(x=>x.citations.map(c=>c.title)):hits.filter(({excerpt})=>excerpt).map(({title})=>title)},
       ...(run?.records.length?[{kind:"records" as const,names:run.records.map(x=>x.source.title)}]:[]),
+      ...(run?.connected.length?[{kind:"connected" as const,names:run.connected}]:[]),
       ...(findings?[{kind:"tool_answers" as const,names:answered}]:[]),
       ...(run?.where?.about?[run.where.about]:[]),
     ],
     modelId:actualModel,
-  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home||readOnly)&&{check:(to)=>{
+  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested||(run?.connected.length?"connected" as const:false)}}), ...((check||home||readOnly)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if((home||readOnly)&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
@@ -1588,7 +1596,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   }
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
-  return {...answer,contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+  // What a connected service or app had is not kept with the conversation, only what it is called and where it is.
+  return {...answer,contextSnippets:run?[...attached,...run.kept]:contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
 }
 
 export interface ChatQuestion extends Question {
@@ -3227,6 +3236,9 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),
   route("POST", "/api/calendars/:id/look", startsPrograms(async ({ ctx, params, signal }) => ({ account: found(await ctx.calendars.look(params[0]!, signal), "Calendar") }))),
   route("POST", "/api/calendars/:id/sync", startsPrograms((call) => ({ account: syncCalendar(call) }))),
+  // Whether Home may look in one of the three below, each with its own yes (#489, #490, #491).
+  route("GET", "/api/apple-home", appleHomeLooks),
+  route("PUT", "/api/apple-home", startsPrograms(changeAppleHomeLook)),
   route("GET", "/api/apple-notes", appleNotesStatus),
   route("DELETE", "/api/apple-notes", startsPrograms(disconnectAppleNotes)),
   route("POST", "/api/apple-notes/folders", startsPrograms(appleNotesFolders)),

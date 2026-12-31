@@ -1,9 +1,11 @@
 import {useEffect,useId,useRef,useState} from 'react'
+import {GOOGLE_HOME_SERVICES,type GoogleHomeService} from '../../../../packages/core/src/connectors/homeLooks'
 import type {GoogleAccountSignInDto} from '../api'
 import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
 import {useLedHere} from '../openedConnection'
 import {maskedAccountLabel} from './GoogleStatusCard'
+import {HomeLookSwitch} from './HomeLook'
 import {StatusPill} from './ui'
 import {COPY as PERMISSIONS,GoogleAccountPermissions} from './GoogleAccountPermissions'
 
@@ -22,12 +24,13 @@ const COPY={
 type CopyKey=keyof typeof COPY.en
 const ACCOUNT=/^(?:legacy|acct_[a-f0-9]{32})$/
 const SERVICES:Record<string,string>={gmail:'Gmail',calendar:'Google Calendar',drive:'Google Drive',docs:'Google Docs',sheets:'Google Sheets',slides:'Google Slides',tasks:'Google Tasks',contacts:'Google Contacts',meet:'Google Meet',forms:'Google Forms'}
+const isHomeService=(id:string):id is GoogleHomeService=>(GOOGLE_HOME_SERVICES as readonly string[]).includes(id)
 const STATES=new Set(['discovered','configured','authenticated','connected','error','needs_reauth','revoked'])
 const allowedId=(value:unknown):value is string=>typeof value==='string'&&ACCOUNT.test(value)
 const dict=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
 const approvedScope=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\/www\.googleapis\.com\/auth\/[a-zA-Z0-9._-]{1,180}$/.test(value)
 const email=(value:unknown):string|undefined=>typeof value==='string'&&value.length<=254&&/^[^@\s\p{C}]{1,64}@[a-zA-Z0-9.-]{1,189}$/u.test(value)?value:undefined
-export interface AccountServiceView {id:string; name:string; state:string; readEnabled:boolean; scopes:string[]; required:string[]}
+export interface AccountServiceView {id:string; name:string; state:string; readEnabled:boolean; scopes:string[]; required:string[]; /** Whether Home may look there, for a service where it can. */home?:boolean}
 export interface AccountRow {id:string;verified:boolean;state?:string;email?:string;configured:boolean;services:AccountServiceView[]}
 /** The UI never renders raw provider error, secret, client identifier or unknown service. Duplicate account IDs fail closed. */
 export function googleAccountRows(value:unknown):AccountRow[] {
@@ -50,7 +53,7 @@ export function googleAccountRows(value:unknown):AccountRow[] {
       const required=Array.isArray(rawRequired)?rawRequired.map(dict).filter(scope=>scope.advanced!==true).map(scope=>scope.scope).filter(approvedScope):[]
       // A partially malformed scope list is not sufficient to request consent.
       const scopeValid=Array.isArray(rawRequired)&&rawRequired.filter(x=>dict(x).advanced!==true).length===required.length&&required.length>0
-      services.push({id:s.serviceId,name:SERVICES[s.serviceId]!,state:s.state,readEnabled:verified&&dict(s.enabled).read===true,scopes:Array.isArray(s.scopes)?s.scopes.filter(approvedScope):[],required:scopeValid?[...new Set(required)]:[]})
+      services.push({id:s.serviceId,name:SERVICES[s.serviceId]!,state:s.state,readEnabled:verified&&dict(s.enabled).read===true,scopes:Array.isArray(s.scopes)?s.scopes.filter(approvedScope):[],required:scopeValid?[...new Set(required)]:[],...(isHomeService(s.serviceId)&&typeof s.home==='boolean'&&{home:s.home})})
     }
     return {id:a.accountId,verified,state,email:email(account.account),configured:client.configured,services}
   })
@@ -161,6 +164,11 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
     const a=selected.id,s=service.id
     void run(async(current,signal)=>{const result=await api.disableGoogleAccountRead(a,s,signal);if(!current())return;if(result.account?.accountId!==a)throw Error('Account response mismatch');const list=await reload(signal,current,a);if(!current())return;if(currentService(list?.find(row=>row.id===a),s)?.readEnabled===false)setNotice('disabled');else setProblem(true)})
   }
+  const letHome=(on:boolean)=>{
+    if(!selected||!service||!isHomeService(service.id)||busy||attempt)return
+    const a=selected.id,s=service.id
+    void run(async(current,signal)=>{const result=await api.letHomeLookInGoogle(a,s,on,signal);if(!current())return;if(result.account?.accountId!==a)throw Error('Account response mismatch');await reload(signal,current,a)})
+  }
   const disconnect=()=>{
     if(!selected||!confirm||busy)return
     const a=selected.id;setConfirm(false);setAttempt(undefined);setForm(undefined);setSecret('')
@@ -185,6 +193,7 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
         <h4>{copy.readOnly}</h4>
         <label className="block">{copy.service}<select className="field" value={serviceId} disabled={blocked||confirm} onChange={event=>setServiceId(event.target.value)}><option value="">{copy.selectService}</option>{selected.services.map(s=><option key={s.id} value={s.id}>{s.name} ({readAllowed(s)?copy.readAvailable:s.state==='needs_reauth'||s.state==='error'?copy.unknown:t('Not connected')})</option>)}</select></label>
         {service&&<><p className="muted">{copy.scope}</p><ul className="text-sm break-all">{service.required.map(scope=><li key={scope}>{scope}</li>)}</ul><div className="flex flex-wrap gap-2"><button className="btn primary" type="button" disabled={blocked||confirm||!service.required.length} onClick={startConsent}>{copy.request}</button>{service.readEnabled&&<button type="button" className="btn" disabled={blocked||confirm} onClick={disable}>{copy.disable}</button>}</div></>}
+        {service&&isHomeService(service.id)&&service.home!==undefined&&(readAllowed(service)||service.home)&&<HomeLookSwitch source={service.id} on={service.home} disabled={blocked||confirm} change={letHome}/>}
         {attempt&&<div className="space-y-2"><p>{copy.consentNote}</p><ul aria-label={copy.scope} className="text-sm break-all">{attempt.consentScopes.map(scope=><li key={scope}>{scope}</li>)}</ul><button className="btn primary" type="button" disabled={busy||attempt.opened} onClick={openConsent}>{copy.consent}</button>{attempt.opened&&<p role="status">{copy.waiting}</p>}<button type="button" className="btn" disabled={busy} onClick={()=>{setAttempt(undefined);void run(async(current,signal)=>{await reload(signal,current)})}}>{copy.close}</button></div>}
         {!confirm?<button className="btn" type="button" disabled={busy||!!attempt} onClick={()=>setConfirm(true)}>{copy.disconnect}</button>:<div className="settings-confirm space-y-2" role="group" aria-label={copy.disconnect}><p>{copy.disconnectNote}</p><button type="button" className="btn danger" disabled={busy} onClick={disconnect}>{t('Disconnect')}</button><button type="button" className="btn" disabled={busy} onClick={()=>setConfirm(false)}>{t('Cancel')}</button></div>}
       </>}

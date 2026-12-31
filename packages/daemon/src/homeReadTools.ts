@@ -8,6 +8,7 @@ import { HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal } from "./home
 import { CONSIDER_JOB_RULE,HOME_JOB_RULES,type HomeJobOffer } from "./homeJobPlanner.js";
 import { HomeSources,parseWideCall,questionFacts,SOURCE_RULES,WIDE_RULES,type SourceCall,type SourceFilter } from "./homeSources.js";
 import { PROJECT_RULES,projectIn } from "./homeProjects.js";
+import { connectedRules,type HomeConnected } from "./homeConnected.js";
 
 const MAX_CALLS=6, MAX_QUERY=400;
 /** The rules and the numbers that go with a final answer. */
@@ -30,7 +31,7 @@ export function parseHomeReadCall(text:string):ReadCall|null {
   if(obj.tool==="save_note")return Object.keys(obj).length===2&&typeof obj.text==="string"&&obj.text.trim()&&obj.text.length<=MAX_NOTE?{tool:obj.tool,text:obj.text}:null;
   if((obj.tool==="create_dashboard"||obj.tool==="search_web"||obj.tool==="current_location")&&Object.keys(obj).length===1)return {tool:obj.tool};
   if(obj.tool==="read_memory")return Object.keys(obj).length===2&&typeof obj.source==="string"&&/^M[1-5]$/.test(obj.source)?{tool:obj.tool,source:obj.source}:null;
-  if(obj.tool==="search_everything"||obj.tool==="read_record")return parseWideCall(obj,safeDay);
+  if(obj.tool==="search_everything"||obj.tool==="read_record"||obj.tool==="search_connected"||obj.tool==="read_connected")return parseWideCall(obj,safeDay);
   if(typeof obj.query!=="string"||obj.query.length>MAX_QUERY||/[\x00-\x1f\x7f]/.test(obj.query))return null;
   if(obj.tool==="search_memory"&&obj.query.trim()&&Object.keys(obj).every(x=>["tool","query","layer"].includes(x))){
     if(obj.layer!==undefined&&!MEMORY_LAYERS.some(layer=>layer===obj.layer))return null;
@@ -105,12 +106,12 @@ const PLAN_RULES=DIRECT_RULES+`
 This time another request writes the answer, with tools of its own. When no host action of this list helps, reply {"done":true} and no answer.`;
 export interface HomeReadResult {
   modelId:string; pinnedName?:string|null;effort?:Effort;routing?:Routing;onDevice?:boolean; records:ChatRecordReceipt[]; memories:ChatMemorySnapshot[];
-  snippets:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:OwnJobSettings; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
+  snippets:string[]; /** The snippets that are kept with the answer. */kept:string[]; /** The connected services and apps that something of `snippets` is from. */connected:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:OwnJobSettings; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
   guard:(to:Destination)=>void;
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
- * tools. No MCP connector receives search results, a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;live?:AnswerLive},signal:AbortSignal,
+ * tools. No MCP connector receives search results, a connected service or a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;live?:AnswerLive},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
@@ -121,7 +122,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   };
   const day=new Date(),localDay=[day.getFullYear(),day.getMonth()+1,day.getDate()].map((value,index)=>String(value).padStart(index===0?4:2,"0")).join("-");
   // A question that has to stay here is one that came with that, not one that a local model happens to answer.
-  const sources=new HomeSources(db,hub,()=>assert(),()=>stopped(),!!question.onDevice,question.allow),{records,memories,snippets,steps,current}=sources,facts=questionFacts(question.fromEarlierDay?"":question.message,day);
+  const sources=new HomeSources(db,hub,()=>assert(),()=>stopped(),!!question.onDevice,question.allow,question.connected),{records,memories,snippets,kept,steps,current}=sources,connected=question.connected,facts=questionFacts(question.fromEarlierDay?"":question.message,day);
   const memoryAvailable=!sources.refused&&!hub.unavailableDir(hub.activeKind);
   const stopped=()=>told(ModelError,"The memory or model settings changed while the answer was being prepared. Nothing more was sent.",undefined,"stopped");
   const assert=()=>{signal.throwIfAborted();guard();if(!current()||question.continuity&&!question.continuity.current())throw stopped();};
@@ -217,7 +218,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   // This catch covers the entire intra-turn planner, not only its last attempt.
   try {
   const earlyTask=question.directReply?undefined:await considerTask();
-  if(earlyTask)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history:[],webRequested,taskProposal:earlyTask,project,current,revalidate,guard:bind};
+  if(earlyTask)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history:[],webRequested,taskProposal:earlyTask,project,current,revalidate,guard:bind};
   let summary=question.continuity?.summary;
   const compact=question.continuity?.compact;
   if(compact&&modelId!==LOCAL_MODEL){
@@ -275,10 +276,10 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       ...(question.situation&&{situation:question.situation}),
       ...(steps.length&&{observations:steps.map(({tool,outcome,text})=>({tool,outcome,text}))}),
       ...(where&&{location:where.note}),
-      capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote,changeRecords:maySaveNote}});
-    const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(question.askWhere?LOCATION_RULES:""),prompt=promptOf(earlier);
+      capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote,changeRecords:maySaveNote}});
+    const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(question.askWhere?LOCATION_RULES:"")+(connected?connectedRules(connected.sources):""),prompt=promptOf(earlier);
     let entry:string|undefined;
-    const planned=await runRouted(db,{usedFor:question.situation?"channel":question.directReply?"chat":"tool_choice",about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+facts.length+prompt.length,bare:!question.directReply,hide:where?.place?.hide,
+    const planned=await runRouted(db,{usedFor:question.situation?"channel":question.directReply?"chat":"tool_choice",about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+facts.length+prompt.length,bare:!question.directReply,hide:where?.place?.hide,
       run:async(id,standing,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const system=standing.system?[standing.system,rules,facts].join("\n\n"):`${rules}\n\n${facts}`;
@@ -309,7 +310,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     if(entry)new SentLog(db).onlyChose(entry);
     if(mayConsiderTask&&requestsTaskConsideration(planned.reply)){
       const proposal=await considerTask();
-      if(proposal)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history,webRequested,taskProposal:proposal,project,current,revalidate,guard:bind};
+      if(proposal)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,taskProposal:proposal,project,current,revalidate,guard:bind};
       // Its place is decided, and the message is answered like any other. It is not considered again.
       if(project)continue;
       // A rejected isolated Task decision cannot be repaired with historical context.
@@ -317,7 +318,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     }
     if(considers(planned.reply,"consider_job")){
       const jobProposal=mayConsiderJob?await considerJob():undefined;assert();
-      if(jobProposal)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history,webRequested,jobProposal,current,revalidate,guard:bind};
+      if(jobProposal)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,jobProposal,current,revalidate,guard:bind};
       directReply={...planned,reply:"No job was proposed. Say in one message what should happen and when."};break;
     }
     const considered=considers(planned.reply,"consider_save_note")?"note":considers(planned.reply,"consider_change")?"change":undefined;
@@ -325,7 +326,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       // A history-bearing planner can only suggest consideration. The independent
       // pinned direct-message-only decision supplies the sole write authority.
       const note=await considerNote();assert();
-      if(note&&!onDevice)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history,webRequested,note,current,revalidate,guard:bind};
+      if(note&&!onDevice)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,note,current,revalidate,guard:bind};
       steps.push({server:"Solum",tool:"save_note",input:{},outcome:"unused",text:"Only an explicit current direct note request can be saved. Nothing was saved."});
       // A rejected direct decision cannot receive history and try the write again.
       directReply={...planned,reply:"Nothing was saved. A note needs an explicit direct request with the exact words to keep."};break;
@@ -333,7 +334,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     if(maySaveNote&&considered==="change"){
       const now=new Date(),reply=await decideAlone("change_record",CHANGE_RULES,{now:`${localDay}T${[now.getHours(),now.getMinutes()].map(part=>String(part).padStart(2,"0")).join(":")}`,weekday:now.toLocaleDateString("en",{weekday:"long"})});assert();
       const change=reply===undefined?{refused:"notHere" as const}:plannedChange(db,question.message,reply);
-      if(!("refused" in change))return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history,webRequested,change,current,revalidate,guard:bind};
+      if(!("refused" in change))return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,change,current,revalidate,guard:bind};
       steps.push({server:"Solum",tool:"change_record",input:{},outcome:"unused",text:HOME_CHANGE_TEXTS[change.refused]});
       directReply={...planned,reply:HOME_CHANGE_TEXTS[change.refused]};break;
     }
@@ -360,13 +361,13 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       if(dashboard)steps.push({server:"Solum",tool:"create_dashboard",input:{},outcome:"answered",text:"Prepared a workspace dashboard."});
       break;
     }
-    const taken=()=>records.length+memories.reduce((sum,{hits})=>sum+hits.length,0),before=taken();
+    const taken=()=>records.length+memories.reduce((sum,{hits})=>sum+hits.length,0)+(connected?.held.length??0),before=taken();
     await sources.run(call);
     if(taken()>before)question.live?.doing({kind:"reading",count:taken()});
   }
   if(!directReply)history=fitHistory(history,await windowOf(modelId),tokensOf(question.message+snippets.join(""))+OTHER_TOKENS);
   assert();
-  return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history,webRequested,dashboard,project,where,directReply,current,revalidate,guard:bind};
+  return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,dashboard,project,where,directReply,current,revalidate,guard:bind};
   }catch(error){
     if(destination&&error instanceof ModelError)delete error.unsent;
     throw error;

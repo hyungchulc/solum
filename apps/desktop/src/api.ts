@@ -70,6 +70,7 @@ import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/
 import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '../../../packages/core/src/connectors/appleContacts'
 import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
+import type { AppleHomeLook, GoogleHomeService } from '../../../packages/core/src/connectors/homeLooks'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
@@ -543,6 +544,8 @@ type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 export interface GoogleAccountServiceDto {
   serviceId:string; name:string; state:string; available:string[]; scopes:string[];
   enabled:{read:boolean;write:boolean;send:boolean}; capabilityScopes:{read?:Array<{scope:string;advanced?:boolean}>};
+  /** Whether Home may look there. Only for a service where it can. */
+  home?:boolean;
 }
 export interface GoogleAccountDto {
   accountId:string; identityVerified:boolean; account?:{account?:string;state:string};
@@ -650,6 +653,7 @@ export const api = {
   saveGoogleAccountClient:(accountId:string,clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/client','PUT',{clientId,...(clientSecret&&{clientSecret})},signal),
   connectGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['read']},signal),
   disableGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},signal),
+  letHomeLookInGoogle:(accountId:string,service:GoogleHomeService,on:boolean,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(service)+'/home','POST',{on},signal),
   disconnectGoogleAccount:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;revoked:boolean}>(googleAccountPath(accountId)+'/disconnect','POST',{},signal),
   googleAccountGrants:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','GET',undefined,signal),
   grantGoogleAccountRead:(accountId:string,input:GoogleAccountGrantInput,signal?:AbortSignal)=>googleAccountRequest<{grant:GoogleAccountGrantDto;grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','POST',{connectorId:'google',capabilities:['read'],agentId:input.agentId,serviceId:input.serviceId,scopes:input.scopes,ttlMs:input.ttlMs},signal),
@@ -858,6 +862,9 @@ export const api = {
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
   syncCalendar: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/sync','POST',{},undefined,ASKED),
+  /** Where Home may look among the three below. Each has a yes of its own. */
+  appleHomeLooks: () => request<{looks:AppleHomeLook[]}>('apple-home'),
+  changeAppleHomeLook: (look:AppleHomeLook,on:boolean) => request<{looks:AppleHomeLook[]}>('apple-home','PUT',{look,on},undefined,ASKED),
   /** What Solum knows of the connection to Apple Notes. Notes is asked only by the ones below, each after a press. */
   appleNotes: () => request<{status:AppleNotesStatus}>('apple-notes'),
   appleNotesFolders: (signal?:AbortSignal) => request<{folders:AppleNotesFolder[];status:AppleNotesStatus}>('apple-notes/folders','POST',{},signal,ASKED),

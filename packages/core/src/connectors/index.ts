@@ -34,3 +34,4 @@ export * from "./appleMail.js";
 export * from "./appleMailDraft.js";
 export * from "./position.js";
 export * from "./appleLocation.js";
+export * from "./homeLooks.js";

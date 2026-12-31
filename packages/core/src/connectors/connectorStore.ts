@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { forgetHomeLooks } from "./homeLooks.js";
 import {
   assertTransition, canTransition, CONNECTOR_CAPABILITIES, CONNECTOR_STATES, connectorDefinition, connectorService, ConnectorError, isCapabilityAvailable,
   type ConnectorCapability, type ConnectorState,
@@ -308,6 +309,8 @@ export class ConnectorStore {
   /** The user disconnected. Every service that was set up is revoked, and what was turned on and granted is cleared. */
   markRevoked(connectorId: string): void {
     this.define(connectorId);
+    // First, so that nothing which goes wrong below leaves it.
+    forgetHomeLooks(this.db, `${connectorId}/${this.accountId}`);
     const at = nowIso(this.now());
     const account = this.account(connectorId);
     if (account) {

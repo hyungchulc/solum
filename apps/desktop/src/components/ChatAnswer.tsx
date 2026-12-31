@@ -12,6 +12,7 @@ import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
 import {closeMarkdown} from '../markdown/partial'
 import {CopyButton,Markdown} from './Markdown'
+import {CONNECTED_PLACES,ConnectedSources} from './ConnectedSources'
 import {ContextSources,type SourceDoor} from './ContextSources'
 import {AnswerSources} from './TurnHelp'
 import {NoteReceipts} from './NoteReceipt'
@@ -52,10 +53,10 @@ export function PartialAnswer({text,identity,model,writing}:{text:string;identit
     <Markdown text={closeMarkdown(text)}/>
   </article>
 }
-const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory'} as const satisfies Record<LookPlace,MessageKey>
+const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory',...CONNECTED_PLACES} as const satisfies Record<LookPlace,MessageKey>
 type Look=NonNullable<ToolStep['looked']>[number]
 /** Why the memory was left out, which is not that it failed, or that it was lost on the way. */
-const WHY={not_allowed:'Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.',stays_here:'Your memory was not searched, because it is a plugin and this question stays on this computer.',read_on:'The memory stopped responding while a page was read, so something may be missing here.'} as const satisfies Record<NonNullable<Look['why']>,MessageKey>
+const WHY={not_allowed:'Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.',stays_here:'Your memory was not searched, because it is a plugin and this question stays on this computer.',read_on:'The memory stopped responding while a page was read, so something may be missing here.',online:'Your connected online services were not searched, because this question stays on this computer.',signed_out:'Google does not let Solum in any more, so nothing was searched there. Connect it again under Connections.'} as const satisfies Record<NonNullable<Look['why']>,MessageKey>
 /** Where Solum looked for this answer. A place that failed once and was searched after that has been searched. */
 function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];why:NonNullable<Look['why']>[];keptBack:number} {
   const all=steps.flatMap(step=>step.looked??[]),looks=all.filter(look=>!look.why),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
@@ -76,7 +77,8 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
-  const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
+  const connected=answer.tools?.flatMap(step=>step.sources??[])??[]
+  const count=connected.length+(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
   const looked=looksOf(answer.tools)
   const citationActions=new Map<string,()=>void>()
   const add=(label:string)=>citationActions.set(label,()=>{
@@ -88,6 +90,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   })
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
+  connected.forEach(({label})=>add(label))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
   const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
@@ -120,6 +123,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
           {/^codex\/.+\/fast$/.test(answer.modelUsed)&&<p className="muted">{t('Fast mode was asked for. Solum is not told whether the provider used it.')}</p>}
           {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
+          <ConnectedSources sources={connected}/>
           <ContextSources turn={answer} shown={shown} door={openSource}/>
           {looked.keptBack>0&&<p className="muted">{t('Kept back because of the apps and words that you exclude: {count}. No model got them.',{count:looked.keptBack})}</p>}
           {!!tools?.length&&<ToolsUsed steps={tools} prominentWarnings/>}

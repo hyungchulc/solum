@@ -601,6 +601,25 @@ the registry, the grant store and the broker. Recordings and transcripts sit in 
   marks only Meet `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a
   second 401 ends the sign-in.
 
+## Home looks in what is connected
+
+`packages/daemon/src/homeConnected.ts`, with the yes in `packages/core/src/connectors/homeLooks.ts`. Home reads with the same readers as the broker below, and needs no grant for an agent: the user is the one who asks. It needs a yes for each source instead, the switch **Let Home look here** on its card.
+
+| Source | What a search gets | What reading on gets |
+| --- | --- | --- |
+| Gmail | sender, recipients, subject, date, first words; the search words of Gmail and days | the text of one message, names of attachments |
+| Google Calendar | title, time, place, calendar, of up to 10 calendars; words and days, else 30 days back to 180 ahead | description, who is invited |
+| Google Drive | names of the **picked** files, by name or text | the text of a Google Doc, the first sheet of a Google Sheet, or a text file |
+| Apple Mail | sender, subject, time, mailbox | the text of one mail, names of attachments |
+| Apple Notes | title, folder, time | the text of one note |
+| Apple Contacts | name, organization; an address or a number only when asked for | — |
+
+- **The model chooses.** The planner of Home (`homeReadTools.ts`) gets `search_connected` and `read_connected` and the list of sources that are allowed now. No list of words decides it. Several accounts of Google are several sources, told apart by the masked address. What is connected and not allowed is not in the list; the model knows only that such sources can exist and where they are allowed.
+- **Labels.** What comes back is `[C1]`, `[C2]`, … and an answer that names one leads to its card: what it is, where, when, and for Google a link. The link of an event is that of its day, because the address of an event has the one of its calendar in it.
+- **Steps.** Each look is a step of the answer with the name of the service, what was searched for, how much was found, and what was not looked at.
+- **Limits, privacy and what is kept:** [security.md](security.md#home-and-connected-services).
+- **Tried** only with a made-up Google server and a made-up `osascript`.
+
 ## Shared-connection broker (core, slice 2)
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
