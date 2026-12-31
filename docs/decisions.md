@@ -67,7 +67,7 @@ What makes records without a press for each one:
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
 | Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once. A window that has not changed is not taken again | Settings → Privacy & Security → Record the screen, only in the Mac app |
 
-Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". A meeting is recorded by itself only for an app that the user has chosen for that. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
 ## Recording the screen (2026-12-31, issue 11)
 
@@ -82,6 +82,17 @@ Not in this list: messengers and the scheduled jobs of Solum itself make no reco
 | **No memory pages by themselves** | A page every ten seconds would bury the memory. The captures are found by the search and by an assistant that looks for them. |
 
 Accepted: macOS gives the permission to everything that Solum starts, so a tool server or a program of a model could take pictures of the screen while it is given. The settings say so.
+
+## Calls by themselves, and the sound of the others (2026-12-31, issues 13 and 492)
+
+| Decision | Why |
+|---|---|
+| **The use of the microphone by a known call app is the sign** | Core Audio tells it without a permission. Titles of windows need the permission for the screen and say less, and a calendar says what was planned. It is called a guess everywhere. |
+| **The window goes on recording** | It has the one microphone of the app, the bar and the Stop. A native recorder with its own microphone was built before and never switched on. It is removed, with its policy and its consent, so there is one way to record. |
+| **Never by itself in a browser** | A browser uses the microphone for more than calls. There the user is asked. |
+| **ScreenCaptureKit, and no tap of Core Audio** | For a tap, nobody can ask whether the permission is there: without it there is only silence. |
+| **Only the call app, or nothing** | The sound of the whole computer has music, messages and other people in it. |
+| **Mixed in solumd, into the one file** | The recording, its transcript and its summary stay what they are. Who spoke cannot be told from it. |
 
 ## Architecture Decision Records (ADRs)
 

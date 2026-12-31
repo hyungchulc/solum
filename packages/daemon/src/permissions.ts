@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, captureChoice, channelPermission, chooseCapture, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -115,15 +115,19 @@ function programs({ db }: SolumContext): Found[] {
   }));
 }
 
+const CALL_SOUND = "meetings:others";
 function rest({ db, scheduler: jobs, sync }: SolumContext): Found[] {
   const { models, advanced, scheduler } = getSettings(db), auto = models.routingMode === "auto";
   const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...models.providerPriority])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
   // While the scheduler is paused, it does not run by itself. It does again after that.
   const backups = jobs.backupsByThemselves();
-  const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db);
+  const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db), calls = meetingChoice(db);
   return [
     ...(asked.length ? [{ id: "models", kind: "models", name: "", level: "on", auto, models: asked, tracked: false } as const] : []),
     ...(capture.on ? [{ id: "capture", kind: "capture", name: "", level: "on", tracked: false, since: capture.since } as const] : []),
+    // With the names of the apps whose calls are recorded without asking.
+    ...(calls.notice ? [{ id: "meetings:notice", kind: "meetings", name: CALL_APPS.filter(({ id }) => calls.own.includes(id)).map(({ name }) => name).join(", "), level: calls.own.length ? "free" : "on", tracked: false } as const] : []),
+    ...(calls.others ? [{ id: CALL_SOUND, kind: "meetings", name: "", level: "on", tracked: false } as const] : []),
     ...(backups.on ? [{ id: "backup", kind: "backup", name: "", level: scheduler.enabled ? "on" : "off", place: advanced.backupDir, encrypted: !!encryptionId(db), tracked: true, ...(backups.lastRunAt && { lastUsed: backups.lastRunAt }) } as const] : []),
     ...(on ? [{ id: "sync", kind: "sync", name: "", level: "on", place: dir, encrypted: true, tracked: true, ...(problem && { away: true as const }), ...(since && { since }), ...(lastAt && { lastUsed: lastAt }) } as const] : []),
   ];
@@ -243,6 +247,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   cli: ({ db }, { id }) => new CliPermissionStore(db).setPreset(id.slice("cli:".length) as CliPermissionCli, "manual"),
   models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),
   capture: async (ctx) => { chooseCapture(ctx.db, false); await ctx.followSettings(); },
+  meetings: async (ctx, { id }) => { chooseMeetings(ctx.db, id === CALL_SOUND ? { others: false } : { notice: false }); await ctx.followSettings(); },
   backup: ({ scheduler }) => scheduler.stopBackups(),
   sync: ({ sync }) => sync.stop({ remove: false }),
   rule: ({ db }, { id }) => new PermissionStore(db).revoke(id.slice("rule:".length), "user"),

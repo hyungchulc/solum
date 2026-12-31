@@ -16,7 +16,7 @@ const WHY: Record<CaptureWait, MessageKey> = {
   disk: 'The disk is almost full. It goes on when there is room.',
   helper: 'The part of the app that looks at the screen does not answer. Solum tries it again by itself.',
 }
-const HOW: MessageKey = 'Switch Solum on in System Settings, under Screen Recording. If it is on there already, as after an update, switch it off and on again. If macOS wants to open Solum again, let it.'
+export const SCREEN_HOW: MessageKey = 'Switch Solum on in System Settings, under Screen Recording. If it is on there already, as after an update, switch it off and on again. If macOS wants to open Solum again, let it.'
 
 /** How it stands, looked at again while it is on the screen, and the switch. Only solumd knows whether it records. */
 function useRecording(first?: CaptureStatus, refresh?: ViewProps['refresh']) {
@@ -72,7 +72,7 @@ export function ScreenRecording({ first, children, refresh }: { first: CaptureSt
     {on && <Row label={t('Pause')} hint={t('It stays so until you go on, also after Solum starts again. The menu bar has the same button.')}>
       <button type="button" className="btn" disabled={busy} onClick={() => void pause(status.state !== 'paused')}>{t(status.state === 'paused' ? 'Resume capture' : 'Pause capture')}</button>
     </Row>}
-    <Row label={t('Permission of macOS')} hint={t(status.permission === 'missing' ? HOW : 'macOS gives it to Solum together with the programs that Solum starts, such as AI programs and your tools. After an update it can ask again.')}>
+    <Row label={t('Permission of macOS')} hint={t(status.permission === 'missing' ? SCREEN_HOW : 'macOS gives it to Solum together with the programs that Solum starts, such as AI programs and your tools. After an update it can ask again.')}>
       <div className="flex flex-wrap items-center justify-end gap-2"><StatusPill tone={status.permission === 'allowed' ? 'success' : on && status.permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[status.permission])}</StatusPill>
       {status.permission !== 'allowed' && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>
         <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</div>
@@ -95,7 +95,7 @@ export function RecordingOffer({ settingsLink, stored }: { /** Only the main win
   </>
   const missing = status.why === 'permission'
   return <>
-    <p role="status">{t(status.state === 'recording' ? 'Solum records the screen. The first capture is here in a moment.' : status.state === 'paused' ? 'Capture paused' : missing ? HOW : WHY[status.why!])}</p>
+    <p role="status">{t(status.state === 'recording' ? 'Solum records the screen. The first capture is here in a moment.' : status.state === 'paused' ? 'Capture paused' : missing ? SCREEN_HOW : WHY[status.why!])}</p>
     {missing && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>{settingsLink && <> <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</>}
     {error && <p role="alert">{error}</p>}
   </>

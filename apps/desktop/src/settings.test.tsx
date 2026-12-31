@@ -771,10 +771,8 @@ describe('extended appearance controller',()=>{
   })
 })
 
-it('describes automatic meeting recording as unavailable without offering an enable control',()=>{
+it('offers what happens after a recording beside the switches for calls',()=>{
   modal('privacy')
-  screen.getByText('Automatic meeting recording');screen.getByText('Unavailable in this build')
-  expect(screen.queryByRole('switch',{name:'Automatic meeting recording'})).toBeNull()
   const automatic=screen.getByRole('combobox',{name:'Transcript and summary after a recording'}) as HTMLSelectElement
   expect(automatic.value).toBe('solum-local')
   expect([...automatic.options].map(option=>option.value)).toEqual(['solum-local','off'])

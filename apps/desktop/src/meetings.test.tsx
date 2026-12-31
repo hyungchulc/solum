@@ -259,9 +259,9 @@ describe('a summary', () => {
   })
 })
 
-it('does not claim automatic recording or offer a switch without verified provider events', async () => {
+it('says what is recorded and where calls can be noticed, and begins nothing by itself', async () => {
   await show([])
-  screen.getByText('Automatic meeting recording: Unavailable in this build')
+  screen.getByText(/^The microphone is recorded, and the sound of the call app only if you have switched that on\./); screen.getByText(/^Solum can notice calls and offer to record them\./)
   expect(screen.queryByRole('switch')).toBeNull()
   expect(start).not.toHaveBeenCalled()
   fireEvent.click(button('Record a meeting'));expect(start).toHaveBeenCalledOnce()

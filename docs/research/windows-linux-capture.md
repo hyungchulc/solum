@@ -33,7 +33,7 @@ From `docs/native-capture-ingest.md` and the code:
 | Apps can be left out | Name and program of the window in front |
 | `NativeCaptureWriter` takes a capture only with a complete list of what is visible, and with the same window before and after | All visible windows with app and title |
 | Nothing before the person has said yes | Solum's own question, also where the system asks nothing |
-| A recording of a meeting takes the call, and not silently the whole computer (`docs/native-meeting-recorder.md`) | The sound of one app |
+| A recording of a meeting takes the call, and not silently the whole computer (`docs/meeting-automation.md`) | The sound of one app |
 | No sound leaves the computer without a yes (`speech.ts`) | An engine that says where it works |
 
 ## Windows

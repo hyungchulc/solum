@@ -1,5 +1,4 @@
 import type { OneDb } from "../db/oneDb.js";
-import { NativeMeetingRecorder,type NativeMeetingDriver } from "./nativeRecorder.js";
 import { MeetingCompletion,type MeetingCompletionStatus,type MeetingTranscriptClaim,type MeetingTranscriptSource } from "./meetingCompletion.js";
 
 /**
@@ -77,40 +76,4 @@ export class NativeSpeechCompletion {
       }else this.active.delete(recordId);
     }
   }
-}
-
-/**
- * The installation-owned coordinator is intentionally constructed only with a
- * verified native source driver and an independently authorized Speech owner.
- * No production instance is registered yet: unsupported systems stay inert.
- * The host feeds joined/end observations and can await the separate completion
- * promise without keeping the recorder's own Stop/lease lane occupied.
- */
-export class NativeMeetingCoordinator {
-  readonly recorder:NativeMeetingRecorder;
-  private readonly speech:NativeSpeechCompletion;
-  private lastOffered:string|undefined;
-  private pending:Promise<MeetingCompletionStatus|null>|undefined;
-  private stopSpeech:AbortController|undefined;
-  constructor(db:OneDb,driver:NativeMeetingDriver,owner:NativeSpeechOwner){
-    this.recorder=new NativeMeetingRecorder(db,driver);
-    this.speech=new NativeSpeechCompletion(db,owner);
-  }
-  async observe():Promise<void>{await this.recorder.observe();this.offer();}
-  async stop():Promise<void>{await this.recorder.stop();this.offer();}
-  async retryStop():Promise<void>{await this.recorder.retryStop();this.offer();}
-  async interrupt():Promise<void>{this.stopSpeech?.abort();await this.recorder.interrupt();}
-  /** Does not retry or queue old receipts automatically. Explicit trusted host
-   * authorization may later handle the durable pending source separately. */
-  private offer():void{
-    const record=this.recorder.status.completed;
-    if(!record||record.id===this.lastOffered||this.pending)return;
-    this.lastOffered=record.id;
-    const stop=new AbortController();this.stopSpeech=stop;
-    const pending=this.speech.run(record.id,stop.signal);
-    this.pending=pending;
-    void pending.finally(()=>{if(this.pending===pending){this.pending=undefined;this.stopSpeech=undefined;}}).catch(()=>{});
-  }
-  /** Observe the current separate job for UI/shutdown or synthetic tests. */
-  completion():Promise<MeetingCompletionStatus|null>|undefined{return this.pending;}
 }

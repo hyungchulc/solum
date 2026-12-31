@@ -314,3 +314,36 @@ it('pins the spoken locale of the owning recording and sends it only with that l
   expect(api.endRecording.mock.lastCall?.[0]).toMatchObject({completed:true,language:'ja-JP',lease:expect.any(String)})
   expect(api.endRecording.mock.lastCall?.[0].lease).toBe(api.startRecording.mock.lastCall?.[1])
 })
+
+describe('a call', () => {
+  it('is named to solumd only for a recording that begins by itself, and stays with it until it is over', async () => {
+    const recorder = createRecorder(open)
+    await recorder.start(api as unknown as Api, 'key', 'Zoom', undefined, undefined, 'call-1')
+    expect([recorder.get().own, (api.startRecording.mock.calls[0] as unknown[])[3]]).toEqual(['call-1', 'call-1'])
+    seconds(1); recorder.stop(); await pass(0)
+    expect([recorder.get().step, recorder.get().own]).toEqual(['off', undefined])
+    await recorder.start(api as unknown as Api, 'key', 'By hand')
+    expect([recorder.get().own, api.startRecording.mock.calls[1]!.length]).toEqual([undefined, 3])
+    recorder.stop(); await pass(0)
+  })
+  it('that is over before the microphone is open records nothing', async () => {
+    api.startRecording.mockRejectedValueOnce(Object.assign(new Error('Stale call'), { status: 409 }))
+    const recorder = createRecorder(open)
+    await recorder.start(api as unknown as Api, 'key', 'Zoom', undefined, undefined, 'call-1')
+    expect([recorder.get().step, recorder.get().own, close.mock.calls.length, kept]).toEqual(['off', undefined, 1, []])
+  })
+  it('has the sound of the others, and solumd learns when each piece was heard', async () => {
+    api.startRecording.mockResolvedValueOnce({ record, lease: '', others: true } as never)
+    const { recorder } = await begin()
+    expect(recorder.get().others).toEqual({ state: 'waiting' })
+    api.addRecording.mockResolvedValueOnce({ bytes: 2 * 1024 * 1024, others: { state: 'on', app: 'Zoom', heard: true } } as never)
+    seconds(100); await pass(2000); await pass(10)
+    const [first, second] = api.addRecording.mock.calls as unknown as unknown[][]
+    // The rest was heard after the first piece, so that one is so much older.
+    expect([first![4], second![4]]).toEqual([{ others: true, behind: 100 * 32_000 - 2 * 1024 * 1024 }, { others: true, behind: 0 }])
+    recorder.stop(); await pass(0)
+    api.addRecording.mockClear(); const alone = await begin(); seconds(1); await pass(2000)
+    expect([alone.recorder.get().others, (api.addRecording.mock.calls[0] as unknown[]).length]).toEqual([undefined, 4])
+    alone.recorder.stop(); await pass(0)
+  })
+})

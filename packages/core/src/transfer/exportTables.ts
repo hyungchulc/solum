@@ -220,6 +220,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleLocation.connection",
   // That Solum may record the screen: a yes for this workspace on this disk.
   "capture.consent",
+  // That Solum may notice calls, record some by itself and hear the call app: the same.
+  "meetings.watch",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.

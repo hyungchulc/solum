@@ -1,5 +1,6 @@
 import { watchWorkspace, WorkspaceGone, type Api } from './api'
 import type { ComputerAbilities } from '../../../packages/core/src/onboarding/computer'
+import type { OthersState } from '../../../packages/core/src/meetings/meetingWatch'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { microphone as owner, type MicrophoneEnd, type MicrophoneUse } from './microphone'
 
@@ -91,6 +92,10 @@ export interface RecorderState {
   /** Of which workspace it is. */
   workspace?: string
   record?: OneDbRecord
+  /** The call that it was begun for by itself. It ends with that. */
+  own?: string
+  /** The sound of the call app under the microphone, where the user wants it. */
+  others?: OthersState
   /** How much was recorded, and how much of it solumd has. */
   ms: number
   keptMs: number
@@ -134,6 +139,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     /** How long it has recorded without the pauses: until it was paused or began to end, and since when it goes on. */
     ran: number; since?: number
     language?: string
+    /** solumd puts the sound of the call app under this one, so what it keeps is not what was sent. */
+    others?: boolean
     unwatch: () => void
     ended?: (record: OneDbRecord | null) => void
   }
@@ -185,12 +192,13 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       const waiting = mine.made - mine.sent
       if (waiting || Date.now() - toldAt > HERE_EVERY_MS) {
         const piece = take(mine.pieces, PIECE_BYTES)
-        const { bytes, freeBytes } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal))
+        const mixed = mine.others ? [{ others: true as const, behind: mine.made - mine.sent - piece.length }] as const : []
+        const { bytes, freeBytes, others } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal, ...mixed))
         if (run !== mine) return
         toldAt = Date.now(); tries = 0
         drop(mine.pieces, piece.length)
         mine.sent = bytes
-        set({ keptMs: msOf(bytes), waiting: false, freeBytes })
+        set({ keptMs: msOf(bytes), waiting: false, freeBytes, others })
       }
       if (mine.made > mine.sent) { sending = false; plan(0); return }
       if (state.step === 'ending') {
@@ -247,7 +255,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     get: () => state,
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     /** Asks for the microphone first, so nothing is made when it is refused. `ended` gets the record, or nothing when there was no sound. */
-    async start(api: Api, workspace: string, title: string, ended?: (record: OneDbRecord | null) => void, language?: string) {
+    async start(api: Api, workspace: string, title: string, ended?: (record: OneDbRecord | null) => void, language?: string, own?: string) {
       if (state.step !== 'off') return
       const stop = new AbortController()
       const mine: Run = {
@@ -257,7 +265,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       }
       run = mine
       state = OFF
-      set({ step: 'starting', workspace })
+      set({ step: 'starting', workspace, own })
       let convert: ReturnType<typeof createConverter> | undefined
       try {
         const opened = await new Promise<Awaited<ReturnType<OpenMicrophone>>>((resolve, reject) => {
@@ -285,12 +293,12 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
         })
         if (run !== mine) return
         microphone = opened
-        const { record } = await call(mine, signal => api.startRecording(title, mine.lease, signal))
+        const { record, others } = await call(mine, signal => own ? api.startRecording(title, mine.lease, signal, own) : api.startRecording(title, mine.lease, signal))
         if (run !== mine) return
         convert = createConverter(opened.rate)
-        mine.record = record
+        mine.record = record; mine.others = others
         heardAt = toldAt = mine.since = Date.now(); tries = 0
-        set({ step: 'recording', record })
+        set({ step: 'recording', record, ...(others && { others: { state: 'waiting' } }) })
         plan(SEND_EVERY_MS)
       } catch (error) {
         if (run !== mine) return
