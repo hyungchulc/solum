@@ -16,7 +16,7 @@ const ANSWERS: readonly [PictureConsentAnswer, MessageKey, MessageKey][] = [
 ]
 
 /**
- * A picture of a marked part of a screen would go to a model that is not on this computer (#520). The first time,
+ * A picture of a marked part of a screen would go to a model that is not on this computer. The first time,
  * Solum asks with the picture, the model and the company or computer that gets it; the answer is remembered except
  * "this time only". Nothing is sent before the answer.
  */
