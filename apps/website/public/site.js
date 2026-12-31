@@ -259,15 +259,17 @@
     each("[data-nf-mainnav]", function (n) { n.setAttribute("aria-label", d.main); });
     each("[data-nf-foot]", function (a) {
       var k = a.getAttribute("data-nf-foot");
-      var v = { tagline: d.tagline, faq: d.faq, compare: d.compare, privacy: d.fprivacy, license: d.license, github: d.github }[k];
+      var v = { tagline: d.tagline, faq: d.faq, compare: d.compare, privacy: d.fprivacy, license: d.license, docs: d.docsFoot, changelog: d.changelog, github: d.github }[k];
       if (v) a.textContent = v;
     });
     // Links were rendered for English. Point them at the Korean pages.
-    var koHref = { day: "/ko/#day", forest: "/ko/#forest", privacy: "/ko/privacy/", companies: "/ko/#companies", waitlist: "/ko/#waitlist" };
+    var koHref = { day: "/ko/#day", forest: "/ko/#forest", docs: "/ko/docs/", privacy: "/ko/privacy/", companies: "/ko/#companies", waitlist: "/ko/#waitlist" };
     each("[data-nf-nav]", function (a) { var h = koHref[a.getAttribute("data-nf-nav")]; if (h) a.setAttribute("href", h); });
     each("[data-nf-foot]", function (a) {
       var k = a.getAttribute("data-nf-foot");
       if (/^(faq|compare|privacy|license)$/.test(k)) a.setAttribute("href", "/ko/" + k + "/");
+      else if (k === "docs") a.setAttribute("href", "/ko/docs/");
+      else if (k === "changelog") a.setAttribute("href", "/ko/changelog/");
     });
     each("[data-nf-menu]", function (b) { if (d.menu) b.setAttribute("aria-label", d.menu); });
     each("[data-nf-lang]", function (a) {

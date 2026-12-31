@@ -1,0 +1,43 @@
+---
+import Base from "../layouts/Base.astro";
+import { dict, type Locale } from "../i18n";
+import { breadcrumb } from "../schema";
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = dict(locale);
+const c = t.changelog;
+const path = "/changelog/" as const;
+---
+
+<Base locale={locale} path={path} title={c.title} description={c.description} jsonLd={[breadcrumb(locale, path, c.title)]}>
+  <article class="doc wrap">
+    <div class="doc-grid">
+      <p class="label">{c.kicker}</p>
+      <div>
+        <h1>{c.title}</h1>
+        <p class="lead">{c.lead}</p>
+        <p class="updated">{c.updated}</p>
+      </div>
+    </div>
+    <section class="doc-section">
+      <h2>{c.stageTitle}</h2>
+      <dl class="license-rows">
+        {c.stage.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+    </section>
+    <p class="label changelog-entries-title">{c.entriesTitle}</p>
+    {c.entries.map((entry) => (
+      <section class="doc-section changelog-entry">
+        <h2><time datetime={entry.date}>{entry.date}</time></h2>
+        <div>
+          <p class="changelog-label">{entry.label}</p>
+          <ul class="doc-list">
+            {entry.items.map((item) => <li>{item}</li>)}
+          </ul>
+        </div>
+      </section>
+    ))}
+    <p class="doc-note">{c.note}</p>
+  </article>
+</Base>
