@@ -6,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { readCode } from "./phone/code";
 import { noteOf } from "./phone/shared";
 import { Connect } from "./screens/Connect";
-import { Due } from "./screens/Due";
+import { Ahead, Due } from "./screens/Due";
 import { Editor, NewNote, Waiting } from "./screens/Notes";
 import { Settings } from "./screens/Settings";
 import { useTexts } from "./system/texts";
@@ -49,6 +49,7 @@ function Main() {
           {shared === "" && <NewNote state={state} texts={texts} />}
           <Waiting state={state} texts={texts} />
           {connected && <Due state={state} now={now} texts={texts} />}
+          {connected && <Ahead state={state} now={now} texts={texts} />}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

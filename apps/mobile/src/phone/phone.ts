@@ -1,6 +1,6 @@
 import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/quickCapture";
 import { hostOf, readCode } from "./code";
-import { dueListOf, type DueList } from "./due";
+import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingNote } from "./keep";
 import { ask, Unreachable, type Answer, type Fetch } from "./requests";
 
@@ -8,7 +8,7 @@ import { ask, Unreachable, type Answer, type Fetch } from "./requests";
 export interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
 
 /** What this app can do. A computer that knows more is no trouble. */
-export const WISHES = ["note", "today"] as const;
+export const WISHES = ["note", "today", "done", "ahead"] as const;
 export type Right = typeof WISHES[number];
 /** In characters, as solumd counts them. */
 export const NOTE_LIMIT = 20_000;
@@ -24,6 +24,8 @@ export interface Computer {
   /** How this phone is called there. */
   name: string;
   may: string[];
+  /** What this Solum can allow at all. */
+  knows?: string[];
   /** It does not let this phone in any more: ended there, or restored from a backup. */
   ended?: boolean;
 }
@@ -46,8 +48,13 @@ export interface PhoneState {
   trouble?: Trouble;
   sending: boolean;
   due?: DueList;
-  /** Why the list is not newer. */
+  /** Why the lists are not newer. */
   dueTrouble?: Trouble;
+  ahead?: AheadList;
+  /** What was checked off here and is not in the list yet: whether it is done, and whether the computer knows. */
+  checked: Record<string, { done: boolean; waits: boolean }>;
+  /** Why the checks wait. */
+  checkTrouble?: Trouble;
   looking: boolean;
 }
 
@@ -59,6 +66,8 @@ export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): numb
  */
 export class Phone {
   state: PhoneState;
+  /** What the computer has said about tasks since the last list. */
+  private settled: Record<string, boolean> = {};
   private readonly listeners = new Set<() => void>();
   private sends?: Promise<void>;
   private once = false;
@@ -67,7 +76,7 @@ export class Phone {
   private begun?: Promise<void>;
 
   constructor(private readonly world: World) {
-    this.state = { notes: [], sending: false, looking: false };
+    this.state = { notes: [], checked: {}, sending: false, looking: false };
     this.refresh();
   }
 
@@ -87,7 +96,8 @@ export class Phone {
   private refresh(change: Partial<PhoneState> = {}) {
     const { keep } = this.world, computer = keep.get<Computer>("computer");
     const notes = keep.notes().map((note) => ({ ...note, ...(note.sentAs && computer && note.sentAs !== computer.id && { unsure: true }) }));
-    this.show({ computer, asked: keep.get<Asked>("asked"), notes, due: keep.get<DueList>("due"), ...change });
+    const checked = { ...Object.fromEntries(Object.entries(this.settled).map(([id, done]) => [id, { done, waits: false }])), ...Object.fromEntries(keep.checks().map(({ id, done }) => [id, { done, waits: true }])) };
+    this.show({ computer, asked: keep.get<Asked>("asked"), notes, due: keep.get<DueList>("due"), ahead: keep.get<AheadList>("ahead"), checked, ...change });
   }
 
   // Pairing
@@ -123,10 +133,11 @@ export class Phone {
     if (status !== 200) return "later";
     if (data.state !== "allowed") return "waiting";
     const before = keep.get<Computer>("computer");
-    keep.set("computer", { id: asked.id, address: asked.address, place: asked.place, name: asked.name, may: rightsOf(data) } satisfies Computer);
+    keep.set("computer", { id: asked.id, address: asked.address, place: asked.place, name: asked.name, ...rightsOf(data) } satisfies Computer);
     keep.set("asked", undefined);
-    // The list was the one of the other computer.
-    keep.set("due", undefined);
+    // The lists were those of the other computer, and so was what was checked off in them.
+    this.forgetLists();
+    if (before && before.address !== asked.address) for (const { key } of keep.checks()) keep.dropCheck(key);
     if (before) await secrets.delete(before.place);
     this.until = 0;
     this.refresh({ trouble: undefined, dueTrouble: undefined });
@@ -145,7 +156,8 @@ export class Phone {
   /** The token goes. The computer has this phone in its list until the person ends it there. The notes stay. */
   async forget(): Promise<void> {
     const { keep, secrets } = this.world, computer = keep.get<Computer>("computer");
-    keep.set("computer", undefined); keep.set("due", undefined);
+    keep.set("computer", undefined); this.forgetLists();
+    for (const { key } of keep.checks()) keep.dropCheck(key);
     this.refresh({ trouble: undefined, dueTrouble: undefined });
     if (computer) await secrets.delete(computer.place);
   }
@@ -157,7 +169,7 @@ export class Phone {
     if (got.status === 429) return "lately";
     if (got.status !== 200) return "later";
     this.know(this.world.keep.get<Computer>("computer")?.id, rightsOf(got.data));
-    if (!rightsOf(got.data).includes(right)) return "asked";
+    if (!rightsOf(got.data).may.includes(right)) return "asked";
     void this.open();
     return "allowed";
   }
@@ -190,6 +202,16 @@ export class Phone {
   /** The person says that a note which may be there already is to be sent all the same. */
   sendAgain(key: string): void { this.world.keep.sentAs(key, null); this.refresh(); void this.send(); }
 
+  /** Checks a task off, or takes that back. What was not sent yet and is taken back is as if it had not been. */
+  check(id: string, done: boolean): void {
+    const { keep, now, key } = this.world, last = keep.checks().filter((one) => one.id === id).at(-1);
+    if (last?.done === done) return;
+    if (last && !last.sentAs) keep.dropCheck(last.key);
+    else keep.addCheck({ key: key(), id, done, at: now() });
+    this.refresh();
+    void this.send();
+  }
+
   /** Everything that the app does when it is opened. */
   async open(): Promise<void> { await Promise.all([this.send(), this.look()]); }
 
@@ -198,14 +220,19 @@ export class Phone {
     if (this.sends) { this.once = true; return this.sends; }
     return this.sends = (async () => {
       this.show({ sending: true });
-      let trouble: Trouble | undefined;
+      let trouble: Trouble | undefined, checkTrouble: Trouble | undefined;
       try {
-        do { this.once = false; trouble = await this.sendAll(); } while (this.once && !trouble);
-      } finally { this.sends = undefined; this.refresh({ sending: false, trouble }); }
+        do {
+          this.once = false;
+          trouble = await this.sendNotes();
+          // One right can be off while the other is on. Everything else stops both.
+          checkTrouble = trouble && trouble !== "not_allowed" ? trouble : await this.sendChecks();
+        } while (this.once && (!trouble || !checkTrouble));
+      } finally { this.sends = undefined; this.refresh({ sending: false, trouble, checkTrouble }); }
     })();
   }
 
-  private async sendAll(): Promise<Trouble | undefined> {
+  private async sendNotes(): Promise<Trouble | undefined> {
     const { keep } = this.world;
     for (const { key } of keep.notes()) {
       const computer = keep.get<Computer>("computer");
@@ -228,28 +255,65 @@ export class Phone {
     return undefined;
   }
 
+  private async sendChecks(): Promise<Trouble | undefined> {
+    const { keep } = this.world;
+    for (const { key, id, done, sentAs } of keep.checks()) {
+      const computer = keep.get<Computer>("computer");
+      if (!computer) return undefined;
+      if (computer.ended) return "ended";
+      // It was taken back meanwhile, or another device has sent it: then the next list says what is true.
+      if (!keep.checks().some((one) => one.key === key)) continue;
+      if (sentAs && sentAs !== computer.id) { keep.dropCheck(key); this.refresh(); continue; }
+      if (this.until > this.world.now()) return "later";
+      keep.checkSentAs(key, computer.id);
+      const got = await this.request("POST", "/v1/done", { body: { id, done, key } }, computer);
+      if (typeof got === "string") return got;
+      if (got.status !== 200 && got.status !== 400) return "later";
+      // Every answer is final. Archived, deleted and gone are no longer open either.
+      if (got.status === 200) this.settled[id] = got.data.state !== "open";
+      keep.dropCheck(key);
+      this.refresh();
+    }
+    return undefined;
+  }
+
   // What is due
 
   look(): Promise<void> {
     return this.looks ??= (async () => {
-      const { keep, now } = this.world, computer = keep.get<Computer>("computer");
+      const { keep } = this.world, computer = keep.get<Computer>("computer");
       if (!computer) return;
       this.show({ looking: true });
       let dueTrouble: Trouble | undefined;
       try {
-        const before = keep.get<DueList>("due"), got = this.until > now() ? "later" : await this.request("GET", "/v1/today", { etag: before?.etag }, computer);
-        // It can have ended meanwhile, and then nothing of it is kept here.
-        const still = keep.get<Computer>("computer");
-        if (typeof got === "string") dueTrouble = got;
-        else if (still?.id !== computer.id || still.ended) dueTrouble = "ended";
-        else if (got.status === 304 && before) keep.set("due", { ...before, at: now() });
-        else {
-          const list = got.status === 200 ? dueListOf(got.data, now(), got.etag) : null;
-          if (list) keep.set("due", list); else dueTrouble = "later";
+        dueTrouble = await this.fetchList(computer, "/v1/today", "due", dueListOf);
+        // Only with the right, so that a phone that may only see today is not refused each time.
+        if ((!dueTrouble || dueTrouble === "not_allowed") && keep.get<Computer>("computer")?.may.includes("ahead")) {
+          const trouble = await this.fetchList(computer, "/v1/ahead", "ahead", aheadListOf);
+          if (trouble && trouble !== "not_allowed") dueTrouble = trouble;
         }
       } finally { this.refresh({ looking: false, dueTrouble }); }
     })().finally(() => { this.looks = undefined; });
   }
+
+  private async fetchList<List extends { at: number; etag?: string }>(computer: Computer, path: string, name: "due" | "ahead", listOf: (data: Record<string, unknown>, at: number, etag?: string) => List | null): Promise<Trouble | undefined> {
+    const { keep, now } = this.world, before = keep.get<List>(name);
+    if (this.until > now()) return "later";
+    // What was checked off since goes with the next list, and the answer to an older question can be without it.
+    const settled = { ...this.settled }, got = await this.request("GET", path, { etag: before?.etag }, computer);
+    if (typeof got === "string") return got;
+    // It can have ended meanwhile, and then nothing of it is kept here.
+    const still = keep.get<Computer>("computer");
+    if (still?.id !== computer.id || still.ended) return "ended";
+    if (got.status === 304 && before) { keep.set(name, { ...before, at: now() }); return undefined; }
+    const list = got.status === 200 ? listOf(got.data, now(), got.etag) : null;
+    if (!list) return "later";
+    keep.set(name, list);
+    if (name === "due") for (const id of Object.keys(settled)) delete this.settled[id];
+    return undefined;
+  }
+
+  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; }
 
   // To the computer that lets this phone in
 
@@ -272,7 +336,7 @@ export class Phone {
   private async end({ id, place }: Computer): Promise<Trouble> {
     const { keep, secrets } = this.world, computer = keep.get<Computer>("computer");
     if (computer?.id === id && !computer.ended) {
-      keep.set("computer", { ...computer, ended: true }); keep.set("due", undefined);
+      keep.set("computer", { ...computer, ended: true }); this.forgetLists();
       this.refresh();
       await secrets.delete(place);
     }
@@ -287,17 +351,18 @@ export class Phone {
     } catch { /* The next time. */ }
   }
 
-  private know(id: string | undefined, may: string[]) {
+  private know(id: string | undefined, rights: { may: string[]; knows?: string[] }) {
     const { keep } = this.world, computer = keep.get<Computer>("computer");
     if (computer?.id !== id || !computer) return;
-    keep.set("computer", { ...computer, may });
+    keep.set("computer", { ...computer, ...rights });
     // What it may not see any more, it does not keep.
-    if (!may.includes("today")) keep.set("due", undefined);
+    for (const [right, list] of [["today", "due"], ["ahead", "ahead"]] as const) if (!rights.may.includes(right)) keep.set(list, undefined);
     this.refresh();
   }
 }
 
-const rightsOf = ({ may }: Record<string, unknown>) => Array.isArray(may) ? may.filter((right): right is string => typeof right === "string") : [];
+const listed = (list: unknown) => Array.isArray(list) ? list.filter((right): right is string => typeof right === "string") : undefined;
+const rightsOf = ({ may, knows }: Record<string, unknown>) => ({ may: listed(may) ?? [], knows: listed(knows) });
 
 /** SQLite ends a text at a zero, and solumd leaves it out too. */
 const plain = (text: string) => text.replaceAll("\0", "");

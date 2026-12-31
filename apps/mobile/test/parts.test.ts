@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 import { en } from "../../desktop/src/i18n/locales/en";
 import { readCode } from "../src/phone/code";
-import { dayIn, dueListOf, isOfToday, timeOf, type DueList } from "../src/phone/due";
+import { aheadListOf, dayIn, daysAhead, dueListOf, isOfToday, timeOf, type AheadItem, type DueList } from "../src/phone/due";
 import { ask, Unreachable, type Fetch } from "../src/phone/requests";
 import { noteOf } from "../src/phone/shared";
 
@@ -37,6 +37,23 @@ describe("what is due", () => {
   it("takes only what it knows, and says that there is more", () => {
     expect(dueListOf({ day: "2030-01-02", timeZone: "UTC", items: [{ id: "1", type: "task", title: "a", overdue: true }, { id: "2", type: "of later", title: "b" }, null], more: false }, 5)).toMatchObject({ items: [{ id: "1" }], more: true, at: 5 });
     expect([dueListOf({}, 1), dueListOf({ day: "today", timeZone: "UTC", items: [] }, 1)]).toEqual([null, null]);
+  });
+});
+
+describe("the next two weeks", () => {
+  const item = (id: string, more: Partial<AheadItem>): AheadItem => ({ id, type: "event", title: id, allDay: false, done: false, ...more });
+  const shown = (items: AheadItem[], zone = "Asia/Seoul", now = "2030-01-02T12:00:00+09:00") => daysAhead({ until: "2030-01-15T15:00:00Z", items, more: false, at: 0 }, zone, Date.parse(now)).map(({ day, items }) => [day, items.map(({ id, at }) => (at ? `${id} ${at}` : id))]);
+  it("stand under their day, a whole day everywhere under the same one and a moment in the zone of the phone", () => {
+    const items = [item("today", { startAt: "2030-01-02T20:00:00+09:00" }), item("done", { type: "task", dueAt: "2030-01-04", allDay: true, done: true }), item("task", { type: "task", dueAt: "2030-01-05", allDay: true }), item("early", { startAt: "2030-01-05T00:30:00+09:00" })];
+    expect(shown(items)).toEqual([["2030-01-05", ["task", "early 2030-01-05T00:30:00+09:00"]]]);
+    expect(shown(items, "Europe/London")).toEqual([["2030-01-04", ["early 2030-01-05T00:30:00+09:00"]], ["2030-01-05", ["task"]]]);
+  });
+  it("have under tomorrow what has begun before and goes on, and not what ends at midnight", () => {
+    expect(shown([item("trip", { allDay: true, startAt: "2030-01-01", endAt: "2030-01-04" }), item("over", { allDay: true, startAt: "2030-01-01", endAt: "2030-01-02" }), item("party", { startAt: "2030-01-02T20:00:00+09:00", endAt: "2030-01-03T02:00:00+09:00" }), item("late", { startAt: "2030-01-02T20:00:00+09:00", endAt: "2030-01-03T00:00:00+09:00" })])).toEqual([["2030-01-03", ["trip", "party"]]]);
+  });
+  it("take only what is known", () => {
+    expect(aheadListOf({ until: "2030-01-15T15:00:00Z", items: [item("a", { startAt: "2030-01-05" }), item("without", {}), { id: 1 }], more: false }, 3)).toMatchObject({ items: [{ id: "a" }], more: true, at: 3 });
+    expect([aheadListOf({}, 1), aheadListOf({ until: "soon", items: [] }, 1)]).toEqual([null, null]);
   });
 });
 

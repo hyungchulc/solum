@@ -28,6 +28,17 @@ export function Button({ label, onPress, main, bad, disabled, hint }: { label: s
   );
 }
 
+/** A box to tick, with its words. All of it can be pressed. */
+export function Check({ label, checked, onPress, children }: { label: string; checked: boolean; onPress(): void; children: ReactNode }) {
+  const colors = useColors();
+  return (
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} onPress={onPress} style={({ pressed }) => [styles.check, { opacity: pressed ? 0.7 : 1 }]}>
+      <View style={[styles.tick, { borderColor: checked ? colors.accent : colors.second, backgroundColor: checked ? colors.accent : "transparent" }]}>{checked && <Text style={[styles.mark, { color: colors.onAccent }]}>✓</Text>}</View>
+      <View style={styles.grow}>{children}</View>
+    </Pressable>
+  );
+}
+
 export function Field(props: TextInputProps) {
   const colors = useColors(), look = useMemo(() => ({ color: colors.label, borderColor: colors.line, backgroundColor: colors.canvas }), [colors]);
   return <TextInput placeholderTextColor={colors.second} textAlignVertical="top" {...props} style={[styles.field, look, props.style]} />;
@@ -46,6 +57,10 @@ const styles = StyleSheet.create({
   bad: { fontSize: 14, lineHeight: 20 },
   button: { minHeight: 44, minWidth: 44, borderRadius: 7, paddingHorizontal: 16, paddingVertical: 10, alignItems: "center", justifyContent: "center" },
   buttonText: { fontSize: 16, fontWeight: "500", textAlign: "center" },
+  check: { flexDirection: "row", gap: 12, minHeight: 44, alignItems: "flex-start" },
+  tick: { width: 24, height: 24, borderWidth: 2, borderRadius: 7, alignItems: "center", justifyContent: "center" },
+  mark: { fontSize: 15, lineHeight: 19, fontWeight: "700" },
+  grow: { flex: 1, gap: 2 },
   field: { borderWidth: 1, borderRadius: 7, padding: 12, fontSize: 16, minHeight: 44 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });

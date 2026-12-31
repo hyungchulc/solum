@@ -35,6 +35,13 @@ export function NewNote({ state, texts }: { state: PhoneState; texts: Texts }) {
   );
 }
 
+const OFF: Record<Right, MessageKey> = {
+  note: "Writing notes is switched off for this phone on your computer.",
+  today: "Seeing what is due is switched off for this phone on your computer.",
+  done: "Checking tasks off is switched off for this phone on your computer.",
+  ahead: "Seeing the next two weeks is switched off for this phone on your computer.",
+};
+
 /** The question for a right that was switched off at the computer. */
 export function Missing({ right, texts: { t } }: { right: Right; texts: Texts }) {
   const [said, setSaid] = useState<MessageKey>(), [busy, setBusy] = useState(false);
@@ -45,7 +52,7 @@ export function Missing({ right, texts: { t } }: { right: Right; texts: Texts })
     setSaid(answer === "asked" ? "Now say yes on your computer." : answer === "lately" ? "You were asked about this on your computer less than an hour ago. You can switch it on there yourself." : answer === "unreachable" || answer === "later" ? TROUBLE[answer] : undefined);
   };
   return <>
-    <Words look="warning">{t(right === "note" ? "Writing notes is switched off for this phone on your computer." : "Seeing what is due is switched off for this phone on your computer.")}</Words>
+    <Words look="warning">{t(OFF[right])}</Words>
     {said && <Words look="small" live>{t(said)}</Words>}
     <Row><Button label={t("Ask for it")} disabled={busy} onPress={() => void ask()} /></Row>
   </>;

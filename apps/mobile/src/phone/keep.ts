@@ -13,6 +13,9 @@ export interface WaitingNote {
   refused?: boolean;
 }
 
+/** A task that was checked off here, or taken back, and that the computer has not answered yet. */
+export interface WaitingCheck { key: string; id: string; done: boolean; at: number; sentAs?: string }
+
 /**
  * All that the app keeps, except the token. Each change is on the disk before anything goes out, so that closing the app, an empty
  * battery or a restart lose no note.
@@ -21,6 +24,7 @@ export class Keep {
   constructor(private readonly sql: Sql) {
     sql.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, text TEXT NOT NULL, written_at INTEGER NOT NULL, sent_as TEXT, refused INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS checks (key TEXT PRIMARY KEY, id TEXT NOT NULL, done INTEGER NOT NULL, at INTEGER NOT NULL, sent_as TEXT);
 CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   }
 
@@ -33,6 +37,14 @@ CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`
   sentAs(key: string, device: string | null) { this.sql.run("UPDATE notes SET sent_as = ? WHERE key = ?", device, key); }
   refuse(key: string) { this.sql.run("UPDATE notes SET refused = 1 WHERE key = ?", key); }
   drop(key: string) { this.sql.run("DELETE FROM notes WHERE key = ?", key); }
+
+  /** In the order in which they were made, because the last one counts. */
+  checks(): WaitingCheck[] {
+    return this.sql.all("SELECT * FROM checks ORDER BY rowid").map(({ key, id, done, at, sent_as }) => ({ key: key as string, id: id as string, done: !!done, at: at as number, ...(sent_as != null && { sentAs: sent_as as string }) }));
+  }
+  addCheck({ key, id, done, at }: WaitingCheck) { this.sql.run("INSERT INTO checks (key, id, done, at) VALUES (?, ?, ?, ?)", key, id, done ? 1 : 0, at); }
+  checkSentAs(key: string, device: string) { this.sql.run("UPDATE checks SET sent_as = ? WHERE key = ?", device, key); }
+  dropCheck(key: string) { this.sql.run("DELETE FROM checks WHERE key = ?", key); }
 
   get<T>(name: string): T | undefined {
     const [row] = this.sql.all("SELECT value FROM things WHERE name = ?", name);

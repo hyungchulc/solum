@@ -31,3 +31,39 @@ export function timeOf({ dueAt, startAt }: DueItem, list: DueList): { at?: strin
   const day = dayIn(list.timeZone, moment);
   return { at: new Date(moment).toISOString(), ...(day !== list.day && { another: day }) };
 }
+
+export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; done: boolean; lastRead?: string }
+/** The next two weeks. Nothing is said about what begins at `until` or later. */
+export interface AheadList { until: string; items: AheadItem[]; more: boolean; at: number; etag?: string }
+
+export function aheadListOf(data: Record<string, unknown>, at: number, etag?: string): AheadList | null {
+  const { until, items, more } = data;
+  if (typeof until !== "string" || Number.isNaN(Date.parse(until)) || !Array.isArray(items)) return null;
+  const known = items.filter((item): item is AheadItem => !!item && typeof item.id === "string" && typeof item.title === "string" && typeof (item.dueAt ?? item.startAt) === "string" && (item.type === "task" || item.type === "event"));
+  return { until, items: known, more: more === true || known.length < items.length, at, ...(etag && { etag }) };
+}
+
+const nextDay = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * What comes after today, by the day on which it begins. A whole day is the same day everywhere, and a moment is in the zone of the
+ * phone. What has begun before and still goes on tomorrow stands under tomorrow. What was done is left out.
+ */
+export function daysAhead({ items }: AheadList, timeZone: string, now: number): { day: string; items: (AheadItem & { at?: string })[] }[] {
+  const tomorrow = nextDay(dayIn(timeZone, now)), days = new Map<string, (AheadItem & { at?: string })[]>();
+  for (const item of items) {
+    if (item.done) continue;
+    const from = item.startAt && item.type === "event" ? item.startAt : item.dueAt ?? item.startAt!, dayOf = (when: string) => (item.allDay || !when.includes("T") ? when.slice(0, 10) : dayIn(timeZone, Date.parse(when)));
+    const begins = dayOf(from), day = begins >= tomorrow ? begins : item.endAt && dayOf(item.endAt) >= tomorrow && !(!item.allDay && Date.parse(item.endAt) <= startOf(tomorrow, timeZone, now)) ? tomorrow : undefined;
+    if (!day) continue;
+    days.set(day, [...days.get(day) ?? [], { ...item, ...(!item.allDay && begins === day && { at: from }) }]);
+  }
+  return [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, items]) => ({ day, items }));
+}
+
+/** The first moment of a day near now. In steps of a quarter of an hour, because no zone changes its clock by less. */
+function startOf(day: string, timeZone: string, now: number): number {
+  let at = Math.ceil(now / 900_000) * 900_000;
+  while (dayIn(timeZone, at) < day) at += 900_000;
+  return at;
+}
