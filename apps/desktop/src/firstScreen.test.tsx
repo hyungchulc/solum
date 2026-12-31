@@ -108,7 +108,8 @@ describe('the first screen', () => {
     act(() => initializeI18n().setPreference('en'))
   })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
-  const open = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Dashboard', level: 1 }) }
+  // The parts of the first screen are drawn once solumd has answered, or here once the read of the layout has failed and every part is there.
+  const open = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Dashboard', level: 1 }); await screen.findByRole('region', { name: 'Connections' }) }
   const card = (name: string) => within(screen.getByRole('region', { name }))
   const launcher = () => screen.queryByRole('button', { name: 'Ask Solum' })
   const field = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })

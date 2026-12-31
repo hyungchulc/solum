@@ -7,9 +7,9 @@ import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelLimit
 import App from './App'
 import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
-import { CompactUsage, compactQuotaState } from './components/CompactUsage'
+import { CompactUsage, compactQuotaState, quotaReadings } from './components/CompactUsage'
 import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
-import type { QuotaRow } from '../../../packages/core/src/models/quotaStatus'
+import type { QuotaRow, QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { formatMoment, initializeI18n, translate } from './i18n'
@@ -256,6 +256,25 @@ describe('limits that programs report',()=>{
     expect(groups.map(item=>[item.name,item.windows.map(x=>x.window)])).toEqual([['A',['five_hour','seven_day']],['B',['seven_day']]])
   })
 
+  it('shows the newest number of a window, whether it came with an answer or with a check',()=>{
+    const row=(usedPct:number,minutes:number,more={})=>limit({usedPct,at:at(-minutes),...more})
+    const status=(...readings:ReturnType<typeof row>[])=>({model:'claude',at:at(-5),signedIn:true,supported:true,readings})
+    expect(quotaReadings([row(40,1)],status(row(30,5)))).toMatchObject([{usedPct:40}])
+    expect(quotaReadings([row(20,9)],status(row(30,5)))).toMatchObject([{usedPct:30}])
+    // The groups of Antigravity stay apart, and a report without a number is no newer one.
+    expect(quotaReadings([row(40,1)],status(row(30,5,{group:'A'}),row(10,5,{group:'B'})))).toMatchObject([{usedPct:30},{usedPct:10}])
+    expect(quotaReadings([row(0,1,{usedPct:undefined})],status(row(30,5)))).toMatchObject([{usedPct:30}])
+    expect(quotaReadings([row(40,1)],{...status(),signedIn:false})).toEqual([])
+  })
+
+  it('asks for the order of Quota again after a check, so that it goes by the same numbers',async()=>{
+    const view=(asked?:string)=><UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[{model:'claude',at:at(0),signedIn:asked?true:null,supported:true,readings:[],...(asked&&{asked})}]}/>
+    const data=fixture(), {rerender}=render(view())
+    await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(1))
+    rerender(view()); expect(api.usage).toHaveBeenCalledTimes(1)
+    rerender(view(at(0))); await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2))
+  })
+
   it('shows primary quotas without waiting for historical usage and never revives a failed checked account reading',async()=>{
     const data=fixture(), now=at(0)
     data.limits=[limit({usedPct:20,at:now}),limit({model:'codex',usedPct:30,at:now})]
@@ -269,6 +288,39 @@ describe('limits that programs report',()=>{
     expect(quotas.getByText('Not signed in')).toBeTruthy();expect(quotas.getByText('No quota reported')).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'})).toBeTruthy()
     expect(screen.getByText('Loading usage…')).toBeTruthy()
+  })
+
+  it('says used up, signed out, check failed and no number in four ways and in each language, and names the billing period',async()=>{
+    const data=fixture(),now=at(0),resetsAt=at(50*HOUR)
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',command:'agy',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',command:'grok',available:false,installed:true,note:''},{id:'cursor-agent',name:'Cursor',kind:'cli',command:'cursor-agent',available:false,note:''})
+    vi.mocked(api.usage).mockResolvedValue(report())
+    const row=(model:string,usedPct:number):QuotaRow=>({...limit({model,window:'billing_period',usedPct,resetsAt,at:now})})
+    const status=(model:string,values:Partial<QuotaStatus>={}):QuotaStatus=>({model,at:now,signedIn:true,supported:true,readings:[],...values})
+    const live=[status('claude',{signedIn:true,supported:false,failed:true}),status('codex',{signedIn:false}),status('agy'),status('grok',{readings:[row('grok',100)]}),status('cursor-agent',{readings:[row('cursor-agent',63)]})]
+    for(const [language,texts] of Object.entries({
+      en:{claude:'The check failed',codex:'Not signed in',agy:'No quota reported',grok:'Limit reached',period:'billing period limit',nothing:'Solum asks it for nothing but its usage.'},
+      ko:{claude:'확인하지 못했습니다',codex:translate('ko','Not signed in'),agy:translate('ko','No quota reported'),grok:translate('ko','Limit reached'),period:'결제 기간',nothing:'Solum은 여기에 사용량만 묻고 답변은 맡기지 않습니다.'},
+      ja:{claude:'確認できませんでした',codex:translate('ja','Not signed in'),agy:translate('ja','No quota reported'),grok:translate('ja','Limit reached'),period:'請求期間',nothing:'Solumはここに使用量だけを尋ね、回答は求めません。'},
+    })) {
+      act(()=>initializeI18n().setPreference(language as 'en'))
+      const {container}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={live}/>)
+      const card=(name:string)=>[...container.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent===name)!.textContent!
+      const said=[texts.claude,texts.codex,texts.agy,texts.grok]
+      expect(new Set(said).size).toBe(4)
+      for(const [index,name] of ['Claude','Codex','Gemini','Grok'].entries()) for(const text of said) expect(card(name).includes(text),`${language} ${name} ${text}`).toBe(text===said[index])
+      expect(card('Cursor')).toContain(texts.period);expect(card('Cursor')).toContain(formatMoment(language as 'en',resetsAt));expect(card('Cursor')).toContain('37%')
+      expect(card('Cursor')).toContain(texts.nothing);expect(card('Grok')).toContain(texts.nothing);expect(card('Claude')).not.toContain(texts.nothing)
+      expect(container.textContent).not.toMatch(/(?<!\d)0% /)
+      cleanup()
+    }
+    act(()=>initializeI18n().setPreference('en'))
+    const {container}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('cursor-agent',{grokBuild:true,readings:[row('cursor-agent',10)]})]}/>)
+    expect(container.textContent).toContain('Grok Build (cursor-agent)');expect(container.textContent).not.toContain('Cursor')
+    cleanup()
+    // An account of a program that answers nothing is no model, so it stands here only while there is something to say about it.
+    const {container:accounts}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('grok',{readings:[row('grok',10)]}),status('grok@1a2b3c4d',{name:'Work',readings:[row('grok@1a2b3c4d',25)]})]}/>)
+    const work=[...accounts.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent==='Grok (Work)')!
+    expect(work.textContent).toContain('75%');expect(work.textContent).toContain('Solum asks it for nothing but its usage.')
   })
 
   it('shows no bar for what nobody reported or what has started over since',async()=>{
