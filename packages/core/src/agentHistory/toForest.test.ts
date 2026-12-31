@@ -228,6 +228,19 @@ it("needs Solum as an agent there, and each yes is for that agent and that memor
   expect(lanes()).toEqual([]);
 });
 
+it("keeps a private word out also where the Finder has written it, before the yes and after it", async () => {
+  // A path that was dragged into the terminal has the letters of "은행" in parts.
+  appendFileSync(session("-app", "s2"), said("s2", "u9", "2026-12-05T09:00:00.000Z", "user", `Read ${"은행/통장 사본.txt".normalize("NFD")} for me`));
+  const receipt = await start();
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["은행"] } });
+  await make(receipt);
+  expect(lanes().map(({ text }) => text.normalize("NFC")).join()).not.toContain("은행");
+  expect(lanes().length).toBeGreaterThan(3);
+  const shown = await look();
+  const { messages } = await historyMessages(db, hub, ask(), shown.receipt, join(home, "work", "app"), 0, computer);
+  expect(messages.map(({ text }) => text.normalize("NFC")).join()).not.toContain("은행");
+});
+
 it("holds nothing back for later than the user's word: incognito, a new private word, and the other kind of memory", async () => {
   const receipt = await start(), { receipt: other } = await look();
   beginIncognito(db, false);
