@@ -141,7 +141,7 @@ export interface TelemetryMetaInput {
   channel?: string;
   /** As `process.platform` names it: darwin, win32, linux; a normalized name is accepted too. */
   platform: string;
-  /** As `os.release()` gives it: anything else in it is dropped. */
+  /** The OS version as the computer reports it (macOS its product version such as 26.1, others `os.release()`): anything not dotted numbers is dropped. */
   release: string;
   /** As `process.arch` names it: arm64, x64, ... */
   arch: string;

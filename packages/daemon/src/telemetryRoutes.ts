@@ -1,4 +1,5 @@
 import os from "node:os";
+import { readFileSync } from "node:fs";
 import {
   chooseTelemetry, getSettings, LANGUAGES, languageFor, normalizeTelemetryMeta, resetTelemetryInstallId, TelemetryError,
   telemetryPreview, type TelemetryMeta,
@@ -43,8 +44,27 @@ export function telemetryMetaFor(ctx: SolumContext): TelemetryMeta {
   const setting = getSettings(ctx.db).general.language;
   const language = setting !== "system" && (LANGUAGES as readonly string[]).includes(setting) ? setting : languageFor(locale) ?? "en";
   return normalizeTelemetryMeta({
-    version: VERSION, channel: "stable", platform: process.platform, release: os.release(), arch: process.arch, language, locale,
+    version: VERSION, channel: "stable", platform: process.platform, release: osReleaseOf(), arch: process.arch, language, locale,
   });
+}
+
+const MAC_VERSION_PLIST = "/System/Library/CoreServices/SystemVersion.plist";
+/**
+ * The version of the operating system as people say it: on a Mac the product version from macOS itself (for example
+ * 26.1), because `os.release()` there is the Darwin kernel version (25.x). Everywhere else `os.release()`. When the
+ * plist cannot be read, the release is kept and the schema turns whatever it cannot use into `unknown`.
+ */
+export function osReleaseOf(
+  platform: NodeJS.Platform = process.platform,
+  release: string = os.release(),
+  read: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): string {
+  if (platform !== "darwin") return release;
+  try {
+    const found = /<key>ProductVersion<\/key>\s*<string>([0-9]+(?:\.[0-9]+){0,2})<\/string>/.exec(read(MAC_VERSION_PLIST));
+    if (found) return found[1]!;
+  } catch { /* No plist: the release stands, and is narrowed like any other. */ }
+  return release;
 }
 
 function previewOf(ctx: SolumContext) {

@@ -111,11 +111,20 @@ function mergeCrashes(existing: readonly TelemetryCrashSummary[], added: readonl
   return out.map((item, index) => [item, index] as const).sort(([a, ai], [b, bi]) => (a.day < b.day ? -1 : a.day > b.day ? 1 : ai - bi)).map(([item]) => item).slice(-TELEMETRY_MAX_CRASHES);
 }
 
-/** Stores the summaries locally (merged with what is there). Returns what the local store now holds. */
+/**
+ * Replaces the local crash summaries with exactly these, merged by what makes one crash the same; nothing that was
+ * stored before stays on its own. Returns what the local store now holds. Harvesting reads the same recovery logs
+ * again each time, so counting onto what is stored would count the same crash again for every opt-in (3 → 6 → 9);
+ * the summaries are therefore the logs as they are now, never an addition to an earlier copy. An empty list removes
+ * the file.
+ */
 export function storeTelemetryCrashes(workspaceDir: string, summaries: readonly TelemetryCrashSummary[]): TelemetryCrashSummary[] {
   const clean = summaries.map((item) => validateTelemetryCrash(item));
-  const merged = mergeCrashes(readTelemetryCrashes(workspaceDir), clean);
-  if (!merged.length) return merged;
+  const merged = mergeCrashes([], clean);
+  if (!merged.length) {
+    clearTelemetryCrashes(workspaceDir);
+    return merged;
+  }
   writeAtomic(crashFile(workspaceDir), merged.map((item) => JSON.stringify(item)).join("\n") + "\n");
   return merged;
 }

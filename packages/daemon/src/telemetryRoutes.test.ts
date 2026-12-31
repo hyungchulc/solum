@@ -6,6 +6,7 @@ import path from "node:path";
 import { TELEMETRY_CONSENT_KEY, TELEMETRY_PAYLOAD_KEYS, TELEMETRY_TERMS_VERSION, telemetryDir } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { osReleaseOf } from "./telemetryRoutes.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
@@ -92,18 +93,46 @@ describe("telemetry API (#170, Slice 1: local preview and consent, nothing sent)
     expect(existsSync(telemetryDir(workspaceDir))).toBe(false);
   });
 
-  it("ends the consent at once when the Settings switch is turned off through /api/settings", async () => {
+  it("ends the consent at once when the Settings switch is turned off through /api/settings, and clears the telemetry folder with it", async () => {
     expect((await call("PUT", "/api/telemetry/consent", { share: true, crash: false, termsVersion: TELEMETRY_TERMS_VERSION }, ASKED)).status).toBe(200);
     expect((await call("GET", "/api/telemetry")).data.allowed).toBe(true);
-    // The switch alone can be set through the existing settings route; it is not a consent, and turning it off ends one.
+    const folder = telemetryDir(workspaceDir);
+    const kept = path.join(folder, "install.json");
+    expect(existsSync(kept)).toBe(true);
+    // The switch alone can be set through the existing settings route; it is not a consent, and turning it off ends one
+    // and takes the install ID, the crash summaries and the send history with it.
     const patch = await call("PATCH", "/api/settings", { privacy: { telemetryShare: false } });
     expect(patch.status, JSON.stringify(patch.data)).toBe(200);
     expect(ctx.db.getSetting(TELEMETRY_CONSENT_KEY)).toBeNull();
+    expect(existsSync(folder)).toBe(false);
     const after = await call("GET", "/api/telemetry");
     expect(after.data).toMatchObject({ allowed: false, next: null, last: null, history: [], gate: { allowed: false, reason: "off" } });
     // Turning it on through /api/settings without the explicit consent record still builds no payload.
     expect((await call("PATCH", "/api/settings", { privacy: { telemetryShare: true } })).status).toBe(200);
     const switched = await call("GET", "/api/telemetry");
     expect(switched.data).toMatchObject({ allowed: false, next: null, gate: { allowed: false, reason: "not-consented" } });
+  });
+
+  it("clears the telemetry folder when the privacy settings are reset through /api/settings/reset", async () => {
+    expect((await call("PUT", "/api/telemetry/consent", { share: true, crash: true, termsVersion: TELEMETRY_TERMS_VERSION }, ASKED)).status).toBe(200);
+    expect(existsSync(path.join(telemetryDir(workspaceDir), "install.json"))).toBe(true);
+    const reset = await call("POST", "/api/settings/reset", { section: "privacy" });
+    expect(reset.status, JSON.stringify(reset.data)).toBe(200);
+    expect(reset.data.settings.privacy.telemetryShare).toBe(false);
+    expect(ctx.db.getSetting(TELEMETRY_CONSENT_KEY)).toBeNull();
+    expect(existsSync(telemetryDir(workspaceDir))).toBe(false);
+  });
+
+  it("reports the macOS product version as osVersion instead of the Darwin kernel version", () => {
+    const plist = (version: string) => `<?xml version="1.0" encoding="UTF-8"?><plist><dict>\n<key>ProductName</key><string>macOS</string>\n<key>ProductVersion</key>\n<string>${version}</string>\n<key>BuildVersion</key><string>25A1</string>\n</dict></plist>`;
+    expect(osReleaseOf("darwin", "25.2.0", () => plist("26.1"))).toBe("26.1");
+    expect(osReleaseOf("darwin", "25.2.0", () => plist("15.7.1"))).toBe("15.7.1");
+    // A plist that cannot be read, or has no usable version, keeps the release; anything unusable becomes unknown later.
+    expect(osReleaseOf("darwin", "25.2.0", () => { throw new Error("missing"); })).toBe("25.2.0");
+    expect(osReleaseOf("darwin", "25.2.0", () => plist("26.1 beta"))).toBe("25.2.0");
+    expect(osReleaseOf("darwin", "25.2.0", () => plist("26.1<"))).toBe("25.2.0");
+    // Every other system reports its own release.
+    expect(osReleaseOf("linux", "6.8.0-45-generic", () => plist("26.1"))).toBe("6.8.0-45-generic");
+    expect(osReleaseOf("win32", "10.0.22631")).toBe("10.0.22631");
   });
 });

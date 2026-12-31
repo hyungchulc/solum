@@ -220,8 +220,13 @@ describe("telemetry local storage and revocation", () => {
       { day: "2026-12-31", errorType: "Error", where: "node", count: 5, fatal: true, version: "0.1.0" },
     ]);
     expect(JSON.stringify(readTelemetryCrashes(workspaceDir))).not.toMatch(/Users|Ada|Example/);
-    // Harvesting again merges the same crashes into their counts instead of doubling the list.
-    expect(harvestLocalCrashes(workspaceDir)).toHaveLength(2);
+    // Harvesting again reads the same logs again: the same crashes stay as they are, never counted a second time.
+    expect(harvestLocalCrashes(workspaceDir)).toEqual(harvested);
+    expect(harvestLocalCrashes(workspaceDir)).toEqual(harvested);
+    // And the same yes given three times counts each crash once, not once more for every yes (3 → 6 → 9 was the bug).
+    optIn({ crash: true }); optIn({ crash: true }); optIn({ crash: true });
+    expect(readTelemetryCrashes(workspaceDir)).toEqual(harvested);
+    expect(previewAt().next!.crashes).toEqual(harvested);
     clearTelemetryCrashes(workspaceDir);
     expect(readTelemetryCrashes(workspaceDir)).toEqual([]);
     clearTelemetryHistory(workspaceDir);
