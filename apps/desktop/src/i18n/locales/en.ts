@@ -1843,6 +1843,7 @@ export const en = {
   "{count} files go to {model}": "{count} files go to {model}",
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.",
+  "Tools can be used": "Tools can be used",
   "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it.": "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it.",
   "Copying pages out of a connected Agent Memory Forest is not supported yet.": "Copying pages out of a connected Agent Memory Forest is not supported yet.",
   "Page changed since proposal": "Page changed since proposal",

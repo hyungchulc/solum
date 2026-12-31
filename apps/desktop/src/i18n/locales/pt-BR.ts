@@ -6970,4 +6970,5 @@ export const ptBR: LoadedTexts = {
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "Após uma parada normal, o Solum tenta transcrever e resumir somente neste computador, se o reconhecimento de fala local for permitido.",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "Escolha se a barra lateral mostra o pequeno indicador. O limite mensal, quando ele avisa e o dia em que recomeça ficam em Modelos.",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "As mensagens anteriores deste chat vão junto com a sua, exceto as que você manteve neste computador.",
+  "Tools can be used": "Ferramentas podem ser usadas",
 }

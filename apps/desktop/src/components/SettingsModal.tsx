@@ -363,11 +363,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   function numberWithSwitch({ id, switchLabel, fieldLabel, hint, value, onValue, range, onChange }: {
     id: string; switchLabel: MessageKey; fieldLabel: MessageKey; hint?: MessageKey; value: number; onValue: number; range?: readonly [number, number]; onChange: (value: number) => Promise<boolean>
   }) {
+    // The switch keeps the id that what controls it points to, so a link to this setting lands on a control that is always there.
     return <>
-      <Row label={t(switchLabel)} id={id+'-switch'} hint={hint && t(hint)}>
-        <button id={id+'-switch'} type="button" role="switch" className="mac-switch" aria-label={t(switchLabel)} aria-checked={value>0} disabled={busy} onClick={()=>void onChange(value>0?0:onValue)}><span/></button>
+      <Row label={t(switchLabel)} id={id} hint={hint && t(hint)}>
+        <button id={id} type="button" role="switch" className="mac-switch" aria-label={t(switchLabel)} aria-checked={value>0} disabled={busy} onClick={()=>void onChange(value>0?0:onValue)}><span/></button>
       </Row>
-      {value>0&&<Row label={t(fieldLabel)} id={id}><ValueInput id={id} disabled={busy} label={t(fieldLabel)} value={value} min={range?.[0]} max={range?.[1]} onChange={next=>onChange(Number(next))}/></Row>}
+      {value>0&&<Row label={t(fieldLabel)} id={id+'-value'}><ValueInput id={id+'-value'} disabled={busy} label={t(fieldLabel)} value={value} min={range?.[0]} max={range?.[1]} onChange={next=>onChange(Number(next))}/></Row>}
     </>
   }
   /** 0 means at its time, so the choices say what the number means. */

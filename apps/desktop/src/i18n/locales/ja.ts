@@ -1809,6 +1809,7 @@ export const ja = {
   "{count} files go to {model}": "{count} 個のファイルが {model} に送られます",
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "通常どおり停止すると、Solum はローカル音声認識が許可されていれば、このコンピューターだけで文字起こしと要約を試みます。",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "サイドバーに小さな表示を出すか選びます。月の上限、警告するとき、再び始まる日は「モデル」にあります。",
+  "Tools can be used": "ツールを使えます",
   "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it.": "接続した Agent Memory Forest は、Solum では読み取り専用です。書き込むのはそのメモリ自身のエージェントです。",
   "Copying pages out of a connected Agent Memory Forest is not supported yet.": "接続した Agent Memory Forest からのページのコピーには、まだ対応していません。",
   "Page changed since proposal": "提案のあとにページが変わりました",

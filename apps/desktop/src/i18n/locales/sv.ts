@@ -6939,4 +6939,5 @@ export const sv: LoadedTexts = {
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "Efter en vanlig Stop försöker Solum transkribera och sammanfatta bara på den här datorn, om lokal taligenkänning är tillåten.",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "Välj om sidofältet visar den lilla mätaren. Månadsgränsen, när den varnar och dagen den börjar om finns i Modeller.",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "Tidigare meddelanden i chatten följer med ditt, utom de som du behöll på den här datorn.",
+  "Tools can be used": "Verktyg kan användas",
 }

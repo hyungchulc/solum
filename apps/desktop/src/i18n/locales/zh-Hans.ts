@@ -6971,4 +6971,5 @@ export const zhHans: LoadedTexts = {
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "正常停止后，如果允许本地语音识别，Solum 只会在这台电脑上转写和总结。",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "选择边栏是否显示小型用量指示。每月限额、何时提醒以及重新计算的日期在“模型”中设置。",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "此对话之前的消息会与你的消息一同发送，但你设为只留在这台电脑上的除外。",
+  "Tools can be used": "可以使用工具",
 }

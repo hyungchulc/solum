@@ -1844,6 +1844,7 @@ export const ko = {
   "{count} files go to {model}": "파일 {count}개가 {model}(으)로 갑니다",
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "평소처럼 중지하면 Solum은 로컬 음성 인식이 허용된 경우 이 컴퓨터에서만 받아쓰기와 요약을 시도합니다.",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "사이드바에 작은 사용량 표시를 둘지 고릅니다. 월 한도와 경고 시점, 다시 시작하는 날은 모델에 있습니다.",
+  "Tools can be used": "도구를 사용할 수 있음",
   "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it.": "연결된 Agent Memory Forest는 Solum에서 읽기만 할 수 있습니다. 쓰기는 그 메모리의 에이전트가 합니다.",
   "Copying pages out of a connected Agent Memory Forest is not supported yet.": "연결된 Agent Memory Forest의 페이지를 복사하는 기능은 아직 없습니다.",
   "Page changed since proposal": "제안 뒤에 페이지가 바뀌었습니다",

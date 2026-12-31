@@ -194,6 +194,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     ...(!localModel&&withheld?[t('Without earlier messages')]:[]),
     ...(pictures.length?[t('With a picture of your screen')]:[]),
     ...(otherFiles.length?[otherFiles.length===1?t('1 file goes to {model}',{model:modelName(model)}):t('{count} files go to {model}',{count:otherFiles.length,model:modelName(model)})]:[]),
+    ...(tools&&!localModel?[t('Tools can be used')]:[]),
   ]
   return <div className="home-view" hidden={!visible}>
       {!empty && <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" className="chat-thread">

@@ -6970,4 +6970,5 @@ export const es: LoadedTexts = {
   "After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.": "Tras una detención normal, Solum intenta transcribir y resumir solo en este equipo, si se permite el reconocimiento de voz local.",
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "Elige si la barra lateral muestra el indicador pequeño. El límite mensual, cuándo avisa y el día en que vuelve a empezar están en Modelos.",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "Con tu mensaje se envían los mensajes anteriores de este chat, salvo los que conservaste en este equipo.",
+  "Tools can be used": "Se pueden usar herramientas",
 }
