@@ -257,7 +257,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "brief_items",
-  "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "disk_space", "due_told",
+  "search_docs", "search_index", "search_pending", "memory_vectors", "meaning_embeddings", "meaning_items", "meaning_builds", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "disk_space", "due_told",
   "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // Who has written to a messenger without being answered, until the user has said yes or no: a question of Solum, not something of the user's.
   "channel_others",
