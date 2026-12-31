@@ -458,8 +458,8 @@ const TOOLS: Record<string, Tool> = {
     run: async (_args, ctx) => {
       // The run of a brief names what was due.
       const view = new AgentView(ctx.db), answer = view.texts({
-        jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own" && type !== "app_plugin"),
-        runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own" && jobType !== "app_plugin").slice(0, 20),
+        jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own" && type !== "app_plugin").map(({ lastProblems: _, ...job }) => job),
+        runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own" && jobType !== "app_plugin").slice(0, 20).map(({ problems: _, ...run }) => run),
       });
       return { ...answer, ...view.said };
     },

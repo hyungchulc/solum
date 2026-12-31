@@ -1439,6 +1439,13 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
     expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
+    // The packaged app sets that variable itself, so it says what it does instead.
+    expect(screen.getByText(/SOLUM_WORKSPACE_DIR/)).toBeTruthy()
+    vi.stubEnv('DEV',false);vi.stubGlobal('__TAURI_INTERNALS__',{})
+    try{
+      fireEvent.click(screen.getByRole('button',{name:'Back'}));fireEvent.click(screen.getByRole('button',{name:'Next'}))
+      expect(screen.queryByText(/SOLUM_WORKSPACE_DIR/)).toBeNull();expect(screen.getByText(/^The app always keeps its workspace in this folder\./)).toBeTruthy()
+    }finally{vi.unstubAllEnvs();vi.unstubAllGlobals()}
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Setup completion could not be verified. Try again.')
     expect(screen.queryByRole('navigation')).toBeNull()
@@ -1869,7 +1876,8 @@ describe('runtime localization', () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...data, workspaceFilesystem: { kind: 'synced', reason: 'Dropbox', warning: 'Warning: the workspace is in Dropbox, which a sync service keeps in sync.' } })
     render(h(App))
     await screen.findByRole('heading', { name: 'Home' })
-    expect(screen.getByRole('alert').textContent).toContain('Warning: the workspace is in Dropbox')
+    expect(screen.getByRole('alert').textContent).toMatch(/sync service keeps in sync \(Dropbox\).*Move it to a folder/)
+    act(()=>initializeI18n().setPreference('ko')); expect(screen.getByRole('alert').textContent).toMatch(/동기화 서비스.*Dropbox.*옮기세요/); act(()=>initializeI18n().setPreference('en'))
     cleanup()
     vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...data, workspaceFilesystem: { kind: 'local', reason: 'local filesystem' } })
     render(h(App))

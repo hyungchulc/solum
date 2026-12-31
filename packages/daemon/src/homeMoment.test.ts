@@ -25,7 +25,7 @@ const call = async (method: string, path: string, body?: unknown, headers: Recor
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, data: await response.json() as { attachment: AttachmentMeta; picture?: AttachmentMeta; error?: string } };
 };
-const capture = (body: string, properties: Record<string, unknown> = { app: "Browser" }) =>
+const capture = (body: string, properties: Record<string, unknown> = { appName: "Browser" }) =>
   ctx.db.createRecord({ type: "capture", title: "Invented page", body, properties, provenance: "user_direct", startAt: "2026-12-30T05:00:00.000Z" });
 
 it("gives the text of a moment as a file for the shared draft, which outlives the capture", async () => {

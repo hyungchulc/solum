@@ -171,6 +171,20 @@ it("has a repeating event only for a window, moves that window on, and does not 
   expect([records()[0]!.startAt, records()[0]!.id, moved.startAt, first.includes(moved.id), trash()]).toEqual(["2026-02-01T01:00:00.000Z", first[0], "2026-03-21T06:00:00.000Z", true, [["Standup", "calendar"]]]);
 });
 
+it("goes on taking events of a busy calendar after years, when 10,000 of them are long over", async () => {
+  fake.put("a.ics", calendar(ics("a", "Today")));
+  const id = await connect(), of = calendars.get(id)!.calendars[0]!.id;
+  const note = db.sqlite.prepare("INSERT INTO calendar_events (calendar_id, uid, day, href, record_id, starts, seen) VALUES (?, ?, '', '/c/work/old.ics', ?, ?, '{}')");
+  const fill = (name: string, starts: number) => db.transaction(() => { for (let i = 0; i < 10_000; i++) note.run(of, name + i, name + i, starts); });
+  fill("old", now - 200 * 86_400_000);
+  fake.put("b.ics", calendar(ics("b", "New")));
+  expect([(await again(id)).calendars[0]!.unread, titles()]).toEqual([0, ["New", "Today"]]);
+  // So many of now are still more than a calendar brings, and that is said.
+  fill("more", now);
+  fake.put("c.ics", calendar(ics("c", "One too many")));
+  expect([(await again(id)).calendars[0]!.unreadNames, titles()]).toEqual([[{ title: "One too many", date: "2026-03-10" }], ["New", "Today"]]);
+});
+
 it("keeps the record of an event that begins to repeat", async () => {
   fake.put("a.ics", calendar(ics("a", "Lesson")));
   const id = await connect(), record = records()[0]!.id;
@@ -240,6 +254,22 @@ it("changes nothing when a server fails, waits longer each time, and does not kn
   await calendars.renew(id, { password: PASSWORD }, signal);
   await calendars.sync(id);
   expect([calendars.get(id)!.problem, titles(), readdirSync(join(dir, "credentials-calendar")).length]).toEqual([undefined, ["a2", "b"], 1]);
+});
+
+it("reads on when the clock was a year ahead for a while", async () => {
+  fake.put("a.ics", calendar(ics("a", "a")));
+  const id = await connect(), right = now;
+  now += 365 * 86_400_000;
+  await calendars.sync(id);
+  now = right + 60_000;
+  fake.put("b.ics", calendar(ics("b", "b")));
+  await calendars.runDue();
+  expect([titles(), Date.parse(calendars.get(id)!.nextAt!) - now]).toEqual([["a", "b"], 15 * 60_000]);
+  // A server that asks for a whole day has it.
+  fake.answer = (_key, _body, res) => !!res.writeHead(503, { "Retry-After": "86400" }).end();
+  await again(id); fake.asked = [];
+  await calendars.runDue();
+  expect(fake.asked).toEqual([]);
 });
 
 it("reads nothing by itself while Solum is incognito, and catches up afterwards", async () => {

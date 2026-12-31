@@ -225,7 +225,9 @@ describe('command palette in the app', () => {
     await openPalette()
     fireEvent.change(input(),{target:{value:'quarterly budget'}})
     fireEvent.keyDown(input(),{key:'Enter',metaKey:true})
-    expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('')
+    // It opens all results, and leaves the message of Home alone.
+    await screen.findByRole('heading',{name:'Search',level:1})
+    expect((screen.getByRole('textbox',{name:'Message Solum',hidden:true}) as HTMLTextAreaElement).value).toBe('')
     expect(chat).not.toHaveBeenCalled()
   })
 

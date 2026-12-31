@@ -1,15 +1,17 @@
 # Your phone and other devices
 
-The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. A first [app for iPhone and Android](../apps/mobile/README.md) uses the rights `note` and `today`. It is in no store yet. A program of your own can use all of it.
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. A first [app for iPhone and Android](../apps/mobile/README.md) uses all of these rights, each only when you give it. It is in no store yet. A program of your own can use all of it.
 
-**Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
+There are two ways in, and a device that is paired can use both: a private https address, in practice with Tailscale, and [the network at home](#in-the-network-at-home) without it.
+
+**Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP and real TLS on one computer.
 
 ## Pairing
 
 Everything is in **Connections → Your phone and other devices**. It is off until you turn it on.
 
 1. **Let devices in.** Solum then listens on another port of this computer, 47824 unless you choose another one, for programs on this computer only.
-2. **Lead a private https address there**, one that only your own devices reach. With Tailscale: `tailscale serve --bg --https=9443 http://127.0.0.1:47824`. The port 9443 is on purpose: Tailscale Funnel, which is public, can use only 443, 8443 and 10000. Solum starts nothing of this itself, and does not check who can reach the address.
+2. **Either switch on [In my home network, without Tailscale](#in-the-network-at-home)**, and go on with step 4. **Or lead a private https address there**, one that only your own devices reach. With Tailscale: `tailscale serve --bg --https=9443 http://127.0.0.1:47824`. The port 9443 is on purpose: Tailscale Funnel, which is public, can use only 443, 8443 and 10000. Solum starts nothing of this itself, and does not check who can reach the address.
 3. **Give Solum the address**, such as `https://my-mac.tail1234.ts.net:9443`.
 4. **Pair a device** shows a code, as a QR code for the camera of the device and as text. It is good once and for 5 minutes. A new one ends the one before. Within a few seconds after it is used, over or replaced, both are gone from the screen.
 5. The device shows a **number of six digits**. Solum shows the name of the device, the same number, and what it wants to do with a switch for each. Switch off what it should not do. Say yes only when the numbers are the same. A device waits for 5 minutes.
@@ -17,6 +19,38 @@ Everything is in **Connections → Your phone and other devices**. It is off unt
 A device stays paired until you press **End**, there or under Security in the list of what is allowed. That counts at once, also for a request that is on its way.
 
 To take the address away again: `tailscale serve --https=9443 off`. Solum cannot do that for you, and the address stays when Solum is closed or removed.
+
+## In the network at home
+
+**In my home network, without Tailscale** is a switch of its own, off until you turn it on, and off again after a restore and when you close the door. Solum then takes the same requests with the same rights also from the network that this computer is in. Nobody opens a terminal, and nobody else is in between.
+
+**What it means:** everybody in this network can reach the door, and nobody comes in without your yes. A guest in your Wi-Fi can knock, and gets no more than "This needs a good token." Do not lead a port of your router to the door: with some routers the whole internet can then knock in the same way. From outside, use an address such as from Tailscale Serve.
+
+1. Solum shows the network, such as `192.168.1.0/24` with the router `192.168.1.1`. Your yes is for this one.
+2. It then listens with TLS on the private address of this computer in this network, on the same port as the door. Not on a public address, not on the one of a VPN or Tailscale, not in the network of a container, and with no other port of Solum. The page shows where, such as `192.168.1.23:47824`.
+3. **Pair a device** makes a code as before. It says how the device knows this computer, so it goes to no other one.
+
+**In another network it is closed** until you say yes there too. So a laptop in a café opens nothing. A notice says it, once for each network. Switching it off ends the yes for all of them. The key stays, so your devices know the computer again when you switch it on again.
+
+**How Solum knows a network:** by its numbers, its router, and the number of the router's network card. Many homes have the same `192.168.1.1`, and the card tells them apart. How far that goes:
+
+- It is no proof. Whoever knows the card of your router can build a network that looks the same. Then they can knock there, no more.
+- The system knows the card only after something has gone through the router, mostly within moments. While it is not known, the page says that the network could be taken for another one with the same numbers. As soon as it is known, your yes is for this router only. After a sleep, a restart or a new address, the door waits until it is known.
+- A new router is a new network, and so is another range of numbers. Then you say yes once more.
+- Solum looks at its addresses every 5 seconds, and at the router every minute. When you change from one Wi-Fi to another that has the same numbers and gives you the same address, up to a minute passes. After a sleep everybody is cut off, and nobody comes in before Solum has looked.
+- The name of the Wi-Fi is not used, because macOS gives it only with the permission for the location.
+
+**What does not work:** a network without a router, IPv6, several networks behind each other at home, and Wi-Fi where devices may not see each other, as in many hotels and guest networks. The device can then only say that it cannot reach the computer, and keep what it has to send.
+
+**What the system asks:**
+
+| System | What happens when Solum listens there |
+| --- | --- |
+| macOS | No question about the local network: [Apple](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) asks for that only when a program sends into it, and to listen and to answer is not that. So the app has no text for it (`NSLocalNetworkUsageDescription`). The firewall of macOS is off unless you have switched it on. Then it can ask whether `node` may take connections, because solumd runs in the Node.js inside Solum. [Signed apps](https://support.apple.com/guide/mac-help/change-firewall-preferences-on-mac-mh11783/mac) can be let through without a question. "Block all incoming connections" wins over everything |
+| Windows | The firewall [asks the first time](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules) and can say `node` or "Node.js". Allow it for private networks. After a no, or without the rights of an administrator, Windows makes a rule that blocks, and does not ask again until that rule is deleted |
+| Linux | Nothing asks. Where a firewall such as `ufw` or `firewalld` runs, the port has to be opened there, for example `sudo ufw allow from 192.168.1.0/24 to any port 47824 proto tcp` |
+
+**Not tried** on a real Mac, on Windows, with a real router or a real phone. On Linux it was tried once between two network namespaces with a router of their own: the pairing, a note, a new address, and another router with the same numbers.
 
 ## What a device can do
 
@@ -45,21 +79,45 @@ Every request goes to the address with its own `Host`, without `Origin` and with
 
 **The code** is this text: `solum://pair?v=1&address=<https address>&secret=<once>`. The QR code holds the same, as bytes in UTF-8. The app draws it itself (`apps/desktop/src/qrCode.ts`), so the code goes to no site and into no file. On a phone with the Solum app, its camera offers to open the code there. The app then asks before it sends anything, because any page can have such a link.
 
+**The network at home** is in the code too when it is open: `&home=192.168.1.23:47824&key=<SHA-256>`, and `home` can be there more than once. `v` is what an app must understand at least:
+
+| Code | What it means |
+| --- | --- |
+| `v=1` with `address` | As ever. An app that does not know `home` and `key` leaves them out and uses the address |
+| `v=2` without `address` | Only the network at home. An app that knows only `v=1` has to say that it is too old |
+
+The Solum app for phones knows only `address` so far. It leaves out the rest of a `v=1`, and does not take a `v=2`: it says that this is not a code of Solum.
+
+A device that was paired before hears the same from `GET /v1/device`, as `"reach": {"address": "https://…", "home": ["192.168.1.23:47824"], "key": "…"}`. It is there only while the switch is on. `address` is missing when there is none, and `home` is empty while the computer is in a network without a yes. So a device that comes by one way learns the other. It is one pairing, and the token is good on both.
+
+**How a device knows the computer at home:** by its public key, before it sends anything.
+
+1. Connect with TLS 1.3 to the numbers in `home`. There is no name to send (SNI).
+2. Take the certificate that comes. Do not look at who signed it, its names or its dates: Solum makes it itself, all of them are the same everywhere, and it is another one after each start.
+3. Take the public key out of it (SubjectPublicKeyInfo, in DER), make its SHA-256, and write it in Base64url without `=`. For the P-256 key here, iOS gives only the 65 bytes of the point, and `3059301306072a8648ce3d020106082a8648ce3d030107034200` in hex has to go before them.
+4. **Is it exactly `key`? Only then send the request**, with `Host` as in `home`. Otherwise close the connection, send nothing, and try the next way. Never ask the person whether to go on: it is another computer. A resumed TLS session is the same one as before and needs no new look.
+
+`key` stays the same over restarts and new addresses. It changes only after a restore, or when the key was lost. Then the device has to be paired anew, with a code from the screen of the computer.
+
+**Which way first:** the one at home, with a short wait of 2 or 3 seconds, and then `address`. What cannot be sent waits. All `key`s for notes, files and questions count for both ways, so nothing is there twice.
+
+**When the address has changed:** the computer announces nothing in the network. The device tries, in this order: the addresses that it knows; `address`, whose answer has the new ones; then the other addresses of its own network, on this one port. It goes on only where the key is right, so asking the wrong one costs a connection and says nothing. In a usual home that is at most 253 addresses, tried a few at a time, once and not again and again. In a network larger than a `/24` it does not look, and the person can type the address that the page shows, or scan a new code. iOS asks once whether the app may use the local network. The app says before that what it is for.
+
 ```
 POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today", "done"]}
               -> {"state": "waiting", "id": "…", "token": "solum_device_…", "check": "012345", "until": "…"}
 GET  /v1/device  Authorization: Bearer <token>
               -> {"state": "waiting"}   ask again every few seconds
-              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"], "knows": ["note", "today", "done", "ahead", "files", "chat", "records", "change"]}
+              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"], "reach": {…}, "knows": ["note", "today", "done", "ahead", "files", "chat", "records", "change"]}
 POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead", "tell"}], "more": false}
                // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
 GET  /v1/ahead   If-None-Match: <the ETag of the last answer>
               -> 304, or {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "until": "2030-01-15T23:00:00.000Z", "more": false,
-                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead"}]}
+                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead", "tell"}]}
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
 POST /v1/files   {"key": "<one for each file>", "name": "IMG_1.jpg", "size": 10000000, "text": "The harbor #trip", "note": "<one for each note>", "spoken": false}
@@ -115,6 +173,7 @@ POST /v1/chat/asks/<id>             {"allow": true, "shown": "<from the answer b
   - What is overdue from before today is not in it, only in the list of today. What is done is in it, with `done`. What is in the archive or the trash is not.
   - Send the `ETag` of the last answer along as `If-None-Match`. When nothing is different, the answer is 304 without a body. It is another one each day.
   - The computer reads connected calendars about every 15 minutes, and this request does not make it read them.
+- **Reminders:** `tell` says when the phone is to tell the person about this one by itself, so that it needs nobody in between. In both lists it is there only when it is still to come. It goes by the times and the calendars that the user has chosen for reminders on the computer, also when the computer itself tells nothing. For a whole day it is a time on the clock, `YYYY-MM-DDTHH:MM`, wherever the phone is then. Plan anew with each list and take back what is not in it. What was done or moved on the computer still rings as long as the phone has not asked, so say when you knew it.
 - **Photos and files:** start one, send its bytes, finish it. The part of a file goes as it is, not as JSON.
   - **After a break,** ask with `GET` where to go on (`at`), and send the rest from there. What has come stays, also over a restart of the computer. A new part ends an older one that still hangs. A part can take 10 minutes and has to go on within 30 seconds, so nothing has to be cut into small pieces.
   - **A queue:** make the `key` when the person sends it, and start with exactly the same again until the state is `saved`. It is saved once. `sha256` is the one of the file as it was sent, also when the place was taken out.
@@ -264,11 +323,25 @@ This is tested on the bytes of small photos from real encoders for JPEG, PNG, We
 
 A file is known by its content and not by its name. A picture that is called `run.exe` is saved as `run.exe.jpg`, and a web page is only a text. Solum opens, unpacks and runs none of them. As everywhere in Solum, a picture of more than 15 MB is kept but not shown in the app, and a HEIC is shown only on a Mac.
 
+## How the computer is found again
+
+Decided for now: **no announcement in the network.** The code and every `GET /v1/device` say the present addresses, and a device that has only an old one looks for the key in its own network.
+
+The other way is mDNS (Bonjour): the computer announces a service with a random id, and a paired device knows it. It would find the computer in large networks too, and at once. Why not now:
+
+- On macOS a program that announces something [needs the permission for the local network](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and one that only listens does not. So it would bring a question of the system, and a no to it.
+- It tells everybody in the network that this computer has a Solum, without being asked. An id that stays the same makes the computer known again in every network, and one that changes in a way that only a paired device can follow is more to build and to get wrong.
+- Node has nothing for it. It would be an own mDNS responder beside the one of the system, or a different program of each system.
+- The device has to check the key all the same.
+
+When it comes, it needs a random id that says nothing by itself, such as an HMAC over the hour with a secret of the pairing, only in networks with a yes, and no name of a person or computer.
+
 ## How it is kept
 
 - The code, the devices that wait and the questions about more rights are only in the memory of solumd. A restart, closing the door and another address or port end them.
 - A code and a token have 256 random bits each. One DB has only the SHA-256 of a token. Neither is in a log, a backup or an export.
 - Of each device, One DB also has since when it has each right, what else it has asked for, which kinds and tags of records it may read, and hashes of its last 1,000 requests to check something off or change a record.
+- The private key for the network at home is where Solum keeps passwords (`credentials-devices`: the keychain, the keyring, the Credential Manager, or a file for this account only). One DB has its name there, and of each network with a yes a mark that says nothing without the salt beside it. Neither is in an export, and a restore removes both from One DB.
 - A file that is on its way is in the folder `incoming` of the workspace, and in no backup. When it is finished it is an attachment of its note in `uploads`, like a file that you add in the app, with all that goes for those. Of the last 1,000 files of a device, One DB has a hash of what was said at the start, the size, the time and the id of the note, but not the name or the text once more.
 - What a device has read is noted nowhere, only that it has used its right.
 - Of what devices have asked in the chat, One DB has the id of the message, the device with its name then, the time, a hash of the request, and which turn it became. The name stays with the turn after **End**. The words are only where every message of Home is.
@@ -281,4 +354,5 @@ A file is known by its content and not by its name. A picture that is called `ru
 - Whoever sees the code within its time can ask first. They show another number, and your own device gets a 401. That is what the number is for.
 - Taking the place out is about what is written in the file. What can be seen in the picture, or stands in its name or in the note, still says where it was.
 - A public address leads strangers to this port. They get nothing without a token, but they can try, and slow down other strangers. Solum cannot see whether an address is public.
+- **In the network at home,** somebody there can see that something listens on this port, when a device talks to it, how much, and from which address. They can hold many connections and so keep devices out for as long as they do it. What they cannot do is read or change something, or come in: there is TLS 1.3, and a token has 256 random bits.
 - Tailscale sees which of your devices talk to each other, not what they say.
