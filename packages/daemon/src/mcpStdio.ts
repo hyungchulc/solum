@@ -1,10 +1,24 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
+import { readAgentKey } from "@solum/core";
 import { createSolumContext } from "./app.js";
-import { handleMcpRequest, mcpParseError } from "./mcp.js";
+import { EXECUTION_DENIED, handleMcpRequest, mcpParseError, RpcError } from "./mcp.js";
 
 // stdout carries protocol messages only; diagnostics go to stderr.
 const ctx = await createSolumContext(), caller = {};
+
+/** In the app that people install, nobody comes in without a key, as at the address `/mcp`. From the sources, an agent can still say only its name. */
+const installed = () => { try { return (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { solumInstalled?: unknown }).solumInstalled === true; } catch { return false; } };
+const flag = process.argv.indexOf("--agent"), id = flag < 0 ? undefined : process.argv[flag + 1] ?? "";
+if (id !== undefined || installed()) {
+  const key = id === undefined ? undefined : readAgentKey(ctx.workspaceDir, id);
+  ctx.localAgent = () => {
+    const agent = id === undefined ? undefined : ctx.localAgents.admit(id, key);
+    if (!agent) throw new RpcError(EXECUTION_DENIED, id === undefined ? "Solum does not know this agent. The user can let it in: Solum, Connections, Agents on this computer." : "The user has taken this agent back in Solum, or has restored a backup since. To let it in again: Solum, Connections, Agents on this computer.");
+    return agent;
+  };
+}
 process.stdout.on("error", () => process.exit(0));
 
 const write = (message: unknown) => { process.stdout.write(JSON.stringify(message) + "\n"); };

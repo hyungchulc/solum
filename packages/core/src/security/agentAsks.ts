@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { CreateRecordInput, OneDb } from "../db/oneDb.js";
+import { addColumn, type CreateRecordInput, type OneDb } from "../db/oneDb.js";
 import { dayIn, nextSlot } from "../scheduler/cron.js";
 import { settingPaths } from "../settings/settings.js";
 import type { SchedulerJob, SettingsPatch, SolumSettings } from "../types.js";
@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS agent_asks (
   until INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('waiting', 'doing', 'done', 'refused', 'unclear', 'expired')),
   -- The id of what it made. Never the content, which the user can delete where it is.
-  result TEXT
+  result TEXT,
+  -- 1 when it came with the key of an agent that the user has let in, so that the name is more than what it calls itself.
+  known INTEGER
 );`;
 const TOLD = " told";
 
@@ -87,13 +89,14 @@ export interface AgentAsk {
   at: string;
   until: string;
   way: AgentWay;
-  /** What the agent calls itself. Solum cannot check it. */
+  /** What the agent calls itself. Solum cannot check it, unless it is `known` by its key (`LocalAgents`). */
   agent?: string;
+  known?: true;
   change: AgentChange;
 }
 
 /** A job that the user has allowed, and that was cut off. It may have been done. */
-export interface UnclearAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent"> { job: Pick<SchedulerJob, "id" | "type" | "name"> }
+export interface UnclearAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent" | "known"> { job: Pick<SchedulerJob, "id" | "type" | "name"> }
 
 /** All that is kept of a question that nobody answered: what kind of change it was and about what, without the content or a value. */
 export type AskBrief =
@@ -111,17 +114,17 @@ function briefOf(tool: string, input: unknown): AskBrief | undefined {
 }
 
 /** A question that nobody answered in time. It can do nothing any more. */
-export interface ExpiredAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent"> {
+export interface ExpiredAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent" | "known"> {
   change: Exclude<AskBrief, { kind: "job" }> | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name"> };
   /** The agent has heard of it, so the same call of it is a new question already. */
   told?: true;
 }
 
-export interface AgentAskRow { id: string; way: AgentWay; agent?: string; tool: string; input: unknown; at: number; until: number; state: AgentAskState; result?: string; /** Of an expired one: the agent has heard of it. */ told?: true }
-type Asked = Pick<AgentAskRow, "way" | "agent" | "tool" | "input"> & { key: string; /** Until when it waits. An hour, unless it is said. */ until?: (now: number) => number };
+export interface AgentAskRow { id: string; way: AgentWay; agent?: string; known?: true; tool: string; input: unknown; at: number; until: number; state: AgentAskState; result?: string; /** Of an expired one: the agent has heard of it. */ told?: true }
+type Asked = Pick<AgentAskRow, "way" | "agent" | "known" | "tool" | "input"> & { key: string; /** Until when it waits. An hour, unless it is said. */ until?: (now: number) => number };
 
 const toRow = (row: Record<string, unknown>): AgentAskRow => ({
-  id: row.id as string, way: row.way as AgentWay, ...(row.agent !== null && { agent: row.agent as string }), tool: row.tool as string, input: row.input === null ? undefined : JSON.parse(row.input as string),
+  id: row.id as string, way: row.way as AgentWay, ...(row.agent !== null && { agent: row.agent as string }), ...(row.known === 1 && { known: true as const }), tool: row.tool as string, input: row.input === null ? undefined : JSON.parse(row.input as string),
   at: row.at as number, until: row.until as number, state: row.state as AgentAskState, ...(row.result !== null && { result: row.result as string }), ...(row.state === "expired" && (row.key as string).endsWith(TOLD) && { told: true as const }),
 });
 
@@ -150,6 +153,7 @@ function openTable(db: OneDb): void {
 export class AgentAsks {
   constructor(private readonly db: OneDb, private readonly now: () => number = Date.now) {
     openTable(db);
+    addColumn(db, "agent_asks", "known", "INTEGER");
   }
 
   /**
@@ -181,7 +185,7 @@ export class AgentAsks {
   }
 
   /** Null when too many wait already, or too many came in the last hour. */
-  add({ way, agent, tool, key, input, until }: Asked): AgentAskRow | null {
+  add({ way, agent, known, tool, key, input, until }: Asked): AgentAskRow | null {
     const now = this.now(), { sqlite } = this.db;
     return this.db.transaction(() => {
       this.settle();
@@ -193,8 +197,8 @@ export class AgentAsks {
       if (count("state = 'waiting'") >= AGENT_ASK_LIMITS.waitingAll || count("state = 'waiting' AND way = ? AND agent IS ?", way, agent ?? null) >= AGENT_ASK_LIMITS.waiting || count("at > ?", now - HOUR) >= AGENT_ASK_LIMITS.hour) return null;
       // The user is asked about it again, so it is not listed as unanswered beside that.
       sqlite.prepare("UPDATE agent_asks SET key = id, input = NULL WHERE key = ?").run(key + TOLD);
-      sqlite.prepare("INSERT INTO agent_asks (id, way, agent, tool, key, input, at, until, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')")
-        .run(randomUUID(), way, agent ?? null, tool, key, JSON.stringify(input), now, until?.(now) ?? now + AGENT_ASK_LIMITS.waitMs);
+      sqlite.prepare("INSERT INTO agent_asks (id, way, agent, known, tool, key, input, at, until, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')")
+        .run(randomUUID(), way, agent ?? null, known ? 1 : null, tool, key, JSON.stringify(input), now, until?.(now) ?? now + AGENT_ASK_LIMITS.waitMs);
       return this.find(key)!;
     });
   }
@@ -258,6 +262,12 @@ export function endOpenAsks(db: OneDb, now = Date.now()): void {
   const asks = new AgentAsks(db, () => now);
   db.sqlite.prepare("UPDATE agent_asks SET state = 'unclear', until = ? WHERE state = 'doing'").run(now + AGENT_ASK_LIMITS.unclearMs);
   asks.settle();
+}
+
+/** An agent on this computer that was taken back asks for nothing any more. */
+export function withdrawAsks(db: OneDb, agent: string): void {
+  new AgentAsks(db);
+  db.sqlite.prepare("DELETE FROM agent_asks WHERE known = 1 AND agent = ? AND state IN ('waiting', 'refused')").run(agent);
 }
 
 /** In a database that a restore has put in place: what waited, was decided or was not answered then says nothing about now. */

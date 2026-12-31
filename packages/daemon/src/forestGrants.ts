@@ -1,6 +1,6 @@
 import {
-  assertExecutionAllowed, FOREST_GRANT_MODES, ForestReadGrants,
-  type ForestGrantMode, type ForestGrantScope, type ForestPrompt, type ForestReadGrant, type OneDb,
+  assertExecutionAllowed, FOREST_GRANT_MODES, FOREST_GRANT_SCOPES, FOREST_LAYERS, ForestReadGrants, layerOfPath, scopeValues, tagKey, tagsOfPage,
+  type ForestGrantMode, type ForestGrantScope, type MemoryLayer, type ForestPrompt, type ForestReadGrant, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -47,8 +47,8 @@ export function forestGrantsOf(db: OneDb): ForestReadGrants {
   return store;
 }
 
-/** The agent of an inbox token. Any other id is only what a program over MCP calls itself. */
-type ViaInbox = { viaInbox?: true };
+/** The agent of an inbox token, or one of this computer with its key. Any other id is only what a program over MCP calls itself. */
+type ViaInbox = { viaInbox?: true; onThisComputer?: true };
 export interface ForestGrantStatus {
   grants: (ForestReadGrant & ViaInbox)[];
   prompts: (ForestPrompt & ViaInbox)[];
@@ -56,8 +56,8 @@ export interface ForestGrantStatus {
 
 /** Every grant in whatever state it is, and every prompt that was recorded, newest first. */
 export function forestGrantStatus(ctx: SolumContext): ForestGrantStatus {
-  const store = forestGrantsOf(ctx.db), inbox = new Set(ctx.inbox.agents().map(({ id }) => id));
-  const marked = <T extends { agentId: string }>(row: T): T & ViaInbox => inbox.has(row.agentId) ? { ...row, viaInbox: true } : row;
+  const store = forestGrantsOf(ctx.db), inbox = new Set(ctx.inbox.agents().map(({ id }) => id)), local = new Set(ctx.localAgents.list().map(({ id }) => id));
+  const marked = <T extends { agentId: string }>(row: T): T & ViaInbox => inbox.has(row.agentId) ? { ...row, viaInbox: true } : local.has(row.agentId) ? { ...row, onThisComputer: true } : row;
   return { grants: store.list().map(marked), prompts: store.listPrompts().map(marked) };
 }
 
@@ -73,30 +73,30 @@ function authorize(ctx: SolumContext, target: string) {
 const labelOf = (name: string | undefined, id: string) => (name ?? "").replace(/\p{C}/gu, "").replace(/\s+/g, " ").trim().slice(0, 100) || id;
 
 const SCOPE_WORDS_MAX = 300;
-/** The scope in one line for the screen and the log: `all pages`, `folders 02-ltm, 03-mtm`, `tags x`. Never page content. */
+/** The scope in one line for the screen and the log: `all pages`, `folders 02-ltm, 03-mtm`, `tags x`, `layers ltm`. Never page content. */
 export function scopeWords(scope: ForestGrantScope): string {
   if (scope.kind === "all") return "all pages";
-  const values = scope.kind === "folders" ? scope.folders : scope.tags;
+  const values = scopeValues(scope);
   const shown = values.slice(0, 5).join(", ") + (values.length > 5 ? `, and ${values.length - 5} more` : "");
-  return `${scope.kind === "folders" ? "folders" : "tags"} ${shown}`.slice(0, SCOPE_WORDS_MAX);
+  return `${scope.kind} ${shown}`.slice(0, SCOPE_WORDS_MAX);
 }
 
-/** `{ kind: "all" }`, `{ kind: "folders", folders: [...] }` or `{ kind: "tags", tags: [...] }`. The store cleans and narrows each value. */
+/** `{ kind: "all" }`, or `folders`, `tags` or `layers` with a list of that name. The store cleans and narrows each value. */
 function scopeOf(body: Input): ForestGrantScope {
   const raw = body.scope;
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new InputError("scope must be an object: { kind: \"all\" }, { kind: \"folders\", folders: [...] } or { kind: \"tags\", tags: [...] }.");
+    throw new InputError("scope must be an object: { kind: \"all\" }, { kind: \"folders\", folders: [...] }, { kind: \"tags\", tags: [...] } or { kind: \"layers\", layers: [...] }.");
   }
   const kind = (raw as { kind?: unknown }).kind;
   if (kind === "all") return { kind: "all" };
-  if (kind === "folders" || kind === "tags") {
+  if (kind === "folders" || kind === "tags" || kind === "layers") {
     const values = (raw as Record<string, unknown>)[kind];
     if (!Array.isArray(values) || values.length === 0 || !values.every((value) => typeof value === "string")) {
       throw new InputError(`scope.${kind} must be a non-empty list of strings.`);
     }
-    return kind === "folders" ? { kind: "folders", folders: values as string[] } : { kind: "tags", tags: values as string[] };
+    return { kind, [kind]: values } as ForestGrantScope;
   }
-  throw new InputError("scope.kind must be one of: all, folders, tags.");
+  throw new InputError(`scope.kind must be one of: ${FOREST_GRANT_SCOPES.join(", ")}.`);
 }
 
 /** Whether an expiry that is on the row has already passed (a corrupt expiry counts as passed, as in the store). */
@@ -138,11 +138,12 @@ export const disableForestRead = byOwner(({ ctx, params }) => {
   return forestGrantStatus(ctx);
 });
 
-/** Switches an existing grant back on. A revoked or expired grant needs a new explicit yes instead. */
-export const enableForestRead = byOwner(({ ctx, params }) => {
+/** Switches an existing grant back on, with `seen` only as it was after that change of it. A revoked or expired grant needs a new explicit yes instead. */
+export const enableForestRead = byOwner(({ ctx, params, body }) => {
   const store = forestGrantsOf(ctx.db), grant = store.get(params[0] ?? "");
   if (!grant) throw new HttpError(404, "Memory Forest permission not found for this agent.");
-  const label = labelOf(grant.agentName, grant.agentId);
+  const label = labelOf(grant.agentName, grant.agentId), seen = optString(body, "seen");
+  if (seen !== undefined && seen !== grant.updatedAt) throw new HttpError(409, "Stale permission: it was changed since you looked at it, so it was not switched on. Look at it again.");
   if (grant.revokedAt) throw new HttpError(409, `The Memory Forest permission of agent ${label} was revoked. Grant it again to let the agent read.`);
   if (expired(grant)) throw new HttpError(409, `The Memory Forest permission of agent ${label} has expired. Grant it again to let the agent read.`);
   authorize(ctx, `switch on the Memory Forest permission of agent ${label}`);
@@ -186,3 +187,31 @@ export const reopenForestRead = byOwner(({ ctx, params }) => {
   authorize(ctx, `ask the agent ${labelOf(prompt.agentName, prompt.agentId)} for Memory Forest access again`);
   return { reopened: store.reopenPrompt(prompt.agentId), ...forestGrantStatus(ctx) };
 });
+
+/** What the user can choose from. More than that nobody looks through, and the list says so. */
+const CHOICES = 200, READ_AT_ONCE = 16, MOST_READ = 2_000;
+export interface ForestChoices { folders: string[]; tags: string[]; layers: MemoryLayer[]; /** There can be more folders or tags than are listed. */ more?: true; /** This memory gives out no list of its pages. */ unlisted?: true }
+
+/**
+ * The folders, tags and layers that the memory in use has now, for the form of a permission. Each folder also stands for those above
+ * it. The tags are in the pages, so these are read, up to a number. For the user's own screen alone: no agent gets this.
+ */
+export async function forestChoices({ ctx, signal }: Pick<GrantCall, "ctx"> & { signal: AbortSignal }): Promise<ForestChoices> {
+  await ctx.followSettings();
+  const { memoryHub } = ctx, adapter = memoryHub.active, instance = memoryHub.instance(), kind = memoryHub.activeKind;
+  // A connected Agent Memory Forest names only its layers.
+  if (!adapter.outlines && adapter.searchesPart === false) return { folders: [], tags: [], layers: FOREST_LAYERS.filter((layer) => layer !== "wiki"), unlisted: true };
+  const paths = (await (adapter.outlines?.() ?? adapter.exportEntries())).map(({ path }) => path).sort((a, b) => a.localeCompare(b));
+  const folders = new Set(paths.flatMap((path) => { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }));
+  const tags = new Map<string, string>(), layers = new Set(paths.map((path) => layerOfPath(kind, path)));
+  for (let i = 0; i < Math.min(paths.length, MOST_READ) && !signal.aborted; i += READ_AT_ONCE) {
+    // One that cannot be read now has no tags to offer.
+    for (const content of await Promise.all(paths.slice(i, i + READ_AT_ONCE).map((path) => memoryHub.read(path).then((page) => page.content, () => "")))) for (const tag of tagsOfPage(content)) if (!tags.has(tagKey(tag))) tags.set(tagKey(tag), tag);
+  }
+  if (memoryHub.instance() !== instance) throw new HttpError(409, "Stale list: the memory connection changed. Open the form again.");
+  const sorted = (all: Iterable<string>) => [...all].sort((a, b) => a.localeCompare(b));
+  return {
+    folders: sorted(folders).slice(0, CHOICES), tags: sorted(tags.values()).slice(0, CHOICES), layers: FOREST_LAYERS.filter((layer) => layers.has(layer)),
+    ...((folders.size > CHOICES || tags.size > CHOICES || paths.length > MOST_READ) && { more: true }),
+  };
+}
