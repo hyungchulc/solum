@@ -3290,6 +3290,48 @@ function removeAppPlugin({ ctx, params }: RouteCall) {
   return { removed: ctx.appPlugins.remove(id) };
 }
 
+/** What a file would add. Only the content goes to the plugin, and nothing is written. */
+async function previewPluginImport(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { preview: found(await ctx.appPlugins.previewImport(params[0]!, params[1]!, { name: reqString(body, "name"), bytes: decodeBase64(body.contentBase64) }), "Importer") };
+}
+
+function writePluginImport(call: RouteCall) {
+  const { ctx, params, body } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin"), receipt = reqString(body, "receipt");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "create_record", `the records of a file, read by the app plugin ${id}`);
+  return { plugin: ctx.appPlugins.writeImport(id, receipt) };
+}
+
+function undoPluginImport(call: RouteCall) {
+  const { ctx, params } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "delete_record", `what the last import with the app plugin ${id} has made`);
+  return { ...found(ctx.appPlugins.undoImport(id), "Import"), plugin: found(ctx.appPlugins.get(id), "Plugin") };
+}
+
+/** The file goes to the app, and only the user saves it. */
+async function exportWithPlugin(call: RouteCall) {
+  const { ctx, params, body } = call, ids = optStrings(body, "ids");
+  requirePluginWorkspace(call);
+  if (!ids?.length) throw new InputError("ids must be a list of record ids.");
+  const { bytes, ...file } = found(await ctx.appPlugins.exportRecords(params[0]!, params[1]!, ids), "Exporter");
+  return { file: { ...file, contentBase64: bytes.toString("base64") } };
+}
+
+async function searchPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { hits: found(await ctx.appPlugins.searchConnector(params[0]!, params[1]!, { query: (optString(body, "query") ?? "").trim() }), "Connector") };
+}
+
+async function readPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { read: found(await ctx.appPlugins.readConnector(params[0]!, params[1]!, reqString(body, "item")), "Connector") };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind), paused: () => isPausedForSpace(ctx.db) },
@@ -3421,6 +3463,12 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/app-plugins/:id", startsPrograms(changeAppPlugin)),
   route("DELETE", "/api/app-plugins/:id", removeAppPlugin),
   route("POST", "/api/app-plugins/:id/commands/:command", startsPrograms(async ({ ctx, params }) => found(await ctx.appPlugins.runCommand(params[0]!, params[1]!), "Command"))),
+  route("POST", "/api/app-plugins/:id/importers/:importer", startsPrograms(previewPluginImport)),
+  route("POST", "/api/app-plugins/:id/import", startsPrograms(writePluginImport)),
+  route("POST", "/api/app-plugins/:id/import/undo", startsPrograms(undoPluginImport)),
+  route("POST", "/api/app-plugins/:id/exporters/:exporter", startsPrograms(exportWithPlugin)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/search", startsPrograms(searchPluginConnector)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/read", startsPrograms(readPluginConnector)),
   route("POST", "/api/app-plugins/:id/panels/:panel", startsPrograms(async ({ ctx, params, body }) => ({
     view: found(await ctx.appPlugins.openPanel(params[0]!, params[1]!, body.action === undefined ? undefined : { id: body.action, values: body.values }), "Panel"),
   }))),
