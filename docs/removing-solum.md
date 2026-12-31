@@ -9,10 +9,11 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 
 ## What Solum has added to other programs
 
-[Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:
+[Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. Solum itself stands as an MCP server in the settings of Claude Code and Codex when you have added it under Connections, Agents on this computer. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:
 
 - The yes is for the list on the screen. When you, another window or another program has changed one of the entries or files since, nothing is taken out, and you see the list as it is now.
-- An entry that was changed after Solum wrote it is yours, and stays. So does one in a file that Solum cannot read, that is gone, or that is behind another link than before. For Claude Code its own command makes the change, so without that command its entries stay too. Each is listed with the reason.
+- An entry that was changed after Solum wrote it is yours, and stays. So does one in a file that Solum cannot read, that is gone, or that is behind another link than before. For Claude Code, and for Solum itself in Codex, the command of that program makes the change, so without it the entries stay too. Each is listed with the reason.
+- An agent whose entry of Solum is taken out is let in no more, also when its program is still running.
 - The rest of a file stays as it is, with its comments. Where Solum had to make the list of servers first, an empty one stays. Claude Code writes its file in its own way.
 - Each one is a try of its own. When one fails, the app says which and why, and the next press goes on with what is left.
 - A copy of each settings file from before is in `config-copies` in the workspace. When you remove the workspace, it goes too.
@@ -47,7 +48,7 @@ When the [inbox for agents](integrations/agent-inbox.md) has an address of a tun
 
 - Exports, notes and copies that you saved elsewhere, and backups in a folder that was set before.
 - The checkpoint folder of an answer adapter run. You chose where it is, so it is never listed as Solum's, whatever its name. One that you put into a folder of Solum's, such as `uploads`, would go with that folder.
-- Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there.
+- Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there. When one of the seven programs above starts the `solum-mcp` of this workspace, its file is in the list of places.
 - An address of Tailscale Serve or another tunnel that you led to a port of Solum, for [your devices](devices.md) or the [inbox for agents](integrations/agent-inbox.md). Take it away there.
 - What programs that Solum starts keep for themselves: Claude, Codex, Ollama, the forest command and tool servers.
 - What you allowed Solum in the settings of the system, such as the microphone, notifications and the location. On a Mac, the location is under Privacy & Security, Location Services.
