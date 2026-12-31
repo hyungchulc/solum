@@ -102,7 +102,7 @@ it('has a switch for each right at the pairing, all on, and says yes to what is 
 })
 
 it('shows the two weeks and the photos as rights of their own, at the pairing and in the list',async()=>{
-  const weeks = 'Phone may: See the titles and times of the tasks and events of the next two weeks', photos = 'Phone may: Send photos and files with a note'
+  const weeks = 'Phone may: See the titles and times of the tasks and events of the next two weeks', photos = 'Phone may: Send photos, spoken notes and files'
   await show({...open,waiting:[{...waiting[0]!,may:['note','ahead','files']}]})
   await turn(photos); api.allowDevice.mockResolvedValueOnce({...open,devices:[{...tablet,name:'Phone',may:['note','ahead'],mayNot:['files'],since:{note:'2026-12-01T00:00:00Z',ahead:'2026-12-01T00:00:00Z'}}]})
   await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','ahead'])

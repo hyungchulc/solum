@@ -24,7 +24,7 @@ const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(d
     method: "POST", right: "files", run: (devices, device, body) => {
       const { size } = body;
       if (typeof size !== "number") throw new InputError("size must be a number.");
-      return devices.startFile(device, { key: reqString(body, "key"), name: reqString(body, "name"), size, text: optString(body, "text"), note: optString(body, "note"), keepPlace: optBoolean(body, "keepPlace") });
+      return devices.startFile(device, { key: reqString(body, "key"), name: reqString(body, "name"), size, text: optString(body, "text"), note: optString(body, "note"), keepPlace: optBoolean(body, "keepPlace"), spoken: optBoolean(body, "spoken") });
     },
   },
   "/v1/done": {

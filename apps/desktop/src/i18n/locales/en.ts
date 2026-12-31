@@ -5468,7 +5468,7 @@ export const en = {
   "See the tasks and events that are due today or overdue": "See the tasks and events that are due today or overdue",
   "Check off tasks that are due today or overdue": "Check off tasks that are due today or overdue",
   "See the titles and times of the tasks and events of the next two weeks": "See the titles and times of the tasks and events of the next two weeks",
-  "Send photos and files with a note": "Send photos and files with a note",
+  "Send photos, spoken notes and files": "Send photos, spoken notes and files",
   "Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.": "Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.",
   "Read the records that you choose for it": "Read the records that you choose for it",
   "Change what is written in the records that it may read": "Change what is written in the records that it may read",

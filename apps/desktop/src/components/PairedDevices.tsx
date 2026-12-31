@@ -9,7 +9,7 @@ import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './
 
 type Right = DevicesState['devices'][number]['may'][number]
 export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue', done:'Check off tasks that are due today or overdue',
-  ahead:'See the titles and times of the tasks and events of the next two weeks', files:'Send photos and files with a note',
+  ahead:'See the titles and times of the tasks and events of the next two weeks', files:'Send photos, spoken notes and files',
   chat:'Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.',
   records:'Read the records that you choose for it', change:'Change what is written in the records that it may read' } as const satisfies Record<Right,MessageKey>
 const ORDER = Object.keys(RIGHTS) as Right[]

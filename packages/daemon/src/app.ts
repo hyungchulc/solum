@@ -57,6 +57,7 @@ import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, writtenFor } from "./offline.js";
 import { DeviceServer } from "./deviceServer.js";
 import { DeviceChat, type HomeHands } from "./deviceChat.js";
+import { SpokenNotes } from "./spokenNotes.js";
 import { KeepAwake } from "./keepAwake.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -125,6 +126,8 @@ export interface SolumContext {
   nativeCaptureRuntime?: NativeCaptureRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
+  /** Writes the text of what was spoken into a paired phone. */
+  spokenNotes?: SpokenNotes;
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
@@ -454,6 +457,7 @@ export async function createSolumContext(
     bindGoogleWorkspaceLifetime(ctx);
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     ctx.deviceServer.chat = new DeviceChat(ctx, homeHands(ctx));
+    ctx.spokenNotes = new SpokenNotes(ctx, devices.files);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
       let activated=false;

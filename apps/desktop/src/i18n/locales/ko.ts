@@ -5470,7 +5470,7 @@ export const ko = {
   "See the tasks and events that are due today or overdue": "오늘까지이거나 기한이 지난 할 일과 일정 보기",
   "Check off tasks that are due today or overdue": "오늘까지이거나 기한이 지난 할 일을 완료로 표시하기",
   "See the titles and times of the tasks and events of the next two weeks": "앞으로 2주 동안의 할 일과 일정의 제목과 시간 보기",
-  "Send photos and files with a note": "사진과 파일을 메모와 함께 보내기",
+  "Send photos, spoken notes and files": "사진과 음성 메모, 파일 보내기",
   "Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.": "이 컴퓨터를 통해 내 AI에게 묻고 AI의 질문에 답하기. 구독 사용량을 쓰며, 앱의 채팅이 할 수 있는 일을 할 수 있습니다.",
   "Read the records that you choose for it": "내가 고른 기록 읽기",
   "Change what is written in the records that it may read": "읽을 수 있는 기록의 내용 바꾸기",
