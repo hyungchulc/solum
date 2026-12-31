@@ -100,16 +100,20 @@ describe("references to a local Ollama model", () => {
     insertTask.run("t3", "held", plan("ollama/chat:latest"));
     db.sqlite.prepare("INSERT INTO task_api_starts VALUES(?, 'running')").run("t3");
 
+    // Sent on Home during an answer: it goes out by itself, and a held one does not.
+    for (const state of ["waiting", "held"]) db.sqlite.prepare("INSERT INTO home_next (id, message, on_device, chosen, files, help, policy, authorized, state, revision, created_at) VALUES (?, 'PRIVATE NEXT', 1, 'ollama/chat:latest', '[]', '{}', '', 0, ?, 1, '')").run(state, state);
+
     const refs = findModelReferences(db, "chat:latest");
     expect(refs.complete).toBe(true);
     expect(refs.counts).toEqual({
-      settings: 1, home_conversation: 2, conversations: 1, waiting_messages: 1, scheduled_jobs: 2, tasks: 4,
+      settings: 1, home_conversation: 3, conversations: 1, waiting_messages: 1, scheduled_jobs: 2, tasks: 4,
     });
-    expect(refs.total).toBe(11);
+    expect(refs.total).toBe(12);
     expect(refs.locations).toEqual([
       { kind: "settings", location: "models.defaultProvider", count: 1 },
       { kind: "home_conversation", location: "active_turn", count: 1 },
       { kind: "home_conversation", location: "draft", count: 1 },
+      { kind: "home_conversation", location: "next_message", count: 1 },
       { kind: "conversations", location: "selected_chat", count: 1 },
       { kind: "waiting_messages", location: "queued_message", count: 1 },
       { kind: "scheduled_jobs", location: "active_run", count: 1 },
@@ -119,7 +123,7 @@ describe("references to a local Ollama model", () => {
       { kind: "tasks", location: "worker", count: 1 },
     ]);
     const text = JSON.stringify(refs);
-    for (const secret of ["PRIVATE CHAT", "PRIVATE SECOND", "PRIVATE DRAFT", "PRIVATE ACTIVE", "PRIVATE WAITING", "PRIVATE HELD", "PRIVATE PROMPT", "PRIVATE TASK"]) {
+    for (const secret of ["PRIVATE CHAT", "PRIVATE SECOND", "PRIVATE DRAFT", "PRIVATE ACTIVE", "PRIVATE NEXT", "PRIVATE WAITING", "PRIVATE HELD", "PRIVATE PROMPT", "PRIVATE TASK"]) {
       expect(text).not.toContain(secret);
     }
   });
