@@ -467,7 +467,7 @@ describe("what this list goes by", () => {
       "packages/core/src/memory/forestIntake.ts",
       "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
-      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).
       "packages/core/src/onboarding/install.ts",
       // Writes the recovery log and safe mode file in the workspace.
@@ -498,7 +498,7 @@ describe("what this list goes by", () => {
       ...["answer-adapter", "retrieval-eval", "memory-check", "quota", "model-catalog"].map((name) => `join(tmpdir(), "solum-${name}-")`),
       // The folder of a model run carries the id of its Solum, so that what a crash leaves can be found again.
       "join(tmpdir(), `${RUN_FOLDER}${process.pid}-`)",
-      "join(tmpdir(), \"solum-quota-\")",
+      "join(tmpdir(), \"solum-quota-\")", "join(tmpdir(), \"solum-quota-\")",
       // One for an AI that is fetched, installed or signed in, in each of its three steps (#421).
       "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")",
     ]);
@@ -515,14 +515,15 @@ describe("what this list goes by", () => {
       "packages/core/src/appPlugins/enforcement.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts",
       // Runs macOS's osascript with one of three fixed scripts that read Notes, Contacts and Mail, or open a draft in Mail, after a press of the user. It writes no file (#491, #490, #489).
       "packages/core/src/connectors/automation.ts",
-      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
       // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
       "packages/core/src/onboarding/windowsPath.ts",
       // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
       "packages/core/src/processTree.ts",
-      "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",
+      // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
+      "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.

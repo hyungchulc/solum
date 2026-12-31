@@ -40,6 +40,12 @@ A `.partial` folder that this workspace has no note about stays, and the Backups
 
 When this happens to a scheduled backup, or to one that you started in the Scheduler, the run is in the history of the job as failed, and a notice says so.
 
+### Earlier versions of memory pages
+
+A backup has the memory with everything that Solum keeps of it: the pages, what each one was before every change, pages in the trash, and the texts of decided proposals. How long these stay in the workspace is up to you. At first they stay without an end. "Keep earlier versions of memory pages for (days)" and "Keep the trash for (days)" in Settings, Advanced set a number of days, and Memory removes them at once ("Remove earlier versions for good").
+
+None of that reaches a backup that is there already. A word that you have removed from the workspace is still in every backup from before, until that backup goes. Scheduled ones go by the number that you keep. Delete the ones that you made yourself in their folder. The same holds for `before-restore-…` and `damaged-…` in the workspace, which Solum never deletes: Memory names them when you remove earlier versions. A restore brings back the earlier versions that the backup has, and the numbers of days are then the longer ones, see [below](#settings-after-a-restore).
+
 ## Encrypted backups
 
 "Encrypt new backups" asks for a passphrase of at least 12 characters, twice. Nobody can recover it, and Solum does not keep it. Without it, the backups that are made with it are lost.
@@ -153,7 +159,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 | What Quota keeps of a subscription | The larger part |
 | Budget and limits of tokens, for a month and for a day | The smaller one. 0 is no limit, so the other one counts |
 | The memory in use | As in the backup, but a plugin only if it is in use here too, or else the one of now |
-| Days until old pictures are made smaller, and until captures, sound, the trash and the list of what was sent are deleted | The longer time, and never if one of them says never |
+| Days until old pictures are made smaller, and until captures, sound, the trash, earlier versions of memory pages and the list of what was sent are deleted | The longer time, and never if one of them says never |
 | Seconds between captures | The longer time |
 
 A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, stays as it is here.

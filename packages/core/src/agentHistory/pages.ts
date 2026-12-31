@@ -521,7 +521,8 @@ export async function takeBackHistoryPages(db: OneDb, hub: MemoryHub, receipt: s
         await adapter.rollback(proposal.revisionId!, "agent-history", "user_direct");
         result.removed++;
       } catch (error) {
-        if (!/^Page changed since that revision/.test((error as Error).message)) throw error;
+        // Without the version from before it, such as when the user has removed those for good, nobody can tell that the page is still the same.
+        if (!/^(Page changed since that|Unknown) revision/.test((error as Error).message)) throw error;
         result.kept.push(proposal.path);
       }
     }

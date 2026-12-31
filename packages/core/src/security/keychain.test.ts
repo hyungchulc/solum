@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
+import { StoreRefused } from "./passwordGate.js";
 
 const SERVICE = "com.solum.credentials";
 const PATH = "/synthetic/keychain-db";
@@ -50,17 +51,17 @@ let dir: string;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 describe("macOS keychain vault", () => {
-  it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", () => {
+  it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity(), vault = new KeychainVault(workspace, "credentials", fake.run);
     const accountOf = (name: string) => keychainAccount(workspace, "credentials", name);
     for (const [name, value] of [["token", "synthetic-ascii-token_123"], ["hangul", "한글 비밀 값"], ["lines", "first\nsecond"], ["emoji", "secret 🔐"], ["empty", ""]] as const) {
-      vault.set(name, value);
-      expect(vault.get(name)).toBe(value);
+      await vault.set(name, value);
+      expect(await vault.get(name)).toBe(value);
       expect(readFileSync(entryFile(workspace, accountOf(name)), "utf8")).not.toContain(value || "__never__");
       expect(readEntry(workspace, accountOf(name))).toMatchObject({ keychain: PATH });
-      vault.delete(name);
-      expect(vault.get(name)).toBeUndefined();
+      await vault.delete(name);
+      expect(await vault.get(name)).toBeUndefined();
       expect(journal(workspace)).toEqual({});
     }
     for (const call of fake.calls.filter(({ args }) => args[0] === "-i")) {
@@ -74,7 +75,7 @@ describe("macOS keychain vault", () => {
     expect(fake.calls.some(({ args }) => args[0] === "dump-keychain")).toBe(false);
   });
 
-  it("canonicalizes symlinked workspaces, keeps workspaces and folders apart, and refuses oversized values first", () => {
+  it("canonicalizes symlinked workspaces, keeps workspaces and folders apart, and refuses oversized values first", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const real = join(dir, "real-workspace"), alias = join(dir, "alias");
     mkdirSync(real, { recursive: true });
@@ -85,68 +86,68 @@ describe("macOS keychain vault", () => {
     expect(keychainAccount(real, "credentials-mcp", "token")).toMatch(/^[a-f0-9]{24}-credentials-mcp-token$/);
 
     const fake = fakeSecurity();
-    new Credentials(real, "credentials", new KeychainVault(real, "credentials", fake.run)).add("token", "via-real");
-    expect(new Credentials(alias, "credentials", new KeychainVault(alias, "credentials", fake.run)).get("token")).toBe("via-real");
-    expect(new Credentials(real, "credentials", new KeychainVault(real, "credentials", fake.run)).get("token")).toBe("via-real");
+    await new Credentials(real, "credentials", new KeychainVault(real, "credentials", fake.run)).add("token", "via-real");
+    expect(await new Credentials(alias, "credentials", new KeychainVault(alias, "credentials", fake.run)).get("token")).toBe("via-real");
+    expect(await new Credentials(real, "credentials", new KeychainVault(real, "credentials", fake.run)).get("token")).toBe("via-real");
     expect(Object.keys(journal(real))).toEqual([keychainAccount(real, "credentials", "token")]);
 
     const bounded = fakeSecurity(), vault = new KeychainVault(real, "credentials", bounded.run);
-    expect(() => vault.set("big", "x".repeat(256 * 1024 + 1))).toThrow(/too long/);
+    await expect(() => vault.set("big", "x".repeat(256 * 1024 + 1))).rejects.toThrow(/too long/);
     expect(bounded.calls).toHaveLength(0);
   });
 
-  it("keeps a long value, such as the tokens of a sign-in, encrypted in a file that only the keychain opens", () => {
+  it("keeps a long value, such as the tokens of a sign-in, encrypted in a file that only the keychain opens", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity(), vault = new KeychainVault(workspace, "credentials-mcp", fake.run), folder = entryDir(workspace, "credentials-mcp");
     const long = JSON.stringify({ access: "synthetic-access-".repeat(900), refresh: "갱신".repeat(400) }), account = (name: string) => keychainAccount(workspace, "credentials-mcp", name);
     const sealed = (name: string) => join(folder, readdirSync(folder).find((file) => file.startsWith(account(name)) && file.endsWith(".sealed")) ?? "none");
     // Around the longest that fits into a line of `security -i`, and far beyond it.
     for (const value of [...Array.from({ length: 200 }, (_, more) => "x".repeat(1800 + more)), long]) {
-      vault.set("tokens", value);
-      expect(vault.get("tokens")).toBe(value);
+      await vault.set("tokens", value);
+      expect(await vault.get("tokens")).toBe(value);
     }
     expect(fake.calls.every(({ input = "" }) => Buffer.byteLength(input) < 4096)).toBe(true);
     expect(readdirSync(folder).filter((name) => name !== ".lock").sort()).toEqual([expect.stringMatching(new RegExp(`^${account("tokens")}\\.[0-9a-f]{16}\\.sealed$`)), `${account("tokens")}.json`]);
     expect(statSync(sealed("tokens")).mode & 0o777).toBe(0o600);
     expect([readFileSync(sealed("tokens")), JSON.stringify([...fake.items])].some((text) => text.includes("synthetic-access"))).toBe(false);
     // A changed file, and the one of another item, are refused and not taken for something else.
-    vault.set("other", long + " ");
+    await vault.set("other", long + " ");
     const good = readFileSync(sealed("tokens")), bad = Buffer.from(good);
     bad[bad.length - 1]! ^= 1;
     for (const file of [bad, good.subarray(0, 20), Buffer.alloc(0), readFileSync(sealed("other"))]) {
       writeFileSync(sealed("tokens"), file);
-      expect(() => vault.get("tokens")).toThrow("not one that Solum saved");
+      await expect(() => vault.get("tokens")).rejects.toThrow("not one that Solum saved");
     }
     writeFileSync(sealed("tokens"), good);
-    expect(vault.get("tokens")).toBe(long);
+    expect(await vault.get("tokens")).toBe(long);
     // A short one in its place, removing it, and what a crash has left take the file along.
-    vault.set("tokens", "short");
-    expect([vault.get("tokens"), existsSync(sealed("tokens"))]).toEqual(["short", false]);
-    vault.tidy(["tokens"], new Date(Date.now() + 1000));
-    expect([existsSync(sealed("other")), vault.get("other")]).toEqual([false, undefined]);
-    vault.set("tokens", long); vault.delete("tokens");
+    await vault.set("tokens", "short");
+    expect([await vault.get("tokens"), existsSync(sealed("tokens"))]).toEqual(["short", false]);
+    await vault.tidy(["tokens"], new Date(Date.now() + 1000));
+    expect([existsSync(sealed("other")), await vault.get("other")]).toEqual([false, undefined]);
+    await vault.set("tokens", long); await vault.delete("tokens");
     expect([readdirSync(folder), fake.items.size]).toEqual([[".lock"], 0]);
   });
 
-  it("fails closed on keychain errors, a foreign or malformed item, a damaged index entry, and a save that does not read back", () => {
+  it("fails closed on keychain errors, a foreign or malformed item, a damaged index entry, and a save that does not read back", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), okDefault: SecurityRun = (args) => args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : { status: 1, stdout: "", stderr: "" };
     const notFound = new KeychainVault(workspace, "credentials", (args) => args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : { status: 51, stdout: "", stderr: "locked" });
-    expect(() => notFound.get("token")).toThrow(/cannot be read from the macOS keychain/);
+    await expect(() => notFound.get("token")).rejects.toThrow(/cannot be read from the macOS keychain/);
     const foreign: SecurityRun = (args) => args[0] === "find-generic-password" ? { status: 0, stdout: "something-else\n", stderr: "" } : okDefault(args);
-    expect(() => new KeychainVault(workspace, "credentials", foreign).get("token")).toThrow(/not one that Solum saved/);
+    await expect(() => new KeychainVault(workspace, "credentials", foreign).get("token")).rejects.toThrow(/not one that Solum saved/);
     for (const raw of ["v2:???", "v2:YR==", "v2:YQ", "v1:bad\u0001"]) {
       const malformed: SecurityRun = (args) => args[0] === "find-generic-password" ? { status: 0, stdout: raw + "\n", stderr: "" } : okDefault(args);
-      expect(() => new KeychainVault(workspace, "credentials", malformed).get("token")).toThrow(/not one that Solum saved/);
+      await expect(() => new KeychainVault(workspace, "credentials", malformed).get("token")).rejects.toThrow(/not one that Solum saved/);
     }
     const ignoresWrite: SecurityRun = (args) => args[0] === "-i" ? { status: 0, stdout: "", stderr: "" } : args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : { status: 44, stdout: "", stderr: "" };
-    expect(() => new KeychainVault(workspace, "credentials", ignoresWrite).set("token", "value")).toThrow(/could not be saved/);
+    await expect(() => new KeychainVault(workspace, "credentials", ignoresWrite).set("token", "value")).rejects.toThrow(/could not be saved/);
     const deleteBroken: SecurityRun = (args) => args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : { status: 36, stdout: "", stderr: "" };
-    expect(() => new KeychainVault(workspace, "credentials", deleteBroken).delete("token")).toThrow(/could not be removed/);
+    await expect(() => new KeychainVault(workspace, "credentials", deleteBroken).delete("token")).rejects.toThrow(/could not be removed/);
     const missing: SecurityRun = (args) => args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : { status: 44, stdout: "", stderr: "" };
-    expect(() => new KeychainVault(workspace, "credentials", missing).delete("token")).not.toThrow();
+    await new KeychainVault(workspace, "credentials", missing).delete("token");
     const noDefault: SecurityRun = () => ({ status: 1, stdout: "", stderr: "nope" });
-    expect(() => new KeychainVault(workspace, "credentials", noDefault).get("token")).toThrow(/could not be reached/);
+    await expect(() => new KeychainVault(workspace, "credentials", noDefault).get("token")).rejects.toThrow(/could not be reached/);
 
     // A damaged entry fails closed for that item and is left untouched by tidy; other names are not blocked.
     const corruptAccount = keychainAccount(workspace, "credentials", "orphan");
@@ -155,31 +156,31 @@ describe("macOS keychain vault", () => {
     const fake = fakeSecurity();
     fake.items.set(`${PATH}|${corruptAccount}`, "v1:old");
     const vault = new KeychainVault(workspace, "credentials", fake.run);
-    expect(() => vault.set("orphan", "value")).toThrow(/index cannot be read/);
-    expect(() => vault.get("orphan")).toThrow(/index cannot be read/);
-    vault.tidy([], new Date(Date.now() + 60_000));
+    await expect(() => vault.set("orphan", "value")).rejects.toThrow(/index cannot be read/);
+    await expect(() => vault.get("orphan")).rejects.toThrow(/index cannot be read/);
+    await vault.tidy([], new Date(Date.now() + 60_000));
     expect(fake.items.size).toBe(1);
     expect(readFileSync(entryFile(workspace, corruptAccount), "utf8")).toBe("{not json");
-    vault.set("new", "value");
+    await vault.set("new", "value");
     expect(fake.items.size).toBe(2);
     expect(readEntry(workspace, keychainAccount(workspace, "credentials", "new"))).toMatchObject({ keychain: PATH });
   });
 
-  it("takes away only old, unused items this vault wrote, never other keychain items", () => {
+  it("takes away only old, unused items this vault wrote, never other keychain items", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace");
     let clock = Date.parse("2026-12-29T00:00:00Z");
     const fake = fakeSecurity(), vault = new KeychainVault(workspace, "credentials", fake.run, () => clock);
     const account = (name: string) => keychainAccount(workspace, "credentials", name);
-    vault.set("orphan", "left by a crash");
-    vault.set("live", "still used");
+    await vault.set("orphan", "left by a crash");
+    await vault.set("live", "still used");
     clock += 2 * 60 * 60 * 1000;
-    vault.set("new-orphan", "just saved");
+    await vault.set("new-orphan", "just saved");
     // Other items in the same keychain, including another workspace's item with the same service, are not in our index.
     const otherWorkspace = keychainAccount(join(dir, "other"), "credentials", "orphan");
     fake.items.set(`${PATH}|${otherWorkspace}`, "v1:other-workspace");
     fake.items.set(`${PATH}|other-app`, "v1:not-solum");
-    vault.tidy(["live"], new Date(clock - 60 * 60 * 1000));
+    await vault.tidy(["live"], new Date(clock - 60 * 60 * 1000));
     expect(fake.items.has(`${PATH}|${account("orphan")}`)).toBe(false);
     expect(fake.items.has(`${PATH}|${account("live")}`)).toBe(true);
     expect(fake.items.has(`${PATH}|${account("new-orphan")}`)).toBe(true);
@@ -190,90 +191,90 @@ describe("macOS keychain vault", () => {
     expect(fake.calls.some(({ args }) => args[0] === "dump-keychain")).toBe(false);
   });
 
-  it("keeps an item in the index when removal fails and tries again next time", () => {
+  it("keeps an item in the index when removal fails and tries again next time", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity(), vault = new KeychainVault(workspace, "credentials", fake.run);
-    vault.set("orphan", "left");
+    await vault.set("orphan", "left");
     const account = keychainAccount(workspace, "credentials", "orphan");
     fake.setFailDelete(true);
-    vault.tidy([], new Date(Date.now() + 60_000));
+    await expect(vault.tidy([], new Date(Date.now() + 60_000))).rejects.toThrow(StoreRefused);
     expect(fake.items.has(`${PATH}|${account}`)).toBe(true);
     expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
     fake.setFailDelete(false);
-    vault.tidy([], new Date(Date.now() + 60_000));
+    await vault.tidy([], new Date(Date.now() + 60_000));
     expect(fake.items.has(`${PATH}|${account}`)).toBe(false);
     expect(journal(workspace)).toEqual({});
   });
 
-  it("keeps saved items and the index bound to the keychain they were written to when the default keychain changes", () => {
+  it("keeps saved items and the index bound to the keychain they were written to when the default keychain changes", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), A = "/synthetic/keychain-A", B = "/synthetic/keychain-B";
     const account = (name: string) => keychainAccount(workspace, "credentials", name);
     const fake = fakeSecurity();
     fake.setDefault(A);
     const oldVault = new KeychainVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000);
-    oldVault.set("orphan-A", "left in A");
-    oldVault.set("token", "in A");
+    await oldVault.set("orphan-A", "left in A");
+    await oldVault.set("token", "in A");
     fake.setDefault(B);
     const vaultB = new KeychainVault(workspace, "credentials", fake.run);
     // Reads and deletes follow the recorded explicit keychain, not the new default.
-    expect(vaultB.get("token")).toBe("in A");
-    expect(vaultB.get("missing")).toBeUndefined();
-    vaultB.set("token-b", "in B");
+    expect(await vaultB.get("token")).toBe("in A");
+    expect(await vaultB.get("missing")).toBeUndefined();
+    await vaultB.set("token-b", "in B");
     expect(fake.items.has(`${B}|${account("token-b")}`)).toBe(true);
     expect(journal(workspace)[account("token")]).toMatchObject({ keychain: A });
     expect(journal(workspace)[account("token-b")]).toMatchObject({ keychain: B });
     // Tidy under default B still removes the old unused item from A, and leaves used items and the B item alone.
-    vaultB.tidy(["token"], new Date(Date.now() - 60 * 60 * 1000));
+    await vaultB.tidy(["token"], new Date(Date.now() - 60 * 60 * 1000));
     expect(fake.items.has(`${A}|${account("orphan-A")}`)).toBe(false);
     expect(fake.items.has(`${A}|${account("token")}`)).toBe(true);
     expect(fake.items.has(`${B}|${account("token-b")}`)).toBe(true);
     expect(Object.keys(journal(workspace)).sort()).toEqual([account("token"), account("token-b")].sort());
-    vaultB.delete("token");
+    await vaultB.delete("token");
     expect(fake.items.has(`${A}|${account("token")}`)).toBe(false);
     expect(journal(workspace)[account("token")]).toBeUndefined();
     // Updating an existing item keeps it in its recorded keychain even when the default is another one.
     fake.setDefault(A);
-    new KeychainVault(workspace, "credentials", fake.run).set("token-b", "updated");
+    await new KeychainVault(workspace, "credentials", fake.run).set("token-b", "updated");
     expect(fake.items.get(`${B}|${account("token-b")}`)).toBe("v1:updated");
     expect(fake.items.has(`${A}|${account("token-b")}`)).toBe(false);
   });
 
-  it("keeps both entries when two contexts interleave, and a write during tidy", () => {
+  it("keeps both entries when two contexts interleave, and a write during tidy", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity();
     const account = (name: string) => keychainAccount(workspace, "credentials", name);
     let inDefaultLookup = false;
-    const interleaved: SecurityRun = (args, input) => {
+    const interleaved: SecurityRun = async (args, input) => {
       if (args[0] === "default-keychain" && !inDefaultLookup) {
         inDefaultLookup = true;
         // Another process cannot write its own item while this one is waiting for the default keychain answer.
-        expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("b", "from B")).toThrow("being changed by another Solum");
+        await expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("b", "from B")).rejects.toThrow("being changed by another Solum");
         inDefaultLookup = false;
       }
       return fake.run(args, input);
     };
-    new KeychainVault(workspace, "credentials", interleaved).set("a", "from A");
-    new KeychainVault(workspace, "credentials", fake.run).set("b", "from B");
+    await new KeychainVault(workspace, "credentials", interleaved).set("a", "from A");
+    await new KeychainVault(workspace, "credentials", fake.run).set("b", "from B");
     expect(journal(workspace)[account("a")]).toMatchObject({ keychain: PATH });
     expect(journal(workspace)[account("b")]).toMatchObject({ keychain: PATH });
     expect(fake.items.get(`${PATH}|${account("a")}`)).toBe("v1:from A");
     expect(fake.items.get(`${PATH}|${account("b")}`)).toBe("v1:from B");
-    expect(new KeychainVault(workspace, "credentials", fake.run).get("b")).toBe("from B");
+    expect(await new KeychainVault(workspace, "credentials", fake.run).get("b")).toBe("from B");
 
     // An old unused item is removed by tidy while another process wants to write a new one, which gets its turn after that.
-    new KeychainVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000).set("old-orphan", "old");
+    await new KeychainVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000).set("old-orphan", "old");
     let wroteDuringTidy = false;
-    const tidyRun: SecurityRun = (args, input) => {
+    const tidyRun: SecurityRun = async (args, input) => {
       if (args[0] === "delete-generic-password" && !wroteDuringTidy) {
         wroteDuringTidy = true;
-        expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("written-during-tidy", "fresh")).toThrow("being changed by another Solum");
+        await expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("written-during-tidy", "fresh")).rejects.toThrow("being changed by another Solum");
       }
       return fake.run(args, input);
     };
-    new KeychainVault(workspace, "credentials", tidyRun).tidy([], new Date(Date.now() - 60 * 60 * 1000));
+    await new KeychainVault(workspace, "credentials", tidyRun).tidy([], new Date(Date.now() - 60 * 60 * 1000));
     expect(wroteDuringTidy).toBe(true);
-    new KeychainVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
+    await new KeychainVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
     expect(fake.items.has(`${PATH}|${account("old-orphan")}`)).toBe(false);
     expect(journal(workspace)[account("old-orphan")]).toBeUndefined();
     expect(journal(workspace)[account("written-during-tidy")]).toMatchObject({ keychain: PATH });
@@ -282,40 +283,40 @@ describe("macOS keychain vault", () => {
 });
 
 describe("Credentials with and without the keychain", () => {
-  it("stores in the keychain, cleans up old unused items through removeUnused, and leaves no password file in the workspace", () => {
+  it("stores in the keychain, cleans up old unused items through removeUnused, and leaves no password file in the workspace", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity();
     const vault = new KeychainVault(workspace, "credentials", fake.run), credentials = new Credentials(workspace, "credentials", vault);
-    credentials.add("messenger-token", "synthetic-secret-value");
-    expect(credentials.get("messenger-token")).toBe("synthetic-secret-value");
+    await credentials.add("messenger-token", "synthetic-secret-value");
+    expect(await credentials.get("messenger-token")).toBe("synthetic-secret-value");
     expect(existsSync(join(workspace, "credentials"))).toBe(false);
     expect(fake.items.size).toBe(1);
     expect(readFileSync(entryFile(workspace, keychainAccount(workspace, "credentials", "messenger-token")), "utf8")).not.toContain("synthetic-secret-value");
-    credentials.removeUnused([]);
+    await credentials.removeUnused([]);
     expect(fake.items.size).toBe(1); // new, kept until it is older than the grace time
-    vault.tidy([], new Date(Date.now() + 2 * 60 * 60 * 1000));
+    await vault.tidy([], new Date(Date.now() + 2 * 60 * 60 * 1000));
     expect(fake.items.size).toBe(0);
     // An entry written two hours ago is removed by removeUnused when the database no longer refers to it.
     const oldVault = new KeychainVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000);
-    new Credentials(workspace, "credentials", oldVault).add("orphan", "left by a crash");
+    await new Credentials(workspace, "credentials", oldVault).add("orphan", "left by a crash");
     expect(fake.items.size).toBe(1);
-    credentials.removeUnused([]);
+    await credentials.removeUnused([]);
     expect(fake.items.size).toBe(0);
-    credentials.add("messenger-token", "synthetic-secret-value");
-    credentials.delete("messenger-token");
-    expect(credentials.get("messenger-token")).toBeUndefined();
+    await credentials.add("messenger-token", "synthetic-secret-value");
+    await credentials.delete("messenger-token");
+    expect(await credentials.get("messenger-token")).toBeUndefined();
     expect(fake.items.size).toBe(0);
   });
 
-  it("moves a password saved as a file into the keychain on first read, and keeps the file when the save fails", () => {
+  it("moves a password saved as a file into the keychain on first read, and keeps the file when the save fails", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity(), file = join(workspace, "credentials", "old-token");
     mkdirSync(join(workspace, "credentials"), { recursive: true, mode: 0o700 });
     writeFileSync(file, "legacy-secret", { mode: 0o600 });
     const credentials = new Credentials(workspace, "credentials", new KeychainVault(workspace, "credentials", fake.run));
-    expect(credentials.get("old-token")).toBe("legacy-secret");
+    expect(await credentials.get("old-token")).toBe("legacy-secret");
     expect(existsSync(file)).toBe(false);
-    expect(credentials.get("old-token")).toBe("legacy-secret");
+    expect(await credentials.get("old-token")).toBe("legacy-secret");
     expect([...fake.items.values()]).toEqual(["v1:legacy-secret"]);
     expect(journal(workspace)[keychainAccount(workspace, "credentials", "old-token")]?.createdAt).toBeTypeOf("number");
 
@@ -324,34 +325,34 @@ describe("Credentials with and without the keychain", () => {
     writeFileSync(join(other, "other-token"), "kept-until-saved", { mode: 0o600 });
     const failing = new KeychainVault(workspace, "credentials-mcp", (args) => args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : args[0] === "-i" ? { status: 1, stdout: "", stderr: "denied" } : { status: 44, stdout: "", stderr: "" });
     const second = new Credentials(workspace, "credentials-mcp", failing);
-    expect(() => second.get("other-token")).toThrow(/could not be saved/);
+    await expect(() => second.get("other-token")).rejects.toThrow(/could not be saved/);
     expect(readFileSync(join(other, "other-token"), "utf8")).toBe("kept-until-saved");
   });
 
-  it("replaces a legacy file when adding, fails closed, and uses files only off macOS or under test", () => {
+  it("replaces a legacy file when adding, fails closed, and uses files only off macOS or under test", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const fake = fakeSecurity(), workspace = join(dir, "workspace");
     mkdirSync(join(workspace, "credentials"), { recursive: true, mode: 0o700 });
     writeFileSync(join(workspace, "credentials", "token"), "old", { mode: 0o600 });
     const credentials = new Credentials(workspace, "credentials", new KeychainVault(workspace, "credentials", fake.run));
-    credentials.add("token", "new value");
-    expect(credentials.get("token")).toBe("new value");
+    await credentials.add("token", "new value");
+    expect(await credentials.get("token")).toBe("new value");
     expect(existsSync(join(workspace, "credentials", "token"))).toBe(false);
 
     const failing = new Credentials(workspace, "credentials-mcp", new KeychainVault(workspace, "credentials-mcp", (args) => args[0] === "default-keychain" ? { status: 0, stdout: `"${PATH}"`, stderr: "" } : { status: 1, stdout: "", stderr: "denied" }));
-    expect(() => failing.add("token", "secret")).toThrow(/could not be saved/);
+    await expect(() => failing.add("token", "secret")).rejects.toThrow(/could not be saved/);
     expect(existsSync(join(workspace, "credentials-mcp", "token"))).toBe(false);
 
-    expect(systemVault(workspace, "credentials", "darwin", {})).toBeInstanceOf(KeychainVault);
-    expect(systemVault(workspace, "credentials", "darwin", { NODE_ENV: "test" })).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "darwin", { VITEST: "true" })).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "darwin", { SOLUM_CREDENTIALS: "file" })).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "linux", {})).toBeUndefined();
-    expect(systemVault(workspace, "credentials", "win32", {})).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "darwin", {})).toBeInstanceOf(KeychainVault);
+    expect(await systemVault(workspace, "credentials", "darwin", { NODE_ENV: "test" })).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "darwin", { VITEST: "true" })).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "darwin", { SOLUM_CREDENTIALS: "file" })).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "linux", {})).toBeUndefined();
+    expect(await systemVault(workspace, "credentials", "win32", {})).toBeUndefined();
     // Without a vault the private file is used as before.
     const file = new Credentials(workspace, "credentials-file");
-    file.add("token", "file-secret");
-    expect(file.get("token")).toBe("file-secret");
+    await file.add("token", "file-secret");
+    expect(await file.get("token")).toBe("file-secret");
     expect(readFileSync(join(workspace, "credentials-file", "token"), "utf8")).toBe("file-secret");
   });
 });

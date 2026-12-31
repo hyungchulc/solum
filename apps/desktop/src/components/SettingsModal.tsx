@@ -502,7 +502,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Roles {...choice} options={providerOptions}/>
         <AutoAndQuota {...choice}/>
-        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
+        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.')}>
           {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
         </Group>
         <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
@@ -610,6 +610,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {can.system==='mac'&&field('advanced','shrinkCapturePicturesDays','Shrink old capture pictures (days)',undefined,"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.")}
           {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
           {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
+          {field('advanced','versionRetentionDays','Keep earlier versions of memory pages for (days)',undefined,'What a page was before a change is removed for good this many days after the change, every night. Deleted pages go by the days for the trash. 0 keeps them all.')}
         </Group>
         <Group title={t('Chats')}><OlderChats data={data}/></Group>
         <Group title={t('Backups')}>

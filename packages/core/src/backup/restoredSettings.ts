@@ -177,7 +177,7 @@ export const RESTORED: {
     },
     usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
     advanced: {
-      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger,
+      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger, versionRetentionDays: keepsLonger,
       // Older backups in that folder are deleted by the number.
       backupDir: "now", backupsKept: "now",
     },

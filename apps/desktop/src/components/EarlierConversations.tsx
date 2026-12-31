@@ -159,7 +159,7 @@ function ForestRun({ run, forest, busy, act }: { run: HistoryRun; forest: NonNul
 /** What became of taking it back, with what stays and where, so that the user can do the rest. */
 function TakenBack({ result: { kept, forest } }: { result: HistoryTakenBack }) {
   const { t, locale } = useI18n()
-  return <p role="status">{!forest ? kept.length ? t('Taken back. These pages were changed since and stay: {pages}', { pages: kept.join(', ') }) : t('Taken back.')
+  return <p role="status">{!forest ? kept.length ? t('Taken back. These pages stay, because they were changed since or their earlier version is gone: {pages}', { pages: kept.join(', ') }) : t('Taken back.')
     : <>{forest.messages || forest.unsure ? t('Solum forgot what it kept. In the forest stay: {count} messages. Only you can take them out, by hand, in the files of their days. Each line there names its conversation.', { count: formatNumber(locale, forest.messages) }) : t('Taken back. Nothing had gone into the forest.')}
       {forest.unsure && ` ${t('The last step was cut off, so some more can be there.')}`}{(!!forest.messages || forest.unsure) && <span className="block font-mono break-all">{forest.dir}/{forest.folder}</span>}</>}</p>
 }
