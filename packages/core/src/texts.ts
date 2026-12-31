@@ -652,6 +652,8 @@ export const ERROR_TEXTS = [
   "No pending proposal for this id",
   "Stale baseRevision",
   "The plugin folder must be an absolute path.",
+  "This Solum does not come with this plugin.",
+  "Choose the folder with your notes first. It must be an absolute path.",
   "There is no {file} in {folder}.",
   "{file} is not valid JSON.",
   "The plugin's main file must export a function by default.",

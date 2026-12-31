@@ -6,6 +6,9 @@ import { inEnglish, textOf, told, type SolumText } from "../texts.js";
 /** What the user has looked at is not what is there now. */
 export class StaleAppPluginError extends Error {}
 
+/** What a connector has read has words that the user excludes. */
+export class PluginTextKept extends TypeError {}
+
 export interface AppPluginNote { at: string; error: string; text?: SolumText }
 
 /** Why a plugin is off or was stopped, as it is stored. */
