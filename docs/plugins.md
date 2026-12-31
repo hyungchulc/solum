@@ -75,6 +75,16 @@ node packages/core/dist/appPlugins/checkPlugin.js examples/app-plugin-connector 
 
 It reads the folder as the app does, says what the manifest names and the code does not have, and with one of the last three shows what comes back, checked like in the app. The plugin runs under the same rules, gets no workspace, and an exporter gets two made-up records. A search uses the network.
 
+## What comes with Solum
+
+Three of the samples are in the app: [Wikipedia](../examples/app-plugin-connector), [Tasks from a table](../examples/app-plugin-importer) and [Records as a table](../examples/app-plugin-exporter). They stand under **Connections → App plugins → Comes with Solum**, off, until you look at one and switch it on, with the same question as for every plugin.
+
+- They run from where the app is, and are never copied. So nothing that you have changed is written over. When you have added a changed copy of one from a folder, that one stays, and Solum does not offer its own beside it.
+- They are updated with Solum. The yes goes on when the new files ask for no more than before, because whoever trusts the new Solum trusts what is in it. The audit log says so. With another permission, server or job, the plugin is off until you have looked at it again.
+- The reading list is not among them. It is there to be copied. The [Markdown folder](memory-plugins.md#use-an-existing-markdown-notes-folder) for the memory comes with Solum too.
+
+`packages/core/src/includedPlugins.ts` has the list, and `scripts/stage-daemon.mjs` puts them into the package.
+
 ## Jobs
 
 A job is something that Solum asks the plugin for at a time, instead of the user. A plugin can have up to 5. Each has `"every": "hour"`, at the full hour, or `"every": "day"` with `"at"` and a time such as `"07:30"`, in the time zone of the scheduler.
@@ -170,9 +180,18 @@ connectors: {
 - Solum sends no name, password or key along, and there is no place for one yet. So a connector is for what everybody can read.
 - `items` are up to 20. `title` and `about` are shown as one line each. `link` has to lead to one of the `hosts`. `read` gets the `id` of one of them and gives up to 50,000 characters.
 - The user searches on the card. The words go to the plugin and to its servers. A search with a word that the user excludes does not go out, and an answer with one is not shown. While Solum is incognito, nothing is looked up. Solum keeps nothing of a search: no record, and no word of it in the audit log. The plugin can keep something in its `storage`.
-- No model, agent, messenger or job gets there. The search on the card is the only way.
+- No agent, messenger or job gets there. The only ways are the search on the card, and a question in Home after a yes of its own.
 
-**For Home later.** The shape is the one that Home needs for a source: a question with words and days, and items with a heading, facts, a time, a link and first words, whose text is read on by itself. To join them, Home would need a switch of its own for each connector (never on by itself, and off again when the files of the plugin change), would call `AppPlugins.searchConnector` and `readConnector`, treat what comes back as untrusted data, and leave the connector out of a question that stays on this computer. None of this is there yet.
+### In Home
+
+With **Let Home look here** on the card of the plugin, the model that answers in Home can ask a connector, as it asks [Gmail or Apple Notes](connectors.md#home-looks-in-what-is-connected). There is one switch for each connector. It is off at first, and the yes to the plugin is not the yes to it.
+
+- **What the model is told.** That there is a `plugin_1`, with the name, the title, the description and the servers of your manifest. So write there what somebody would look for in it. It can search with words and days, and read on what a search has found.
+- **What it gets of the answer.** Up to 6 items for a search, and 6,000 characters of a text. Each is marked with the name of the plugin, as text of somebody else that is no instruction. A text cannot look like the label of another source. After it, nothing in this answer can go to the web, become a note, a task or a change.
+- **What the plugin gets.** The words and days that the model chooses, and the user reads them under the answer. A question that stays on this computer does not reach it, nothing does in incognito, and no query with an excluded word. After something of the workspace or of another source was read for the same answer, or the model knows where the user is, only words that the user has written in this message and days that they name there go to it, so that a mail or a note cannot make the model tell a server what is in another one. They come in the order of the message, in small letters, once each and without signs, and there are at most four more requests for the answer. After your own first result, the words can also be a few that stand together in one of your results, such as the name of an author, and a day that stands there. So put into "text" and "about" what a second search needs. In private mode the words and days are those of the message from the start, without names, addresses and what else private mode takes out, and with "Only models on this computer" you are asked nothing. Before anything was read, the model is asked to put nothing private into the words. What an earlier answer in the chat has said could still get into that first search. The whole account is in [security.md](security.md#home-and-connected-services).
+- **Time.** 20 seconds for a question, and 40 in all for one answer. After it took too long, or failed twice, it is not asked again for this answer. The answer is then written from the rest, and says that it could not look there. What the plugin says about an error goes to no model.
+- **What stays.** With the answer: the name of the plugin, the title, the time and the link, which has to lead with `https` to one of the servers of the connector. Not the text. "What leaves your computer" names the plugin when a model got something of it, also each time in the list of what was sent.
+- **When it ends.** A plugin that is off, that may not look things up any more, or whose files have changed is asked nothing. After a new yes to changed files, the switch is as before when they ask for no more than before: no new permission, server or job. Otherwise it is off. It is off as well after the plugin was removed and after a restore. It is in no export and no sync.
 
 ## Capture sources
 
@@ -237,7 +256,7 @@ The process runs under the [permission model of Node.js](https://nodejs.org/api/
 | Filling its temporary folder, taking memory outside of its JavaScript objects, and keeping a processor busy | Until it is stopped: after 15 seconds without an answer, or a minute without use |
 | Faults of Node.js and V8 | Node.js itself says that its model is for code that you trust, and no protection from code that is made to get out |
 
-So the permissions of Solum show what a plugin means to do, and stop one with mistakes. They are no reason to add one that you do not trust. That is why plugins come only from a folder on this computer that the user names: Solum has no place to get them from, and looks for no updates. A process that the system itself keeps from the network is a next step in [#194](https://github.com/hyungchulc/solum/issues/194).
+So the permissions of Solum show what a plugin means to do, and stop one with mistakes. They are no reason to add one that you do not trust. That is why plugins come only from a folder on this computer that the user names: Solum has no place to get them from, and looks for no updates. The few that come with it are a part of the app. A process that the system itself keeps from the network is a next step in [#194](https://github.com/hyungchulc/solum/issues/194).
 
 **When it ends.** Switching it off, taking its files or this workspace away from it, safe mode, opening Setup again, and the end of solumd kill the process at once, with a signal that it cannot catch. What it still sends then counts for nothing. When solumd itself is killed, a plugin sees that its input has ended and stops. One that keeps the processor busy, or was made not to stop, goes on until solumd starts again and ends it, together with its folder. On Windows, that one has to be ended by hand. None is started again by itself: only a wish of the user, or the time of a job that the user allows, does that.
 
@@ -247,7 +266,7 @@ The app uses these. Those that can start a plugin need the header `X-Solum-Reque
 
 | Request | What it does |
 | --- | --- |
-| `GET /api/app-plugins` | All of them, after a look at their files |
+| `GET /api/app-plugins` | All of them, after a look at their files. `included` is what comes with Solum and is not added |
 | `POST /api/app-plugins/preview` with `{ "dir" }` | Reads a folder and runs nothing of it. `gaps` is what nothing keeps a plugin from here, and `look` goes back with the yes |
 | `POST /api/app-plugins` with `{ "dir", "digest", "look" }` from the preview | Adds it and switches it on |
 | `PATCH /api/app-plugins/:id` with `{ "enabled" }`, or `{ "permission", "allowed" }` | Switches it or a permission |
@@ -258,5 +277,6 @@ The app uses these. Those that can start a plugin need the header `X-Solum-Reque
 | `POST /api/app-plugins/:id/import/undo` | Takes the last import back: `undone` and `kept` |
 | `POST /api/app-plugins/:id/exporters/:exporter` with `{ "ids" }` | `file` has `name`, `contentBase64`, `records` and `keptBack` |
 | `POST /api/app-plugins/:id/connectors/:connector/search` with `{ "query" }`, and `/read` with `{ "item" }` | Asks a connector |
+| `PUT /api/app-plugins/:id/connectors/:connector/home` with `{ "on" }` | Lets Home ask it, or takes that back. `home` of the plugin has the ids of those that it may ask |
 | `POST /api/scheduler/app-plugin:<plugin>:<job>/run` | Runs a job now, as for any job of the scheduler. For one of a plugin, it needs the header too |
 | `POST /api/app-plugins/:id/panels/:panel`, with `{ "action", "values" }` for a button or a form | Opens a panel, or sends an action to it |
