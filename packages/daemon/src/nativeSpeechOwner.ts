@@ -4,7 +4,7 @@ import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,t
 import {open,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
 import {dirname,join,resolve,sep,isAbsolute} from "node:path";
 import type {Readable,Writable} from "node:stream";
-import {AUDIO,RECORDING_LIMITS,isIncognito,wavHeader,TRANSCRIPT_LIMITS,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,SPOKEN,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus,type SpeechFailure} from "@solum/core";
+import {AUDIO,RECORDING_LIMITS,isIncognito,wavHeader,TRANSCRIPT_LIMITS,appLanguage,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,SPOKEN,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus,type SpeechFailure} from "@solum/core";
 import {makeSpeechCopy} from "./speechCopies.js";
 
 const HEADER=44,MAX_AUDIO=HEADER+RECORDING_LIMITS.seconds*AUDIO.bytesPerSecond,MAX_REPLY=2*1024*1024,MAX_REQUEST=8*1024;
@@ -49,14 +49,17 @@ const failed=(code:string="recognitionFailed")=>({version:1,status:"failed",code
 
 export interface TrustedHelper{path:string;current():boolean}
 /** Only the managed launcher may name its exact sibling packaged resource. No PATH/config/HTTP fallback, no credentials. */
-export function installedSpeechHelper(hint:string|undefined,entry=process.argv[1]):TrustedHelper|undefined{
+export const installedSpeechHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["speech","bin","solum-local-speech-file"],entry);
+/** The same for the part that looks at the screen. */
+export const installedCaptureHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["capture","bin","solum-native-capture"],entry);
+function installedHelper(hint:string|undefined,parts:string[],entry:string|undefined):TrustedHelper|undefined{
   if(process.platform!=="darwin"||!hint||!entry||!isAbsolute(hint))return;
   try{
     const canonicalEntry=realpathSync(entry);
     const suffix=sep+"Contents"+sep+"Resources"+sep+"daemon"+sep+"daemon"+sep+"dist"+sep+"server.js";
     if(!canonicalEntry.endsWith(suffix))return;
     const root=dirname(dirname(dirname(dirname(canonicalEntry))));
-    const exact=join(root,"speech","bin","solum-local-speech-file");
+    const exact=join(root,...parts);
     if(hint!==exact||realpathSync(exact)!==exact)return;
     const proof=()=>{
       const stat=lstatSync(exact,{bigint:true});
@@ -95,11 +98,8 @@ export function speechTerminal(raw:Buffer):unknown{
 }
 /** The language that somebody speaks here, as a tag for the system. */
 export function spokenLanguage(db:OneDb):string{
-  const settings=getSettings(db),selected=settings.general.language;
-  if(/^[a-z]{2,3}-[A-Z]{2}$/.test(settings.appearance.captionSpoken))return settings.appearance.captionSpoken;
-  if(selected!=="system")return SPOKEN[selected];
-  const current=Intl.DateTimeFormat().resolvedOptions().locale;
-  return /^[A-Za-z0-9-]{2,64}$/.test(current)?current:"en-US";
+  const {captionSpoken}=getSettings(db).appearance;
+  return /^[a-z]{2,3}-[A-Z]{2}$/.test(captionSpoken)?captionSpoken:SPOKEN[appLanguage(db)];
 }
 async function removeOwned(dir:string,dirId:string,copy:string,fileId?:string){
   if(objectIdentity(lstatSync(dir,{bigint:true}))!==dirId||realpathSync(dir)!==dir)throw Error("Owned speech folder changed.");

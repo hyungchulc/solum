@@ -1,128 +1,144 @@
-import { getSettings, isIncognito, isPausedForSpace, workspaceKey, type OneDb } from "@solum/core";
+import { captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
+import type { NativeCapturePort } from "./nativeCaptureOwner.js";
 
-export interface NativeCapturePort {
-  arm():Promise<boolean>;
-  isArmed():boolean;
-  captureOnce():Promise<boolean>;
-  pause():void;
-}
-export interface NativeCaptureStatus {
-  state:"unavailable"|"paused"|"arming"|"running"|"blocked"|"closed";
-  captured:number;
-}
-type Policy = {workspace:string;allowed:boolean;interval:number;fingerprint:string};
-type Grant = {workspaceKey:string; valid:()=>boolean};
-/** Only privileged native-host composition may supply this factory and verifier.
- * No environment variables, REST payload, MCP/renderer, or settings value is
- * a trust anchor. The current shipped context deliberately supplies neither. */
-export interface NativeCaptureAuthority {
-  verified:()=>boolean;
-  owner:(stillAuthorized:()=>boolean)=>NativeCapturePort;
-}
 type Timer = ReturnType<typeof setTimeout>;
-interface Clock { after:(delay:number, callback:()=>void)=>Timer; cancel:(timer:Timer)=>void }
-const realClock:Clock={
-  after(delay,callback){const timer=setTimeout(callback,delay);timer.unref();return timer;},
-  cancel:clearTimeout,
+interface Clock { after: (delay: number, callback: () => void) => Timer; cancel: (timer: Timer) => void }
+const realClock: Clock = {
+  after(delay, callback) { const timer = setTimeout(callback, delay); timer.unref(); return timer; },
+  cancel: clearTimeout,
 };
+/** Until the permission is asked for again, and the first and the longest wait after a helper that failed. */
+export const PERMISSION_MS = 15_000;
+const FAILED_MS = 15_000, FAILED_MOST_MS = 5 * 60_000;
 
-/** Lifecycle owner: one explicit, process-local grant and one attempt at a
- * time. A failed permission/identity check or changed privacy policy cannot
- * auto-resume. The writer separately checks the DB generation in its commit. */
+/**
+ * Records while the user's choice says so, one picture at a time. The choice is read before every step, so nothing here has to be told
+ * to stop, and after a restart it goes on where the choice still holds. The writer reads it once more in the step that stores.
+ */
 export class NativeCaptureRuntime {
-  private state:NativeCaptureStatus["state"];
-  private captured=0;
-  private epoch=0;
-  private timer?:Timer;
-  private owner?:NativeCapturePort;
-  private grant?:Grant;
-  private policy?:Policy;
-  private pending?:Promise<unknown>;
-  constructor(private readonly db:OneDb,private readonly authority?:NativeCaptureAuthority,private readonly clock:Clock=realClock){
-    this.state=authority?"paused":"unavailable";
+  private launch?: (authorized: () => boolean) => NativeCapturePort;
+  private active = false;
+  private closed = false;
+  private epoch = 0;
+  private timer?: Timer;
+  /** The pause that the timer waits for, when it is the one between two pictures. */
+  private between?: number;
+  private port?: NativeCapturePort;
+  private why?: CaptureWait = "starting";
+  private permission: CaptureStatus["permission"] = "unknown";
+  private failures = 0;
+  private last?: string;
+  private pending?: Promise<void>;
+  private readonly looks = new Set<NativeCapturePort>();
+
+  constructor(private readonly db: OneDb, private readonly clock: Clock = realClock) {}
+
+  /** Only the start of solumd by the app does this, with the helper from the same bundle. */
+  attach(launch: (authorized: () => boolean) => NativeCapturePort): void { this.launch = launch; }
+
+  status(): CaptureStatus {
+    const { permission, last } = this;
+    if (!this.launch || this.closed) return { supported: false, state: "off", permission: "unknown" };
+    const { on, paused, since } = captureChoice(this.db);
+    if (!on) return { supported: true, state: "off", permission };
+    const base = { supported: true, permission, since, ...(last && { last }) };
+    if (paused) return { ...base, state: "paused" };
+    const why = this.blocked() ?? this.why;
+    return why ? { ...base, state: "waiting", why } : { ...base, state: "recording" };
   }
-  status():NativeCaptureStatus {return {state:this.state,captured:this.captured};}
-  private readPolicy():Policy{
-    const {connections,privacy}=getSettings(this.db);
-    const interval=Math.max(1,Math.min(300,connections.captureIntervalSec))*1000;
-    return {workspace:workspaceKey(this.db),allowed:connections.repriseCaptureEnabled,
-      interval,fingerprint:JSON.stringify([connections.repriseCaptureEnabled,interval,privacy.excludeApps,
-        privacy.excludeNotificationApps,privacy.excludeNotificationKeywords,privacy.skipSecureFields,privacy.scrubCaptures])};
+  /** What stands in the way in Solum itself. It goes on by itself afterwards. */
+  private blocked(): CaptureWait | undefined { return isIncognito(this.db) ? "incognito" : isPausedForSpace(this.db) ? "disk" : undefined; }
+  private interval(): number { return Math.max(1, getSettings(this.db).connections.captureIntervalSec) * 1000; }
+
+  /** Begins or ends, as the choice is now. Called at the start and after every change. */
+  follow(): void {
+    if (!this.launch || this.closed) return;
+    if (!mayCapture(this.db)) { if (this.active) this.stop(); return; }
+    if (!this.active) { this.active = true; this.why = "starting"; this.failures = 0; this.wait(0); return; }
+    if (this.timer !== undefined && this.between !== undefined && this.between !== this.interval()) this.waitBetween();
   }
-  private verified(grant:Grant, policy:Policy):boolean {
-    try{return !!this.authority&&this.authority.verified()===true&&grant.valid()===true&&
-      grant.workspaceKey===policy.workspace&&policy.allowed;}
-    catch{return false;}
-  }
-  private current(epoch:number):boolean{
-    if(epoch!==this.epoch||!this.owner||!this.grant||!this.policy)return false;
-    try{const policy=this.readPolicy();return this.verified(this.grant,policy)&&
-      policy.workspace===this.policy.workspace&&policy.fingerprint===this.policy.fingerprint;}
-    catch{return false;}
-  }
-  /** Internal only. A fresh verified host grant is required after process
-   * restart, revoke, privacy edits or permission failure. No automatic arm. */
-  async arm(grant:Grant):Promise<boolean>{
-    if(this.state==="closed"||!this.authority)return false;
-    // Stop the old generation before waiting. Never start a second child.
-    this.pause();
-    const at=this.epoch;
-    const prior=this.pending;
-    if(prior)await prior.catch(()=>{});
-    if(at!==this.epoch)return false;
-    let policy:Policy;
-    try{policy=this.readPolicy();}catch{this.state="blocked";return false;}
-    if(!this.verified(grant,policy)){this.state="blocked";return false;}
-    let owner:NativeCapturePort;
-    try{owner=this.authority.owner(()=>this.current(at));}catch{this.state="blocked";return false;}
-    this.owner=owner;this.grant=grant;this.policy=policy;this.state="arming";
-    const opening=Promise.resolve().then(()=>this.current(at)&&owner.arm());
-    this.pending=opening;
-    try{
-      const ok=await opening;
-      if(at!==this.epoch)return false;
-      if(!ok||!this.current(at)||!owner.isArmed()){this.block();return false;}
-      this.state="running";
-      this.schedule(at);
-      return true;
-    }catch{if(at===this.epoch)this.block();return false;}
-    finally{if(this.pending===opening)this.pending=undefined;}
-  }
-  /** Normal requests/settings followers may revoke, never start. */
-  reconcile():void {
-    if((this.state==="arming"||this.state==="running")&&!this.current(this.epoch))this.block();
-  }
-  private schedule(at:number){
-    if(!this.current(at)||this.state!=="running"){if(at===this.epoch)this.block();return;}
-    this.timer=this.clock.after(this.policy!.interval,()=>{this.timer=undefined;void this.tick(at);});
-  }
-  private async tick(at:number){
-    if(at!==this.epoch)return;
-    if(!this.current(at)||this.state!=="running"||!this.owner?.isArmed()){this.block();return;}
-    const owner=this.owner;
-    // The writer refuses in an incognito session and on a disk that is almost full. Not asked at all, the helper does not even look which windows are open. It goes on afterwards.
-    const work=Promise.resolve().then(()=>this.current(at)&&!isIncognito(this.db)&&!isPausedForSpace(this.db)&&owner.captureOnce());
-    this.pending=work;
-    try{
-      const captured=await work;
-      if(at!==this.epoch)return;
-      if(!this.current(at)||!owner.isArmed()){this.block();return;}
-      if(captured)this.captured++;
-      this.schedule(at);
-    }catch{if(at===this.epoch)this.block();}
-    finally{if(this.pending===work)this.pending=undefined;}
-  }
-  private stop(state:NativeCaptureStatus["state"]){
+  private stop(): void {
     ++this.epoch;
-    if(this.timer!==undefined)this.clock.cancel(this.timer);
-    this.timer=undefined;
-    const owner=this.owner;this.owner=undefined;this.grant=undefined;this.policy=undefined;
-    this.state=state;
-    // Owner invalidates the writer ticket synchronously before killing only
-    // its own child; late responses cannot persist after this call.
-    try{owner?.pause();}catch{/* Already fail-closed; never restart automatically. */}
+    this.active = false;
+    this.cancel();
+    // Whatever is under way cannot be stored any more after this line.
+    this.port?.close();
+    this.port = undefined;
   }
-  private block(){this.stop("blocked");}
-  pause(){if(this.state!=="closed")this.stop(this.authority?"paused":"unavailable");}
-  async close(){this.stop("closed");await this.pending?.catch(()=>{});}
+  private cancel(): void {
+    if (this.timer !== undefined) this.clock.cancel(this.timer);
+    this.timer = this.between = undefined;
+  }
+  private wait(ms: number): void {
+    this.cancel();
+    const { epoch } = this;
+    this.timer = this.clock.after(ms, () => {
+      this.timer = this.between = undefined;
+      const work = this.step(epoch).catch(() => { if (epoch === this.epoch) this.failed(); });
+      this.pending = work;
+      void work.then(() => { if (this.pending === work) this.pending = undefined; });
+    });
+  }
+  private waitBetween(): void { const ms = this.interval(); this.wait(ms); this.between = ms; }
+  private endPort(): void { this.port?.close(); this.port = undefined; }
+  private failed(): void {
+    this.endPort();
+    this.why = "helper";
+    this.wait(Math.min(FAILED_MOST_MS, FAILED_MS * 2 ** Math.min(this.failures++, 10)));
+  }
+  private missing(): void {
+    this.endPort();
+    this.permission = "missing"; this.why = "permission"; this.failures = 0;
+    this.wait(PERMISSION_MS);
+  }
+
+  private async step(epoch: number): Promise<void> {
+    if (epoch !== this.epoch) return;
+    if (!mayCapture(this.db)) { this.stop(); return; }
+    // The helper does not even look which windows are open then.
+    if (this.blocked()) { this.endPort(); this.waitBetween(); return; }
+    if (!this.port?.alive) {
+      const port = this.port = this.launch!(() => epoch === this.epoch && mayCapture(this.db));
+      const allowed = await port.open();
+      if (epoch !== this.epoch) return;
+      if (allowed === false) { this.missing(); return; }
+      if (allowed === undefined) { this.failed(); return; }
+      this.permission = "allowed";
+    }
+    const { port } = this;
+    this.why = undefined;
+    const outcome = await port!.capture();
+    if (epoch !== this.epoch) return;
+    if (outcome === "stored") this.last = new Date().toISOString();
+    if (!port!.alive) { if (port!.permitted === false) this.missing(); else this.failed(); return; }
+    this.failures = 0;
+    this.waitBetween();
+  }
+
+  /**
+   * What macOS allows now, and with `ask` after its question to the user. A helper of its own answers, because one that runs already can
+   * have an old answer. It takes no picture and needs no yes.
+   */
+  async look(ask = false): Promise<CaptureStatus> {
+    if (!this.launch || this.closed) return this.status();
+    const port = this.launch(() => false);
+    this.looks.add(port);
+    try {
+      let allowed = await port.open();
+      if (ask && allowed === false) allowed = await port.ask();
+      this.permission = allowed === undefined ? "unknown" : allowed ? "allowed" : "missing";
+      if (allowed && this.active && this.why === "permission" && this.timer !== undefined) { this.why = "starting"; this.wait(0); }
+    } finally {
+      this.looks.delete(port);
+      port.close();
+    }
+    return this.status();
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    this.stop();
+    for (const port of this.looks) port.close();
+    await this.pending?.catch(() => {});
+  }
 }

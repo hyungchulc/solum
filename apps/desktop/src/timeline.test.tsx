@@ -24,6 +24,7 @@ const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
     : place.around === undefined ? [all.length - 200, all.length] : [middle - 100, middle + 100]
   return { frames: all.slice(Math.max(0, from), to), older: from > 0, newer: to < all.length, ...(pauses && { pauses }) }
 })
+const capture = async () => ({ supported: false, state: 'off', permission: 'unknown' })
 const timelineLines = vi.fn(async (_place: Parameters<Api['timelineLines']>[0]): Promise<TimelineLines> => ({ lines: [] }))
 const picture = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,eA==' }))
 const close = vi.fn(), openRecord = vi.fn()
@@ -33,7 +34,7 @@ const key = (name: string, shiftKey = false) => fireEvent.keyDown(strip(), { key
 /** That many captures to the left, at once. */
 const back = (count: number) => fireEvent.wheel(strip(), { deltaY: -136 * count })
 const show = async () => {
-  render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
+  render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
   await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
 }
 
@@ -78,7 +79,7 @@ describe('Timeline', () => {
 
   it('opens again at the capture the user had gone back to, and at the newest one otherwise', async () => {
     const open = async (workspaceKey = 'key') => {
-      const page = render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} workspaceKey={workspaceKey}/></WorkspaceApi>)
+      const page = render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} workspaceKey={workspaceKey}/></WorkspaceApi>)
       await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
       return page
     }
@@ -170,7 +171,7 @@ describe('Timeline', () => {
     vi.useFakeTimers()
     try {
       all=all.slice(0,30).map(frame=>({...frame,picture:'p-'+frame.id}))
-      render(<WorkspaceApi value={{timeline,timelineLines,picture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+      render(<WorkspaceApi value={{timeline,timelineLines,picture,capture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
       await act(async()=>{})
       for(let i=0;i<8;i++){
         await act(async()=>vi.advanceTimersByTimeAsync(40))
@@ -247,7 +248,7 @@ describe('Timeline', () => {
   })
 
   it('scrubs the native explorer surface but leaves its transcript, controls and zoom alone', async () => {
-    render(<WorkspaceApi value={{timeline,timelineLines,picture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} nativeOverlay/></WorkspaceApi>)
+    render(<WorkspaceApi value={{timeline,timelineLines,picture,capture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} nativeOverlay/></WorkspaceApi>)
     await waitFor(()=>expect(title()).toBe('Window 499'))
     const stage=document.querySelector('.timeline-stage')!
     fireEvent.wheel(stage,{deltaY:-136});expect(title()).toBe('Window 498')

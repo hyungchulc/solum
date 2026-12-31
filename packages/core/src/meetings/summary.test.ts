@@ -162,3 +162,24 @@ describe("a summary", () => {
     expect([withSummary("", "New", "Summary"), withSummary("My notes\n", "New", "Summary"), summaryOf("x")]).toEqual(["## Summary\n\nNew\n", "My notes\n\n## Summary\n\nNew\n", ""]);
   });
 });
+
+it.each([
+  ["de", "Wir haben beschlossen, am Freitag zu liefern.", "Anna muss die Folien bis Montag schicken.", "Das Budget ist ein großes Problem.", "Guten Morgen zusammen.", "Der Termin ist noch offen."],
+  ["es", "Decidimos entregar el viernes.", "Ana tiene que enviar las diapositivas.", "El presupuesto es un riesgo.", "Buenos días a todos.", "Todavía no hemos decidido el lugar."],
+  ["pt-BR", "Ficou decidido entregar na sexta.", "A Ana precisa enviar os slides até segunda.", "O orçamento é um risco.", "Bom dia a todos.", "Ainda não decidimos o lugar."],
+  ["fr", "On a décidé de livrer vendredi.", "Anna doit envoyer les diapositives.", "Le délai est un problème.", "Bonjour à tous.", "Le lieu n’est pas encore décidé."],
+  ["zh-Hans", "我们决定周五交付。", "小王负责发送幻灯片。", "预算有风险。", "大家早上好。", "地点还没决定。"],
+  ["zh-Hant", "我們決定週五交付。", "小王負責寄出投影片。", "預算有風險。", "大家早安。", "地點還沒決定。"],
+])("picks what was decided and what is to do without a model: %s", (_, decided, todo, point, rest, open) => {
+  const { decisions, todos, questions, points } = pickedNotes([{ ms: 0, speaker: "", text: [rest, decided, todo, point, open].join(" ") }]);
+  expect([decisions, todos, questions, points].map((items) => items.map(({ text }) => text))).toEqual([[decided], [todo], [open], [point]]);
+});
+
+it.each(["この製品の需要は高いです。", "Temos dois carros novos.", "De acuerdo, seguimos.", "De acordo com o relatório, choveu.", "Hay todo tipo de cosas."])("takes nothing of another language for a decision or something to do: %s", (text) => {
+  const { decisions, todos } = pickedNotes([{ ms: 0, speaker: "", text }]);
+  expect([decisions, todos]).toEqual([[], []]);
+});
+
+it.each(["TODO: call Bob", "Je dois appeler Anna."])("still knows what is to do: %s", (text) => {
+  expect(pickedNotes([{ ms: 0, speaker: "", text }]).todos.map((item) => item.text)).toEqual([text]);
+});

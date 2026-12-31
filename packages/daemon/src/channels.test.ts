@@ -582,6 +582,12 @@ describe("iMessage", () => {
     await check();
     expect(mac.sent.map(({ message }) => message)).toEqual(["I could not answer this. Solum says why under Connections."]);
     expect((await channel()).problem).toContain("A message got no answer.");
+    for (const [language, said] of [["de", "Darauf konnte ich nicht antworten. Warum, sagt Solum unter „Verbindungen“."], ["zh-Hant", "這個我無法回答。原因在 Solum 的「連線」裡。"], ["ko", "I could not answer this. Solum says why under Connections."]] as const) {
+      updateSettings(ctx.db, { general: { language } });
+      mac.write("Bus 7?");
+      await check();
+      expect(mac.sent.at(-1)!.message).toBe(said);
+    }
   });
 
   it("says in the chat when the memory fails, and does not leave the message without a word", async () => {

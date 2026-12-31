@@ -170,9 +170,9 @@ describe("after solumd was killed", () => {
     expect(await recovery()).toMatchObject({ uncleanShutdown: false, crashes: [] });
     expect((await recovery()).stop).toBeUndefined();
     expect(await bell()).toEqual([]);
-    // Asked to end, and killed right after by an app that does not wait.
+    // Asked to end, and killed right after by an app that does not wait. Only the marker itself counts, not the file it is made from.
     send(daemon!, "SIGTERM");
-    await vi.waitFor(() => expect(over() || files().includes('"quit":true')).toBe(true), { interval: 1 });
+    await vi.waitFor(() => expect(over() || /"quit": ?true/.test(readFileSync(join(dir, "workspace", "recovery", "run.json"), "utf8"))).toBe(true), { interval: 1 });
     await end("SIGKILL");
     await start();
     expect(await recovery()).toMatchObject({ uncleanShutdown: false, crashes: [] });

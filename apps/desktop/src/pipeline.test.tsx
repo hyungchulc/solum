@@ -112,6 +112,8 @@ it('moves a step by drag and drop, by keys and by buttons, keeps the focus and s
   expect([card('Empty the old trash').dataset.drop, card('Remove old captures').className.includes('opacity-70')]).toEqual([undefined, false])
   expect(save).toHaveBeenCalledOnce()
   expect(spoken()).toContain('Remove old captures is now number 4 of 7.')
+  // Also to be seen, and nothing is there while there is nothing to say.
+  expect(screen.getByText('Remove old captures is now number 4 of 7.').className).toBe('muted')
 
   const handle = () => screen.getByRole('button', { name: /^Move Remove old captures with/ })
   handle().focus(); fireEvent.keyDown(handle(), { key: 'ArrowUp' })
@@ -286,7 +288,10 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   fireEvent.click(region.getByRole('switch', { name: 'Run Propose highlights' }))
   await waitFor(() => expect(region.getByRole('switch', { name: 'Run Propose highlights' }).getAttribute('aria-checked')).toBe('false'))
   fireEvent.click(region.getByRole('button', { name: 'Stop' }))
+  expect((await region.findByText('The run ends after the steps that are at work.')).className).toBe('muted')
   await waitFor(() => expect(within(card('Kind words')).getByText('Stopped')).toBeTruthy(), { timeout: 5000 })
+  // It has ended, so that is no longer said.
+  expect(region.queryByText('The run ends after the steps that are at work.')).toBeNull()
   // The list of all runs is read on its own.
   await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 5 }), { timeout: 5000 })
 

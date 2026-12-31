@@ -448,6 +448,20 @@ describe("Slack", () => {
     expect(problem()).toBeUndefined();
   });
 
+  it("connects again when the clock was a year ahead while Slack could not be reached", async () => {
+    await connect();
+    ahead = 365 * 86_400_000;
+    slack.answers["apps.connections.open"] = () => ({ status: 503, body: "" });
+    slack.line.cut();
+    await vi.waitFor(async () => { await check(); expect(slack.times("apps.connections.open")).toBeGreaterThan(2); ahead += 1000; });
+    ahead = 0;
+    slack.answers = {};
+    slack.write("Are you there?");
+    await check();
+    expect(asked).toEqual(["Are you there?"]);
+    expect(problem()).toBeUndefined();
+  });
+
   it("notices a connection that is dead, or that belongs to another app, and answers all the same", async () => {
     await connect();
     slack.delivers = false;

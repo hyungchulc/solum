@@ -140,6 +140,27 @@ it("tells the next one of a task that repeats", () => {
   expect([look(), passes("2026-04-05T08:59"), passes("2026-04-05T09:00")]).toEqual([[], [], [["now", "Rent"]]]);
 });
 
+it("says when a phone is to tell each one by itself, by the same rules and also while the computer tells nothing", () => {
+  const dentist = task("Dentist", "2026-03-02T15:00"), tax = task("Tax", "2026-03-30"), standup = event("Standup", "2026-03-02T10:00"), party = event("Party", "2026-03-04T19:00");
+  const gone = task("Gone", "2026-03-02T09:00"), done = task("Done", "2026-03-05T09:00");
+  db.updateRecord(done.id, { status: "done" }, "user");
+  db.updateRecord(party.id, { properties: { ...party.properties, alarms: "60, 1440" } }, "user");
+  db.updateRecord(standup.id, { properties: { ...standup.properties, answer: "declined" } }, "user");
+  go("2026-03-02T09:30");
+  const moments = () => Object.fromEntries([...due.moments([dentist, tax, standup, party, gone, done].map(({ id }) => id))].map(([id, moment]) => [db.getRecord(id)!.title, moment]));
+  const all = { Dentist: at("2026-03-02T15:00").toISOString(), Tax: "2026-03-30T09:00", Party: at("2026-03-04T18:00").toISOString() };
+  expect(moments()).toEqual(all);
+  updateSettings(db, { general: { dueReminders: false } }); look();
+  expect(moments()).toEqual(all);
+  // It says nothing about when the computer has begun to tell.
+  expect(due.tells("solum")).toBe(false);
+  updateSettings(db, { general: { dueTaskLeadMin: 30, dueDayHour: 7 } });
+  expect(moments()).toEqual({ ...all, Dentist: at("2026-03-02T14:30").toISOString(), Tax: "2026-03-30T07:00" });
+  // Told once: after the moment before, it does not ring again when it begins.
+  go("2026-03-02T14:45");
+  expect(moments()).not.toHaveProperty("Dentist");
+});
+
 describe("the plan", () => {
   const one = (more: Partial<DueCandidate>): DueCandidate => ({ id: "a", type: "task", due: "2026-03-02", changedAt: 0, since: 0, ...more }), settings = { dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10 };
   const of = (items: DueCandidate[], now: string) => planDue(items, settings, at(now).getTime(), zone);
