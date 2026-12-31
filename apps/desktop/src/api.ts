@@ -33,7 +33,7 @@ import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMe
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport, RepriseSize,
+  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseFramesSize, RepriseImportState, RepriseMigrationReport, RepriseSize,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { WidgetSpec } from '../../../packages/core/src/types'
@@ -1304,6 +1304,10 @@ export const api = {
   /** How much an import would bring. No key goes along. */
   repriseSize:async(sourcePath:string) => (await post<{size:RepriseSize}>('reprise/size',{sourcePath})).size,
   startRepriseImport:async(input:{sourcePath:string;recoveryKey?:string;withFiles:boolean;language:Language}) => (await post<{import:RepriseImportState}>('reprise/import',input)).import,
+  /** Whether old screens may have only a small picture, and whether this solumd can read the movies with the large ones. */
+  repriseFrames:async() => (await request<{frames:{left:boolean;here:boolean}}>('reprise/frames')).frames,
+  repriseFramesSize:async(input:{sourcePath:string;recoveryKey?:string}) => (await request<{size:RepriseFramesSize}>('reprise/frames/size','POST',input,undefined,ASKED)).size,
+  startRepriseFrames:async(input:{sourcePath:string;recoveryKey?:string;atMost:number}) => (await request<{import:RepriseImportState}>('reprise/frames','POST',input,undefined,ASKED)).import,
   stopRepriseImport:async(which:string) => (await request<{import:RepriseImportState|null}>('reprise/import/'+id(which),'DELETE')).import,
 }
 

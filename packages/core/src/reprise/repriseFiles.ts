@@ -14,7 +14,11 @@ export interface RepriseFiles {
 }
 
 /** Only where Reprise itself writes them, so a path in a library cannot name another file of the user. */
-const PATHS = { picture: /^(?:captures|imports)\/(?!\.|.*\/\.)[^\\\0]+$/, sound: /^(?:meetings|imports)\/(?!\.|.*\/\.)[^\\\0]+$/ };
+const PATHS = {
+  picture: /^(?:captures|imports)\/(?!\.|.*\/\.)[^\\\0]+$/, sound: /^(?:meetings|imports)\/(?!\.|.*\/\.)[^\\\0]+$/,
+  movie: /^archive\/(?!\.|.*\/\.)[^\\\0]+$/,
+};
+export type RepriseFileKind = keyof typeof PATHS;
 const MAGIC = "RPV1", HEADER = 32, TAG = 16;
 const PIECE = 1024 * 1024;
 /** Left free on the disk of the workspace. */
@@ -27,6 +31,15 @@ export class NoRoomError extends Error {}
 
 const damaged = () => told(Error, "A file of Reprise is damaged, or it was encrypted with another key.");
 const notMedia = () => told(Error, "This is not a picture or a recording that Solum knows.");
+
+/** A movie of old screens never becomes a file of the workspace, so `mediaType` does not know it. */
+const typeOf = (kind: RepriseFileKind, start: Buffer) => kind !== "movie" ? mediaType(kind, start) : start.toString("latin1", 4, 8) === "ftyp" ? "video/mp4" : undefined;
+
+/** Refuses what would fill the disk of the workspace. */
+export async function requireRoom(folder: string, bytes: number): Promise<void> {
+  const { bavail, bsize } = await statfs(folder);
+  if (bavail * bsize < bytes + ROOM) throw told(NoRoomError, "There is not enough free space for the rest of the pictures and recordings.");
+}
 
 async function readFully(file: FileHandle, target: Buffer, position: number): Promise<void> {
   for (let done = 0; done < target.length;) {
@@ -72,7 +85,7 @@ async function* contentOf(file: FileHandle, key: Buffer | undefined): AsyncGener
 }
 
 /** Where a file of the folder is, and null when it is gone. `root` has no link in it. */
-export async function placeOf(root: string, kind: "picture" | "sound", path: string): Promise<string | null> {
+export async function placeOf(root: string, kind: RepriseFileKind, path: string): Promise<string | null> {
   if (!PATHS[kind].test(path)) throw notMedia();
   const place = join(root, path), source = await realpath(place).catch(() => null);
   // Not through a link on the way either, also when it stays in the folder of Reprise.
@@ -84,21 +97,20 @@ export async function placeOf(root: string, kind: "picture" | "sound", path: str
  * Writes the content of one of its files to `target`, which must not be there yet. Tells how long and what it is, and null when it is
  * gone. A file that is no picture or recording by its content is refused, so nothing else comes over, encrypted or not.
  */
-export async function copyRepriseFile({ root, key }: RepriseFiles, kind: "picture" | "sound", path: string, target: string, signal?: AbortSignal): Promise<{ bytes: number; type: string } | null> {
+export async function copyRepriseFile({ root, key }: RepriseFiles, kind: RepriseFileKind, path: string, target: string, signal?: AbortSignal): Promise<{ bytes: number; type: string } | null> {
   const source = await placeOf(await realpath(root), kind, path);
   if (source === null) return null;
   const input = await openPlain(source);
   try {
     const info = await input.stat(), { size } = info;
     if (!info.isFile()) throw notMedia();
-    const { bavail, bsize } = await statfs(dirname(target));
-    if (bavail * bsize < size + ROOM) throw told(NoRoomError, "There is not enough free space for the rest of the pictures and recordings.");
+    await requireRoom(dirname(target), size);
     const output = await open(target, "wx", 0o600);
     try {
       let written = 0, type: string | undefined;
       for await (const piece of contentOf(input, key)) {
         signal?.throwIfAborted();
-        type ??= mediaType(kind, piece);
+        type ??= typeOf(kind, piece);
         if (!type) throw notMedia();
         for (let done = 0; done < piece.length;) {
           const { bytesWritten } = await output.write(piece, done, piece.length - done, written + done);
