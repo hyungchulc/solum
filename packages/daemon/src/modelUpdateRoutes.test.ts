@@ -89,7 +89,7 @@ afterEach(async () => {
   process.env.PATH = savedPath;
   if (savedHost === undefined) delete process.env.OLLAMA_HOST;
   else process.env.OLLAMA_HOST = savedHost;
-  await rm(workspaceDir, { recursive: true, force: true });
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, workspace: string | null = ctx.workspaceKey) {

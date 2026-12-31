@@ -31,7 +31,7 @@ afterEach(async () => {
   await google.close();
   db.close();
   await fake.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 const cal = () => calendars.get(account)!.calendars[0]!, list = () => calendars.get(account)!.taskLists[0]!;
 const pass = async () => { await calendars.sync(account); expect(calendars.get(account)!.problem).toBeUndefined(); };

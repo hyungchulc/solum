@@ -1,8 +1,8 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { endsWithAll, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { catalogIdentity } from "./catalogProcess.js";
 import { helpHasCommand } from "./grokCompatibility.js";
 import { recognizeProgram } from "./programs.js";
@@ -33,9 +33,9 @@ async function run(path: string, args: string[], signal: AbortSignal, env: NodeJ
   if (signal.aborted) return undefined;
   const cwd = await mkdtemp(join(tmpdir(), "solum-quota-"));
   try {
-    return await new Promise((resolve) => {
+    return await new Promise<Ran | undefined>((resolve) => {
       const own = Object.fromEntries(Object.entries(env).filter(([name]) => !/^SOLUM_/i.test(name)));
-      const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, detached: inGroup(), env: own });
+      const child = startProgram(path, args, { cwd, stdio: "pipe", windowsHide: true, detached: inGroup(), env: own });
       const end = endsWithAll(child);
       let stdout = "", stderr = "", bytes = 0, over = false, answer: UsageAnswer | undefined;
       const stop = (found?: UsageAnswer, soon = false) => {
@@ -69,7 +69,8 @@ async function run(path: string, args: string[], signal: AbortSignal, env: NodeJ
           if (found) stop(found);
         }
       });
-    });
+      // Windows throws at once when the file is no program.
+    }).catch(() => undefined);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 

@@ -64,7 +64,7 @@ const sealedFiles = (workspace: string, folder = "credentials") => {
 const targetOf = (workspace: string, name: string, folder = "credentials") => CREDENTIAL_TARGET_PREFIX + keychainAccount(workspace, folder, name);
 
 let dir: string;
-afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("Windows Credential Manager vault", () => {
   it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", async () => {

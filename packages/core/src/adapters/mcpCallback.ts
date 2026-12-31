@@ -19,7 +19,7 @@ const PAGES: Record<Language, { done: string; failed: string; unknown: string }>
 /** The same for the file picker of Google Drive (#521): nobody signs in there, they choose files. */
 const PICK_PAGES: typeof PAGES = {
   en: { done: "Your files are in Solum. You can close this page and go back to Solum.", failed: "No file was added. Solum says why under Connections. You can close this page.", unknown: "Solum does not wait for this answer." },
-  ko: { done: "고른 파일을 Solum에 추가했습니다. 이 페이지를 닫고 Solum으로 돌아가십시오.", failed: "추가한 파일이 없습니다. 이유는 Solum의 연결 화면에 있습니다. 이 페이지는 닫아도 됩니다.", unknown: "Solum이 기다리는 응답이 아닙니다." },
+  ko: { done: "고른 파일을 Solum에 추가했습니다. 이 페이지를 닫고 Solum으로 돌아가세요.", failed: "추가한 파일이 없습니다. 이유는 Solum의 연결 화면에 있습니다. 이 페이지는 닫아도 됩니다.", unknown: "Solum이 기다리는 응답이 아닙니다." },
   ja: { done: "選んだファイルを Solum に追加しました。このページを閉じて Solum に戻ってください。", failed: "ファイルは追加されませんでした。理由は Solum の「接続」画面にあります。このページは閉じてかまいません。", unknown: "Solum が待っている応答ではありません。" },
   "zh-Hans": { done: "所选文件已添加到 Solum。可以关闭此页面，回到 Solum。", failed: "没有添加任何文件。原因可以在 Solum 的“连接”里查看。可以关闭此页面。", unknown: "Solum 并没有在等待这个回应。" },
   "zh-Hant": { done: "選取的檔案已加入 Solum。可以關閉這個頁面，回到 Solum。", failed: "沒有加入任何檔案。原因可以在 Solum 的「連線」查看。可以關閉這個頁面。", unknown: "Solum 並沒有在等待這個回應。" },
