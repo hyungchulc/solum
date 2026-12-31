@@ -4821,7 +4821,7 @@ export const zhHans: LoadedTexts = {
   "Your brief for today is ready": "你今天的简报已准备好",
   "Open the brief": "打开简报",
   "Model for the morning brief": "早间简报的模型",
-  "It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.": "它会在列表上方写一到三句话。为此，它每天一次收到列表中各项的标题、时间和地点，不会收到正文。选择“无模型”则不发送任何内容，列表保持不变。",
+  "It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.": "它会在列表上方写一到三句话。为此，它每天一次收到列表中各项的标题、时间和地点，不会收到正文。选择选择“不使用模型”则不发送任何内容，列表保持不变。",
   "What today has, what is due, what waits for you and what is new.": "今天的安排、到期的事项、等你处理的事项和新内容。",
   "Standard model": "标准模型",
   "Top model": "顶级模型",
