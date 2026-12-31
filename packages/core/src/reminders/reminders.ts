@@ -19,6 +19,8 @@ export interface ReminderFields {
   dueAt?: string;
   /** ISO 8601 instant of the alarm, when one is set. */
   alarmAt?: string;
+  /** Alarms that count from the due date, in minutes before it, as the property `alarms` of a record has them. */
+  alarms?: string;
   priority: ReminderPriority;
   completed: boolean;
 }
@@ -136,13 +138,14 @@ function fieldsOf(value: ReminderFields, label: string): ReminderFields {
   // A deadline can be a whole day, which is no moment in any zone.
   const dueAt = typeof value.dueAt === "string" && DAY.test(value.dueAt) && !Number.isNaN(Date.parse(value.dueAt)) ? value.dueAt : optionalIso(value.dueAt, `${label}.dueAt`);
   const alarmAt = optionalIso(value.alarmAt, `${label}.alarmAt`);
+  const alarms = value.alarms === undefined ? undefined : text(value.alarms, `${label}.alarms`);
   if (typeof value.completed !== "boolean") throw new TypeError(`${label}.completed must be true or false.`);
-  return { title, ...(notes !== undefined && { notes }), ...(dueAt && { dueAt }), ...(alarmAt && { alarmAt }), priority: checkPriority(value.priority), completed: value.completed };
+  return { title, ...(notes !== undefined && { notes }), ...(dueAt && { dueAt }), ...(alarmAt && { alarmAt }), ...(alarms && { alarms }), priority: checkPriority(value.priority), completed: value.completed };
 }
 
 /** Which fields differ, so a conflict or an update says what changed and nothing else is touched. */
 export function changedFields(local: ReminderFields, remote: ReminderFields): (keyof ReminderFields)[] {
-  const keys: (keyof ReminderFields)[] = ["title", "notes", "dueAt", "alarmAt", "priority", "completed"];
+  const keys: (keyof ReminderFields)[] = ["title", "notes", "dueAt", "alarmAt", "alarms", "priority", "completed"];
   return keys.filter((key) => (local[key] ?? null) !== (remote[key] ?? null));
 }
 
