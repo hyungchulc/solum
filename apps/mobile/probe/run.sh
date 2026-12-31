@@ -8,11 +8,11 @@ open() { if [ "$system" = ios ]; then xcrun simctl openurl booted "$1"; else adb
 flow 1-start '- launchApp
 - assertVisible: "Connect your computer"
 - takeScreenshot: 1-start
-- tapOn: "Write a note"
+- tapOn: {id: "note"}
 - inputText: "Before pairing #early"
 - takeScreenshot: 1b-typed
 - tapOn: "Save"
-- assertVisible: "Waiting on this phone: 1"
+- scrollUntilVisible: {element: "Waiting on this phone: 1"}
 - takeScreenshot: 2-waiting'
 open "$(order code)"
 flow 2-pair '- runFlow:
@@ -27,20 +27,21 @@ flow 2-pair '- runFlow:
 - takeScreenshot: 4-number'
 echo "allowed: $(order allow)"
 flow 3-due '- extendedWaitUntil: {visible: "Water the garden", timeout: 20000}
-- assertVisible: "Send the parcel"
+- takeScreenshot: 5a-paired
+- scrollUntilVisible: {element: "Send the parcel"}
 - assertVisible: "Today"
 - takeScreenshot: 5-due'
 echo "notes: $(order notes)"
 order off
-flow 4-offline '- tapOn: "Write a note"
+flow 4-offline '- tapOn: {id: "note"}
 - inputText: "In a tunnel #train"
 - tapOn: "Save"
-- extendedWaitUntil: {visible: "Waiting on this phone: 1", timeout: 10000}
+- scrollUntilVisible: {element: "Waiting on this phone: 1"}
 - extendedWaitUntil: {visible: "Your computer cannot be reached.*", timeout: 40000}
 - takeScreenshot: 6-offline
 - stopApp
 - launchApp
-- assertVisible: "In a tunnel"'
+- scrollUntilVisible: {element: "In a tunnel"}'
 order on
 flow 5-back '- stopApp
 - launchApp
@@ -73,4 +74,9 @@ else
   adb shell cmd locale set-app-locales dev.solum.phone --locales ko-KR; adb shell am start -W dev.solum.phone/.MainActivity; sleep 6; adb exec-out screencap -p > "$out/10-ko-dark-large.png"
   adb logcat -d | grep -iE "solum_device_|solum_pair_|In a tunnel|herons" | head -5
 fi
+cd "$out"; for p in $(find . -name "*.png" | sort); do
+  small=/tmp/$(basename "$p" .png).jpg
+  if [ "$system" = ios ]; then sips -Z 760 -s format jpeg -s formatOptions 45 "$p" --out "$small" > /dev/null; else convert "$p" -resize x760 -quality 45 "$small"; fi
+  echo "PIC $(basename "$p") $(base64 < "$small" | tr -d '\n')"
+done
 exit $failed
