@@ -110,6 +110,18 @@ it("gives nothing of it to an answer that has waited for the yes to where the us
   expect(runs().length).toBeGreaterThan(1);
 });
 
+it("gives nothing of it to a message from a paired phone, which is asked in the chat all the same", async () => {
+  await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+  const { devices } = ctx;
+  devices.setDoor({ enabled: true, address: "https://my-mac.tail1234.ts.net" });
+  const { id } = devices.ask(new URL(devices.newCode().text).searchParams.get("secret")!, { name: "Phone", may: ["chat"] })!, phone = devices.allow(id)!;
+  updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
+  const send = (method: string, path: string, body = {}) => ctx.deviceServer.chat!.answer({ method, path, query: {}, body, still: () => phone, gone: new AbortController().signal }) as Promise<any>;
+  const { who } = await send("GET", "/v1/chat"), asked = await send("POST", "/v1/chat", { text: "Tidy my folder", key: "k", to: who.id });
+  await vi.waitFor(async () => expect((await send("GET", `/v1/chat/${asked.id}`)).state).toBe("done"), { timeout: 10_000 });
+  expect(modes()).toEqual([`plan: ${LOCKED}`]);
+});
+
 it("runs with Bypass only where the user has chosen the program, and writes each run down", async () => {
   const { results: [{ version, offers }] } = await call("POST", "/api/cli-permissions/probe", { agentId: "claude" });
   await call("POST", "/api/cli-permissions/claude/accept-bypass", { cliVersion: version, capabilityFingerprint: offers.bypass.capabilityFingerprint, termsVersion: 1, affirmative: true });
