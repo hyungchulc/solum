@@ -6800,4 +6800,9 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
+  "the microphone is now {name}": "マイクは {name} に変わりました",
+  "another microphone is used now": "別のマイクに変わりました",
+  "Left out of answers and translations, because an app that you have excluded was in front": "除外したアプリが手前にあったため、回答と翻訳には使いません",
+  "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.": "音声はこの Mac で認識し、言葉は短い間が空くたびに表示されます。音声はどこにも送らず、すぐに削除します。",
+  "What is said while an app that you have excluded is in front is left out.": "除外したアプリが手前にある間に話された内容は使いません。",
 } satisfies Record<MessageKey, string>

@@ -6,6 +6,9 @@ import { listened, useCaptionsOverlay } from '../captionsOverlay'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { useSaidBesideExcluded } from '../appsInFront'
+import { macEngine } from '../macCaptions'
+import { whereNow, WHY_NOT } from '../macSpeech'
 import { microphone } from '../microphone'
 import { everyModel, MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
@@ -14,6 +17,7 @@ import { useApi } from '../workspace'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { useLearnChoice } from './LearnConsent'
 import { AnswerButton, TurnAnswers, useTurnHelp } from './TurnHelp'
+import { SpeechHelp } from './voiceParts'
 import { errorMessage } from './ui'
 
 type Look = SolumSettings['appearance']
@@ -39,10 +43,10 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   const api = useApi()
   const learn = useLearnChoice(data)
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
-  const beside = useSyncExternalStore(microphone.watch, speech.beside)
+  const recorded = useSyncExternalStore(microphone.watch, speech.beside)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
   const [options, setOptions] = useState(true)
-  const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
+  const [able, setAble] = useState<Awaited<ReturnType<typeof whereNow>> & { key: string }>(), [elsewhere, setElsewhere] = useState(false)
   const [picked, setPicked] = useState(''), [onDevice, setOnDevice] = useState(true)
   const [session, setSession] = useState<{ translator: Translator; source: string; terms: string }>()
   const [, redraw] = useReducer((count: number) => count + 1, 0)
@@ -69,11 +73,18 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   useEffect(() => setElsewhere(false), [heard.session, heard.step, spoken])
   // Another window, or an agent, may have changed it. Not over a change of here that is on its way.
   useEffect(() => { if (!saving.current) setLook(data.settings.appearance) }, [data.settings.appearance])
+  // The helper of the Mac app first, because it takes the sound of the one microphone and sends it nowhere.
+  const hasMac = !!data.speaksHere, incognito = !!data.incognito?.session, placeKey = JSON.stringify([spoken, hasMac, incognito]), idle = heard.step === 'off', [looks, lookAgain] = useReducer((count: number) => count + 1, 0)
+  const ownEngine = useMemo(() => macEngine(api), [api])
   useEffect(() => {
+    if (!idle) return
     let live = true
-    void speech.staysHere(spoken).then(local => { if (live) setAble({ language: spoken, local }) })
-    return () => { live = false }
-  }, [spoken])
+    const look = () => void whereNow(spoken, hasMac ? { api, incognito } : undefined, speech).then(place => { if (live) setAble({ ...place, ...(place.why === 'busy' && { by: 'mac' as const }), key: placeKey }) })
+    look()
+    // Whoever comes back from the settings of the computer may have changed it there.
+    if (hasMac) window.addEventListener('focus', look)
+    return () => { live = false; window.removeEventListener('focus', look) }
+  }, [api, spoken, hasMac, incognito, placeKey, idle, looks])
   const change = (patch: Partial<Look>) => {
     setLook(now => ({ ...now, ...patch }))
     saving.current++
@@ -84,13 +95,15 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   const said = useMemo((): readonly SaidLine[] => playing ? playing.lines.map((text, id) => ({ id, text })) : heard.lines, [playing?.lines, heard.lines])
   const end = playing ? playing.index + 1 : said.length, start = Math.max(0, end - look.captionLines), lines = said.slice(start, end)
   const ahead = playing ? end + AHEAD : end
-  useEffect(() => { translator?.want(said.slice(start, ahead), said) }, [translator, said, start, ahead])
-  // Of this language and no other.
-  const local = able?.language === spoken ? able.local : undefined
+  const place = able?.key === placeKey ? able : undefined, local = place && place.by !== 'away', cannot = place?.by === 'none', onMac = place?.by === 'mac'
+  const beside = recorded && !onMac
+  const listen = () => speech.start(data.workspaceKey, spoken, local === true, ...(onMac ? [ownEngine] as const : []))
+  const { known: knowsFront, ids: apart } = useSaidBesideExcluded(heard, data.settings.privacy.excludeApps), leftOut = (line: SaidLine) => !playing && apart.has(line.id)
+  useEffect(() => { translator?.want(said.slice(start, ahead).filter(line => playing || !apart.has(line.id)), said) }, [translator, said, start, ahead, apart, playing])
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
-  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options, session: data.incognito?.session })
+  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options, session: data.incognito?.session, apart })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
@@ -101,15 +114,15 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   // Not while Solum is incognito, because the other window stands above everything.
   useCaptionsOverlay(overApps && !data.incognito?.session, {
     language: data.settings.general.language, appearance: look, step: heard.step, playing: playing?.title, translatedTo: translator && names(to), translating: !!translator?.busy(),
-    lines: lines.map(line => ({ ...line, other: translator?.of(line) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
+    lines: lines.map(line => ({ ...line, other: translator?.of(line), ...(leftOut(line) && { apart: true }) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
     unseen: document.visibilityState === 'hidden',
-    listen: listening || playing ? undefined : !speech.supported() ? 'never' : local === undefined ? 'wait' : !listened.before ? 'first' : local ? 'here' : 'away',
+    listen: listening || playing ? undefined : !hasMac && !speech.supported() ? 'never' : cannot ? 'first' : local === undefined ? 'wait' : !listened.before ? 'first' : local ? 'here' : 'away',
     beside,
     ready: help.ready, asking: help.asking, deciding: !!help.deciding, answerProblem: help.problem === undefined ? undefined : errorMessage(help.problem),
     answer: newest && { id: newest.id, about: newest.about.slice(0, 80) + (newest.about.length > 80 ? '…' : ''), text: newest.answer, model: data.models.find(({ id }) => id === newest.modelUsed)?.name ?? newest.modelUsed, withheld: newest.withheld, leftOut: newest.leftOut },
   }, action => {
     // The same questions as for the buttons here, looked at again with what is known now.
-    if (action.kind === 'listen') { if (!listening && !playing && listened.before && local !== undefined && (local || action.away)) speech.start(data.workspaceKey, spoken, local) }
+    if (action.kind === 'listen') { if (!listening && !playing && listened.before && local !== undefined && !cannot && (local || action.away)) listen() }
     else if (action.kind === 'stop') speech.stop()
     else if (action.kind === 'stopTranslating') stopTranslating()
     else if (action.kind === 'answer') help.ask()
@@ -144,6 +157,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
         onPointerDown={event => { const rect = box.current!.getBoundingClientRect(); grabbed.current = { x: event.clientX - rect.left, y: event.clientY - rect.top }; event.currentTarget.setPointerCapture?.(event.pointerId) }}
         onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}><GripVertical/></button>
       <span role="status" className="muted">{playing ? playing.title : heard.step === 'listening' ? t('Listening') : heard.step === 'starting' ? t('Starting…') : t('Nobody listens.')}
+        {!playing && listening && heard.moved !== undefined && <> · {heard.moved ? t('the microphone is now {name}', { name: heard.moved }) : t('another microphone is used now')}</>}
         {translator && <> · {t('Translated to {language}', { language: names(to) })}{translator.busy() && <LoaderCircle className="animate-spin inline-block" size={12}/>}</>}</span>
       {listening && <button className="btn" onClick={speech.stop}><CircleStop/>{t('Stop listening')}</button>}
       {translator && <button className="btn" onClick={stopTranslating}><CircleStop/>{t('Stop translating')}</button>}
@@ -153,20 +167,22 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
     </div>
     <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
       {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
-      {lines.map(line => { const other = translator?.of(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p> })}
+      {lines.map(line => { const other = translator?.of(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}{leftOut(line) && <small>{t('Left out of answers and translations, because an app that you have excluded was in front')}</small>}</p> })}
       {interim && <p className="captions-interim">{interim}</p>}
     </div>
     <TurnAnswers help={help} models={data.models} openRecord={openRecord}/>
     {heard.problem && <p role="alert">{t(heard.problem)}</p>}
     {problem !== undefined && <p role="alert">{errorMessage(problem)} <button className="btn" onClick={() => translator!.again()}>{t('Try again')}</button></p>}
     {options && <div className="captions-options">
-      {!listening && !playing && (speech.supported() ? <fieldset><legend>{t('Microphone')}</legend>
+      {!listening && !playing && (hasMac || speech.supported() ? <fieldset><legend>{t('Microphone')}</legend>
           {choice('captionSpoken', 'Spoken language', [['', t('Same as the app')], ...languages])}
-          {local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
+          {place?.why && <p className="muted">{t(WHY_NOT[place.why])}<SpeechHelp note={WHY_NOT[place.why]} tell={lookAgain}/></p>}
+          {onMac ? <p className="muted">{t('The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.')}</p>
+            : cannot ? !place?.why && <p className="muted">{t('This app cannot recognize speech here.')}</p> : local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
             : local === false && <label className="flex items-start gap-2"><input type="checkbox" checked={elsewhere} onChange={event => setElsewhere(event.target.checked)}/>
               {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
           {beside && <p className="muted">{t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')}</p>}
-          <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
+          <button className="btn primary" disabled={local === undefined || cannot || !local && !elsewhere} onClick={() => { setElsewhere(false); listen() }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
         <ModelPicker models={data.models} every={everyModel(data)} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
@@ -192,7 +208,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
         <p className="muted">{help.canSearch ? t('{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.', { model: model?.name ?? modelId }) : t('Only Claude and Codex can search the web here.')}</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={help.tools} disabled={!listening || !help.canUseTools} onChange={event => help.setTools(event.target.checked)}/>{t('Use my tools')}</label>
         <p className="muted">{help.toolNames.length ? <>{t('{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.', { model: model?.name ?? modelId })} <span className="break-words">{help.toolNames.join(' · ')}</span></> : t('Switch a tool that changes nothing on under Connections first.')}</p>
-        <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}</p>
+        <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}{knowsFront && ' ' + t('What is said while an app that you have excluded is in front is left out.')}</p>
       </fieldset>
       <fieldset><legend>{t('Look')}</legend>
         {choice('captionSize', 'Text size', SIZES.map(size => [size, String(size)] as const))}

@@ -106,6 +106,9 @@ it('shows in the bar that a recording began by itself and what is in it', async 
   await act(async () => record({ step: 'recording', others: { state: 'on', app: 'Zoom', heard: false } })); expect(bar()).toBe('Recording · nothing heard from Zoom yet')
   await act(async () => record({ step: 'recording', others: { state: 'on', app: 'Zoom', heard: true } })); expect(bar()).toBe('Recording · with the sound of Zoom')
   await act(async () => record({ step: 'recording' })); expect(bar()).toBe('Recording')
+  // The microphone was unplugged, and the recording goes on with another one. Not each one has a name.
+  await act(async () => record({ step: 'recording', moved: 'MacBook Microphone' })); expect(bar()).toBe('Recording · the microphone is now MacBook Microphone')
+  await act(async () => record({ step: 'recording', moved: '' })); expect(bar()).toBe('Recording · another microphone is used now')
   screen.getByRole('button', { name: 'End the recording' })
 })
 

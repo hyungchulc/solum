@@ -8,7 +8,7 @@ import type { ResolvedTheme } from './theme'
 import { createNativeCaptureController, createNativeCapturePreference, isNativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import type { SpeechProblem } from './speech'
 
-export interface OverlayLine { id: number; text: string; /** Its translation, or null when the line was not sent. */ other?: string | null }
+export interface OverlayLine { id: number; text: string; /** Its translation, or null when the line was not sent. */ other?: string | null; /** An excluded app was in front, so neither answers nor translations get it. */ apart?: boolean }
 export interface OverlayView {
   language: SolumSettings['general']['language']
   appearance: SolumSettings['appearance']

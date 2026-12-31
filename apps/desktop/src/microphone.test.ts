@@ -6,10 +6,10 @@ import { createMicrophone, microphone } from './microphone'
 import { createRecorder, RATE } from './recorder'
 import { createSpeech, type RecognitionEngine } from './speech'
 
-interface Track { onended: (() => void) | null; stop: ReturnType<typeof vi.fn> }
+interface Track { onended: (() => void) | null; stop: ReturnType<typeof vi.fn>; label?: string; getSettings?: () => { deviceId: string } }
 const streamOf = (track: Track) => ({ getTracks: () => [track], getAudioTracks: () => [track] }) as unknown as MediaStream
 /** Every microphone that was opened, in its order, and the one permission of this computer. */
-let tracks: Track[], permission: { state: string; onchange: (() => void) | null }, speak: (samples: Float32Array) => void
+let plugged: unknown, tracks: Track[], permission: { state: string; onchange: (() => void) | null }, speak: (samples: Float32Array) => void
 const newTrack = () => { const track: Track = { onended: null, stop: vi.fn() }; tracks.push(track); return track }
 const getUserMedia = vi.fn(async (_: MediaStreamConstraints) => streamOf(newTrack()))
 const open = () => tracks.filter(({ stop }) => !stop.mock.calls.length).length
@@ -32,11 +32,16 @@ const seconds = (count: number) => { for (let i = 0; i < count; i++) speak(new F
 const inChromium = () => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36')
 const both = () => ({ recorder: createRecorder(), speech: createSpeech(engine) })
 
+/** What is plugged in now. */
+let devices: { kind: string; deviceId: string }[] = []
+const device = (id: string) => { const track = newTrack(); track.label = id; track.getSettings = () => ({ deviceId: id }); return streamOf(track) }
+const next = (id: string) => getUserMedia.mockImplementationOnce(async () => device(id))
+
 beforeEach(() => {
   vi.useFakeTimers(); showWorkspace('key'); tracks = []; Engine.made = []; permission = { state: 'granted', onchange: null }
-  vi.stubGlobal('AudioContext', class { state = 'running'; sampleRate = RATE; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect: () => {} } } async resume() {} async close() {} })
+  vi.stubGlobal('AudioContext', class { state = 'running'; sampleRate = RATE; audioWorklet = { addModule: async () => {} }; createMediaStreamSource(stream: MediaStream) { return { connect: () => { plugged = stream.getTracks()[0] }, disconnect: () => { plugged = undefined } } } async resume() {} async close() {} })
   vi.stubGlobal('AudioWorkletNode', class { port = { set onmessage(listener: (event: { data: Float32Array }) => void) { speak = data => listener({ data }) } } })
-  Object.assign(navigator, { mediaDevices: { getUserMedia }, permissions: { query: async () => permission } })
+  Object.assign(navigator, { mediaDevices: Object.assign(new EventTarget(), { getUserMedia, enumerateDevices: async () => devices }), permissions: { query: async () => permission } })
 })
 afterEach(() => { showWorkspace(undefined); expect([microphone.used(), open()]).toEqual([false, 0]); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
@@ -79,7 +84,7 @@ it('lets both go on where they cannot share it, says so before a press, and stop
   const rounds = Engine.made.length; await pass(60_000); expect(Engine.made).toHaveLength(rounds)
 })
 
-it('ends everybody when the microphone is gone, not allowed any more, or Solum goes incognito, and nobody begins again', async () => {
+it('ends everybody when the microphone is gone and no other one is there, it is not allowed any more, or Solum goes incognito, and nobody begins again', async () => {
   inChromium()
   const texts = { gone: [/^The microphone is gone\. What was recorded/, /^The microphone is gone, so nobody/], denied: [/^Solum may not use the microphone any more\. What was recorded/, /^Solum may not use the microphone or/], incognito: [undefined, /^Solum went incognito/] } as const
   for (const why of ['gone', 'denied', 'incognito'] as const) {
@@ -87,13 +92,13 @@ it('ends everybody when the microphone is gone, not allowed any more, or Solum g
     const { recorder, speech } = both(), ended = vi.fn()
     await recorder.start(api, 'key', 'Weekly', ended); speech.start('key', 'en-US', false); await pass(0)
     seconds(1); const { onend } = newest()
-    if (why === 'gone') tracks[0]!.onended!()
+    if (why === 'gone') { getUserMedia.mockRejectedValueOnce(new DOMException('No', 'NotAllowedError')); tracks[0]!.onended!(); await pass(0) }
     // Only a no counts, and not that it was asked for or allowed again.
     else if (why === 'denied') { permission.onchange!(); expect(open()).toBe(1); permission.state = 'denied'; permission.onchange!() }
     else microphone.end('incognito')
-    expect([open(), recorder.get().step, speech.get().step, newest().abort.mock.calls.length]).toEqual([0, 'ending', 'off', 1])
+    expect([open(), recorder.get().step, speech.get().step, newest().abort.mock.calls.length]).toEqual([0, why === 'gone' ? 'off' : 'ending', 'off', 1])
     onend!(); await pass(60_000)
-    expect([getUserMedia.mock.calls.length, Engine.made.length, recorder.get().step, ended.mock.calls.length, permission.onchange]).toEqual([1, 1, 'off', 1, null])
+    expect([getUserMedia.mock.calls.length, Engine.made.length, recorder.get().step, ended.mock.calls.length, permission.onchange]).toEqual([why === 'gone' ? 2 : 1, 1, 'off', 1, null])
     const said = [(recorder.get().problem as Error | undefined)?.message, speech.get().problem]
     texts[why].forEach((text, index) => text ? expect(said[index]).toMatch(text) : expect(said[index]).toBeUndefined())
   }
@@ -156,4 +161,66 @@ it('takes the stream of a conversation away with it, and gives whoever comes a n
   // Whoever still listens to the one that goes is told.
   recording.release(); const again = owner.hold('talk', false, ended), late = owner.hold('voice', false, lost); await again.stream(); await late.stream(); again.release()
   expect([open(), lost.mock.calls, ended.mock.calls.length, owner.used()]).toEqual([0, [['gone']], 0, false])
+})
+
+it('goes on with the next microphone for a recording and the captions when a headset is unplugged, and says which one', async () => {
+  inChromium()
+  const { recorder, speech } = both()
+  next('Headset'); await recorder.start(api, 'key', 'Weekly'); speech.start('key', 'en-US', false); await pass(0); newest().onstart!()
+  seconds(1); expect(recorder.get().moved).toBeUndefined()
+  // The computer needs a moment until it has another one.
+  getUserMedia.mockRejectedValueOnce(new DOMException('None', 'NotFoundError')); next('Built-in')
+  const engine = newest() as Engine & { stop?: () => void }; engine.stop = vi.fn()
+  tracks[0]!.onended!(); await pass(0); engine.onerror!({ error: 'audio-capture' })
+  expect([open(), recorder.get().step, speech.get().step]).toEqual([0, 'recording', 'listening'])
+  await pass(1000)
+  expect([open(), plugged, recorder.get(), speech.get()]).toMatchObject([1, tracks[1], { step: 'recording', moved: 'Built-in' }, { step: 'listening', moved: 'Built-in' }])
+  // The engine says what it had, and its next round is with the new one.
+  expect(engine.stop).toHaveBeenCalledOnce(); engine.onend!(); await pass(500); expect(newest().start.mock.calls).toEqual([[tracks[1]]])
+  seconds(1); expect([recorder.get().ms, recorder.get().problem]).toEqual([2000, undefined])
+  // The same one again is no news.
+  next('Built-in'); tracks[1]!.onended!(); await pass(0)
+  expect([plugged, recorder.get().moved]).toEqual([tracks[2], 'Built-in'])
+  speech.stop(); recorder.stop(); expect(open()).toBe(0); await pass(1)
+})
+
+it('gives up after a few tries and after a question that nobody answers, keeps the recording, and opens nothing for whoever has left meanwhile', async () => {
+  for (const how of ['none', 'silent', 'left'] as const) {
+    tracks = []
+    const recorder = createRecorder(), ended = vi.fn()
+    await recorder.start(api, 'key', 'Weekly', ended); seconds(3)
+    let late = (_: MediaStream) => {}
+    getUserMedia.mockImplementation(how === 'none' ? async () => { throw new DOMException('None', 'NotFoundError') } : () => new Promise(resolve => { late = resolve }))
+    tracks[0]!.onended!(); await pass(4900); expect(recorder.get().step).toBe('recording')
+    if (how === 'left') recorder.stop()
+    await pass(16_000)
+    expect([recorder.get().step, (recorder.get().problem as Error | undefined)?.message, ended.mock.calls.length]).toEqual(['off', how === 'left' ? undefined : 'The microphone is gone. What was recorded until then is kept.', 1])
+    if (how !== 'none') late(streamOf(newTrack()))
+    await pass(0); expect([open(), microphone.used()]).toEqual([0, false])
+    getUserMedia.mockImplementation(async () => streamOf(newTrack())); recorder.seen()
+  }
+})
+
+it('leaves a device that is not there any more although nobody said so, and one that gives nothing at all', async () => {
+  const recorder = createRecorder()
+  devices = [{ kind: 'audioinput', deviceId: 'Headset' }, { kind: 'audioinput', deviceId: 'Built-in' }]
+  next('Headset'); await recorder.start(api, 'key', 'Weekly')
+  const changed = async () => { navigator.mediaDevices.dispatchEvent(new Event('devicechange')); await pass(0) }
+  devices.push({ kind: 'audioinput', deviceId: 'Another' }); await changed(); expect(getUserMedia).toHaveBeenCalledTimes(1)
+  // Without names or ids nothing is known.
+  devices = [{ kind: 'audioinput', deviceId: '' }]; await changed(); expect(getUserMedia).toHaveBeenCalledTimes(1)
+  devices = [{ kind: 'audioinput', deviceId: 'Built-in' }]; next('Built-in'); await changed()
+  expect([getUserMedia.mock.calls.length, recorder.get().moved, open()]).toEqual([2, 'Built-in', 1])
+  // Silence is sound too.
+  for (let i = 0; i < 20; i++) { speak(new Float32Array(RATE)); await pass(1000) }
+  expect([getUserMedia.mock.calls.length, recorder.get().quiet]).toEqual([2, true])
+  next('Built-in'); await pass(12_000); expect([getUserMedia.mock.calls.length, open()]).toEqual([3, 1])
+  recorder.stop(); await changed(); await pass(20_000); expect([getUserMedia.mock.calls.length, open()]).toEqual([3, 0])
+})
+
+it('ends a conversation with the microphone that it had, and does not take that from a recording that comes after it', async () => {
+  const owner = createMicrophone(), ended = vi.fn(), moved = vi.fn(), talk = owner.hold('talk', false, ended), other = owner.hold('recording', false, vi.fn(), moved)
+  await talk.stream(); await other.stream(); tracks[0]!.onended!(); await pass(0)
+  expect([ended.mock.calls, moved.mock.calls.length, open(), getUserMedia.mock.calls.at(-1)]).toEqual([[['gone']], 1, 1, [{ audio: { channelCount: 1 } }]])
+  talk.release(); expect(open()).toBe(1); other.release()
 })

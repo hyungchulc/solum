@@ -161,7 +161,7 @@ describe('the captions that the main window sends', () => {
   })
   it('are not sent without the yes of this device, nor while Solum is incognito, nor for another workspace', async () => {
     const view = render(page({ overApps: false })); await settle(); await leave()
-    await hear({ step: 'listening', session: 1, lines: said('one') }); expect(native.invoke).not.toHaveBeenCalled()
+    await hear({ step: 'listening', session: 1, lines: said('one') }); expect(calls('update_captions_overlay')).toEqual([])
     view.rerender(page()); await settle(); expect(last()).toMatchObject({ lines: [{ text: 'one' }] })
     view.rerender(page({ incognito: { session: { id: 's', reads: true } } })); await settle(); expect(last()).toBeNull()
     await press({ kind: 'close' }); expect(close).not.toHaveBeenCalled()

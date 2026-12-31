@@ -64,7 +64,7 @@ export function CaptionsOverlay() {
       </div>
       <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
         {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
-        {lines.map(({ id, text, other }) => <p key={id}>{other ?? text}{other ? other !== text && <small>{text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p>)}
+        {lines.map(({ id, text, other, apart }) => <p key={id}>{other ?? text}{other ? other !== text && <small>{text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}{apart && <small>{t('Left out of answers and translations, because an app that you have excluded was in front')}</small>}</p>)}
         {interim && <p className="captions-interim">{interim}</p>}
       </div>
       {(view.asking || view.answerProblem !== undefined || answer) && <section className="captions-answers" aria-label={t('Answers')}>

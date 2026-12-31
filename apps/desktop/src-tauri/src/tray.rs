@@ -25,12 +25,13 @@ const OPEN: &str = "tray-open";
 const TIMELINE: &str = "tray-timeline";
 const CAPTURE: &str = "tray-capture";
 const INCOGNITO: &str = "tray-incognito";
+const END_RECORDING: &str = "tray-end-recording";
 /// Where no key works in every app, as under Wayland, this is the way to a quick note.
 #[cfg(not(target_os = "macos"))]
 const NOTE: &str = "tray-note";
 const QUIT: &str = "tray-quit";
-/// So many seconds a click on "Go incognito" has, until the window is shown.
-const INCOGNITO_LOOKS: usize = 6;
+/// So many seconds a click on "Go incognito" or "End the recording" has, until the window is shown.
+const CLICK_LOOKS: usize = 6;
 const POLL: Duration = Duration::from_secs(2);
 const HTTP_TIMEOUT: Duration = Duration::from_millis(800);
 const DAEMON: &str = "127.0.0.1:47821";
@@ -48,6 +49,7 @@ pub struct TrayLabels {
     pub note: String,
     pub pause: String,
     pub resume: String,
+    pub end_recording: String,
     pub incognito: String,
     pub enter_incognito: String,
     pub leave_incognito: String,
@@ -191,6 +193,7 @@ pub struct TrayLabelInput {
     note: String,
     pause: String,
     resume: String,
+    end_recording: String,
     incognito: String,
     enter_incognito: String,
     leave_incognito: String,
@@ -377,6 +380,18 @@ impl TrayLabels {
                 "Aufnahme fortsetzen",
                 "Återuppta inspelningen",
             ]),
+            end_recording: text([
+                "End the recording",
+                "녹음 끝내기",
+                "録音を終了",
+                "结束录音",
+                "結束錄音",
+                "Terminar la grabación",
+                "Encerrar a gravação",
+                "Terminer l’enregistrement",
+                "Aufzeichnung beenden",
+                "Avsluta inspelningen",
+            ]),
             incognito: text([
                 "Incognito",
                 "시크릿",
@@ -441,6 +456,7 @@ impl TrayLabels {
             note: input.note,
             pause: input.pause,
             resume: input.resume,
+            end_recording: input.end_recording,
             incognito: input.incognito,
             enter_incognito: input.enter_incognito,
             leave_incognito: input.leave_incognito,
@@ -458,6 +474,7 @@ impl TrayLabels {
             &labels.note,
             &labels.pause,
             &labels.resume,
+            &labels.end_recording,
             &labels.incognito,
             &labels.enter_incognito,
             &labels.leave_incognito,
@@ -518,6 +535,11 @@ impl TrayLabels {
 impl Snapshot {
     fn can_pause(&self) -> bool {
         self.reachable && self.capture != Capture::Off
+    }
+
+    /// Of a meeting, also while it is paused.
+    fn can_end_recording(&self) -> bool {
+        self.reachable && self.live == LiveState::Recording
     }
 }
 
@@ -759,6 +781,7 @@ struct TrayMenu {
     #[cfg(not(target_os = "macos"))]
     note: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
+    end_recording: MenuItem<tauri::Wry>,
     incognito: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
@@ -806,6 +829,14 @@ fn build_menu(
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let end_recording = MenuItem::with_id(
+        app,
+        END_RECORDING,
+        &labels.end_recording,
+        snapshot.can_end_recording(),
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
     let incognito = MenuItem::with_id(
         app,
         INCOGNITO,
@@ -820,7 +851,9 @@ fn build_menu(
     #[cfg(target_os = "macos")]
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &open, &timeline, &capture, &incognito, &separator, &quit],
+        &[
+            &status, &end_recording, &separator, &open, &timeline, &capture, &incognito, &separator, &quit,
+        ],
     )
     .map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
@@ -831,7 +864,7 @@ fn build_menu(
     let menu = Menu::with_items(
         app,
         &[
-            &status, &separator, &open, &timeline, &note, &incognito, &separator, &quit,
+            &status, &end_recording, &separator, &open, &timeline, &note, &incognito, &separator, &quit,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -844,6 +877,7 @@ fn build_menu(
             #[cfg(not(target_os = "macos"))]
             note,
             capture,
+            end_recording,
             incognito,
             quit,
         },
@@ -858,6 +892,8 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.note.set_text(&labels.note);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
     let _ = menu.capture.set_enabled(snapshot.can_pause());
+    let _ = menu.end_recording.set_text(&labels.end_recording);
+    let _ = menu.end_recording.set_enabled(snapshot.can_end_recording());
     let _ = menu.incognito.set_text(labels.incognito_text(snapshot));
     let _ = menu.incognito.set_enabled(snapshot.reachable);
     let _ = menu.quit.set_text(&labels.quit);
@@ -972,9 +1008,30 @@ fn switch_incognito(app: &tauri::AppHandle, snapshot: &Snapshot) {
     let handle = app.clone();
     thread::spawn(move || {
         // A window that is not ready does not answer, as in Setup. Then it has to be seen that nothing was switched on.
-        for _ in 0..INCOGNITO_LOOKS {
+        for _ in 0..CLICK_LOOKS {
             thread::sleep(Duration::from_secs(1));
             if publish_snapshot(&handle).is_none_or(|now| now.reachable && now.incognito) {
+                return;
+            }
+        }
+        let target = handle.clone();
+        let _ = handle.run_on_main_thread(move || show_main(&target));
+    });
+}
+
+/// The window has the microphone and what of the recording is not kept yet, so it ends it, as with its own button.
+fn end_recording(app: &tauri::AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.eval("window.dispatchEvent(new Event('solum:tray-end-recording'))");
+    }
+    let handle = app.clone();
+    thread::spawn(move || {
+        // Another window can have begun it, or it is still being kept. Then it has to be seen that it goes on.
+        for _ in 0..CLICK_LOOKS {
+            thread::sleep(Duration::from_secs(1));
+            if publish_snapshot(&handle)
+                .is_none_or(|now| now.reachable && !now.can_end_recording())
+            {
                 return;
             }
         }
@@ -1054,6 +1111,7 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             let handle = app.clone();
             thread::spawn(move || toggle_capture(&handle, snapshot));
         }
+        END_RECORDING => end_recording(app),
         INCOGNITO => {
             // What the menu said at the click counts, as for the capture.
             let shown = app
@@ -1381,6 +1439,7 @@ mod tests {
             note: "Write a note or a task".into(),
             pause: "Pause capture".into(),
             resume: "Resume capture".into(),
+            end_recording: "End the recording".into(),
             incognito: "Incognito".into(),
             enter_incognito: "Go incognito".into(),
             leave_incognito: "Leave incognito".into(),
@@ -1398,6 +1457,7 @@ mod tests {
         assert_eq!(snapshot.workspace.as_deref(), Some("key-1"));
         assert!(snapshot.reachable && snapshot.capture == Capture::Recording);
         assert_eq!(snapshot.live, LiveState::Recording);
+        assert!(snapshot.can_end_recording());
         assert!(snapshot.incognito);
         assert_eq!(snapshot.waiting, Some(3));
         let unknown = snapshot_from_body(
@@ -1405,6 +1465,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unknown.waiting, None);
+        assert!(!unknown.can_end_recording());
         // Never "not incognito" because an answer says nothing of it.
         assert!(snapshot_from_body(
             r#"{"workspace":"key-1","recording":false,"agents":false,"capture":"recording"}"#

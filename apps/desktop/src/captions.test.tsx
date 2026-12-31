@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import type { SpeechFailure } from '../../../packages/core/src/meetings/meetingCompletion'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { Api, Bootstrap, SolumSettings, ToolCall, ToolStep } from './api'
 import { nowPlaying } from './captions'
@@ -9,10 +10,14 @@ import { Captions } from './components/Captions'
 import { initializeI18n } from './i18n'
 import { microphone } from './microphone'
 import { speech, type SpeechState } from './speech'
+import { requestSpeechPermission } from './speechPermission'
 import { WorkspaceApi } from './workspace'
 
+vi.mock('./speechPermission', () => ({ requestSpeechPermission: vi.fn(), SPEECH_SETTINGS: 'x-apple.systempreferences:speech' }))
+
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
-const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
+const checkSpoken = vi.fn(async (_: string): Promise<{ reason?: SpeechFailure }> => ({}))
+const api = { checkSpoken, translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
   answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } as TurnAnswer } as { help: TurnAnswer; waiting?: undefined } | { waiting: ToolCall; tools: ToolStep[] })),
   mcpServers: vi.fn(async () => ({ servers: [] as object[], grants: { chat: 'c', meeting: 'm' } })), dropCall: vi.fn(async (_: string) => ({ dropped: true })),
   decideTurnCall: vi.fn(async (_: string, approved: boolean, _signal: AbortSignal) => ({ help: { answer: approved ? 'It flies on Friday' : 'Nobody knows', modelUsed: 'claude', withheld: [], rules: [],
@@ -21,9 +26,10 @@ const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appeara
 const start = vi.spyOn(speech, 'start'), clear = vi.spyOn(speech, 'clear'), here = vi.spyOn(speech, 'staysHere')
 let state: SpeechState, tell: () => void
 const hear = (next: Partial<SpeechState>) => act(() => { state = { ...state, ...next }; tell() })
-const show = async (look: Partial<SolumSettings['appearance']> = {}) => {
+const show = async (look: Partial<SolumSettings['appearance']> = {}, more: { speaksHere?: true; incognito?: object; excludeApps?: string[] } = {}) => {
   const view = (look: Partial<SolumSettings['appearance']>, defaultModel = 'claude', asked = 0) => {
-    const data = { workspaceKey: 'key', models, settings: { ...DEFAULT_SOLUM_SETTINGS, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
+    const { excludeApps = DEFAULT_SOLUM_SETTINGS.privacy.excludeApps, ...rest } = more
+    const data = { workspaceKey: 'key', models, ...rest, settings: { ...DEFAULT_SOLUM_SETTINGS, privacy: { ...DEFAULT_SOLUM_SETTINGS.privacy, excludeApps }, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
     return <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel={defaultModel} asked={asked} save={save} savePause={savePause} close={close} openRecord={openRecord}/></WorkspaceApi>
   }
   const page = render(view(look))
@@ -67,6 +73,50 @@ it('says before a press that a recording has the microphone too, where it cannot
   expect(button('Listen').disabled).toBe(false); screen.getByText(/^A meeting is being recorded\. The speech recognition of this computer opens the microphone once more/)
   act(() => recording.release())
   expect([button('Listen').disabled, screen.queryByText(/^A meeting is being recorded/), start.mock.calls.length]).toEqual([false, null, 0])
+})
+
+it('listens with the helper of the Mac app where it can, beside a recording too, and says what helps where it cannot', async () => {
+  const recording = microphone.hold('recording', false, () => {})
+  await show({ captionSpoken: 'ko-KR' }, { speaksHere: true })
+  screen.getByText(/^The speech is recognized on this Mac, and the words come after each short pause/)
+  // One microphone for both, so there is nothing to warn of and nothing to allow.
+  expect([screen.queryByText(/opens the microphone once more/), screen.queryByRole('checkbox', { name: /Send the sound away/ }), checkSpoken.mock.calls]).toEqual([null, null, [['ko-KR']]])
+  fireEvent.click(button('Listen')); expect(start).toHaveBeenCalledExactlyOnceWith('key', 'ko-KR', true, expect.objectContaining({ takesTrack: true }))
+  act(() => recording.release()); cleanup(); start.mockClear()
+
+  // While it writes down a recording, what is said waits.
+  checkSpoken.mockResolvedValueOnce({ reason: 'busy' }); await show({}, { speaksHere: true }); screen.getByText(/^This Mac is writing down a recording now/); expect(button('Listen').disabled).toBe(false); cleanup()
+  // A language that it does not have, and incognito, which wants no file: only with a yes to the other way.
+  checkSpoken.mockResolvedValueOnce({ reason: 'onDeviceUnsupported' }); await show({}, { speaksHere: true }); screen.getByText(/^This Mac cannot recognize this language/)
+  expect(button('Listen').disabled).toBe(true); fireEvent.click(screen.getByRole('checkbox', { name: /Send the sound away/ })); fireEvent.click(button('Listen')); expect(start.mock.calls).toEqual([['key', 'en-US', false]]); cleanup()
+  checkSpoken.mockClear(); await show({}, { speaksHere: true, incognito: { session: { id: 's', reads: true } } }); screen.getByText(/does not use it while it is incognito/); expect([button('Listen').disabled, checkSpoken.mock.calls.length]).toEqual([true, 0]); cleanup()
+
+  checkSpoken.mockResolvedValueOnce({ reason: 'authorizationNotDetermined' }); await show({}, { speaksHere: true })
+  expect([button('Listen').disabled, screen.queryByRole('checkbox', { name: /Send the sound away/ })]).toEqual([true, null])
+  vi.mocked(requestSpeechPermission).mockResolvedValueOnce('granted'); await act(async () => { fireEvent.click(button('Allow speech recognition')) })
+  expect(button('Listen').disabled).toBe(false); screen.getByText(/^The speech is recognized on this Mac, and/)
+})
+
+it('leaves what was said while an excluded app was in front out of answers and translations, by the list as it is now', async () => {
+  vi.useFakeTimers(); let front: object | null = { id: 'us.zoom.xos', name: 'Zoom' }
+  const invoke = vi.fn(async (command: string) => { if (command === 'app_in_front') return front; throw new Error(command) })
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) }), say = (...texts: string[]) => hear({ lines: [...state.lines, ...texts.map((text, index) => ({ id: state.lines.length + index, text, at: Date.now() }))] })
+  try {
+    await show({ captionTarget: 'ko-KR', captionLines: 6 }, { excludeApps: ['1Password'] }); await wait(1000); expect(invoke).not.toHaveBeenCalled()
+    hear({ step: 'listening', session: 1 }); await vi.dynamicImportSettled(); await wait(1000); say('When do we ship?')
+    await wait(400); front = { id: 'com.1password.1password', name: '1Password' }; await wait(1000); say('My code is blue'); say('and seven')
+    front = { id: 'us.zoom.xos', name: 'Zoom' }; await wait(1000); say('Still about that'); await wait(1000); say('On Friday?')
+    const note = 'Left out of answers and translations, because an app that you have excluded was in front'
+    // The line after it began while the app was still there.
+    expect(shown()).toEqual(['When do we ship?', 'My code is blue' + note, 'and seven' + note, 'Still about that' + note, 'On Friday?'])
+    await act(async () => { fireEvent.click(button('Answer')) }); expect(api.answerTurn.mock.calls[0]![0]).toMatchObject({ lines: ['When do we ship?', 'On Friday?'] })
+    await act(async () => { fireEvent.click(button('Translate')) }); await wait(100); expect(api.translateCaptions.mock.calls.flatMap(([{ lines }]) => lines)).toEqual(['When do we ship?', 'On Friday?'])
+    // Nobody is asked any more once nobody listens.
+    hear({ step: 'off', lines: [] }); await wait(100); invoke.mockClear(); await wait(3000); expect(invoke).not.toHaveBeenCalled()
+    // Where nobody can say it, nothing is left out, and nothing promises that.
+    front = null; hear({ step: 'listening', session: 2 }); await wait(1000); say('Hello'); expect([shown(), screen.queryByText(/is in front is left out/)]).toEqual([['Hello'], null])
+  } finally { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() }
 })
 
 it('translates only after a press, on this computer unless one chooses otherwise, and stops when it is closed', async () => {

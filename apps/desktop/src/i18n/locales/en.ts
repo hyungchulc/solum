@@ -6798,5 +6798,10 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
+  "the microphone is now {name}": "the microphone is now {name}",
+  "another microphone is used now": "another microphone is used now",
+  "Left out of answers and translations, because an app that you have excluded was in front": "Left out of answers and translations, because an app that you have excluded was in front",
+  "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.": "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.",
+  "What is said while an app that you have excluded is in front is left out.": "What is said while an app that you have excluded is in front is left out.",
 } as const
 export type MessageKey = keyof typeof en

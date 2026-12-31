@@ -19,7 +19,7 @@ const KEPT = 20
  * Answers to what was said last. What an answer was about is not sent again, and nothing is stored. By itself it asks only while
  * `byItself` is on, once for each pause, and never again after a failure.
  */
-export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, session }: { /** Solum is incognito: no tools, and records and memory only when the user lets it. */ session?: { reads: boolean };  heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
+export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, session, apart }: { /** Said while an app was in front that the user has excluded. Never part of a question. */ apart: ReadonlySet<number>; /** Solum is incognito: no tools, and records and memory only when the user lets it. */ session?: { reads: boolean };  heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
   const api = useApi()
   const [allowed, setAllowed] = useState<string>(), [asking, setAsking] = useState(false)
   const [given, setGiven] = useState<Given[]>([]), [problem, setProblem] = useState<unknown>()
@@ -35,7 +35,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
   const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !session && !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */
   const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (decision: Decision) => void }>()
-  const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
+  const fresh = heard.lines.filter(({ id }) => id > done && !apart.has(id)), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
   const newest = fresh.slice(-CAPTION_LIMITS.lines).reverse(), full = newest.findIndex(({ text }) => (room -= text.length) < 0)

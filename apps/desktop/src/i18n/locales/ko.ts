@@ -6800,4 +6800,9 @@ export const ko = {
   "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
+  "the microphone is now {name}": "지금 마이크는 {name}입니다",
+  "another microphone is used now": "지금은 다른 마이크를 씁니다",
+  "Left out of answers and translations, because an app that you have excluded was in front": "제외한 앱이 앞에 있어서 답과 번역에서 뺐습니다",
+  "The speech is recognized on this Mac, and the words come after each short pause. The sound is sent nowhere, and is removed right after.": "이 Mac에서 음성을 인식합니다. 글자는 말이 잠깐 끊길 때마다 나옵니다. 소리는 어디로도 보내지 않고 바로 지웁니다.",
+  "What is said while an app that you have excluded is in front is left out.": "제외한 앱이 앞에 있는 동안 나온 말은 뺍니다.",
 } satisfies Record<MessageKey, string>
