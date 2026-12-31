@@ -166,11 +166,11 @@ export class HomeConversationStore {
     .run(conversationId,Number(!!privateMode||this.private(row)),id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,cleared,this.turnCount(conversationId),additions.length?JSON.stringify(additions):null);
    return conversationId;
  }
- /** Binds one direct user turn including message and canonical session, and excludes a duplicate receipt. */
- canPlan(id:string,conversationId:string,message:string):boolean{
+ /** Binds one direct user turn including message and canonical session, and excludes a duplicate receipt. `here`: also one that stays on this computer. */
+ canPlan(id:string,conversationId:string,message:string,here=false):boolean{
   const row=this.row();
   return this.canCommit(id)&&row.conversation_id===conversationId&&saidIn(row)===message&&
-    this.turnCount(conversationId)===Number(row.active_turn_count??0)&&row.active_private!==1;
+    this.turnCount(conversationId)===Number(row.active_turn_count??0)&&(here||row.active_private!==1);
  }
  /** `message` is all that the answer is about. What was added meanwhile makes it an answer to something else. */
  canCommit(id:string,conversationId?:string,message?:string):boolean{
