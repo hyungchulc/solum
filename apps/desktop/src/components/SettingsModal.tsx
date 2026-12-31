@@ -167,7 +167,7 @@ function NativeNoticeSetting() {
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
-/** What macOS says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
+/** What the system says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
 function LoginItemSetting() {
   const {t}=useI18n()
   const [login]=useState(()=>{const adapter=nativeLoginItem();return adapter&&createLoginItemController(adapter)})
@@ -182,8 +182,12 @@ function LoginItemSetting() {
   },[login])
   if(!login) return null
   const label=t('Launch at login'), on=found?.status==='enabled'
-  const problem:MessageKey|undefined=found?.outcome==='refused'?'macOS did not change this. It is as it was before.':found?.status==='unknown'?'Solum could not find out from macOS whether this is on.':undefined
-  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?'This needs macOS 13 or later and the installed app.':'Opens Solum when you log in to this Mac.')}>
+  const mac=/Mac/.test(navigator.platform)
+  const refused:MessageKey=mac?'macOS did not change this. It is as it was before.':'The system did not change this. It is as it was before.'
+  const unknown:MessageKey=mac?'Solum could not find out from macOS whether this is on.':'Solum could not find out from the system whether this is on.'
+  const problem=found?.outcome==='refused'?refused:found?.status==='unknown'?unknown:undefined
+  const unsupported:MessageKey=mac?'This needs macOS 13 or later and the installed app.':'This needs the installed app, in a folder without characters such as $ or " in its path.'
+  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?unsupported:mac?'Opens Solum when you log in to this Mac.':'Opens Solum when you log in to this computer.')}>
     <button id="login-item" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={busy||!found||found.status==='unsupported'||found.status==='unknown'} onClick={async()=>{
       setBusy(true)
       const result=await login.setEnabled(!on)

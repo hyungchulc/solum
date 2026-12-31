@@ -4,7 +4,8 @@ import { chmodSync, existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { MemoryHub,Notices,OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ChannelRuntime,MemoryHub,Notices,OneDb,SchedulerEngine,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ownJobReach } from "./ownJobReach.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createSolumServer,type SolumContext } from "./app.js";
@@ -429,4 +430,35 @@ it("stops at the per-worker dispatch boundary when Solum goes incognito in the m
   // Nothing is sent afterwards by itself: no replay, no retry of the worker that never went out.
   expect(sent).toHaveLength(1);
   expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts WHERE state='running'").get()!.n).toBe(0);
+});
+
+it("puts down the Task of a job of the user, which waits for its exact approval, and no second one while it does",async()=>{
+  install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"The report",usage:{input_tokens:2,output_tokens:1},total_cost_usd:0.000002}))');
+  // The stand-in waits for the other one, which has no part in this.
+  writeFileSync(join(dir,"codex.started"),"");
+  updateSettings(db,{models:{monthlyBudgetUsd:1}});
+  const engine=new SchedulerEngine(db),hub=new MemoryHub(db.workspaceDir);
+  await Promise.all([engine.init(),hub.init()]);
+  engine.reachFor(ownJobReach({db,taskLifecycle:api,channels:new ChannelRuntime(db,async()=>({reply:""}))}));
+  const job=(more:object={})=>({name:"Report",prompt:"Write the weekly report.",modelId:"claude",onDevice:false,schedule:"0 8 * * 5",timeZone:"",reads:{records:false,memory:false},result:{note:false,notice:false,task:true},...more});
+  for(const modelId of ["auto","agy"])expect(()=>engine.previewOwnJob(job({modelId}))).toThrow("by name");
+  expect(()=>engine.previewOwnJob(job({prompt:"x".repeat(8001)}))).toThrow("8000");
+  const {id}=engine.createOwnJob(job(),engine.previewOwnJob(job()).yes),run=await engine.runJobNow(id,hub);
+  const recordId=run.metrics.taskId as string,of=()=>db.sqlite.prepare("SELECT id FROM task_admissions ORDER BY rowid").all().map(row=>row.id as string);
+  expect(db.getRecord(recordId)).toMatchObject({type:"task",title:expect.stringMatching(/^Report · /),body:"Write the weekly report."});
+  expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  const [first]=of(),shown=api.inspect(first!);
+  expect(shown).toMatchObject({start:"not_started",run:{state:"admitted",recordId},payloads:[{destination:claude,prompt:JSON.stringify({instruction:"Do what the request says.",inputs:[{kind:"direct_request",text:"Write the weekly report."}]})}]});
+  expect(shown.startBlocker).toBeUndefined();
+  expect(await engine.runJobNow(id,hub)).toMatchObject({status:"ok",metrics:{},summary:expect.stringContaining("still waits")});
+  expect(of()).toHaveLength(1);
+  expect((await api.start(first!,approve(api,first!),signal())).dispatch.workers).toMatchObject([{state:"succeeded",result:"The report"}]);
+  await engine.runJobNow(id,hub);
+  expect(of()).toHaveLength(2);
+  // The settings are other ones since, so that one can never start, and holds up nothing.
+  db.setSetting("privacy.homeLocalOnly",true);
+  expect(await engine.runJobNow(id,hub)).toMatchObject({status:"error",summary:expect.stringContaining("no Task can be put down")});
+  db.setSetting("privacy.homeLocalOnly",false);
+  await engine.runJobNow(id,hub);
+  expect(of()).toHaveLength(3);
 });

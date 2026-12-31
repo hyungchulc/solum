@@ -1,12 +1,12 @@
 import {
-  detectAgentHistorySources, detectAvailableModels, goOnWithHistoryPages, historyRuns, LANGUAGES, LOCAL_MODEL, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, unfinishedHistoryRun,
+  detectAgentHistorySources, detectAvailableModels, goOnWithHistoryPages, historyMessages, historyRuns, LANGUAGES, LOCAL_MODEL, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, unfinishedHistoryRun,
   type HistoryAsk, type HistoryComputer, type HistoryTakenBack, type MemoryHub, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { asObject, InputError, optBoolean, optString, reqEnum, reqString, type Input } from "./validate.js";
 
 /**
- * Works on the pages from earlier conversations in the background (#622). It belongs to solumd, so it goes on when the window is
+ * Works on the pages from earlier conversations, or brings those into a connected forest, in the background (#622). It belongs to solumd, so it goes on when the window is
  * closed. What was at work when solumd ended goes on when it starts, with what the user has approved then. A stop of the user stays one.
  */
 export class HistoryWork {
@@ -79,12 +79,22 @@ function askOf(body: Input): HistoryAsk {
   } };
 }
 
+/** None is named for a connected Agent Memory Forest, which gets the messages as they are. */
 const makerOf = (body: Input) => {
+  if (body.modelId === undefined) return undefined;
   const modelId = reqString(body, "modelId");
   return { modelId, ...(modelId !== LOCAL_MODEL && optBoolean(body, "onDevice") && { onDevice: true }) };
 };
 
 const runsOf = async ({ db, memoryHub }: SolumContext) => ({ runs: await historyRuns(db, memoryHub) });
+
+/** What the messages of one folder are, word for word as they would go into a connected forest. */
+export async function showHistoryMessages({ ctx, body }: Call) {
+  const from = body.from;
+  if (!Number.isSafeInteger(from) || (from as number) < 0) throw new InputError("from must be a number.");
+  if (typeof body.folder !== "string") throw new InputError("folder must be a text.");
+  return historyMessages(ctx.db, ctx.memoryHub, askOf(body), reqString(body, "receipt"), body.folder, from as number, ctx.historyWork.computer);
+}
 
 /** Which histories there are. Only names, sizes and first dates are looked at. */
 export async function lookForHistories({ ctx, body }: Call) {

@@ -49,7 +49,7 @@ export type Notice = {
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; run: string; job: JobName; noteId?: string }
+  | { kind: "job_done"; run: string; job: JobName; noteId?: string; /** It put down this Task, which waits for the user. */ taskId?: string; /** The model has said that the condition of the user is true, so it was the last run. */ ended?: true }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
@@ -186,7 +186,7 @@ export class Notices {
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
-      if (wanted.has(job.id) && row.status === "ok") return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (wanted.has(job.id) && row.status === "ok" && !(wanted.get(job.id) === "task" && !metrics.taskId)) return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }), ...(metrics.taskId && { taskId: metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
       if (off) {
         held.add(`cases:${run}`);
         return [];
