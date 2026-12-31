@@ -4,7 +4,8 @@ Issue #143. The goal is two-way sync between One DB records with dates and the c
 Google, CalDAV and ICS subscriptions. This page describes what exists today: Solum **reads** the events of ICS subscriptions
 and CalDAV accounts. The events of a CalDAV account go back too, in the calendars where the user has allowed that (see
 [Writing events](#writing-events)), and so do its **tasks** (#144, see [Task lists](#task-lists)). Google Calendar and Google Tasks go the same way through the Google
-account under Connections (see [Google Calendar and Google Tasks](#google-calendar-and-google-tasks)).
+account under Connections (see [Google Calendar and Google Tasks](#google-calendar-and-google-tasks)). On a Mac, what the
+Calendar and Reminders apps have comes in too (see [Calendar and Reminders of this Mac](#calendar-and-reminders-of-this-mac)).
 
 ## Connecting a calendar
 
@@ -313,12 +314,40 @@ account. It is strict, because such a file may be written back:
   counted in `skippedEvents`, so one bad entry does not drop the whole file; a `VTODO` is read
   in the same way and counted in `skippedTodos`; other components (`VTIMEZONE`, `X-…`) are ignored.
 
+## Calendar and Reminders of this Mac
+
+Connections → Calendars → Add a calendar → **Calendar and Reminders on this Mac**, or **Choose calendars** and **Choose lists** on the two
+cards under Apple device connections. The option is there only in the Mac app. **It was not tried on a real Mac yet**: every test runs a
+made-up program. How macOS is asked, and why that way, is in [apple-connections.md](apple-connections.md#calendar-and-reminders).
+
+It is one more source beside CalDAV, Google and subscriptions (`packages/core/src/calendar/macServer.ts`), so what this page says of them holds
+here: nothing is chosen at first, the window is 90 days back and 180 ahead, it is read every 15 minutes and with **Read now**, nothing comes in by
+itself while Solum is incognito, what is gone there goes to the trash, and what the user has changed here stays until that very thing changes there.
+
+- **Events that repeat** come as their times in the window, as macOS works them out. So a date that was moved or cancelled is right without
+  Solum knowing the rule. They are only read, and so is what has guests or an organizer.
+- **Whole days** are counted on the clock of the Mac that gives them, and are stored as days.
+- **Tasks**: title, notes, due day or time, done, priority, alarms at a time, and how they repeat. One that repeats is only read. An alarm at a
+  place, a flag, a tag, a subtask and a picture stay in Reminders.
+- **Writing** is the same switch for each calendar and list as elsewhere, and off at first. An event that does not repeat and has no guests can get
+  another title, time, place, notes or alarms, and a task can be finished, moved, renamed and so on. Only what differs is sent. The item is read once
+  more right before, and it is not touched when it has changed since. Deleting asks each time.
+- **Nothing new is made there.** EventKit gives a new item an id of its own. When the answer is lost, nobody would know which one it was, and it would be there twice.
+- **Birthdays and subscriptions** say what they are and can only be read.
+- **Twice**: a calendar of iCloud or Google is often in the Calendar app too. When one with the same name and from the same kind of account is read by
+  another connection, the card says that it looks like the same one, and once both have brought the same event, that it is. Solum merges nothing
+  and switches nothing off: that is the choice of the user.
+- **Another id**: macOS can give a calendar another id when it reads an account anew. Then nothing goes to the trash, the card says that the calendar is
+  not there, and **Look for new calendars** finds it again by its name and account, when there is just one.
+- **Without the permission**, or without an answer, everything stays as it was, and the card says why.
+- **Removing** it forgets the choice. The permission stays with macOS. The choice is in no export with its id and in no sync. After a restore it is off, like every calendar.
+
 ## What is not here yet
 
 - Which view of One DB goes with which calendar cannot be chosen.
-- Apple's EventKit. iCloud can be read and written by CalDAV.
+- New events and tasks cannot be put into Calendar and Reminders of this Mac, see [Calendar and Reminders of this Mac](#calendar-and-reminders-of-this-mac).
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
-- Tasks (#144): Apple Reminders over EventKit and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
-  are upgraded on an iPhone, so use a list of Fastmail, Nextcloud or another server.
+- Tasks (#144): Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they are upgraded on an iPhone. On a Mac
+  they come in over the Reminders app, and elsewhere use a list of Fastmail, Nextcloud or another server.
   Subtasks and tags stay at the server.
 - No real server has been tried. The tests have a stand-in on this computer that answers as the RFCs say.

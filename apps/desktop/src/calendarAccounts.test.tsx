@@ -201,3 +201,38 @@ it('adds a Google account that is signed in already, and asks Google by itself b
   expect(api.endGoogleChanges).toHaveBeenCalledWith('legacy','calendar')
   card.getByRole('button',{name:'Ask Google to let Solum change events'})
 })
+
+it('has the calendars of this Mac only where the Mac app can ask, once, and with what there is to know of each',async()=>{
+  api.calendars.mockResolvedValue({accounts:[],mac:false})
+  const {unmount} = show()
+  await click('Add a calendar')
+  expect(screen.queryByRole('radio',{name:'Calendar and Reminders on this Mac'})).toBeNull()
+  unmount()
+  api.calendars.mockResolvedValue({accounts:[],mac:true})
+  show()
+  await screen.findByRole('button',{name:'Add a calendar'})
+  await act(async()=>{})
+  await click('Add a calendar')
+  fireEvent.click(screen.getByRole('radio',{name:'Calendar and Reminders on this Mac'}))
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const twice = {account:'Google',name:'Work'}
+  const mac:CalendarAccountInfo = {id:'m',kind:'mac',name:'Apple Calendar',host:'this-mac',enabled:true,running:false,
+    calendars:[{...one,id:'w',name:'Work',chosen:true,writes:true,mac:{source:'iCloud',twice:{...twice,sure:true}}},{...one,id:'g',name:'Home',mac:{source:'Google',twice:{...twice,name:'Home',sure:false}}},{...one,id:'b',name:'Birthdays',chosen:true,readonly:true,mac:{source:'Other',special:'birthdays'}},{...one,id:'s',name:'Shared',chosen:true,readonly:true,mac:{source:'iCloud'}}],
+    taskLists:[{...one,id:'l',name:'Errands',chosen:true,writes:true,tasks:2,places:[],mac:{source:'iCloud'}} as unknown as TaskListInfo&{tells:boolean}]}
+  api.addCalendar.mockResolvedValueOnce({account:mac})
+  await click('Connect')
+  expect(api.addCalendar).toHaveBeenLastCalledWith({kind:'mac'})
+  const card = within(screen.getByRole('article',{name:'Calendar and Reminders on this Mac'})), group = (name:string) => within(card.getByRole('group',{name}))
+  group('Work').getByText('From iCloud');expect(group('Work').getByRole('status').textContent).toBe('It also comes in as “Work” from Google, so everything in it is here twice. Switch one of the two off.')
+  expect(group('Home').getByRole('status').textContent).toMatch(/^This looks like “Home” from Google/)
+  group('Birthdays').getByText(/birthdays in Contacts\. It can only be read/);group('Shared').getByText('macOS only lets Solum read this one.')
+  expect((group('Birthdays').getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement).disabled).toBe(true)
+  // It changes what is there, and makes nothing new. It has no address and no password.
+  for (const name of ['Put new events into this calendar','Put new tasks into this list']) expect(card.queryByRole('checkbox',{name})).toBeNull()
+  expect([card.queryByRole('button',{name:'Change the password'}),card.queryByText(/this-mac/)]).toEqual([null,null])
+  fireEvent.click(card.getByRole('button',{name:'Remove Calendar and Reminders on this Mac'}))
+  card.getByText(/Nothing changes in Calendar and Reminders\./)
+  // There is one Mac.
+  await click('Add a calendar')
+  expect(screen.queryByRole('radio',{name:'Calendar and Reminders on this Mac'})).toBeNull()
+})

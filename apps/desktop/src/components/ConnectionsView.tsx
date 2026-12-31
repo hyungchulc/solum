@@ -1,7 +1,8 @@
 import { GoogleAccountsPanel } from './GoogleAccountsPanel'
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
-import { endpoint, type McpServerCheck } from '../api'
+import { endpoint, type CalendarAccountInfo, type McpServerCheck } from '../api'
+import { openedConnection } from '../openedConnection'
 import { usesManagedDaemon } from '../daemonConnection'
 import { useApi } from '../workspace'
 import { useComputer } from '../computer'
@@ -91,10 +92,12 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 
 export function ConnectionsView({data,refresh}:ViewProps) {
   const {agentServices,channels} = data
-  const {t,locale} = useI18n()
+  const {t,locale} = useI18n(), api = useApi()
   // Extensions can add a server to the chat or take one out, and then that list is read again.
   const [chat,setChat] = useState(0)
   const managed=usesManagedDaemon(), {appleApps}=useComputer()
+  const [mac,setMac] = useState<CalendarAccountInfo>()
+  const openCalendars = async()=>{ const {account} = await api.addCalendar({kind:'mac'});setMac(account);openedConnection.set({source:'calendar',account:account.id}) }
   return <>
     <div className="page">
       <section className="space-y-3">
@@ -114,11 +117,11 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
-      <CalendarAccounts/>
+      <CalendarAccounts made={mac}/>
       <GoogleAccountsPanel key={data.workspaceKey} workspaceKey={data.workspaceKey} managed={managed}/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       {!appleApps?<section className="space-y-3"><h2>{t('Apple apps')}</h2><p className="muted">{t('Solum can use Notes, Contacts and Mail of Apple only on a Mac.')}</p></section>:<>
-      <AppleConnections/>
+      <AppleConnections openCalendars={openCalendars}/>
       <AppleNotes key={'notes'+data.workspaceKey} refresh={refresh}/>
       <AppleContacts key={'contacts'+data.workspaceKey}/>
       <AppleMail key={'mail'+data.workspaceKey} flag={data.settings.privacy.flagSuspiciousDirectives}/>

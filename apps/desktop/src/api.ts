@@ -85,7 +85,7 @@ import type { AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, Foun
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleHomeLook, GoogleHomeService } from '../../../packages/core/src/connectors/homeLooks'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
-import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { CalendarAccountInfo, CalendarInfo, MacCalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
 import type { CalendarTaskFacts } from '../../../packages/core/src/calendar/taskLists'
 import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
@@ -192,7 +192,7 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, RetrievalQuestion, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, MacCalendarInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
@@ -944,8 +944,8 @@ export const api = {
   calendarChangeGuests: (key:string) => request<CalendarGuests>('calendar-changes/'+id(key)+'/guests','POST',{},undefined,ASKED),
   undoCalendarChange: (key:string,guests?:string) => request<{undone:boolean;change:CalendarChangeInfo|null}>('calendar-changes/'+id(key)+'/undo','POST',{...(guests&&{guests})},undefined,ASKED),
   /** `places` are the projects and saved views whose new tasks can have a list of their own. */
-  calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[]}>('calendars'),
-  addCalendar: (account:NewCalendarAccount|{kind:'google';accountId:string}) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
+  calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[];/** Whether Calendar and Reminders of this Mac can be asked. */ mac?:boolean}>('calendars'),
+  addCalendar: (account:NewCalendarAccount|{kind:'google';accountId:string}|{kind:'mac'}) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
   changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
