@@ -20,6 +20,7 @@ import { withModelUse } from "./modelDeletionGuard.js";
 import { ApiKeys } from "./apiKeys.js";
 import { apiChoice } from "./apiVendors.js";
 import { CliStart } from "./cliStart.js";
+import { liveThrough } from "./liveAnswer.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -375,7 +376,7 @@ export async function runRouted(
     let ended: string | undefined;
     // The callers count letters, and how many of them make a token depends on the language.
     let went = "";
-    const send: Send = async (request, options = {}) => {
+    const send: Send = async (request, { live: shown, ...options } = {}) => {
       // A local-only place is proven by askModel on its exact destination — verified on this computer right before the call —
       // before the final callback runs. Unknown, changed and remote-only destinations are refused there.
       const place = localOnly ? { at: "here" as const } : await placeOf(modelId);
@@ -386,9 +387,13 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const privateNow = privateMode(db), cover = localOnly ? undefined : outgoingCover(db);
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
+      // What another request or another model has written is not this answer.
+      shown?.text(undefined);
+      // The words of a service are covered in private mode until the end of a placeholder is there.
+      const live = shown && cover ? liveThrough(shown, (text) => cover.showPart(text)) : shown;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
       const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, { ...options.turn, covered: !!Object.keys(cover?.counts ?? {}).length }) : undefined;
-      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, check: () => {
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -404,7 +409,7 @@ export async function runRouted(
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
-      } })).catch((error: unknown) => {
+      } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {
         start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });

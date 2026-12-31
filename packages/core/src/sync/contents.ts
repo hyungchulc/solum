@@ -40,7 +40,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
   // What was private in one place stays so on every device (`private_mode`). Of `files` only the names. `rules` counts versions of the rules on this device. `on_device` is a private turn that stays on this
   // computer: only turns with `on_device = 0` are sent, and the receipts of local tools stay here too (see `sharedTools`).
-  conversation_turns: { sent: "message reply model_used routing context files web tools imported private_mode created_at", not: "id conversation_id rules forest on_device memory_context record_context usage_id pages" },
+  conversation_turns: { sent: "message reply model_used routing context files web tools imported unfinished private_mode created_at", not: "id conversation_id rules forest on_device memory_context record_context usage_id pages" },
 };
 
 /** Tables that stay on the device, whatever is in them. */
@@ -49,7 +49,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
   "brief_items",
-  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
+  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).

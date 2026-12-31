@@ -56,6 +56,11 @@ export class PrivateCover {
     return restoreOutbound(text, looksLikeJson(text) ? this.values.map((one) => ({ ...one, value: JSON.stringify(one.value).slice(1, -1) })) : this.values);
   }
 
+  /** Of an answer that is still written. A placeholder that is cut in two at its end is not there yet, so nobody sees half of one. */
+  showPart(text: string): string {
+    return this.show(text.replace(/\[(?:[A-Z]{1,6}(?:_\d*)?)?$/, ""));
+  }
+
   /** The same in every text of what a model wants a tool to do. */
   showIn(value: unknown): unknown {
     if (typeof value === "string") return restoreOutbound(value, this.values);
