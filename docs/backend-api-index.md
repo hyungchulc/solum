@@ -272,10 +272,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
-| POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
+| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
+| PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
+| DELETE | `/api/home/next/:id` | yes | write | — | #717 | Takes a message that waits back, and answers with it. 409 when it has gone out |
+| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |

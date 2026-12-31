@@ -1,16 +1,21 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,ModelError,Conversations,getSettings,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished } from "@solum/core";
+import { AnswerFeedbackStore,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
+import { choicesOf,NextMessages,NEXT_HELD,shownNext,type NewNext,type NextRow } from "./homeNext.js";
 
 type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
 const list=(raw:unknown):string[]=>JSON.parse(typeof raw==="string"?raw:"[]") as string[];
 const activeBusy=(row:Row)=>typeof row.active_id==="string"&&row.active_phase!=="interrupted";
-const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL,active_partial=NULL,active_end=NULL,active_restored=NULL,active_private_mode=NULL";
+const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL,active_partial=NULL,active_end=NULL,active_restored=NULL,active_additions=NULL,active_private_mode=NULL";
 /** What a turn without an answer leaves: the text that was there, and what ended it. */
 interface Left {partial:string;end:Unfinished}
+type Addition={id:string;message:string};
+const additionsOf=(row:Row)=>JSON.parse(typeof row.active_additions==="string"?row.active_additions:"[]") as Addition[];
+/** The running message with all that was added to it, as it goes to a model and into the conversation. */
+const saidIn=(row:Row)=>[String(row.active_message??""),...additionsOf(row).map(({message})=>message)].join("\n\n");
 function alive(pid:unknown) {
  if(typeof pid!=="number"||pid<=0)return false;
  try{process.kill(pid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=="ESRCH";}
@@ -18,8 +23,9 @@ function alive(pid:unknown) {
 export class HomeConversationStore {
  private readonly conversations:Conversations;
  private readonly ratings:AnswerFeedbackStore;
+ readonly next:NextMessages;
  constructor(private readonly db:OneDb,readonly workspaceKey:string){
-  this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);
+  this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);this.next=new NextMessages(db);
   this.db.transaction(()=>{
    const row=this.row();
    // Adopt at most one former ordinary conversation, never import/copy or silently delete old chats.
@@ -37,6 +43,8 @@ export class HomeConversationStore {
    }
   });
  }
+ /** Another solumd that is alive makes an answer. */
+ get busy():boolean{return activeBusy(this.row());}
  private row():Row{return this.db.sqlite.prepare("SELECT * FROM home_conversation WHERE singleton=1").get()!}
  private turnCount(id:string|null):number{return id?Number(this.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE conversation_id=?").get(id)!.n):0}
  private rawDraft(row=this.row()):Omit<HomeDraft,"attachments">{
@@ -44,6 +52,10 @@ export class HomeConversationStore {
  }
  /** Private mode for all of the conversation. It counts for the message that is being answered too. */
  private(row=this.row()):boolean{return row.private_mode===1}
+ /** Whether a message goes out in private mode: by its draft, the conversation, or a private project that it names. */
+ wantsPrivate(message:string):boolean{const row=this.row();return row.draft_private_mode===1||this.private(row)||namesPrivateProject(this.db,message);}
+ /** Whether what is asked for the running turn is. What it began with holds until its end, and the conversation can become private meanwhile. */
+ answersPrivately():()=>boolean{const began=this.row().active_private_mode===1;return ()=>began||this.private();}
  setPrivate(on:boolean):void{this.db.sqlite.prepare("UPDATE home_conversation SET private_mode=? WHERE singleton=1").run(Number(on));}
  draft(row=this.row()):HomeDraft{
   const raw=this.rawDraft(row),byId=new Map((raw.attachmentIds.length?this.db.listAttachments():[]).map(item=>[item.id,item]));
@@ -56,10 +68,11 @@ export class HomeConversationStore {
  state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[],live?:TurnLive):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
-   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),
+   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...(additionsOf(row).length&&{additions:additionsOf(row)}),
    ...(live?.turn===row.active_id?live.state():row.active_phase==="interrupted"&&typeof row.active_partial==="string"&&{partial:row.active_partial})}:undefined;
   const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
-  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
+  const next=this.next.list().map(shownNext);
+  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort},privateMode?:boolean):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
@@ -77,34 +90,91 @@ export class HomeConversationStore {
    return this.draft();
   });
  }
- claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen?:string,effort?:Effort,privateMode=false):{id:string;conversationId:string;privateMode:boolean}{
+ /** The draft, only as the window that sends it has seen it. */
+ private sentDraft(row:Row,message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,effort?:Effort):void {
+  const draft=this.rawDraft(row);
+  if(draft.revision!==expected||draft.value.trim()!==message.trim()||!message.trim()||draft.onDevice!==onDevice||draft.modelId!==modelId||draft.effort!==effort||
+    JSON.stringify(draft.attachmentIds)!==JSON.stringify(files))throw conflict("The shared draft changed. Refresh it before sending.");
+ }
+ claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen?:string,effort?:Effort,privateMode=false):{id:string;conversationId:string}{
   return this.db.transaction(()=>{
-   const row=this.row(),draft=this.rawDraft(row);
+   const row=this.row();
    if(activeBusy(row))throw conflict("The shared conversation already has an active turn.");
-   if(draft.revision!==expected||draft.value.trim()!==message.trim()||!message.trim()||draft.onDevice!==onDevice||draft.modelId!==modelId||draft.effort!==effort||
-     JSON.stringify(draft.attachmentIds)!==JSON.stringify(files))throw conflict("The shared draft changed. Refresh it before sending.");
+   this.sentDraft(row,message,onDevice,files,expected,modelId,effort);
+   const id=randomUUID(),conversationId=this.begin(row,{id,message,onDevice,files,modelId,chosen,effort,privateMode:privateMode||row.draft_private_mode===1},[],expected+1);
+   this.db.sqlite.exec("UPDATE home_conversation SET draft='',draft_private=0,draft_private_mode=0,draft_files='[]',revision=revision+1 WHERE singleton=1");
+   return{id,conversationId};
+  });
+ }
+ /** Sent while an answer is being made. The draft becomes a message of its own in the same step. */
+ enqueue(next:NewNext,expected:number):string{
+  return this.db.transaction(()=>{
+   this.sentDraft(this.row(),next.message,next.onDevice,next.files.map(({id})=>id),expected,next.modelId,next.effort);
+   const id=this.next.add(next);
+   this.db.sqlite.exec("UPDATE home_conversation SET draft='',draft_private=0,draft_private_mode=0,draft_files='[]',revision=revision+1 WHERE singleton=1");
+   return id;
+  });
+ }
+ /** Its turn begins, and it does not wait any more, both or neither. Undefined when it is not the same any more as when it was looked at. */
+ claimNext(next:NextRow):{conversationId:string;message:string;files:string[]}|undefined{
+  return this.db.transaction(()=>{
+   const row=this.row(),now=this.next.get(next.id);
+   if(activeBusy(row)||isIncognito(this.db)||now?.state!=="waiting"||now.revision!==next.revision)return;
+   const along=this.next.along(now),files=[...new Set([now,...along].flatMap(item=>item.files.map(({id})=>id)))];
+   for(const {id} of [now,...along])this.next.take(id);
+   const conversationId=this.begin(row,{...now,files,privateMode:now.help.privateMode},along.map(({id,message})=>({id,message})),Number(row.revision));
+   return{conversationId,message:saidIn(this.row()),files};
+  });
+ }
+ /** It goes into the running answer, as long as that is still made. */
+ join(id:string,next:NextRow):boolean{
+  return this.db.transaction(()=>{
+   const row=this.row(),now=this.next.get(next.id);
+   if(!this.canCommit(id)||isIncognito(this.db)||this.turnCount(row.conversation_id as string|null)!==Number(row.active_turn_count??0)||now?.state!=="waiting"||now.revision!==next.revision)return false;
+   // What was found to belong to this one belongs to the running message too.
+   const all=[now,...this.next.along(now)];
+   for(const item of all)this.next.take(item.id);
+   this.db.sqlite.prepare("UPDATE home_conversation SET active_additions=?,active_files=?,active_partial=NULL WHERE singleton=1")
+    .run(JSON.stringify([...additionsOf(row),...all.map(({id,message})=>({id,message}))]),JSON.stringify([...new Set([...list(row.active_files),...all.flatMap(item=>item.files.map(({id})=>id))])]));
+   return true;
+  });
+ }
+ /** What the running turn answers now. */
+ running(id:string):{message:string;files:string[]}|undefined{const row=this.row();return row.active_id===id?{message:saidIn(row),files:list(row.active_files)}:undefined;}
+ /** A message that went out by itself and got no answer waits again, with the reason, because nobody was there to be told. */
+ giveBack(id:string,next:NextRow,reason:string|SolumText):boolean{
+  return this.db.transaction(()=>{
+   const row=this.row();
+   if(isIncognito(this.db)||row.active_id!==id||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))return false;
+   const ids=list(row.active_files),names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]);
+   if(row.active_partial)this.db.markScrubNeeded();
+   this.next.insert({...next,help:{...next.help,...(row.active_private_mode===1&&{privateMode:true as const})},message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"held",reason,revision:next.revision+1});
+   this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
+   return true;
+  });
+ }
+ /** Makes it the running turn. The caller holds the transaction. */
+ private begin(row:Row,{id,message,onDevice,files,modelId,chosen,effort,privateMode}:{id:string;message:string;onDevice:boolean;files:string[];modelId?:string;chosen?:string;effort?:Effort;privateMode?:boolean},additions:Addition[],cleared:number):string {
    let conversationId=row.conversation_id as string|null;
    if(conversationId && Number(this.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue WHERE conversation_id=?").get(conversationId)!.n)>0)
      throw conflict("A message of the shared conversation still waits. Resolve it before sending another.");
    if(!conversationId)conversationId=this.conversations.touch(undefined,message,modelId,onDevice);
    if(!conversationId)throw conflict("The shared conversation is unavailable.");
-   this.settleLeft(row,conversationId,message);
-   const id=randomUUID(),covered=privateMode||!!draft.privateMode||this.private(row);
-   this.db.sqlite.prepare(`UPDATE home_conversation SET conversation_id=?,active_private_mode=?,draft_private_mode=0,draft='',draft_private=0,draft_files='[]',revision=revision+1,
-    active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_effort=?,active_phase='running',active_started=?,active_call=NULL,
-    active_owner=?,active_workspace=?,active_clear_revision=?,active_turn_count=?,active_partial=NULL,active_end=NULL,active_restored=NULL WHERE singleton=1`)
-    .run(conversationId,Number(covered),id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,expected+1,this.turnCount(conversationId));
-   return{id,conversationId,privateMode:covered};
-  });
+   this.settleLeft(row,conversationId,[message,...additions.map(item=>item.message)].join("\n\n"));
+   this.db.sqlite.prepare(`UPDATE home_conversation SET conversation_id=?,active_private_mode=?,active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_effort=?,active_phase='running',active_started=?,active_call=NULL,
+    active_owner=?,active_workspace=?,active_clear_revision=?,active_turn_count=?,active_partial=NULL,active_end=NULL,active_restored=NULL,active_additions=? WHERE singleton=1`)
+    .run(conversationId,Number(!!privateMode||this.private(row)),id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,cleared,this.turnCount(conversationId),additions.length?JSON.stringify(additions):null);
+   return conversationId;
  }
  /** Binds one direct user turn including message and canonical session, and excludes a duplicate receipt. */
  canPlan(id:string,conversationId:string,message:string):boolean{
   const row=this.row();
-  return this.canCommit(id)&&row.conversation_id===conversationId&&row.active_message===message&&
+  return this.canCommit(id)&&row.conversation_id===conversationId&&saidIn(row)===message&&
     this.turnCount(conversationId)===Number(row.active_turn_count??0)&&row.active_private!==1;
  }
- canCommit(id:string,conversationId?:string):boolean{
-  const row=this.row();return row.active_id===id&&row.active_phase==="running"&&row.active_workspace===this.workspaceKey&&(conversationId===undefined||row.conversation_id===conversationId);
+ /** `message` is all that the answer is about. What was added meanwhile makes it an answer to something else. */
+ canCommit(id:string,conversationId?:string,message?:string):boolean{
+  const row=this.row();return row.active_id===id&&row.active_phase==="running"&&row.active_workspace===this.workspaceKey&&(conversationId===undefined||row.conversation_id===conversationId)&&(message===undefined||saidIn(row)===message);
  }
  waiting(id:string,call:string):void {
   if(!this.db.sqlite.prepare("UPDATE home_conversation SET active_phase='waiting',active_call=? WHERE singleton=1 AND active_id=? AND active_phase='running'").run(call,id).changes)throw conflict("The shared turn is no longer active.");
@@ -122,12 +192,12 @@ export class HomeConversationStore {
  /** A stopped turn stands below the conversation until something else is asked. Then it takes its place in it, marked as not complete.
   * The same message again is a new try of it, and takes the place of what there was. */
  private settleLeft(row:Row,conversationId:string,next:string):void {
-  if(typeof row.active_id!=="string"||row.active_phase!=="interrupted"||row.active_message===next)return;
+  if(typeof row.active_id!=="string"||row.active_phase!=="interrupted"||saidIn(row)===next)return;
   const reply=String(row.active_partial??""),ids=list(row.active_files);
   // Without a word of an answer, and with its words back in the draft, nothing is lost.
   if(!reply&&row.active_restored===1)return;
   const names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]),model=typeof row.active_model==="string"?row.active_model:undefined;
-  this.conversations.addInTransaction(conversationId,{message:String(row.active_message),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
+  this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
    files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
  }
  private interrupt(row:Row,{partial,end}:Left):void {
@@ -137,7 +207,7 @@ export class HomeConversationStore {
   if(row.active_partial&&!partial)this.db.markScrubNeeded();
   if(restores){
    this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_private_mode=?,draft_files=?,revision=revision+1 WHERE singleton=1")
-    .run(String(row.active_message??""),Number(row.active_private??0),Number(row.active_private_mode??0),String(row.active_files??"[]"));
+    .run(saidIn(row),Number(row.active_private??0),Number(row.active_private_mode??0),String(row.active_files??"[]"));
   }
   this.db.sqlite.prepare("UPDATE home_conversation SET active_phase='interrupted',active_call=NULL,active_owner=NULL,active_partial=?,active_end=?,active_restored=? WHERE singleton=1").run(partial||null,end,Number(restores));
  }
@@ -159,16 +229,17 @@ export class HomeConversationStore {
   const chat=this.db.sqlite.prepare("SELECT id,updated_at,imported_from FROM conversations ORDER BY id").all();
   const turns=this.db.sqlite.prepare("SELECT conversation_id,count(*) AS n,max(id) AS last FROM conversation_turns GROUP BY conversation_id ORDER BY conversation_id").all();
   const queue=this.db.sqlite.prepare("SELECT id,conversation_id,state FROM chat_queue ORDER BY id").all();
+  const next=this.next.list();
   if(queue.some(x=>x.state==="sending"))throw conflict("Wait for the queued chat attempt to finish before clearing history.");
   const files=this.db.sqlite.prepare("SELECT id FROM attachments WHERE record_id IS NULL ORDER BY id").all();
-  const digest=createHash("sha256").update(JSON.stringify([this.workspaceKey,row.revision,chat,turns,queue,files])).digest("hex");
-  return{digest,conversations:chat.length,imported:chat.filter(x=>x.imported_from!==null).length,turns:turns.reduce((n,x)=>n+Number(x.n),0),queued:queue.length,files:files.length};
+  const digest=createHash("sha256").update(JSON.stringify([this.workspaceKey,row.revision,chat,turns,queue,files,next.map(({id,revision,state})=>[id,revision,state])])).digest("hex");
+  return{digest,conversations:chat.length,imported:chat.filter(x=>x.imported_from!==null).length,turns:turns.reduce((n,x)=>n+Number(x.n),0),queued:queue.length+next.length,files:files.length};
  }
  reset(expectedDigest:string):void{
   this.db.transaction(()=>{
    if(this.resetPreview().digest!==expectedDigest)throw conflict("Chat history changed. Review the clear count again.");
    // Only chat tables cascade. Records with their files, captures, memory and other workspace data are untouched.
-   this.db.sqlite.exec("DELETE FROM chat_queue; DELETE FROM conversation_turns; DELETE FROM conversations;");
+   this.db.sqlite.exec("DELETE FROM chat_queue; DELETE FROM home_next; DELETE FROM conversation_turns; DELETE FROM conversations;");
    // What was put into a chat has no other place where anybody could find or remove it.
    dropAllChatFiles(this.db);
    this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,legacy_history=0,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,draft_private_mode=0,revision=revision+1,"+clearActive+" WHERE singleton=1");
@@ -179,25 +250,54 @@ export class HomeConversationStore {
  }
 }
 
-export interface HomeAttempt {id:string;controller:AbortController;live:TurnLive;/** It was sent in private mode. */privateMode?:boolean;waiting?:ToolCall;tools?:ToolStep[]}
+export interface HomeAttempt {
+ id:string;controller:AbortController;live:TurnLive;waiting?:ToolCall;tools?:ToolStep[];
+ /** What was chosen for it. Only a message with the same choices can join it. */
+ choices:string;
+ /** Stops only the request that is out now, because the same turn asks again with more. */
+ round?:AbortController;
+ /** It has waited and went out by itself, so nobody gets its error. */
+ next?:NextRow;
+}
 /** Active controller belongs to this daemon, independent of HTTP client/window lifetime. */
 export class HomeConversationController {
  readonly store:HomeConversationStore;
  attempt?:HomeAttempt;
  private preview?:{token:string;digest:string;until:number};
- constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey);}
+ constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey);
+  // Solum has just started. The message before it may be over or not, and time has passed, so nothing goes out before the user says so.
+  if(!this.store.busy)this.store.next.holdAll(NEXT_HELD.closed);
+ }
  state(){return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live);}
- begin(id:string,controller=new AbortController()):HomeAttempt{
-  const {db}=this.ctx,live=new TurnLive(id,controller.signal,partial=>void db.writing(async()=>this.store.keepPartial(id,partial)).catch((error:Error)=>console.error(`An answer that is written could not be kept yet: ${error.message}`)));
-  return this.attempt={id,controller,live};
+ begin(id:string,choices:string,next?:NextRow):HomeAttempt{
+  const {db}=this.ctx,controller=new AbortController(),live=new TurnLive(id,controller.signal,partial=>void db.writing(async()=>this.store.keepPartial(id,partial)).catch((error:Error)=>console.error(`An answer that is written could not be kept yet: ${error.message}`)));
+  return this.attempt={id,controller,live,choices,next};
  }
  /** Only what the user has stopped, or what broke off, keeps its text. An answer that Solum does not take goes away with it. */
  end(attempt:HomeAttempt,success:boolean,error?:unknown):void{
   const stopped=attempt.controller.signal.aborted,broke=error instanceof ModelError&&(error.kind==="timeout"||!!error.uncertain);
-  this.store.finish(attempt.id,success,{partial:stopped||broke?attempt.live.partial:"",end:stopped?"stopped":"interrupted"});
+  const partial=stopped||broke?attempt.live.partial:"";
+  if(success||stopped||partial||!attempt.next||!this.store.giveBack(attempt.id,attempt.next,whyBack(error)))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
+  // What comes after it was most likely written with its answer in mind. When the user stops one, the next one goes on.
+  if(!success&&!stopped)this.store.next.holdAll(NEXT_HELD.before);
   attempt.live.end();
   if(this.attempt===attempt)this.attempt=undefined;
+  queueMicrotask(()=>this.free?.());
  }
+ /** Something of the choice changed, or it is gone: what is asked about it now says nothing any more. */
+ judging=new Map<string,AbortController>();
+ forget(id:string):void{this.judging.get(id)?.abort();this.judging.delete(id);}
+ /** Lets the next one go. Set by whoever can send. */
+ free?:()=>void;
+ /** One that waited is looked at right before it goes out. */
+ going=false;
+ /** Whether it goes into the running answer from here on. That is asked again, unless something outside can have been changed by it. */
+ join(next:NextRow):boolean{
+  const attempt=this.attempt;
+  if(!attempt||!this.joinable(next)||!this.store.join(attempt.id,next))return false;
+  attempt.live.text(undefined);attempt.round?.abort();return true;
+ }
+ joinable(next:NextRow):boolean{const {attempt}=this;return !!attempt&&attempt.choices===choicesOf(next)&&!attempt.waiting&&!attempt.live.acted&&!attempt.controller.signal.aborted&&this.store.canCommit(attempt.id);}
  resetPreview(){
   if(this.ctx.toolRuns.size||this.ctx.live.current().some(x=>x.kind==="chat"))throw conflict("Stop active chat work before clearing history.");
   const {digest,...counts}=this.store.resetPreview(),token=randomUUID();
@@ -209,6 +309,13 @@ export class HomeConversationController {
   if(this.ctx.toolRuns.size||this.ctx.live.current().some(x=>x.kind==="chat"))throw conflict("Stop active chat work before clearing history.");
   this.store.reset(preview.digest);
  }
+}
+/** Why a message that went out by itself waits again. Only a certain "nobody got it" leaves out that it may have arrived. */
+function whyBack(error:unknown):string|SolumText {
+ if(error===undefined)return {key:"This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself."};
+ if(!(error instanceof Error)||!(error instanceof ModelError||error instanceof HttpError||error instanceof TypeError||textOf(error))){console.error("A message could not be answered:",error);return {key:"Something went wrong in Solum. Its log says more."};}
+ const reason=reasonOf(error);
+ return error instanceof ModelError&&!error.unsent&&["offline","timeout","stopped"].includes(error.kind)?{key:NEXT_HELD.unsure,params:{reason}}:reason;
 }
 const controllers=new WeakMap<SolumContext,HomeConversationController>();
 export function homeConversation(ctx:SolumContext):HomeConversationController{

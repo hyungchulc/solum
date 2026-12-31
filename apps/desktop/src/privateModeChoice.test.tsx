@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, type Api, type Bootstrap } from './api'
@@ -9,6 +9,7 @@ import { ProjectRulesForm } from './components/ProjectRulesForm'
 import { TaskReceipt } from './components/TaskReceipt'
 import { TimelineConversation } from './components/TimelineConversation'
 import { homeTurnFixture, homeConversationFixture, mockHome } from './homeTestFixture'
+import { activeFixture, mockHomeNext, nextFixture } from './homeNextFixture'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
@@ -56,6 +57,13 @@ describe.each(['Home', 'Timeline', 'Quick Ask'] as const)('private mode in %s', 
     mockHome('key', { privateMode: 'settings', draft: { value: 'Half', onDevice: false, attachmentIds: [], attachments: [], revision: 1 } }); render(view(place))
     await waitFor(() => expect(toggle().title).toBe('Private mode is on in the settings, for everything.')); expect(toggle().disabled).toBe(true); expect(screen.queryByRole('button', { name: /Switch it off/ })).toBeNull()
   })
+})
+
+it('says it of a message that waits, and keeps it when that is taken back into the field', async () => {
+  const daemon = mockHomeNext({ active: activeFixture('Running'), next: [{ ...nextFixture('Mail Kim'), privateMode: true }] }); render(view('Home'))
+  const item = within(await screen.findByRole('group', { name: 'Mail Kim' })); expect(item.getByText(/Private mode/)).toBeTruthy()
+  fireEvent.click(item.getByRole('button', { name: 'Take back' })); await waitFor(() => expect(field().value).toBe('Mail Kim')); expect(daemon.takeBack).toHaveBeenCalledOnce()
+  expect(toggle().getAttribute('aria-pressed')).toBe('true')
 })
 
 it('marks a private message in Home', async () => {

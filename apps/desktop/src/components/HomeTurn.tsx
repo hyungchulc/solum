@@ -71,7 +71,7 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
       }}/>
       <div className="actions"><button type="button" className="btn" onClick={next.stopEditing}>{t('Back')}</button><button type="submit" className="btn primary" disabled={busy||!editing.text.trim()}>{t('Save')}</button></div>
     </form>}
-    <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer')].filter(Boolean).join(' · ')}</span>
+    <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer'),item.privateMode&&t('Private mode')].filter(Boolean).join(' · ')}</span>
       {item.state!=='joining'&&<>
         {held&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t('Send again')}</button>}
         <button ref={edit} type="button" className="btn" aria-expanded={!!editing} disabled={busy} onClick={()=>editing?next.stopEditing():next.edit(item)}>{t('Edit')}</button>

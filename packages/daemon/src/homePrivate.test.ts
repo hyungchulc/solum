@@ -24,6 +24,7 @@ if(data.offer?.tool==="plan_task"){
   if(q.startsWith("KEEP"))say(data.projects[0]?{tool:"keep_project",project:{id:data.projects[0].id}}:{done:true});
   else say({tool:"plan_task",title:"Synthetic work",maxConcurrent:1,workers:q.includes("both")?[worker,{...worker,id:"b"}]:[worker],...(one&&{project:{id:one.id}})});
 }else if(data.capabilities?.considerTask&&/^(WORK|KEEP)/.test(q))say({tool:"consider_task"});
+else if(q.startsWith("SLOW")){fs.writeFileSync(${JSON.stringify(join(dir, "waiting"))},"");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir, "release"))})){clearInterval(timer);say({answer:"At last"})}},20);}
 else if(data.question)say({answer:"You wrote: "+q});
 else if(text.includes("The tools, as JSON"))say(text.includes("The calls until now")?{done:true}:{call:{tool:"s1.find",input:{q:"from:[EMAIL_1]"}}});
 else say(text.includes("Synthetic a")?"Worker result for [EMAIL_1]":"Together");
@@ -194,6 +195,27 @@ it("covers later what was private in a message whose answer was cut off", async 
   const { revision } = await draft(`Call ${PHONE}`, true), { store } = homeConversation(ctx), { id } = store.claim(`Call ${PHONE}`, false, [], revision, "claude", "claude");
   ctx.db.sqlite.prepare("UPDATE home_conversation SET active_phase = 'interrupted', active_partial = 'I will', active_end = 'stopped' WHERE active_id = ?").run(id);
   await send("Something else"); expect((await home()).turns[0]).toMatchObject({ message: `Call ${PHONE}`, unfinished: "stopped", privateMode: true }); expect(sent()).not.toContain(PHONE);
+});
+
+it("holds for a message that waits, in every request about it, and not for the one that waits behind it", async () => {
+  const slow = send("SLOW one"); await vi.waitFor(() => expect(existsSync(join(dir, "waiting"))).toBe(true), 5000); sent();
+  expect((await send(`Mail ${MAIL}`, true)).data).toMatchObject({ next: { id: expect.any(String) } }); await send(`Call ${PHONE}`);
+  const { next } = await home(); expect(next.map(({ privateMode }: { privateMode?: true }) => privateMode)).toEqual([true, undefined]);
+  // Whether it adds to the one before is asked of a model too.
+  await vi.waitFor(() => expect(existsSync(join(dir, "prompts"))).toBe(true)); writeFileSync(join(dir, "release"), ""); await slow;
+  await vi.waitFor(async () => expect((await home()).turns).toHaveLength(3), 10_000);
+  const out = sent(); expect(out).toContain("[EMAIL_1]"); expect(out).not.toContain(MAIL); expect(out).toContain(PHONE);
+  expect((await home()).turns.map(({ privateMode }: { privateMode?: true }) => privateMode)).toEqual([undefined, true, undefined]);
+});
+
+it("makes a waiting message private when its new words name a private project, or when the conversation becomes private", async () => {
+  await rules(project("Garden app"), { privateMode: true });
+  const slow = send("SLOW one"); await vi.waitFor(() => expect(existsSync(join(dir, "waiting"))).toBe(true), 5000);
+  const { next: { id } } = (await send("Mail somebody")).data; await send(`And ${PHONE}`);
+  const { data } = await call("PUT", `/api/home/next/${id}`, { message: `Garden app: mail ${MAIL}`, expectedRevision: (await home()).next[0].revision }); expect(data.next.privateMode).toBe(true);
+  await call("PUT", "/api/home/private-mode", { on: true }); sent(); writeFileSync(join(dir, "release"), ""); await slow;
+  await vi.waitFor(async () => expect((await home()).turns).toHaveLength(3), 10_000);
+  const out = sent(); expect(out).not.toContain(MAIL); expect(out).not.toContain(PHONE);
 });
 
 it("is a place for nobody else: a request beside it is not covered", async () => {
