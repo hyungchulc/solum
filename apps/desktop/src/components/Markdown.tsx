@@ -48,11 +48,12 @@ function RecordLink({id,source,children}:{id:string; source:string; children:Rea
 }
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)[^\s]+$/i
+/** What a press on a mark does: the number of a source, such as [R1], or a place in a meeting, such as [12:30] or [#4]. */
 type CitationActions = ReadonlyMap<string,()=>void>
 const Citations=createContext<CitationActions|undefined>(undefined)
 function citationText(text:string,citations?:CitationActions):ReactNode[] {
   if(!citations?.size)return [text]
-  return text.split(/(\[[RMC]?[1-9][0-9]*\])/g).map((part,index)=>citations.has(part)?<button key={index} type="button" className="chat-citation" onClick={citations.get(part)}>{part}</button>:part)
+  return text.split(/(\[(?:[RMC#]?[1-9][0-9]*|(?:[0-9]{1,2}:)?[0-9]{1,3}:[0-5][0-9])\])/g).map((part,index)=>citations.has(part)?<button key={index} type="button" className="chat-citation" onClick={citations.get(part)}>{part}</button>:part)
 }
 function inline(text:string,pages?:PageLinks,depth=0,citations?:CitationActions):ReactNode[] {
   const nodes:ReactNode[] = []

@@ -44,6 +44,8 @@ export interface ConnectorService {
   name: string;
   /** Capabilities this build can use now. A capability with listed scopes that is not here is refused. */
   available: readonly ConnectorCapability[];
+  /** Capabilities that only Solum itself uses, for what the user has switched on in its own screens. They have a consent of their own, and no agent is ever offered one. */
+  own?: readonly ConnectorCapability[];
   scopes: Partial<Record<ConnectorCapability, readonly ConnectorScope[]>>;
   /** Something the screen or the catalog should say about this service. */
   note?: string;
@@ -120,7 +122,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Reading is built. Drafts and sending are not yet.",
   },
   {
-    id: "calendar", name: "Google Calendar", available: ["read"],
+    id: "calendar", name: "Google Calendar", available: ["read"], own: ["write"],
     scopes: {
       read: [
         gscope("calendar.events.readonly", "Read the events of your calendars.", "sensitive"),
@@ -128,7 +130,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
       ],
       write: [gscope("calendar.events", "Add and change events in your calendars.", "sensitive")],
     },
-    note: "Reading your calendars and their events with calendar.events.readonly and calendar.calendarlist.readonly is built; adding or changing events is not yet, and two-way sync lives in #143 with the same Google account.",
+    note: "Reading your calendars and their events with calendar.events.readonly and calendar.calendarlist.readonly is built for agents. Adding and changing events with calendar.events is only for Solum's own sync (#143), with a consent of its own.",
   },
   {
     id: "drive", name: "Google Drive", available: ["read"],
@@ -167,12 +169,12 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Reading a presentation's title, slides and speaker notes by its id with presentations.readonly is built; the list and search come from Drive, and writing (presentations) is listed and refused.",
   },
   {
-    id: "tasks", name: "Google Tasks", available: ["read"],
+    id: "tasks", name: "Google Tasks", available: ["read"], own: ["write"],
     scopes: {
       read: [gscope("tasks.readonly", "Read your tasks and task lists.", "sensitive")],
       write: [gscope("tasks", "Add and change your tasks.", "sensitive")],
     },
-    note: "Reading your task lists and tasks with tasks.readonly is built; the write scope tasks is listed and refused, and two-way sync lives in #144 with the same Google account.",
+    note: "Reading your task lists and tasks with tasks.readonly is built for agents. Adding and changing tasks with the scope tasks is only for Solum's own sync (#144), with a consent of its own.",
   },
   {
     id: "contacts", name: "Google Contacts", available: ["read"],
@@ -269,6 +271,10 @@ export const connectorService = (connectorId: string, serviceId: string): Connec
 /** Whether this build can use that capability of that service now. Everything else is refused. */
 export const isCapabilityAvailable = (connectorId: string, serviceId: string, capability: ConnectorCapability): boolean =>
   connectorService(connectorId, serviceId)?.available.includes(capability) ?? false;
+
+/** The same for Solum itself, which can write where the user has let it, see `own`. Never asked for an agent. */
+export const isCapabilityUsable = (connectorId: string, serviceId: string, capability: ConnectorCapability): boolean =>
+  isCapabilityAvailable(connectorId, serviceId, capability) || (connectorService(connectorId, serviceId)?.own?.includes(capability) ?? false);
 
 /** The scopes to ask for one service and capability. Advanced scopes are left out unless the user turned them on. */
 export function scopesFor(connectorId: string, serviceId: string, capability: ConnectorCapability, options: { advanced?: boolean } = {}): ConnectorScope[] {

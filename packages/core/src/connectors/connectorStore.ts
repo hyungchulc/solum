@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { forgetHomeLooks } from "./homeLooks.js";
 import {
-  assertTransition, canTransition, CONNECTOR_CAPABILITIES, CONNECTOR_STATES, connectorDefinition, connectorService, ConnectorError, isCapabilityAvailable,
+  assertTransition, canTransition, CONNECTOR_CAPABILITIES, CONNECTOR_STATES, connectorDefinition, connectorService, ConnectorError, isCapabilityUsable,
   type ConnectorCapability, type ConnectorState,
 } from "./registry.js";
 
@@ -222,7 +222,7 @@ export class ConnectorStore {
     const { serviceId, capabilities = [] } = input;
     this.define(connectorId, serviceId);
     for (const capability of capabilities) {
-      if (!isCapabilityAvailable(connectorId, serviceId, capability)) {
+      if (!isCapabilityUsable(connectorId, serviceId, capability)) {
         throw new ConnectorError(`${connectorService(connectorId, serviceId)?.name ?? serviceId} ${capability} is not available in this build.`);
       }
     }
@@ -334,7 +334,7 @@ export class ConnectorStore {
     const service = connectorService(connectorId, serviceId)!;
     const current = this.service(connectorId, serviceId)!;
     if (on) {
-      if (!isCapabilityAvailable(connectorId, serviceId, capability)) throw new ConnectorError(`${service.name} ${capability} is not available in this build.`);
+      if (!isCapabilityUsable(connectorId, serviceId, capability)) throw new ConnectorError(`${service.name} ${capability} is not available in this build.`);
       if (!["authenticated", "connected", "error"].includes(current.state)) throw new ConnectorError(`Connect ${service.name} first.`);
     }
     if (!this.rowOf(connectorId, serviceId)) return current;

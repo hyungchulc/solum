@@ -24,7 +24,7 @@ export class NotionImport {
     return this.state ? { ...this.state } : null;
   }
 
-  start(typed: string): NotionReadingState {
+  start(typed: string, everyComment: boolean): NotionReadingState {
     if (this.closed || this.state?.running) throw told(Error, "Stale request: Notion is being read already.");
     const token = checkNotionToken(typed), { signal } = (this.stopping = new AbortController());
     this.forget();
@@ -32,7 +32,7 @@ export class NotionImport {
     const state: NotionReadingState = this.state = { id: randomUUID(), running: true, read: 0, known: 0, files: 0 };
     this.done = (async () => {
       try {
-        const copy = await readNotion({ token, signal, onProgress: (progress) => void Object.assign(state, progress), ...(this.place && { place: this.place }) });
+        const copy = await readNotion({ token, signal, everyComment, onProgress: (progress) => void Object.assign(state, progress), ...(this.place && { place: this.place }) });
         signal.throwIfAborted();
         this.copy = copy;
         state.ready = true;
