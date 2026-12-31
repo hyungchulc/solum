@@ -25,7 +25,10 @@ export interface FoundCalendar {
   noEvents?: true;
   /** It can hold tasks. */
   tasks?: { readonly?: boolean };
+  /** Of a calendar of this Mac: the account that macOS has it from, and what is special about it. */
+  about?: MacCalendarAbout;
 }
+export interface MacCalendarAbout { source: string; /** Made by macOS from the birthdays in Contacts, or a subscription. */ special?: "birthdays" | "subscribed"; /** It comes from a calendar server, so Solum may read the same one there. */ served?: boolean }
 export type Change =
   /** `fixed`: it can only be read there, whatever the user says. */
   | { href: string; etag: string | null; text: string; fixed?: true }

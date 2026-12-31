@@ -86,6 +86,9 @@ export function createConverter(rate: number) {
   }
 }
 
+/** Not while it only starts again, or another program has its database for a moment. On a full disk it has ended the recording itself. */
+const saidNo = (error: unknown) => { const { status = 500 } = error as { status?: number }; return status < 500 || status === 507 }
+
 export interface RecorderState {
   /** 'ending' until everything is kept, also after a problem. */
   step: 'off' | 'starting' | 'recording' | 'paused' | 'ending'
@@ -217,7 +220,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       if (run !== mine) return
       // solumd said no, so trying again would not help. What it has is kept there.
       if (error instanceof WorkspaceGone) finish(null, new RecorderProblem(GONE))
-      else if ((error as { status?: number }).status) finish(null, error)
+      else if (saidNo(error)) finish(null, error)
       else {
         set({ waiting: true })
         plan(Math.min(10_000, 1000 * 2 ** tries++))

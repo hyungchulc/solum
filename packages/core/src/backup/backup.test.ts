@@ -764,7 +764,7 @@ describe("a restore", () => {
     db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
     db.sqlite.exec(`INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, writes, new_since, mark, missing, missing_go) VALUES ('l', 'c', 'https://calendar.example/t/', 'Errands', 1, 1, '2026-01-01T00:00:00.000Z', 'm', 3, 'trash');
       INSERT INTO calendar_tasks (list_id, uid, href, record_id, seen, wish) VALUES ('l', 'a', '/t/a.ics', 'a', '{}', 'delete'), ('l', 'b', '/t/b.ics', 'b', '{}', 'keep');
-      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
+      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
       INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep');
       INSERT INTO calendar_task_places VALUES ('view:x', 'l', '2026-01-01T00:00:00.000Z'); INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'e', 'a', '', 'a', 'x', '2099-01-01', '{}', 'waiting', '[]', NULL)`);
     const tools = [{ name: "send", mode: "free", warned: true, reach: "any" }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];

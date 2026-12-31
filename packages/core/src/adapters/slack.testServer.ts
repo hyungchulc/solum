@@ -7,7 +7,7 @@ import type { SlackPlace } from "./slack.js";
 export const BOT_TOKEN = "xoxb-made-up-bot-token", APP_TOKEN = "xapp-1-made-up-app-token", TOKENS = `${BOT_TOKEN} ${APP_TOKEN}`;
 export const TEAM = "T0MADEUP", BOT = "U0BOT", OWNER = "U0OWNER", DM = "D0OWNER", CHAT = `${TEAM}/${DM}`;
 
-export interface Row { type: string; user?: string; text: string; ts: string; thread_ts?: string; latest_reply?: string; subtype?: string; bot_id?: string; files?: object[]; channel: string }
+export interface Row { type: string; user?: string; text: string; ts: string; thread_ts?: string; latest_reply?: string; subtype?: string; bot_id?: string; files?: object[]; attachments?: object[]; channel: string }
 type Answer = { status?: number; headers?: Record<string, string>; body: unknown };
 
 /** One text frame of a server, which is never masked. */

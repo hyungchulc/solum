@@ -22,10 +22,10 @@ const cameIn = (many = MANY, into = db, from = 0) => into.transaction(() => {
 const waiting = (of = db) => of.sqlite.prepare("SELECT COUNT(*) AS n FROM search_pending").get()!.n as number;
 const all = { limit: 100_000 };
 const until = (done: () => boolean) => vi.waitFor(() => expect(done()).toBe(true), { timeout: 20_000, interval: 5 });
-/** Indexes one part and stops. */
+/** Indexes a part and stops. That is two records at least: on a slow computer one step can be a single one. */
 async function part() {
   const stop = new AbortController(), running = search.catchUp(stop.signal);
-  while (waiting() === MANY) await setImmediate();
+  while (waiting() > MANY - 2) await setImmediate();
   stop.abort();
   await running;
   expect(waiting()).toBeGreaterThan(0);
