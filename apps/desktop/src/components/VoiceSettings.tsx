@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { languageFor, type Language } from '../../../../packages/core/src/languages'
 import { useI18n, type MessageKey } from '../i18n'
-import { openMicrophone, RecorderProblem } from '../recorder'
+import { useComputer } from '../computer'
+import { openMicrophone, problemOn, RecorderProblem } from '../recorder'
 import { pickVoice, speaker, SPEEDS } from '../speaker'
 import { levelOf } from '../voiceEar'
 
@@ -12,7 +13,7 @@ const SOUND = 0.002
 
 /** Shows that sound comes from the microphone. It looks at how loud it is, and lets go of it at once. */
 export function MicrophoneTest() {
-  const { t } = useI18n()
+  const { t } = useI18n(), { system } = useComputer()
   const [level, setLevel] = useState<number>(), [heard, setHeard] = useState(false), [problem, setProblem] = useState<MessageKey>()
   const run = useRef<{ stop: () => void }>(undefined)
   const stop = () => { run.current?.stop(); run.current = undefined; setLevel(undefined) }
@@ -26,7 +27,7 @@ export function MicrophoneTest() {
       const loud = levelOf(samples)
       // A loud voice is about a third of what fits, so what is quieter gets most of the room.
       setLevel(Math.min(100, Math.round(Math.sqrt(loud / 0.3) * 100))); if (loud > SOUND) setHeard(true)
-    }, () => over('The microphone is gone, so nobody listens any more.'), closing.signal, 'voice').catch((error: unknown) => over(error instanceof RecorderProblem ? error.key : 'The microphone could not be opened.'))
+    }, () => over('The microphone is gone, so nobody listens any more.'), closing.signal, 'voice').catch((error: unknown) => over(error instanceof RecorderProblem ? problemOn(system, error.key) : 'The microphone could not be opened.'))
   }
   const on = level !== undefined
   return <div className="px-4 pb-3">
