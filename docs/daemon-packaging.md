@@ -254,10 +254,13 @@ pnpm release:mac:local --tauri-cli-version X.Y.Z \
   --output /absolute/path/to/new-Solum.dmg
 ```
 
-For explicitly authorized **local capture package identity QA only**, a separate
-build may select one validated ten-character Team ID and the exact 40-hex
-certificate SHA-1 fingerprint from the owner's chosen Apple Development
-signing identity (not its display name):
+Set `APPLE_SIGNING_IDENTITY=-` for the command to have the whole app signed ad hoc, as the package check does. The build
+then has the hardened runtime and one sealed signature. macOS ties its permissions, such as Screen Recording, to that signature, so it
+asks again after each new build.
+
+**With a team signature.** Every build has the helper that [records the screen](native-capture-ingest.md). A build with a team
+lets it check signatures too. Give one validated ten-character Team ID and the exact 40-hex SHA-1 fingerprint of the
+certificate of the owner (not its display name):
 
 ```sh
 SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID=YOURTEAM01 \
@@ -266,14 +269,11 @@ pnpm release:mac:local --capture-identity YOUR_40_HEX_CERT_FINGERPRINT \
   --output /absolute/path/to/new-local-signed-Solum.dmg
 ```
 
-The separate Developer ID profile uses `SOLUM_CAPTURE_SIGNING_TEAM_ID` instead;
-the two are mutually exclusive and never fall back. This command uses the
-explicit personal signing key **only when authorized and actually run**. No
-`--skip-build`, ad-hoc, implicit identity selection, timestamp/notarization,
-distribution, permission request or capture activation. The actual signed app
-is in the DMG; `appPathIsUnsignedBuild: true` labels the intermediate. Production
-addon loading remains disabled until native before-load verification and actual
-signed canaries are established. Do not use this package as a public release.
+For a Developer ID, use `SOLUM_CAPTURE_SIGNING_TEAM_ID` instead. Only one of the two can be set, and neither falls back to the
+other. The builder signs Node, the two helpers and then the app, only in the private copy for the DMG, and checks each
+signature with a small verifier of its own. It takes no `--skip-build` and no ad-hoc identity, picks no identity by itself, and
+adds no timestamp and no notarization. The signed app is in the DMG; `appPathIsUnsignedBuild: true` labels the one before. No such
+package has been made with a real certificate yet, so do not use it as a public release.
 
 `SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
 The initial build runs only the core, daemon and desktop projects, not
@@ -300,20 +300,23 @@ inspect it and ensure no build is running before manually clearing it.
 A pre-existing staging folder, overlay or destination image is untouched.
 
 The local builder additionally requires a trusted installed Swift toolchain.
-It builds the dependency-free macOS speech file helper in invocation-owned
+It builds the two dependency-free macOS helpers in invocation-owned
 SwiftPM scratch storage, with dependency resolution disabled, one worker and
-the selected arm64/x86-64 macOS 14 target. The thin Mach-O executable is
-staged as `Contents/Resources/speech/bin/solum-local-speech-file`; the
-SwiftPM scratch tree is not bundled. Even `--skip-build` builds this helper.
-It is inert: staging does not invoke it, ask for speech/microphone permission
-or transcribe anything. It also reads single frames of the movies of Reprise. See [the native helper contract](../native/macos-speech/README.md).
+the selected arm64/x86-64 macOS 14 target. The thin Mach-O executables are
+staged as `Contents/Resources/speech/bin/solum-local-speech-file` and
+`Contents/Resources/capture/bin/solum-native-capture`; the
+SwiftPM scratch trees are not bundled. Even `--skip-build` builds them.
+They are inert: staging does not invoke them, ask for a permission,
+transcribe or record anything. The one for speech also reads single frames of the
+movies of Reprise. See [the helper for speech](../native/macos-speech/README.md)
+and [the one for the screen](../native/macos-capture/README.md).
 
-The staged runtime, daemon and speech resource trees are compared byte-for-byte with
+The staged runtime, daemon and helper resource trees are compared byte-for-byte with
 the regular canonical files in the resulting `.app` and with those in the
 `ditto` copy. A missing, extra, linked, non-regular, changed, or non-executable
 required binary fails rather than modifying the built bundle. This is resource
-integrity verification, not signing, notarization or runtime acceptance. Signed
-helper placement, nested-code signing and Speech TCC attribution must be
+integrity verification, not signing, notarization or runtime acceptance.
+Nested-code signing and how macOS attributes the permissions must be
 verified with the exact signed distribution artifact before invoking it from
 the app; the local builder does not establish those properties.
 The build tools and checkout are trusted; this is not a sandbox against a
@@ -343,7 +346,7 @@ workspace", and links, saved files and the sound of a recording do nothing
 ## Linux
 
 A packaged window on Linux starts and owns its solumd in the same way as on a Mac: the same
-launcher, receipt, proof and requests (`managed_daemon.rs`, `managed_transport.rs`). Capture, the
+launcher, receipt, proof and requests (`managed_daemon.rs`, `managed_transport.rs`). Recording the screen, the
 speech helper and the windows of Timeline and Quick Ask are only on a Mac.
 
 ```sh

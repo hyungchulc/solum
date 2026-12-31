@@ -19,7 +19,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, RepriseCaptureController, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -29,7 +29,7 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
-  liveThrough, type AnswerLive,
+  liveThrough, type AnswerLive, chooseCapture, pauseCapture,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
@@ -128,8 +128,7 @@ export interface SolumContext {
   /** How much is free where the workspace is. */
   disk: DiskSpace;
   scheduler: SchedulerEngine;
-  repriseCapture: RepriseCaptureController;
-  /** Native capture is inert until a privileged, verified host grants this process. */
+  /** Records the screen. Only the Mac app gives it the part that can look at it. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
@@ -148,6 +147,8 @@ export interface SolumContext {
   notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
+  /** This solumd has the lock of the workspace, so no other one works in it. A context without a server has none. */
+  holdsWorkspace?: boolean;
   /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
   keepAwake?: KeepAwake;
   /** Where this Solum has something, on this computer. */
@@ -421,7 +422,6 @@ export async function createSolumContext(
     const deferredForestRecovery=!!options.finishRestore&&!setupReady();
     if (options.finishRestore&&!deferredForestRecovery) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields, incognito: () => isIncognito(db), noSpace: () => isPausedForSpace(db) });
     const disk = new DiskSpace(db, options.readRoom);
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model, () => !isIncognito(db) && !isPausedForSpace(db));
     memoryHub.incognito = () => isIncognito(db);
@@ -435,11 +435,10 @@ export async function createSolumContext(
         ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
-    // Deliberately no capture authority/factory in unverified packaged or CLI contexts.
-    const nativeCaptureRuntime=new NativeCaptureRuntime(db);
+    const nativeCaptureRuntime = new NativeCaptureRuntime(db);
     if (options.finishRestore) void endLeftPlugins().catch((error: Error) => console.error(error.message));
     const appPlugins = new AppPlugins(db, scheduler, setupReady);
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -461,7 +460,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -587,7 +586,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   return {
     workspaceDir, workspaceKey, db,
     memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, disk: unavailable("disk") as DiskSpace, sync: unavailable("sync") as FolderSync,
-    scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
+    scheduler: unavailable("scheduler") as SchedulerEngine,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     localAgents: unavailable("localAgents") as LocalAgents, agentEntries: unavailable("agentEntries") as AgentEntries,
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
@@ -611,12 +610,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
-    nativeCapture.reconcile();
+    nativeCapture.follow();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
@@ -639,12 +638,10 @@ function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureCont
       }
     }
     await followPlugins(db, hub, failedPlugins);
-    const { memory, connections } = getSettings(db);
+    const { memory } = getSettings(db);
     // Such as after the plugin was removed by hand. Nothing else may take its place without the user knowing.
     if (!hub.kinds.includes(memory.activeSystem)) await hub.markUnavailable(memory.activeSystem, memory.activeSystem);
     if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
-    capture.updateConfig({ enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec });
-    nativeCapture.reconcile();
   };
   // One at a time, so nobody works with a folder that is still being connected.
   let last: Promise<void> = Promise.resolve();
@@ -1117,7 +1114,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     forestTakes: ctx.forest.info()?.conversations,
     grokBotMcpConfig: generateGrokBotMcpConfig(agentUrl),
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
-    repriseStatus: ctx.repriseCapture.status(),
+    capture: captureStatus(ctx),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
@@ -2914,12 +2911,16 @@ function testGate({ ctx, body }: RouteCall) {
   return { decision };
 }
 
-async function toggleReprise({ ctx, body }: RouteCall) {
-  const enabled = optBoolean(body, "enabled");
-  if (enabled === undefined) throw new InputError("enabled is required.");
-  updateSettings(ctx.db, { connections: { repriseCaptureEnabled: enabled } });
+const captureStatus = (ctx: SolumContext) => ctx.nativeCaptureRuntime?.status() ?? { supported: false, state: "off" as const, permission: "unknown" as const };
+
+/** The user's own yes to recording the screen, where they have read what it means. The menu bar only pauses. */
+async function changeCapture({ ctx, body }: RouteCall) {
+  const on = optBoolean(body, "on"), paused = optBoolean(body, "paused");
+  if ((on === undefined) === (paused === undefined)) throw new InputError("Send either on or paused.");
+  if (on && !captureStatus(ctx).supported) throw refuse(409, "Only the Mac app can record the screen.");
+  if (on !== undefined) chooseCapture(ctx.db, on); else pauseCapture(ctx.db, paused!);
   await ctx.followSettings();
-  return { status: ctx.repriseCapture.status() };
+  return { capture: captureStatus(ctx) };
 }
 
 /** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
@@ -3655,7 +3656,7 @@ const ROUTES: Route[] = [
     workspace: ctx.workspaceKey,
     recording: new Recordings(ctx.db).state()?.alive === true,
     agents: ctx.taskLifecycle?.hasRunningWorkers()===true||ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
-    captureEnabled: getSettings(ctx.db).connections.repriseCaptureEnabled,
+    capture: captureStatus(ctx).state,
   })),
   route("GET", "/api/devices", ({ ctx }) => deviceStatus(ctx)),
   route("PATCH", "/api/devices", changeDeviceDoor),
@@ -4166,7 +4167,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
-  route("POST", "/api/reprise/toggle", toggleReprise),
+  route("GET", "/api/capture", ({ ctx }) => ({ capture: captureStatus(ctx) })),
+  route("PATCH", "/api/capture", startsPrograms(changeCapture)),
+  // With `ask`, macOS puts its own question to the user. Without, it is only asked what it allows now.
+  route("POST", "/api/capture/permission", startsPrograms(async ({ ctx, body }) => ({ capture: await ctx.nativeCaptureRuntime?.look(optBoolean(body, "ask") === true) ?? captureStatus(ctx) }))),
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),

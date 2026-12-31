@@ -49,14 +49,17 @@ const failed=(code:string="recognitionFailed")=>({version:1,status:"failed",code
 
 export interface TrustedHelper{path:string;current():boolean}
 /** Only the managed launcher may name its exact sibling packaged resource. No PATH/config/HTTP fallback, no credentials. */
-export function installedSpeechHelper(hint:string|undefined,entry=process.argv[1]):TrustedHelper|undefined{
+export const installedSpeechHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["speech","bin","solum-local-speech-file"],entry);
+/** The same for the part that looks at the screen. */
+export const installedCaptureHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["capture","bin","solum-native-capture"],entry);
+function installedHelper(hint:string|undefined,parts:string[],entry:string|undefined):TrustedHelper|undefined{
   if(process.platform!=="darwin"||!hint||!entry||!isAbsolute(hint))return;
   try{
     const canonicalEntry=realpathSync(entry);
     const suffix=sep+"Contents"+sep+"Resources"+sep+"daemon"+sep+"daemon"+sep+"dist"+sep+"server.js";
     if(!canonicalEntry.endsWith(suffix))return;
     const root=dirname(dirname(dirname(dirname(canonicalEntry))));
-    const exact=join(root,"speech","bin","solum-local-speech-file");
+    const exact=join(root,...parts);
     if(hint!==exact||realpathSync(exact)!==exact)return;
     const proof=()=>{
       const stat=lstatSync(exact,{bigint:true});
