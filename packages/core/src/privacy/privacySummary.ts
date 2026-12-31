@@ -185,6 +185,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "Solum이 호출할 수 있는 MCP 도구 서버: {servers}개 켜짐(이 컴퓨터의 프로그램 {programs}개, 네트워크 주소 {remote}개). 도구 {ask}개는 호출할 때마다 묻고, {free}개는 묻지 않고 실행될 수 있습니다. 도구는 받은 내용을 어디로든 보낼 수 있습니다.",
     ja: "Solum が呼び出せる MCP ツールサーバー: {servers} 件が有効(このコンピューターのプログラム {programs} 件、ネットワーク上のアドレス {remote} 件)。ツール {ask} 件は呼び出しごとに確認し、{free} 件は確認なしで動くことがあります。ツールは受け取った内容をどこへでも送れます。",
   },
+  "leaves.home-looks": {
+    en: "Home may look in connected services and apps that you have allowed: {count}. Words of a search go to the service, and what it finds, such as a mail, goes to the model that answers.",
+    ko: "홈이 찾아볼 수 있게 허용한 연결된 서비스와 앱: {count}개. 찾는 말은 그 서비스로 가고, 메일처럼 찾은 내용은 답변하는 모델로 갑니다.",
+    ja: "ホームが調べてよいと許可した接続先のサービスとアプリ: {count} 件。探す言葉はそのサービスに、メールなど見つかった内容は回答するモデルに送られます。",
+  },
   "leaves.messengers.none": { en: "No messenger is connected.", ko: "연결된 메신저가 없습니다.", ja: "接続されたメッセンジャーはありません。" },
   "leaves.messenger.imessage": {
     en: "iMessage is connected through BlueBubbles Server. It reads the chat you chose and sends your answers there.",
@@ -394,6 +399,8 @@ export interface PrivacySummaryInput {
   /** The inbox for cloud agents (open or not), when the caller has checked it. Missing or not a boolean is unknown. */
   inbox?: { open: boolean };
   messengers: readonly { id: string; enabled: boolean }[];
+  /** In how many connected services and apps Home may look. */
+  homeLooks?: number;
   /** Sync between the user's own devices, while there is a yes to it. */
   sync?: { on: boolean };
 }
@@ -495,6 +502,8 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
       screen: "connections",
     });
   }
+  const looks = whole(input.homeLooks, 1000);
+  if (looks) add({ id: "can-leave.home-looks", group: "can-leave", tag: "leaves", key: "leaves.home-looks", params: { count: looks }, screen: "connections" });
   const enabledMessengers = new Set<string>();
   for (const messenger of Array.isArray(input.messengers) ? input.messengers : []) {
     if (messenger?.enabled === true && Object.hasOwn(MESSENGER_KEYS, messenger.id)) enabledMessengers.add(messenger.id);

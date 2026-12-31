@@ -13,7 +13,7 @@ import type { ChannelAdapterInfo, ConnectedChat } from "../types.js";
 import { BlueBubbles } from "./blueBubbles.js";
 import { attachmentLine, type ChannelAttachment } from "./channelAttachments.js";
 import { channelWords, PAUSED_SENTENCES } from "./channelWords.js";
-import { ChannelTalk, PROGRAM_TURNS, type EarlierTurn } from "./channelTalk.js";
+import { ChannelTalk, ChatTurns, PROGRAM_TURNS, type EarlierTurn } from "./channelTalk.js";
 import { ChannelError, getDefaultChannelAdapters, type ChannelChat, type ChannelConnector, type ChannelMessage, type ChannelOther } from "./channels.js";
 import { Slack } from "./slack.js";
 import { Telegram } from "./telegram.js";
@@ -34,8 +34,11 @@ interface Connection {
   since: number;
   cursor: string;
   url: string;
-  /** `records` once the user has said that answers there may come from tasks, events and notes. A chat from before that has none. */
-  chat: ChannelChat & { records?: boolean };
+  /**
+   * `records` once the user has said that answers there may come from tasks, events and notes. A chat from before that has none.
+   * `joined` once they have said that they are the one person in this chat and in all others with it.
+   */
+  chat: ChannelChat & { records?: boolean; joined?: true };
   /** When there are any, only messages that start with one of them are for Solum. */
   names: string[];
 }
@@ -124,6 +127,7 @@ const paused = () => told(ChannelError, "This chat went back and forth so often 
 const digest = ({ id }: Connection, text: string) => createHash("sha256").update(`${id}\n${text.normalize("NFC").replace(/\s+/g, " ").trim()}`).digest("hex");
 /** Of a chat, so that a no to it can be remembered without its address. */
 const chatDigest = (channel: string, chatId: string) => createHash("sha256").update(`${channel}\n${chatId}`).digest("hex");
+const consentsOf = (chats: Connection[]) => chats.map(({ consent }) => consent).join();
 const normal = (address: string) => address.trim().toLowerCase();
 const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every((address) => b.some((other) => normal(other) === normal(address)));
 
@@ -140,6 +144,8 @@ export class ChannelRuntime {
   private readonly resting = new Map<string, { until: number; tries: number }>();
   /** What Solum remembers of each chat, by connection. It is only here, and gone when Solum stops. */
   private readonly talks = new Map<string, ChannelTalk>();
+  /** The last turns of the chats that the user has put together, for as long as the consents of all of them last. Only here too. */
+  private shared?: { consents: string; turns: ChatTurns };
   private readonly busy = new Set<ChannelId>();
   /** When somebody last looked who else has written, and codes that came from there. Neither is stored. */
   private readonly looked = new Map<ChannelId, number>();
@@ -190,6 +196,7 @@ export class ChannelRuntime {
       const problem = this.problems.get(connection.id)?.error, problemText = textOf(problem);
       return {
         id: connection.id, name: connection.chat.name, people: connection.chat.people, names: connection.names, records: !!connection.chat.records, enabled: connection.enabled,
+        ...(connection.chat.joined && { joined: true as const }),
         ...(problem && { problem: problem.message }),
         ...(problemText && { problemText }),
         ...(this.checked.has(connection.id) && { checkedAt: this.checked.get(connection.id) }),
@@ -240,14 +247,70 @@ export class ChannelRuntime {
   }
 
   /**
-   * Of one chat, or of all of the messenger. A new consent, so an answer that is being made under the old one is dropped and made
-   * again, and what was said before is forgotten.
+   * Of one chat, or of all of the messenger, and of all that are put together with it, because they have one switch. A new consent, so
+   * an answer that is being made under the old one is dropped and made again, and what was said before is forgotten. `named` are the
+   * chats that the user saw when they switched it on. A chat that they put together with others is not switched on without them.
    */
-  setRecords(id: ChannelId, records: boolean, only?: string) {
-    for (const { id: connection, chat, consent } of this.connections(id)) {
-      if (only !== undefined && connection !== only || !!chat.records === records) continue;
-      this.db.sqlite.prepare("UPDATE channel_connections SET chat = ?, consent = ? WHERE channel = ? AND consent = ?")
-        .run(JSON.stringify({ ...chat, records }), randomUUID(), id, consent);
+  setRecords(id: ChannelId, records: boolean, only?: string, named: readonly string[] = []) {
+    this.db.transaction(() => {
+      const chosen = this.connections(id).filter((one) => only === undefined || one.id === only), joined = chosen.some(({ chat }) => chat.joined) ? this.together() : [];
+      if (records && joined.some((one) => !one.chat.records && !named.includes(one.id))) {
+        throw told(ChannelError, "This chat is put together with others, and this is about all of them. Look at them again before you switch it on.", undefined, true);
+      }
+      for (const one of new Map([...chosen, ...joined].map((one) => [one.id, one])).values()) if (!!one.chat.records !== records) this.renew({ ...one, chat: { ...one.chat, records } });
+    });
+    this.forgetShared();
+  }
+
+  /** Writes what the user has decided about a chat, with a new consent. */
+  private renew({ id, chat }: Pick<Connection, "id" | "chat">) {
+    this.db.sqlite.prepare("UPDATE channel_connections SET chat = ?, consent = ? WHERE id = ?").run(JSON.stringify(chat), randomUUID(), id);
+  }
+
+  /** The chats of all messengers that the user has put together as their own. */
+  private together(): Connection[] {
+    return (Object.keys(this.connectors) as ChannelId[]).flatMap((id) => this.connections(id)).filter(({ chat }) => chat.joined);
+  }
+
+  /**
+   * The user says that they are the one person in all of these chats, also of different messengers. From here on they share the last
+   * turns and the switch for the records, which is on only when the user has said so for all of them. `ids` names every chat that was
+   * shown, also those that were together before. Nothing of what was said before goes along.
+   */
+  join(ids: readonly string[], records: boolean) {
+    this.db.transaction(() => {
+      const all = (Object.keys(this.connectors) as ChannelId[]).flatMap((id) => this.connections(id)), chosen = all.filter(({ id }) => ids.includes(id));
+      if (chosen.length < 2 || chosen.length !== new Set(ids).size || this.together().some(({ id }) => !ids.includes(id))) {
+        throw told(ChannelError, "The connected chats have changed. Look at them again before you put them together.", undefined, true);
+      }
+      // With two addresses in it, nobody but the user knows whether that is one person, and somebody else would read what was said elsewhere.
+      if (chosen.some(({ chat }) => chat.people.length !== 1)) throw told(ChannelError, "Only chats with one address in them can be put together.", undefined, true);
+      for (const one of chosen) this.renew({ ...one, chat: { ...one.chat, records, joined: true } });
+    });
+    this.forgetShared();
+    for (const id of ids) this.forget(id);
+  }
+
+  /** Takes a chat out of those that are together. The others stay together while there are two of them, and all of them forget what was shared. */
+  part(connection: string): boolean {
+    const before = this.db.transaction(() => {
+      const all = this.together();
+      if (!all.some(({ id }) => id === connection)) return [];
+      this.leave(connection);
+      return all;
+    });
+    for (const { id } of before) this.forget(id);
+    return !!before.length;
+  }
+
+  /** Inside of a transaction: the sharing with this chat is over. An answer that another one is making may hold what was said here, so it is made again. */
+  private leave(connection: string) {
+    const all = this.together();
+    if (!all.some(({ id }) => id === connection)) return;
+    const rest = all.filter(({ id }) => id !== connection);
+    for (const one of all) {
+      const { joined, ...chat } = one.chat;
+      this.renew({ ...one, chat: one.id !== connection && rest.length > 1 ? { ...chat, ...(joined && { joined }) } : chat });
     }
   }
 
@@ -266,6 +329,8 @@ export class ChannelRuntime {
         // The same chat again takes the place of the connection before. What was answered in it stays known.
         const before = this.connections(id).find((one) => one.chat.id === chatId);
         if (before) {
+          // It is another yes, which says nothing about other chats.
+          this.leave(before.id);
           this.goOn(before);
           this.db.sqlite.prepare("DELETE FROM channel_sent WHERE connection = ?").run(before.id);
           this.db.sqlite.prepare("UPDATE channel_messages SET connection = ? WHERE connection = ?").run(connection, before.id);
@@ -345,6 +410,7 @@ export class ChannelRuntime {
     const old = this.db.transaction(() => {
       const before = this.connections(id).filter((one) => connection === undefined || one.id === connection);
       for (const one of before) {
+        this.leave(one.id);
         this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ? AND id = ?").run(id, one.id);
         this.db.sqlite.prepare("DELETE FROM channel_messages WHERE connection = ?").run(one.id);
         this.db.sqlite.prepare("DELETE FROM channel_sent WHERE connection = ?").run(one.id);
@@ -446,6 +512,7 @@ export class ChannelRuntime {
     }, true);
     this.problems.delete(connection.id);
     this.resting.delete(connection.id);
+    this.forgetShared();
   }
 
   removeUnusedPasswords(): Promise<void> {
@@ -455,14 +522,29 @@ export class ChannelRuntime {
   /** Of one connection, or of all. Nothing of a chat goes into a session or comes out of one. */
   forget(connection?: string) {
     if (connection === undefined) this.talks.clear(); else this.talks.delete(connection);
+    this.forgetShared(connection === undefined);
+  }
+
+  /** What was shared lasts only as long as every one of its consents, so a chat that is switched off, changed or gone ends it for all. */
+  private forgetShared(all = false) {
+    if (all || this.shared && this.shared.consents !== consentsOf(this.together())) this.shared = undefined;
   }
 
   private talk({ id, consent }: Connection): ChannelTalk {
-    const known = this.talks.get(id);
-    if (known?.consent === consent) return known;
-    const talk = new ChannelTalk(consent, PAUSED_SENTENCES);
-    this.talks.set(id, talk);
+    let talk = this.talks.get(id);
+    if (talk?.consent !== consent) this.talks.set(id, talk = new ChannelTalk(consent, PAUSED_SENTENCES));
+    const together = this.together();
+    // By the consent, so that a check which began under an older one shares nothing. An older Solum on this database knows only the switch of one chat.
+    if (together.length > 1 && together.some((one) => one.consent === consent) && together.every(({ chat }) => !!chat.records === !!together[0]!.chat.records)) {
+      this.forgetShared();
+      talk.turns = (this.shared ??= { consents: consentsOf(together), turns: new ChatTurns() }).turns;
+    }
     return talk;
+  }
+
+  /** Only while nothing has changed since `turns` was looked at: a session, the chat, or one that it shares them with. */
+  private remember(connection: Connection, talk: ChannelTalk, turns: ChatTurns, turn: EarlierTurn) {
+    if (this.talks.get(connection.id) === talk && this.talk(connection) === talk && talk.turns === turns) turns.add(turn);
   }
 
   /** The connection may be back. */
@@ -754,14 +836,14 @@ export class ChannelRuntime {
     }
 
     let answer: Awaited<ReturnType<AnswerMessage>>, text = "", attachments: ChannelAttachment[] = [];
-    const held = talk.held;
+    const { held, turns } = talk;
     for (let made = 0; ; made++) {
       await this.requireSamePeople(connection, connector, mark, signal);
       if (!this.isCurrent(id, connection)) return;
       const all = [...held, ...turn].sort((a, b) => a.sentAt - b.sentAt), lines = all.filter((message) => message.text).map(({ text, sentAt }) => ({ text, sentAt }));
       text = lines.map((line) => line.text).join("\n");
       attachments = all.flatMap((message) => message.attachments ?? []);
-      answer = await this.answer({ text, lines, ...(attachments.length && { attachments }), earlier: talk.earlier(this.now()), records: !!connection.chat.records, now: this.now(), provenance: "message" }, signal).catch((error: unknown) => {
+      answer = await this.answer({ text, lines, ...(attachments.length && { attachments }), earlier: turns.earlier(this.now()), records: !!connection.chat.records, now: this.now(), provenance: "message" }, signal).catch((error: unknown) => {
         signal.throwIfAborted();
         // Asking again at every check could cost money each time.
         mark("failed");
@@ -787,16 +869,14 @@ export class ChannelRuntime {
     talk.said(reply, this.now(), turn, signs);
     mark(problem ? "failed" : text ? "answered" : "noted");
     if (problem) throw told(ChannelError, problem.key, problem.params);
-    // Not when a session began meanwhile, or when the chat was changed.
-    if (this.talks.get(connection.id) !== talk) return;
     // “And what is this?” comes after a picture more often than with it.
     const asked = [text, attachments.length ? attachmentLine(attachments) : ""].filter(Boolean).join("\n\n");
-    talk.add({ at: this.now(), asked, answered: reply, here: !!answer.here });
+    this.remember(connection, talk, turns, { at: this.now(), asked, answered: reply, here: !!answer.here });
   }
 
   /** Something attached has no language, so the texts before it decide then. */
   private words(talk: ChannelTalk, text: string) {
-    return channelWords(this.db, text || talk.earlier(this.now()).map(({ asked }) => asked).join("\n"));
+    return channelWords(this.db, text || talk.turns.earlier(this.now()).map(({ asked }) => asked).join("\n"));
   }
 
   /** The chats that a job of the user can write to. A connection that is made anew is another one, also for the same chat. */
@@ -815,7 +895,7 @@ export class ChannelRuntime {
     if (!id || !connection) throw told(ChannelError, "The chat of this job is not connected any more. Choose another one for it.", undefined, true);
     if (!connection.enabled) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
     if (this.haltedAt(connection) !== undefined) throw paused();
-    const connector = await this.connector(id, connection, signal), talk = this.talk(connection), reply = plainMarkdown(text);
+    const connector = await this.connector(id, connection, signal), talk = this.talk(connection), { turns } = talk, reply = plainMarkdown(text);
     let state: "failed" | "sending" | "unsure" = "failed";
     may();
     try {
@@ -829,7 +909,7 @@ export class ChannelRuntime {
     }
     talk.said(reply, this.now());
     // So that an answer there can be about it.
-    if (this.talks.get(connection.id) === talk) talk.add({ at: this.now(), asked, answered: reply, here });
+    this.remember(connection, talk, turns, { at: this.now(), asked, answered: reply, here });
   }
 
   /** Says so in the chat once, whatever becomes of that, and answers nothing until somebody goes on. */

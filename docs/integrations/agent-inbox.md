@@ -153,6 +153,8 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `GET /v1/connections`, `POST /v1/connections/request`, `POST /v1/connections/call` | [Connections](../connectors.md) | The connections that you have allowed the agent of the token, such as reading Gmail. `request` asks you for one, and `call` uses one that you have allowed. Never a token of a connection |
 | `POST /mcp` | JSON-RPC | The same as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result`, `inbox_hello`, with `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write`, and `connections_list`, `connections_request`, `connections_call` |
 
+What the user excludes by a word is left out of memory pages, hits and what a connected service answers: `keptBack` and the line “(kept back by the user)” say that something is missing, not what, and a search does not even say that ([rules](../security.md#what-the-user-excludes)).
+
 The memory tools are the Memory Forest permission of #524: closed until you allow Memory Forest access for that inbox agent
 (the agent asks once, and the request appears in `GET /api/forest-grants`), with the same `all` / `folders` / `tags`
 scope as an agent over MCP. The agent is the inbox agent the token belongs to; an `agent` or `agentId` argument or a
