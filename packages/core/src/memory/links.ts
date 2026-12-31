@@ -26,6 +26,12 @@ export interface MemoryPageOutline {
   links: (Pick<RawMemoryLink, "kind" | "target" | "line"> & { excerpt: string })[];
 }
 
+/** The pages as far as they are known by now. `reading` of them were not read yet, so their titles are only the names of the files. */
+export interface MemoryPageListing {
+  pages: (Omit<MemoryPageOutline, "updatedAt" | "links"> & Partial<MemoryPageOutline>)[];
+  reading?: number;
+}
+
 /** The links of a page with their lines. */
 export function outlinedLinks(content: string): MemoryPageOutline["links"] {
   const links = linksIn(content);

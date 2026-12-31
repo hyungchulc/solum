@@ -103,6 +103,12 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = dev.solum.app
           exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
           [[ "$exe" =~ ^[A-Za-z0-9._-]+$ && "$exe" != . && "$exe" != .. ]]
+          # Why Solum asks for a permission, in each of its languages.
+          for source in apps/desktop/src-tauri/languages/*.lproj; do
+            strings="$app/Contents/Resources/$(basename "$source")/InfoPlist.strings"
+            cmp "$source/InfoPlist.strings" "$strings"
+            plutil -lint "$strings"
+          done
           # Keep find failures fatal rather than masking them in test substitution.
           links="$(find "$app" -type l -print -quit)"
           foreign="$(find "$app" ! -user "$(id -un)" -print -quit)"

@@ -1143,10 +1143,11 @@ describe("jobs that wait for a change of the memory", () => {
   it("skips a memory out of reach without holding up the other jobs", async () => {
     await ran();
     await engine.registerJob(job({ id: "timed", type: "brief", schedule: "* * * * *" }));
-    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away"));
-    expect(await ran(later(2))).toEqual(["timed"]);
+    // The same moment twice: the job is due again with the next minute.
+    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away")), then = later(2);
+    expect(await ran(then)).toEqual(["timed"]);
     away.mockRestore();
-    expect(await ran(later(2))).toEqual([]);
+    expect(await ran(then)).toEqual([]);
   });
 
   it("does not propose highlights again after they were approved", async () => {

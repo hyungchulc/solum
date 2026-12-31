@@ -1,0 +1,59 @@
+# Solum on the phone
+
+The first app for iPhone and Android ([#767](https://github.com/hyungchulc/solum/issues/767)), made with React Native and Expo. It is in no store. You build it yourself, and it talks only to `solumd` on your own computer, as [Your phone and other devices](../../docs/devices.md) describes.
+
+## What it does
+
+One page:
+
+- **Connect.** Read the code of **Pair a device** with the camera, or paste it. The phone and the computer show the same number, and you say yes on the computer.
+- **Write a note.** `#tags` work as in the quick note of the computer. It is on the phone at once, and goes to the computer when that can be reached. What is half written stays there too when the app is closed.
+- **What waits,** and why. You can change a note as long as it was never sent.
+- **What is due** today or overdue, by the day of the computer, with the time at which it was looked up. The list of another day never stands under **Today**.
+- **Share into Solum** from other apps: a page or a text becomes a note with its title and address, after you have looked at it.
+
+The computer is often asleep, or Tailscale is off. That is normal, and the notes wait. They are sent when you write one, when you open the app, and now and then in the background when the system allows it. Nothing depends on the last one.
+
+It speaks the languages of Solum and takes the one of the phone.
+
+## What stays on the phone
+
+- The **token** is where the system keeps passwords, for this one phone only. It is in no backup and does not come along to a new phone, so that two phones are never one device.
+- The **notes that wait** and the **last list** of what is due are in the storage of the app, which the system encrypts with the phone. The list goes when you disconnect, or when the computer does not let the phone in any more. The notes stay until they are on the computer or you delete them.
+- After a move to a new phone, or after pairing anew, a note that was sent without an answer may be on the computer already. The app says so and asks.
+- Nothing goes to Expo or to Solum's makers. No text, title or token is written to a log, and a test checks it.
+
+## Build it
+
+You need [Tailscale](https://tailscale.com) or another private https address that leads to your computer, see [Pairing](../../docs/devices.md#pairing).
+
+```bash
+cd apps/mobile
+pnpm install
+```
+
+**Android,** with Android Studio and a phone in developer mode on the cable:
+
+```bash
+pnpm android --variant release
+```
+
+Without Android Studio: the workflow **Phone apps** makes an APK on request.
+
+**iPhone,** on a Mac with Xcode and the phone on the cable:
+
+```bash
+pnpm exec expo prebuild --platform ios
+open ios/Solum.xcworkspace
+```
+
+Choose your team under **Signing & Capabilities** for both targets, `Solum` and `expo-sharing-extension`, and give both an identifier of your own when Xcode says that this one is taken. Then run it with the scheme set to **Release**. A free Apple Account is enough to put it on your own phone. [Apple says](https://developer.apple.com/support/compare-memberships/) that such an app has to be built and installed again after 7 days, and that a phone can have 3 of them. Whether a free account also allows the shared storage that **Share into Solum** needs has not been tried. If it does not, take that target out, and all else works.
+
+## For developers
+
+- `src/phone` is everything without a screen. It uses nothing of React Native, so `pnpm test` runs it with the real `solumd` of this repository over HTTP. Install and build the packages at the root first.
+- `src/system` is what the phone gives: storage, keychain, language, background. `src/screens` is what one sees.
+- The packages have their own lockfile, so that the desktop app and `solumd` install nothing of this. `ios` and `android` are made from `app.json` and are not in the repository.
+- **Shared, not copied:** the rules of the quick note (`packages/core/src/capture/quickCapture.ts`) and the texts of the desktop app (`apps/desktop/src/i18n`). `metro.texts.js` leaves out the texts that the app does not show.
+- `patches/expo-sharing.patch` adds the title of a shared page, which that package leaves out on both systems. Look at it with each new version. For Android that package comes built already, so `package.json` has it built from its source, or the patch would do nothing.
+- **CI** checks the types, runs the tests and makes the code for both phones on every change. The workflow **Phone apps** builds the apps on request.

@@ -62,6 +62,25 @@ A budget is at least five times the measured p95, and at least 50 ms. That is wi
 
 When a new baseline is right, change the table here and `BUDGETS` in the script together. `scripts/measure-responsiveness.test.mjs` compares the two.
 
+## After much came in at once
+
+Measured on 2026-12-31 for the large workspace (60,000 records and 5,000 pages), three runs, on the shared virtual Linux machine with 4 cores (Intel Xeon, 2.3 GHz), 16 GB of memory and Node 22.24, with other builds and tests beside it (a load of 7 to 8).
+
+| What somebody waits for | Before | Now |
+| --- | --- | --- |
+| the first search after an import of 60,000 records | 6.4 to 7.0 s | 0.2 s, and it says how many records are missing |
+| until all of them are in the index | the same 6.4 to 7.0 s | about 5 s in the background, without anybody asking |
+| the longest wait of another request meanwhile | 125 to 140 ms | 39 to 49 ms |
+| the first list of the 5,000 pages of the memory | 1.7 s (one run) | 0.2 s, first with the names of the files, and with all titles after 1.5 to 2 s |
+
+- **Why the search was slow.** For each 500 records SQLite went through all records of the workspace from the first one, also through those that were done. So twice as many records took four times as long there. Now the list of what waits leads to each record. That halves the work of the index, and the first search after every new note gains from it too.
+- **In steps.** `solumd` looks every 5 seconds whether something came in, from any program, and indexes it in steps of about 8 ms, with as long a pause after each (`packages/core/src/db/indexing.ts`). What waits is in the database, so a stop, a crash or a restore in the middle loses nothing. One record is always done as a whole: one with 300,000 Korean letters takes about 50 ms.
+- **On a slow disk** it was the copying of SQLite's log into the database that held up everything. A thread does it now while there is much to index. With a disk made slow on purpose (20 ms for each sync and 40 MB a second), the longest hold went from 483 ms to 65 ms, with one over 50 ms instead of 120, and the index was there after 10 s instead of 30 s.
+- **A search that somebody looks at** waits 150 ms at most and then answers from what is indexed. Records that have changed since are left out, because the index still has their old words. A search for a model (questions about records, Home, MCP, captions) waits until everything is there, because a model would take a shorter list for all there is.
+- **Why the list was slow.** Each page was looked at about eight times, once for every folder above it and once more for its time, and the list waited for the last title. With 8 ms to open each file, the first list comes after 0.2 s and all titles after 12 s.
+
+`first search, indexes everything` in the table above is now this first answer. Its budget is as it was.
+
 ## Processor and memory
 
 The same workspaces, the same day and the same machine. The processor is a share of one core, and the memory is what the system has given to `solumd` (RSS).
