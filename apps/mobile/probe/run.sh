@@ -15,7 +15,10 @@ flow 1-start '- extendedWaitUntil: {visible: "Connect your computer", timeout: 2
 - takeScreenshot: 1b-typed
 - tapOn: "Save"
 - scrollUntilVisible: {element: "Waiting on this phone: 1"}
-- takeScreenshot: 2-waiting'
+- takeScreenshot: 2-waiting
+- scrollUntilVisible: {element: {id: "note"}, direction: UP}
+- tapOn: {id: "note"}
+- inputText: "Half a sentence"'
 open "$(order code)"
 flow 2-pair '- runFlow:
     when:
@@ -28,14 +31,17 @@ flow 2-pair '- runFlow:
 - extendedWaitUntil: {visible: "Does your computer show the same number.*", timeout: 15000}
 - takeScreenshot: 4-number'
 echo "allowed: $(order allow)"
-flow 3-due '- extendedWaitUntil: {visible: "Water the garden", timeout: 20000}
+flow 3-due '- assertVisible: "Half a sentence"
+- extendedWaitUntil: {visible: "Water the garden.*", timeout: 20000}
 - takeScreenshot: 5a-paired
-- scrollUntilVisible: {element: "Send the parcel"}
+- scrollUntilVisible: {element: "Send the parcel.*"}
 - assertVisible: "Today"
 - takeScreenshot: 5-due'
 echo "notes: $(order notes)"
-order off
-flow 4-offline '- tapOn: {id: "note"}
+order off; restart
+flow 4-offline '- extendedWaitUntil: {visible: "Half a sentence", timeout: 20000}
+- tapOn: {id: "note"}
+- eraseText
 - inputText: "In a tunnel #train"
 - tapOn: "Save"
 - scrollUntilVisible: {element: "Waiting on this phone: 1"}
@@ -45,14 +51,15 @@ restart
 flow 4b-restart '- scrollUntilVisible: {element: "In a tunnel"}'
 order on
 restart
-flow 5-back '- extendedWaitUntil: {notVisible: "Waiting on this phone.*", timeout: 30000}
+flow 5-back '- extendedWaitUntil: {visible: "Settings", timeout: 30000}
+- extendedWaitUntil: {notVisible: "Waiting on this phone.*", timeout: 30000}
 - takeScreenshot: 7-back'
 echo "notes: $(order notes)"
 if [ "$system" = android ]; then
   adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT 'A page about herons' --es android.intent.extra.TEXT 'https://birds.example/heron' dev.solum.phone"
 else
   xcrun simctl openurl booted "$PAGE"; sleep 8
-  printf 'appId: com.apple.mobilesafari\n---\n- takeScreenshot: 8a-safari\n- tapOn: {id: "ShareButton", optional: true}\n- tapOn: {text: "Share", optional: true}\n- tapOn: {id: "MoreMenuButton", optional: true}\n- tapOn: {text: "Share", optional: true}\n- takeScreenshot: 8b-sheet\n- tapOn: {text: "Solum", optional: true}\n- tapOn: {text: "More", optional: true}\n- takeScreenshot: 8c-more\n- tapOn: {text: "Solum", optional: true}\n' > /tmp/share.yaml
+  printf 'appId: com.apple.mobilesafari\n---\n- tapOn: {point: "89%%,70%%"}\n- takeScreenshot: 8a-safari\n- tapOn: {point: "85%%,93%%"}\n- takeScreenshot: 8b-menu\n- tapOn: {text: "Share.*", optional: true}\n- takeScreenshot: 8c-sheet\n- tapOn: {text: "Solum", optional: true}\n- tapOn: {text: "More", optional: true}\n- takeScreenshot: 8d-more\n- tapOn: {text: "Solum", optional: true}\n' > /tmp/share.yaml
   (cd "$out" && maestro test /tmp/share.yaml)
 fi
 flow 6-share '- extendedWaitUntil: {visible: "Save in Solum", timeout: 15000}
@@ -63,7 +70,7 @@ sleep 3; echo "notes: $(order notes)"
 order end; echo
 restart
 flow 7-ended '- extendedWaitUntil: {visible: "This computer does not let.*", timeout: 20000}
-- assertNotVisible: "Water the garden"
+- assertNotVisible: "Water the garden.*"
 - takeScreenshot: 9-ended'
 if [ "$system" = ios ]; then
   xcrun simctl ui booted appearance dark; xcrun simctl ui booted content_size accessibility-extra-large
