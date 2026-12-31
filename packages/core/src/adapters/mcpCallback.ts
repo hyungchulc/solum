@@ -5,7 +5,7 @@ import { languageFor, type Language } from "../languages.js";
 /** What the browser shows in the end. The app has nothing open there, so its catalogs are out of reach. */
 const PAGES: Record<Language, { done: string; failed: string; unknown: string }> = {
   en: { done: "You are signed in. You can close this page and go back to Solum.", failed: "The sign-in did not work. Solum says why under Connections. You can close this page.", unknown: "Solum does not wait for this sign-in." },
-  ko: { done: "로그인했습니다. 이 페이지를 닫고 Solum으로 돌아가십시오.", failed: "로그인하지 못했습니다. 이유는 Solum의 연결 화면에 있습니다. 이 페이지는 닫아도 됩니다.", unknown: "Solum이 기다리는 로그인이 아닙니다." },
+  ko: { done: "로그인했습니다. 이 페이지를 닫고 Solum으로 돌아가세요.", failed: "로그인하지 못했습니다. 이유는 Solum의 연결 화면에 있습니다. 이 페이지는 닫아도 됩니다.", unknown: "Solum이 기다리는 로그인이 아닙니다." },
   ja: { done: "サインインしました。このページを閉じて Solum に戻ってください。", failed: "サインインできませんでした。理由は Solum の「接続」画面にあります。このページは閉じてかまいません。", unknown: "Solum が待っているサインインではありません。" },
   "zh-Hans": { done: "你已登录。可以关闭此页面，回到 Solum。", failed: "登录没有成功。原因可以在 Solum 的“连接”里查看。可以关闭此页面。", unknown: "Solum 并没有在等待这次登录。" },
   "zh-Hant": { done: "你已登入。可以關閉這個頁面，回到 Solum。", failed: "登入沒有成功。原因可以在 Solum 的「連線」查看。可以關閉這個頁面。", unknown: "Solum 並沒有在等待這次登入。" },
