@@ -92,8 +92,9 @@ export function SegmentedControl<T extends string>({label,value,options,onChange
 }
 export function Mark({width=24}:{width?:number}) {
   return <svg className="app-mark" aria-hidden="true" width={width} height={width} viewBox="0 0 32 32" fill="none">
-    <path d="M16 2 29 9.5 16 17 3 9.5 16 2Z" fill="currentColor"/>
-    <path d="m3 16 13 7.5L29 16M3 22.5 16 30l13-7.5" stroke="currentColor" strokeWidth="3" strokeLinejoin="round"/>
+    {/* The mole of the app icon in one color. The eyes are holes. */}
+    <path d="M6 23.5V14Q6 3.5 16 3.5T26 14V23.5ZM9.2 14a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16.8 14a3 3 0 1 0 6 0 3 3 0 1 0-6 0" fillRule="evenodd" fill="currentColor"/>
+    <rect x="2.5" y="26" width="27" height="3" rx="1.5" fill="currentColor"/>
   </svg>
 }
 

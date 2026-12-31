@@ -1,7 +1,7 @@
 // Renders public/og-en.png and public/og-ko.png (1200x630) with headless Chromium
 // so Open Graph previews use the site's own fonts and the bold monochrome hero.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -10,6 +10,7 @@ const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromiu
 });
 if (!chrome) throw new Error("No Chromium binary found");
 
+const mark = readFileSync(resolve("public/favicon.svg"), "utf8").replace("<svg ", '<svg width="30" height="30" ');
 const dir = mkdtempSync(join(tmpdir(), "solum-og-"));
 const inter = resolve("public/fonts/InterVariable.woff2");
 const pretendard = resolve("fonts-src/PretendardVariable.woff2");
@@ -46,7 +47,7 @@ h1 span{display:block}
 <h1>${c.lines.map((l) => `<span>${l}</span>`).join("")}</h1>
 <div class="sub">${c.sub}</div>
 <div class="platforms">${c.p}</div>
-<div class="brand"><svg width="30" height="30" viewBox="0 0 32 32" fill="none"><path d="M16 2 29 9.5 16 17 3 9.5 16 2Z" fill="#141413"/><path d="m3 16 13 7.5L29 16M3 22.5 16 30l13-7.5" stroke="#141413" stroke-width="3" stroke-linejoin="round"/></svg>Solum</div>
+<div class="brand">${mark}Solum</div>
 </body></html>`;
   const file = join(dir, `${lang}.html`);
   writeFileSync(file, html);
