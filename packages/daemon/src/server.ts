@@ -13,6 +13,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { movieFrameReader } from "./movieFrames.js";
 import { LocalSpeech } from "./localSpeech.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
@@ -146,6 +147,7 @@ try {
     server.off("request", starting);
     if(!ctx.recoveryOnly){
       const owner=ctx;
+      if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
       // Without the helper of the Mac app, whisper.cpp can do it when somebody has installed that. It is also there when solumd runs from its source.
       const helper=speechHelper??(owner.localSpeech=new LocalSpeech(owner.db));
       owner.nativeSpeech=new NativeSpeechService(owner.db,new DaemonSpeechOwner(owner.db,helper,()=>!stopping&&ctx===owner&&(!managed||managedSetupReady(owner.db))));
