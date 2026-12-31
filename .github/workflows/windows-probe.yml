@@ -1,0 +1,24 @@
+name: Windows probe
+on:
+  push:
+    branches: [claude/windows-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - shell: bash
+        run: |
+          set +eo pipefail
+          for i in 1 2 3; do echo "NEW $i"; node --test --test-timeout=150000 scripts/stand-ins.test.mjs 2>&1 | grep -aE "^# (pass|fail|dur)|^\+|error:|  [0-9]+,?$|Windows does not" | head -30; done
+          cp old-stand-in.cs scripts/testing/stand-in.cs
+          for i in 1 2 3; do echo "OLD $i"; node --test --test-timeout=150000 scripts/stand-ins.test.mjs 2>&1 | grep -aE "ℹ (pass|fail|dur)|^# (pass|fail|dur)|^\+|error:|  [0-9]+,?$|Still" | head -30; done
