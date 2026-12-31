@@ -556,6 +556,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
 | PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
 | DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |
+| GET | `/api/retrieval-questions` | — | read | — | #743 | What Retrieval Eval asks the memory in use: each question with its page, who wrote it, where the page came last (`rank`, 0 for not found) or why it was left out |
+| DELETE | `/api/retrieval-questions/:id` | — | write | — | #743 | Deletes a question that a model wrote; 404 for one of a saved case, which goes with the case |
+| GET | `/api/rated-answers/:id/sources` | — | read | — | #743 | What a case of this rated answer can have to cite: `{ model, records }`, the records by title |
 | GET | `/api/scheduler/:id/runs` | — | read | — | — | Runs of a job |
 | GET | `/api/scheduler/:id/runs/:run` | — | read | — | — | One run's detail |
 | GET | `/api/scheduler/:id/pipeline` | — | read | — | — | Pipeline view of a job |

@@ -46,16 +46,20 @@ it('rates an answer, takes a reason only for a bad one, and takes the rating bac
   expect(screen.getByRole('alert').textContent).toContain('The turn is gone')
 })
 
-it('saves a case that says who would get it, and answers here unless the user picks another', async () => {
+it('saves a case that says who would get it, for the model that answered unless the user picks another', async () => {
   vi.spyOn(api, 'rateAnswer').mockResolvedValue({ rated: { id: 'r', rating: 'down' } })
-  const add = vi.spyOn(api, 'addEvalCase').mockResolvedValue({ case: {} as SavedEvalCase })
+  const add = vi.spyOn(api, 'addEvalCase').mockResolvedValue({ case: {} as SavedEvalCase }), sources = vi.spyOn(api, 'answerSources').mockResolvedValue({ model: 'claude', records: { trip: 'Trip to Oslo' } })
   render(<Under/>)
   await press('Bad answer'); await press('Test this again later…')
   const form = within(screen.getByRole('form'))
+  expect(sources).toHaveBeenCalledExactlyOnceWith('r')
+  // Solum Local cannot answer as Home does.
+  expect([...form.getByLabelText<HTMLSelectElement>('Who answers').options].map(({ value }) => value)).toEqual(['claude', 'ollama/a'])
+  expect(form.getByLabelText<HTMLSelectElement>('Who answers').value).toBe('claude')
+  expect(form.getByText(/Each run asks Claude as on Home, without saving a chat/)).toBeTruthy()
+  fireEvent.change(form.getByLabelText('Who answers'), { target: { value: 'ollama/a' } })
   expect(form.getByText(/Nothing leaves this computer when it runs/)).toBeTruthy()
-  expect([...form.getByLabelText<HTMLSelectElement>('Who answers').options].map(({ value }) => value)).toEqual(['solum-local', 'claude', 'ollama/a'])
   fireEvent.change(form.getByLabelText('Who answers'), { target: { value: 'claude' } })
-  expect(form.getByText(/Each run sends the question.*to Claude/)).toBeTruthy()
   fireEvent.click(form.getByLabelText('It says this'))
   expect(form.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
   fireEvent.change(form.getByLabelText('The right answer'), { target: { value: ' On Friday ' } })
@@ -64,13 +68,31 @@ it('saves a case that says who would get it, and answers here unless the user pi
   expect(screen.getByRole('status').textContent).toContain('Saved.')
 })
 
+it('lets a case go by a record like by a page, and names it by its title', async () => {
+  vi.spyOn(api, 'rateAnswer').mockResolvedValue({ rated: { id: 'r', rating: 'down' } })
+  vi.spyOn(api, 'answerSources').mockResolvedValue({ model: 'gone', records: { trip: 'Trip to Oslo' } })
+  const add = vi.spyOn(api, 'addEvalCase').mockResolvedValue({ case: {} as SavedEvalCase })
+  render(<Under/>)
+  await press('Bad answer'); await press('Test this again later…')
+  fireEvent.click(screen.getByLabelText('03-mtm/heron.md')); expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
+  fireEvent.click(screen.getByLabelText('Trip to Oslo'))
+  await press('Save')
+  expect(add).toHaveBeenCalledExactlyOnceWith('r', { question: 'When does it fly?', runWith: 'claude', expectation: { kind: 'cites', recordIds: ['trip'], pageIds: [] } })
+  cleanup()
+  vi.spyOn(api, 'evalCases').mockResolvedValue({ records: { trip: 'Trip to Oslo' }, cases: [{ version: 1, id: 'k', createdAt: '', updatedAt: '', revision: 1, question: 'Where to?', cited: { recordIds: ['trip'], pageIds: [] }, model: 'claude',
+    expectation: { kind: 'cites', recordIds: ['trip', 'lost'], pageIds: [] }, source: { feedbackId: 'r', conversationId: 'c', turnId: 7, rating: 'down' }, runWith: 'claude', onDevice: false, results: [] }] })
+  render(<SavedCases models={models}/>)
+  expect(await screen.findByText(/It cites these sources: Trip to Oslo, A record that is gone/)).toBeTruthy()
+})
+
 it('offers no pages where none are known, and only this computer for a question that was for it', async () => {
   vi.spyOn(api, 'rateAnswer').mockResolvedValue({ rated: { id: 'r', rating: 'up' } })
+  vi.spyOn(api, 'answerSources').mockResolvedValue({ model: 'claude', records: {} })
   render(<Under onDevice pages={[]}/>)
   await press('Good answer'); await press('Test this again later…')
   const form = within(screen.getByRole('form'))
-  expect(form.queryByLabelText('It goes by these pages')).toBeNull()
-  expect([...form.getByLabelText<HTMLSelectElement>('Who answers').options].map(({ value }) => value)).toEqual(['solum-local', 'ollama/a'])
+  expect(form.queryByLabelText('It cites these sources')).toBeNull()
+  expect([...form.getByLabelText<HTMLSelectElement>('Who answers').options].map(({ value }) => value)).toEqual(['ollama/a'])
   expect(form.getByText(/for this computer only/)).toBeTruthy()
 })
 
@@ -93,7 +115,7 @@ it('lists what was rated down with what it was made from, and saves the file onl
 })
 
 it('opens the answers rated down from the saved cases, and in the packaged app leaves the file to its own command', async () => {
-  vi.spyOn(api, 'evalCases').mockResolvedValue({ cases: [] })
+  vi.spyOn(api, 'evalCases').mockResolvedValue({ cases: [], records: {} })
   const list = vi.spyOn(api, 'ratedAnswers').mockResolvedValue({ answers: [{ id: 'r', conversationId: 'c', turnId: 7, rating: 'down', model: 'claude', createdAt: '2026-12-29T01:00:00Z', updatedAt: '2026-12-29T01:00:00Z', chat: 'Birds', question: 'When does it fly?', answer: 'On Monday.', context: [], pages: [], onDevice: false }] })
   vi.spyOn(api, 'exportRated').mockResolvedValue({ jsonl: '{}\n' })
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {}), native = vi.spyOn(api, 'saveDesktopFile')
@@ -118,7 +140,7 @@ it('shows how each saved case went, in the language of the app, and changes and 
     version: 1, id: 'k', createdAt: '', updatedAt: '', revision: 1, question: 'When does it fly?', cited: { recordIds: [], pageIds: ['03-mtm/heron.md'] }, model: 'claude', expectation: { kind: 'says-it-does-not-know' }, source: { feedbackId: 'r', conversationId: 'c', turnId: 7, rating: 'down' }, runWith: 'solum-local', onDevice: false,
     results: [{ at: '2026-12-29T01:00:00Z', outcome: 'error', model: 'claude', answer: "This month's budget of $5 is used up.", problem: { key: "This month's budget of ${limit} is used up.", params: { limit: 5 } } }, { at: '2026-12-28T01:00:00Z', outcome: 'pass', model: 'solum-local', answer: 'I do not know.' }],
   }
-  const read = vi.spyOn(api, 'evalCases').mockResolvedValue({ cases: [one] })
+  const read = vi.spyOn(api, 'evalCases').mockResolvedValue({ cases: [one], records: { trip: 'Trip to Oslo' } })
   const change = vi.spyOn(api, 'changeEvalCase').mockImplementation(async (_id, made) => ({ case: { ...one, ...made, results: [] } as SavedEvalCase })), remove = vi.spyOn(api, 'deleteEvalCase').mockResolvedValue({ deleted: true })
   const view = render(<SavedCases models={models} latest="1"/>)
   expect(await screen.findByText('Results (2)')).toBeTruthy()
@@ -129,9 +151,13 @@ it('shows how each saved case went, in the language of the app, and changes and 
   view.rerender(<SavedCases models={models} latest="2"/>)
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   await press('Change When does it fly?')
-  await act(async () => { fireEvent.click(screen.getByLabelText('It goes by these pages')) })
+  await act(async () => { fireEvent.click(screen.getByLabelText('It cites these sources')) })
+  // It was saved for Solum Local before, which says no more than that it cannot.
+  expect(screen.getByText(/Solum Local cannot answer as Home does/)).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Who answers'), { target: { value: 'claude' } })
   await press('Save')
-  expect(change).toHaveBeenCalledExactlyOnceWith('k', { question: 'When does it fly?', runWith: 'solum-local', expectation: { kind: 'cites', recordIds: [], pageIds: ['03-mtm/heron.md'] } })
+  expect(change).toHaveBeenCalledExactlyOnceWith('k', { question: 'When does it fly?', runWith: 'claude', expectation: { kind: 'cites', recordIds: [], pageIds: ['03-mtm/heron.md'] } })
   expect(screen.getByText('Not run yet')).toBeTruthy()
   await press('Delete When does it fly?'); await press('Delete')
   expect(remove).toHaveBeenCalledExactlyOnceWith('k')
