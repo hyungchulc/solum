@@ -802,8 +802,7 @@ export class ChannelRuntime {
   /** The chats that a job of the user can write to. A connection that is made anew is another one, also for the same chat. */
   jobChats(): OwnJobChat[] {
     return getDefaultChannelAdapters().flatMap(({ id, name: messenger }) => {
-      const connection = this.isAvailable(id) ? this.connection(id) : null;
-      return connection ? [{ id: connection.id, messenger, name: connection.chat.name, people: connection.chat.people, on: connection.enabled }] : [];
+      return (this.isAvailable(id) ? this.connections(id) : []).map(({ id: chat, chat: { name, people }, enabled: on }) => ({ id: chat, messenger, name, people, on }));
     });
   }
 
@@ -812,11 +811,11 @@ export class ChannelRuntime {
    * `may` throws when it may not go out, and is asked again before each part. An error with `unclear` means that some of it may be there.
    */
   async post(chatId: string, text: string, { asked, here, may }: { asked: string; here: boolean; may: () => void }, signal = new AbortController().signal): Promise<void> {
-    const row = this.db.sqlite.prepare("SELECT channel FROM channel_connections WHERE id = ?").get(chatId), id = row?.channel as ChannelId | undefined, connection = id && this.isAvailable(id) ? this.connection(id) : null;
-    if (!id || !connection || connection.id !== chatId) throw told(ChannelError, "The chat of this job is not connected any more. Choose another one for it.", undefined, true);
+    const row = this.db.sqlite.prepare("SELECT channel FROM channel_connections WHERE id = ?").get(chatId), id = row?.channel as ChannelId | undefined, connection = id && this.isAvailable(id) ? this.connections(id).find((one) => one.id === chatId) : undefined;
+    if (!id || !connection) throw told(ChannelError, "The chat of this job is not connected any more. Choose another one for it.", undefined, true);
     if (!connection.enabled) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
-    if (this.haltedAt(id) !== undefined) throw paused();
-    const connector = await this.connector(id, connection, signal), talk = this.talk(id, connection), reply = plainMarkdown(text);
+    if (this.haltedAt(connection) !== undefined) throw paused();
+    const connector = await this.connector(id, connection, signal), talk = this.talk(connection), reply = plainMarkdown(text);
     let state: "failed" | "sending" | "unsure" = "failed";
     may();
     try {
@@ -830,7 +829,7 @@ export class ChannelRuntime {
     }
     talk.said(reply, this.now());
     // So that an answer there can be about it.
-    if (this.talks.get(`${id}\n${connection.chat.id}`) === talk) talk.add({ at: this.now(), asked, answered: reply, here });
+    if (this.talks.get(connection.id) === talk) talk.add({ at: this.now(), asked, answered: reply, here });
   }
 
   /** Says so in the chat once, whatever becomes of that, and answers nothing until somebody goes on. */

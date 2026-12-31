@@ -556,6 +556,18 @@ describe("more than one chat of a messenger", () => {
     expect([runtime.isConnected("imessage"), readdirSync(join(workspaceDir, "credentials"))]).toEqual([false, []]);
   });
 
+  it("sends the answer of a job to the one that was picked, also while the other is off", async () => {
+    const all = twoChats(), { runtime } = all, [first, second] = await both(all), about = { asked: "Plan my day.", here: false, may: () => {} };
+    expect(runtime.jobChats().map(({ id, name, on }) => [id, name, on])).toEqual([[first, PERSON, true], [second, ALEX, true]]);
+    await runtime.setEnabled("imessage", false, first);
+    await runtime.post(second, "The dentist.", about);
+    await expect(runtime.post(first, "No", about)).rejects.toThrow("switched off");
+    expect(all.sent).toEqual([["mail", "The dentist."]]);
+    all.ask("mail", "When?");
+    await all.look();
+    expect(all.asked.at(-1)!.earlier.map(({ answered }) => answered)).toEqual(["The dentist."]);
+  });
+
   it("pauses, looks who is there and fails for each chat by itself", async () => {
     const all = twoChats(), { runtime, ask, chats } = all;
     await both(all);
