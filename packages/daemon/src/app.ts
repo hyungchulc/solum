@@ -111,6 +111,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
+import { WaitingNotices } from "./waitingNotices.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate, type HomeAttempt } from "./homeConversation.js";
 import { addsToWhich, choicesOf, NEXT_HELD, NextMessages, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
@@ -196,6 +197,8 @@ export interface SolumContext {
   funnel: InboxFunnel;
   /** The chats that are kept nowhere else. */
   incognito: IncognitoChats;
+  /** What the bell counts, for the icon of the app. */
+  waiting: WaitingNotices;
   /** The user's own phones and other devices. */
   devices: Devices;
   deviceServer: DeviceServer;
@@ -458,7 +461,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -600,7 +603,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
-    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(),
+    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(), waiting: unavailable("waiting") as WaitingNotices,
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
@@ -1021,16 +1024,21 @@ async function cancelWaitingRestore({ ctx, params, body }: RouteCall) {
 async function seeNotices({ ctx, body }: RouteCall) {
   const ids = optStrings(body, "ids");
   if (!ids) throw new InputError("ids must be a list.");
-  const notices = new Notices(ctx.db, ctx.memoryHub);
-  await notices.markSeen(ids);
-  return notices.list();
+  await new Notices(ctx.db, ctx.memoryHub).markSeen(ids);
+  return ctx.waiting.list();
 }
 
 /** A press of the user after the keychain did not answer. What has waited for it goes on at once. `answered` is false when it still says nothing. */
 async function askKeychainAgain({ ctx }: RouteCall) {
   const answered = await passwordGate(ctx.db.workspaceDir).tryAgain();
   if (answered) { ctx.channels.hint(); void ctx.calendars.unlocked(); }
-  return { answered, ...await new Notices(ctx.db, ctx.memoryHub).list() };
+  return { answered, ...await ctx.waiting.list() };
+}
+
+/** Only the number, and left out while it is not known. In Setup there is no bell, so nothing waits on the icon either. */
+function waitingOnIcon({ db, waiting }: SolumContext): { waiting?: number } {
+  const { noticeBadge, onboardingCompleted } = getSettings(db).general, count = noticeBadge && onboardingCompleted ? waiting.current() : 0;
+  return count === undefined ? {} : { waiting: count };
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -1234,8 +1242,8 @@ const undoRecordChange: Handler = async (call) => {
   return now;
 };
 
-/** Of an event in a calendar: what the app has to know before it is changed. Null for every other record. */
-const calendarEvent: Handler = ({ ctx, params }) => { found(ctx.db.getRecord(params[0]!), "Record"); return { event: ctx.calendars.eventFacts(params[0]!) }; };
+/** Of an event in a calendar or a task in a list: what the app has to know before it is changed. Null for every other record. */
+const calendarEvent: Handler = ({ ctx, params }) => { found(ctx.db.getRecord(params[0]!), "Record"); return { event: ctx.calendars.eventFacts(params[0]!), task: ctx.calendars.taskFacts(params[0]!) }; };
 /** Changes or deletes an event that repeats or has guests, in its calendar too, for as much of the row as the user has said. It answers once the calendar has heard of it, or when that takes too long. */
 async function changeCalendarEvent({ ctx, params, body }: RouteCall) {
   const id = params[0]!, op = reqEnum(body, "op", ["edit", "delete"] as const), scope = reqEnum(body, "scope", ["one", "following", "all"] as const), guests = optString(body, "guests");
@@ -3572,6 +3580,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
   // A native tray poll receives only state indicators, not recordings, tasks or settings.
   route("GET", "/api/tray-status", ({ ctx }) => ({
+    incognito: isIncognito(ctx.db), ...waitingOnIcon(ctx),
     workspace: ctx.workspaceKey,
     recording: new Recordings(ctx.db).state()?.alive === true,
     agents: ctx.taskLifecycle?.hasRunningWorkers()===true||ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
@@ -4051,7 +4060,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/brief", async ({ ctx }) => ({ brief: await briefNow(ctx.db, ctx.memoryHub) ?? null })),
   route("POST", "/api/brief/drop", ({ ctx, body }) => { if (!dropFromBrief(ctx.db, reqString(body, "item"))) throw new InputError("The brief has no such item."); return { dropped: true }; }),
-  route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
+  route("GET", "/api/notices", ({ ctx }) => ctx.waiting.list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("POST", "/api/passwords/try-again", startsPrograms(askKeychainAgain)),
   // A window asks before it shows a message about what is due, so that no other window and no later start shows it again.
