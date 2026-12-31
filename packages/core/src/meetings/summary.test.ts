@@ -35,7 +35,7 @@ describe("the notes without a model", () => {
   });
 
   it.each([
-    "아직 결정 못 했어요.", "가격은 결정하지 못했습니다.", "결정이 안 났어요.", "아직 합의가 안 됐습니다.", "합의에 이르지는 못했고 결론을 못 냈어요.", "승인이 안 났습니다.", "결정된 건 없고 아직 정해지지 않았어요.",
+    "아직 결정 못 했어요.", "가격은 결정하지 못했습니다.", "결정이 안 났어요.", "결론을 안 내렸습니다.", "결론 안냈어요.", "결론 안내렸어요.", "아직 합의가 안 됐습니다.", "합의에 이르지는 못했고 결론을 못 냈어요.", "승인이 안 났습니다.", "결정된 건 없고 아직 정해지지 않았어요.",
     "まだ決まっていません。", "価格は決められませんでした。", "まだ決定していません。", "合意できませんでした。",
     "We couldn't agree on a price.", "The budget hasn’t been approved.", "We did not decide on a date.", "I don't agree with that.", "There is no decision yet.",
   ])("do not call it a decision that there is none: %s", (text) => {
@@ -43,7 +43,7 @@ describe("the notes without a model", () => {
     expect([decisions, questions.length]).toEqual([[], 1]);
   });
 
-  it.each(["합의안을 승인했습니다.", "안 하기로 했습니다.", "하지 않기로 결정했어요.", "출시일은 5월로 결정했습니다.", "延期しないことに決めました。", "We decided not to go.", "Everybody agreed."])("know a decision: %s", (text) => {
+  it.each(["결정 안내를 보내기로 했습니다.", "승인 안내해 드리기로 결정했습니다.", "합의안을 승인했습니다.", "안 하기로 했습니다.", "하지 않기로 결정했어요.", "출시일은 5월로 결정했습니다.", "延期しないことに決めました。", "We decided not to go.", "Everybody agreed."])("know a decision: %s", (text) => {
     expect(pickedNotes([{ ms: 0, speaker: "", text }])).toMatchObject({ decisions: [{}], questions: [] });
   });
 
