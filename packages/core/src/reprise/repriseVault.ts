@@ -69,8 +69,8 @@ async function decrypt(source: string, target: string, key: Buffer, signal?: Abo
   const before = await stateOf(source);
   const damaged = () => told(TypeError, "This library of Reprise is damaged, or it is not one.");
   if (!before.size || before.size % PAGE) throw damaged();
-  const { bavail, bsize } = await statfs(join(target, ".."));
-  if (bavail * bsize < before.size * COPY_ROOM) throw told(TypeError, "There is not enough free space to read this library.");
+  const { bavail, bsize } = await statfs(join(target, "..")), needed = Math.ceil(before.size * COPY_ROOM);
+  if (bavail * bsize < needed) throw told(TypeError, "This needs {neededBytes}, and {freeBytes} are free.", { neededBytes: needed, freeBytes: bavail * bsize });
   const input = await open(source, "r");
   const output = await open(target, "wx", 0o600).catch(async (error: unknown) => { await input.close(); throw error; });
   try {
