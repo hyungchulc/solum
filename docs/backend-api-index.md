@@ -286,7 +286,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer | `device` is the name of the paired device that asked (#769) |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. All its turns, or with `last` only so many of the newest: the app asks for 50, then for all since the turn `from`, with `more` before it, and `earlier` counts the rest. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer | `device` is the name of the paired device that asked (#769) |
 | PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty. The same comes when nobody got it and it waits for a connection (#737) |
@@ -490,7 +490,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (30)
+### 3.10 App plugins, devices & agent inbox (33)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
@@ -510,8 +510,11 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/app-plugins/:id/exporters/:exporter` | yes | read | — | #194 | Gives the records in `ids` to an exporter, without what is excluded, and answers with its file |
 | POST | `/api/app-plugins/:id/connectors/:connector/search` | yes | read | — | #194 | Asks a connector. The words leave this computer |
 | POST | `/api/app-plugins/:id/connectors/:connector/read` | yes | read | — | #194 | The text of one that was found |
-| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry. `door.home` is the way in from the network at home (#774), missing while it is off: `open`, `at`, the `networks` of now with `sure` and `yes`, and `problem` |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
+| GET | `/api/devices/home` | yes | read | — | #774 | The home networks in which this computer is now: `id`, `subnet`, `router`, `address`, whether its router can be told from others (`sure`), and whether it has a yes. Starts small programs of the system on macOS and Windows, and opens nothing |
+| POST | `/api/devices/home` | — | write | — | #774 | A yes to exactly this `network` (its `id`): devices can come in from there. 400 when the computer is not in it any more |
+| DELETE | `/api/devices/home` | — | write | — | #774 | Closes that way at once and ends the yes for every network |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |

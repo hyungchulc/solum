@@ -118,7 +118,7 @@ static NSDictionary *events(EKEventStore *store, EKCalendar *calendar, NSDiction
 static NSDictionary *tasks(EKEventStore *store, EKCalendar *calendar) {
     dispatch_semaphore_t over = dispatch_semaphore_create(0);
     __block NSArray *found = nil;
-    [store fetchRemindersWithPredicate:[store predicateForRemindersInCalendars:@[calendar]] completion:^(NSArray<EKReminder *> *reminders) {
+    [store fetchRemindersMatchingPredicate:[store predicateForRemindersInCalendars:@[calendar]] completion:^(NSArray<EKReminder *> *reminders) {
         NSMutableArray *all = reminders ? [NSMutableArray array] : nil;
         for (EKReminder *task in reminders) [all addObject:taskOf(task)];
         found = all;

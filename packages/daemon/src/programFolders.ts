@@ -1,4 +1,4 @@
-import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync, statSync } from "node:fs";
+import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 
 /** Known installer/version-manager locations, without running login shell startup files. */
@@ -11,6 +11,8 @@ const FOLDERS = [
 const HOME_FOLDERS = [".local/bin", ".grok/bin", ".cargo/bin", "bin"];
 const SYSTEM_FOLDERS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/snap/bin"];
 const NVM = [".nvm", ".config/nvm"];
+/** Where `pip install --user` puts programs on a Mac: one folder for each Python. */
+const PYTHON = "Library/Python", PYTHON_VERSION = /^3\.\d{1,2}$/;
 const VERSION = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/;
 const PREFIX = /^v?\d{1,6}(?:\.\d{1,6}){0,2}$/;
 const ALIAS = /^[\w*-][\w.*-]*(?:\/[\w*-][\w.*-]*)?$/;
@@ -127,6 +129,14 @@ function nvmFolder(root: string): string | undefined {
   return versions.findLast((version) => version.name === start || version.name.startsWith(start + "."))?.bin;
 }
 
+/** The newest first. A folder with more in it than a Mac ever has is not gone through. */
+function pythonFolders(home: string): string[] {
+  try {
+    const names = readdirSync(join(home, PYTHON));
+    return names.length > MAX_VERSIONS ? [] : names.filter((name) => PYTHON_VERSION.test(name)).sort((a, b) => Number(b.slice(2)) - Number(a.slice(2))).map((name) => join(home, PYTHON, name, "bin"));
+  } catch { return []; }
+}
+
 /** Preserve the native PATH order. Add existing absolute directories whose real target is inside home.
  * Version-manager links inside home (including fnm's default) remain supported; outside locations
  * require an explicit existing CLI install path rather than automatic discovery.
@@ -143,7 +153,7 @@ export function withProgramFolders(path: string | undefined, home: string): stri
   // Use the first recognized nvm root; do not override an explicit default
   // from it by silently picking a second installation.
   const nvm = NVM.map((folder) => directory(realHome, join(realHome, folder))).find((folder) => folder && folder !== realHome);
-  for (const folder of [nvm && nvmFolder(nvm), ...FOLDERS.map((folder) => join(realHome, folder))]) {
+  for (const folder of [nvm && nvmFolder(nvm), ...FOLDERS.map((folder) => join(realHome, folder)), ...pythonFolders(realHome)]) {
     if (!folder || seen.has(folder)) continue;
     const actual = directory(realHome, folder);
     if (!actual || actual === realHome || canonical.has(actual)) continue;
@@ -159,6 +169,6 @@ export function folderWord(path: string, home: string): string {
   let homes = [home];
   try { homes = [home, realpathSync(home)]; } catch { /* Only the one that is known. */ }
   const inside = homes.filter(isAbsolute).map((one) => relative(one, folder).split(sep).join("/"));
-  const known = inside.find((one) => HOME_FOLDERS.includes(one) || FOLDERS.includes(one) || /^(\.nvm|\.config\/nvm)\/versions\/node\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/bin$/.test(one));
+  const known = inside.find((one) => HOME_FOLDERS.includes(one) || FOLDERS.includes(one) || /^(\.nvm|\.config\/nvm)\/versions\/node\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/bin$/.test(one) || /^Library\/Python\/3\.\d{1,2}\/bin$/.test(one));
   return known ? `~/${known}` : "another folder";
 }

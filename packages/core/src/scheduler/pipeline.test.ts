@@ -224,6 +224,11 @@ describe("a run", () => {
     // What went well is still said.
     expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude: The claude command was not found on PATH\.\nTop 1 /);
     expect(states(wentOn.id)).toEqual([["backup", "error"], ["prompt", "error"], ["retrieval_eval", "ok"]]);
+    // With the keys, so that the app can say it in its own language: of the run, of the job and in the notice of the one cause.
+    const missing = { key: "{name}: {reason}", params: { name: "Words", reason: { key: "{name}: {reason}", params: { name: "Claude", reason: { key: "The {command} command was not found on PATH." } } } } };
+    expect(wentOn.problems).toMatchObject([{ key: "Choose a folder for backups first." }, missing]);
+    expect((await engine.listRuns())[0]!.problems).toEqual(wentOn.problems); expect((await engine.getJob(NIGHTLY))!.lastProblems).toEqual(wentOn.problems);
+    expect((await new Notices(db, hub).list()).notices.flatMap((notice) => notice.kind === "job_failed" ? [notice.problems] : [])).toEqual(expect.arrayContaining([wentOn.problems!.slice(1)]));
     // The missing folder is no news any more, and the missing program is.
     expect(await failed()).toEqual([`run:${stopped.id}`, `run:${wentOn.id}:${"x".repeat(12)}`].map((id) => expect.stringMatching(new RegExp(`^${id.replace(/x+$/, "[0-9a-f]{12}")}$`))));
     save([step("retrieval_eval")]);

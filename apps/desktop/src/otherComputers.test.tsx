@@ -93,7 +93,7 @@ const bootstrap = (): Bootstrap => ({
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', '')
   if (path === 'bootstrap') return Response.json(bootstrap())
-  if (path === 'home/conversation') return Response.json(homeSnapshot('key'))
+  if (path.startsWith('home/conversation')) return Response.json(homeSnapshot('key'))
   if (path === 'settings') { const patch = JSON.parse(init.body as string) as SettingsPatch; saves.push(patch); stored = mergeSettings(stored, patch); return Response.json({ settings: stored }) }
   if (path.startsWith('timeline')) return Response.json(path.includes('lines') ? { lines: [] } : { frames: [], older: false, newer: false })
   if (path === 'permissions') return Response.json({ since: '2026-12-01T00:00:00Z', permissions: [{ id: 'capture', kind: 'capture', name: '', level: 'on', tracked: false }], more: 0 })

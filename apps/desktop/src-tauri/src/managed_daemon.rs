@@ -714,6 +714,60 @@ fn configure_daemon_env(command: &mut Command, home: &Path, work: &Path, port: u
     Some(())
 }
 
+/// Where Ollama answers, when the person has set that for the apps of this computer (`launchctl setenv
+/// OLLAMA_HOST …` on a Mac). solumd counts every other computer as one that things leave to. An address
+/// with a name or a password in it stays out, and so does one that solumd could not read (`ollamaUrl` in
+/// providers.ts). Ollama is then asked on this computer, as when nothing is set.
+fn ollama_host(value: Option<std::ffi::OsString>) -> Option<String> {
+    let value = value?.into_string().ok()?;
+    let value = value.trim();
+    let plain = |byte: u8| byte.is_ascii_graphic() && byte != b'@';
+    if value.len() > 255 || !value.bytes().all(plain) {
+        return None;
+    }
+    let address = match value.split_once("://") {
+        Some((scheme, rest))
+            if ["http", "https"]
+                .iter()
+                .any(|known| scheme.eq_ignore_ascii_case(known)) =>
+        {
+            rest
+        }
+        Some(_) => return None,
+        None => value,
+    };
+    let address = address.split('/').next().unwrap_or_default();
+    is_host_and_port(address).then(|| value.to_owned())
+}
+
+/// A name or an address with or without a port, or the port alone, which means this computer.
+fn is_host_and_port(address: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    if address.is_empty() || address.parse::<Ipv6Addr>().is_ok() {
+        return !address.is_empty();
+    }
+    let (host, port) = match address.strip_prefix('[').map(|rest| rest.split_once(']')) {
+        Some(Some((host, port))) if host.parse::<Ipv6Addr>().is_ok() => ("", port),
+        Some(_) => return false,
+        None => address.split_at(address.find(':').unwrap_or(address.len())),
+    };
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let is_port = |text: &str| digits(text) && (text.is_empty() || text.parse::<u16>().is_ok());
+    // What ends in a number is read as an address of four numbers, never as a name.
+    let last = host
+        .trim_end_matches('.')
+        .rsplit('.')
+        .next()
+        .unwrap_or_default();
+    let is_number =
+        !last.is_empty() && (digits(last) || last.starts_with("0x") || last.starts_with("0X"));
+    (port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+        && (!is_number || host.parse::<Ipv4Addr>().is_ok())
+}
+
 fn launch(
     root: &Path,
     home: &Path,
@@ -758,6 +812,9 @@ fn launch(
     }
     configure_bundled_speech(&mut command, root);
     crate::apple_calendar::configure(&mut command, std::env::current_exe().ok());
+    if let Some(address) = ollama_host(std::env::var_os("OLLAMA_HOST")) {
+        command.env("OLLAMA_HOST", address);
+    }
     #[cfg(target_os = "macos")]
     configure_bundled_capture(&mut command, root);
     if let Some(id) = orders.cancel_restore {
@@ -961,6 +1018,19 @@ pub struct NativeRequest {
     workspace: Option<String>,
     confirmed: Option<bool>,
 }
+/// How much of the conversation a window wants: so many of the last turns, or all since one of them with some more before it.
+fn part_query(query: &str) -> bool {
+    let mut names = ["last", "from", "more"].into_iter();
+    query.starts_with("last=")
+        && query.split('&').all(|pair| {
+            pair.split_once('=').is_some_and(|(name, count)| {
+                // In this order, so that none comes twice.
+                names.by_ref().any(|known| known == name)
+                    && (1..=15).contains(&count.len())
+                    && count.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+}
 // A distinct timeline webview receives only minimal context and capture history.
 fn canonical_timeline_request(request: &NativeRequest) -> bool {
     let Some(_workspace) = request
@@ -989,6 +1059,9 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .filter(|id| transport::valid_request_id(id));
     if matches!(request.path.as_str(), "/api/home/conversation" | "/api/home/models") {
         return request.method == "GET" && request.body.is_none();
+    }
+    if let Some(query) = request.path.strip_prefix("/api/home/conversation?") {
+        return request.method == "GET" && request.body.is_none() && part_query(query);
     }
     if let Some(query) = request.path.strip_prefix("/api/home/live?") {
         return request.method == "GET" && request.body.is_none() && live_query(query);
@@ -1247,6 +1320,9 @@ fn rules_of_answer(query: &str) -> bool {
             .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 fn timeline_request(request: &NativeRequest) -> bool {
+    if request.path == "/api/search" {
+        return moment_search(request);
+    }
     if request.path == "/api/recovery/errors" {
         return fault_note(request);
     }
@@ -1309,6 +1385,25 @@ fn timeline_phase_allows(
     } else {
         true
     }
+}
+/// Words to find a moment by. Only in captures, which this window has anyway, and never kept: solumd would keep the words with `save`.
+fn moment_search(request: &NativeRequest) -> bool {
+    request.method == "POST"
+        && !request.confirmed.unwrap_or(false)
+        && request.workspace.as_deref().is_some_and(transport::valid_workspace)
+        && request
+            .body
+            .as_deref()
+            .filter(|body| body.len() <= 8 * 1024)
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .is_some_and(|body| {
+                body.as_object().is_some_and(|fields| {
+                    fields.len() == 3
+                        && fields.get("type").and_then(|v| v.as_str()) == Some("capture")
+                        && fields.get("save").and_then(|v| v.as_bool()) == Some(false)
+                        && fields.get("query").and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty())
+                })
+            })
 }
 #[cfg(target_os = "macos")]
 pub fn timeline_ready(app: &tauri::AppHandle) -> bool {
@@ -1847,6 +1942,60 @@ mod tests {
         assert!(!valid_username(&"a".repeat(256)));
     }
 
+    #[test]
+    fn passes_on_only_a_plain_address_of_ollama() {
+        let read = |value: &str| ollama_host(Some(value.into()));
+        for address in [
+            "0.0.0.0",
+            "192.0.2.4:11434",
+            "http://studio.local:11434",
+            "[::1]:11434",
+            "studio",
+            "3090box",
+            "HTTPS://studio.local/",
+            // Only a port, and all addresses of this computer.
+            ":11434",
+            "http://:11434",
+            "::",
+            "[::]",
+            "[::]:11434",
+            "::1",
+            "fd00::7",
+        ] {
+            assert_eq!(read(address).as_deref(), Some(address));
+        }
+        assert_eq!(read(" 192.0.2.4 ").as_deref(), Some("192.0.2.4"));
+        for refused in [
+            "",
+            "  ",
+            "http://me:secret@studio.local",
+            "a b",
+            "a\nb",
+            "ä.local",
+            "http://",
+            "http:///x",
+            "ftp://studio.local",
+            "studio:port",
+            "studio:99999",
+            "studio:+1",
+            "a:b:c",
+            "[::1",
+            "[studio]:1",
+            "[::1]11434",
+            "::1:x",
+            "192.0.2.4.5",
+            "999.0.2.4",
+            "studio.0x1",
+            "stu|dio",
+            "\"0.0.0.0\"",
+            "studio?a=b",
+        ] {
+            assert_eq!(read(refused), None, "{refused}");
+        }
+        assert_eq!(read(&"a".repeat(256)), None);
+        assert_eq!(ollama_host(None), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn managed_cli_path_includes_known_install_locations() {
@@ -2192,6 +2341,54 @@ mod tests {
 #[cfg(test)]
 mod timeline_scope_tests {
     use super::*;
+    /// timelineSearch.test.tsx holds what the timeline asks for against the same file.
+    #[test]
+    fn a_moment_is_found_only_in_captures_and_its_words_are_not_kept() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/timeline-search-requests.json")).unwrap();
+        let request = |body: Option<String>| NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/search".into(),
+            body,
+            workspace: Some("fixture".into()),
+            confirmed: None,
+        };
+        let items = list.as_array().unwrap();
+        assert!(!items.is_empty());
+        for item in items {
+            let word = |key: &str| item.get(key).and_then(|v| v.as_str()).unwrap();
+            let mut ask = request(Some(word("body").into()));
+            ask.method = word("method").into();
+            ask.path = word("path").into();
+            assert!(timeline_request(&ask));
+            assert!(timeline_phase_allows(&ask, true, false, false));
+            // Not while the window opens or closes.
+            assert!(!timeline_phase_allows(&ask, false, true, false));
+            assert!(!timeline_phase_allows(&ask, true, false, true));
+            ask.workspace = None;
+            assert!(!timeline_request(&ask));
+        }
+        for body in [
+            r#"{"query":"x","save":false}"#,
+            r#"{"type":"note","query":"x","save":false}"#,
+            r#"{"type":"capture","query":"x","save":true}"#,
+            r#"{"type":"capture","query":"x"}"#,
+            r#"{"type":"capture","query":" ","save":false}"#,
+            r#"{"type":"capture","query":"x","save":false,"limit":5000}"#,
+            r#"{"type":"capture","query":["x"],"save":false}"#,
+        ] {
+            assert!(!timeline_request(&request(Some(body.into()))), "{body}");
+        }
+        assert!(!timeline_request(&request(None)));
+        let long = format!(r#"{{"type":"capture","query":"{}","save":false}}"#, "x".repeat(8 * 1024));
+        assert!(!timeline_request(&request(Some(long))));
+        for path in ["/api/search/session", "/api/search/ask", "/api/searches", "/api/search?all=1"] {
+            let mut ask = request(Some(r#"{"type":"capture","query":"x","save":false}"#.into()));
+            ask.path = path.into();
+            assert!(!timeline_request(&ask), "{path}");
+        }
+    }
     #[test]
     fn timeline_canonical_routes_are_exact_workspace_confirmed_and_bounded() {
         let mut request = NativeRequest {
@@ -2209,8 +2406,27 @@ mod timeline_scope_tests {
         request.workspace = None;
         assert!(!timeline_request(&request));
         request.workspace = Some("fixture".into());
-        request.path = "/api/home/conversation?other=1".into();
-        assert!(!timeline_request(&request));
+        for path in [
+            "/api/home/conversation?last=50",
+            "/api/home/conversation?last=50&from=1234",
+            "/api/home/conversation?last=50&from=1234&more=50",
+        ] {
+            request.path = path.into();
+            assert!(timeline_request(&request), "{path}");
+        }
+        for path in [
+            "/api/home/conversation?other=1",
+            "/api/home/conversation?",
+            "/api/home/conversation?from=1",
+            "/api/home/conversation?last=",
+            "/api/home/conversation?last=x",
+            "/api/home/conversation?last=1&last=2",
+            "/api/home/conversation?last=1&more=2&from=3",
+            "/api/home/conversation?last=1&other=1",
+        ] {
+            request.path = path.into();
+            assert!(!timeline_request(&request), "{path}");
+        }
         request.path = "/api/home/models".into();
         assert!(timeline_request(&request));
         request.path = "/api/home/models?refresh=1".into();

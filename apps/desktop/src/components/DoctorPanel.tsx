@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ProgramView } from '../../../../packages/core/src/models/programs'
 import { type DoctorReport } from '../api'
+import { usesManagedDaemon } from '../daemonConnection'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { ProgramPlaces, programLabel } from './ModelPrograms'
@@ -36,7 +37,7 @@ export function DoctorPanel() {
   return <section className="space-y-3" aria-label={t('Setup health')}>
     <p className="muted">{t('Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.')}</p>
     <button type="button" className="btn" disabled={busy} onClick={()=>void check()}>{t(busy?'Checking…':'Check setup')}</button>
-    {error&&<p role="alert">{t('Setup check could not complete. Run solum doctor in a terminal if the daemon is unreachable.')}</p>}
+    {error&&<p role="alert">{t(usesManagedDaemon()?'The check did not finish. Try it again. If that does not help, quit Solum and open it again.':'Setup check could not complete. Run solum doctor in a terminal if the daemon is unreachable.')}</p>}
     {report&&<>
       <p role="status" className="flex flex-wrap gap-3">{t('Checks passed: {count}',{count:count('pass')})} · {t('Warnings: {count}',{count:count('warn')})} · {t('Failures: {count}',{count:count('fail')})}</p>
       <ul className="max-h-80 overflow-y-auto divide-y divide-[var(--separator)]" aria-label={t('Setup health')}>
