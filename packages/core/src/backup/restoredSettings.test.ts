@@ -92,6 +92,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
     .flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   ...["privacy.flagSuspiciousDirectives", "privacy.skipSecureFields", "privacy.scrubCaptures"].flatMap((path) => [[path, false, true, true], [path, true, false, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   ["privacy.gateStrictness", "standard", "strict", "strict"], ["privacy.gateStrictness", "strict", "standard", "strict"],
+  ["privacy.agentAskWait", "day", "hour", "hour"], ["privacy.agentAskWait", "hour", "evening", "hour"], ["privacy.agentAskWait", "day", "evening", "evening"], ["privacy.agentAskWait", "day", "day", "day"],
   ...["excludeApps", "excludeNotificationApps", "excludeNotificationKeywords"].map((field) => [`privacy.${field}`, ["Old", "Both"], ["Both", "New"], ["Old", "Both", "New"]] as [string, unknown, unknown, unknown]),
   ["privacy.excludeApps", ["B", "A"], ["A", "B"], ["B", "A"]], ["privacy.excludeApps", [], ["New"], ["New"]], ["privacy.excludeApps", ["Old"], [], ["Old"]],
   ["models.routingMode", "auto", "manual", "manual"], ["models.routingMode", "manual", "auto", "manual"], ["models.routingMode", "auto", "auto", "auto"], ["models.routingMode", "auto_quota", "quota", "quota"], ["models.routingMode", "quota", "manual", "manual"],
@@ -111,12 +112,15 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["models.tierModels", { claude: { top: "opus" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }], ["models.tierModels", { claude: { top: "opus" } }, {}, {}],
   ["models.autoDifficulty", true, false, false], ["models.autoDifficulty", false, true, true], ["models.quotaTurns", true, false, true],
   ["connections.captureIntervalSec", 1, 60, 60], ["connections.captureIntervalSec", 60, 1, 60],
-  ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "privacy.sentRetentionDays"]
+  ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "advanced.versionRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["general.voiceAnswerVoice", "voice:Yuna", "", "voice:Yuna"], ["general.voiceAnswerSpeed", "fast", "slow", "fast"], ["memory.embeddingModel", "nomic", "", "nomic"],
   // Both are of Solum. A plugin has a test of its own below.
+  ["scheduler.briefModel", "claude", "claude", "claude"], ["scheduler.briefModel", "claude", "", ""], ["scheduler.briefModel", "", "claude", ""], ["scheduler.briefModel", "claude", "codex", ""],
   ["memory.activeSystem", "llm-wiki", "memory-forest", "llm-wiki"], ["memory.activeSystem", "memory-forest", "llm-wiki", "memory-forest"],
+  // Pages of the memory go to it at night, so it is one that was picked on both sides or none.
+  ["scheduler.questionModel", "claude", "", ""], ["scheduler.questionModel", "claude", "codex", ""], ["scheduler.questionModel", "", "claude", ""], ["scheduler.questionModel", "claude", "claude", "claude"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
@@ -126,6 +130,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...[[true, true], [true, false], [false, true]].map(([backup, now]) => ["general.quickWrite", backup, now, false] as [string, unknown, unknown, unknown]),
   ...["general.quickWriteCleanUp", "general.quickWriteContext", "general.quickWriteHistory"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   ["general.quickWritePreview", "long", "always", "always"], ["general.quickWritePreview", "always", "long", "always"], ["general.quickWritePreview", "long", "long", "long"], ["general.quickWriteAskShortcut", "Control+Alt+J", "Control+Alt+K", "Control+Alt+J"],
+  // One yes for one plugin, and none that only the backup has.
+  ["memory.homePlugin", "custom:mem0", "", ""], ["memory.homePlugin", "", "custom:mem0", ""], ["memory.homePlugin", "custom:mem0", "custom:mem0", "custom:mem0"], ["memory.homePlugin", "custom:a", "custom:b", ""],
   ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 
@@ -313,16 +319,16 @@ describe("a restore", () => {
 
   it("leaves the sign-in at an MCP server as it is here", async () => {
     const files = new Credentials(workspace, "credentials-mcp"), issuer = "https://id.test/", url = "https://a.test/";
-    const signedIn = (file: string) => { files.add(file, JSON.stringify({ url, issuer, tokens: { access: "made-up" } })); return { state: "in", issuer, file, asked: ["read"] }; };
+    const signedIn = async (file: string) => { await files.add(file, JSON.stringify({ url, issuer, tokens: { access: "made-up" } })); return { state: "in", issuer, file, asked: ["read"] }; };
     const put = (id: string, account: object | null) => db.sqlite.prepare("INSERT OR REPLACE INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check, account) VALUES (?, ?, ?, '[]', 1, '[]', '{}', ?)").run(id, id, url, account && JSON.stringify(account));
     const states = () => new McpServers(db).list().map(({ id, enabled, account }) => [id, enabled, account?.state]);
     new McpServers(db);
-    put("a renewed", signedIn("then-a")); put("b out", signedIn("then-b")); put("c none", null); put("d wants none", { state: "needed" }); put("e only then", signedIn("then-e"));
-    const status = await restored(() => {
+    put("a renewed", await signedIn("then-a")); put("b out", await signedIn("then-b")); put("c none", null); put("d wants none", { state: "needed" }); put("e only then", await signedIn("then-e"));
+    const status = await restored(async () => {
       db.sqlite.exec("DELETE FROM mcp_servers");
       // A new token has a new file, and signing out takes the file away.
-      for (const file of ["then-a", "then-b"]) files.delete(file);
-      put("a renewed", signedIn("now-a")); put("b out", { state: "out", issuer }); put("c none", signedIn("now-c")); put("d wants none", null);
+      for (const file of ["then-a", "then-b"]) await files.delete(file);
+      put("a renewed", await signedIn("now-a")); put("b out", { state: "out", issuer }); put("c none", await signedIn("now-c")); put("d wants none", null);
     });
     expect(states()).toEqual([["a renewed", false, "in"], ["b out", false, "out"], ["c none", false, "in"], ["d wants none", false, undefined], ["e only then", false, "needed"]]);
     expect(status.serversOff).toHaveLength(5);
@@ -331,7 +337,7 @@ describe("a restore", () => {
 
     // From before there were sign-ins.
     db.sqlite.exec("ALTER TABLE mcp_servers DROP COLUMN account");
-    await restored(() => { new McpServers(db); put("a renewed", signedIn("later")); });
+    await restored(async () => { new McpServers(db); put("a renewed", await signedIn("later")); });
     expect(states()[0]).toEqual(["a renewed", false, "in"]);
     // And over a workspace from then.
     await restored(() => db.sqlite.exec("ALTER TABLE mcp_servers DROP COLUMN account"));

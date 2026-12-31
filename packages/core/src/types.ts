@@ -5,6 +5,7 @@ import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
 import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
+import type { Forgotten, MemoryVersions } from "./memory/versions.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -166,6 +167,11 @@ export interface MemorySearchHit {
   layer: MemoryLayer;
   line: number;
   excerpt: string;
+  /** From when the line is: the day or month in it or in a heading above, else the day on which the page was changed last. Missing where the memory cannot tell. */
+  date?: string;
+  dateOf?: "line" | "page";
+  /** Two more lines of the page at most, where they match about as well. */
+  also?: { line: number; excerpt: string; date?: string }[];
   score: number;
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
@@ -218,6 +224,7 @@ export interface MemoryProposal {
   status: "pending" | "committed" | "rejected";
   createdAt: string;
   committedAt?: string;
+  rejectedAt?: string;
   revisionId?: string;
   /** Set by listProposals on a pending proposal whose page has changed, so it can only be rejected. */
   stale?: boolean;
@@ -307,6 +314,8 @@ export interface MemoryAdapter {
    * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
    * nothing about the others. One that cannot do that finds nothing then.
    */
+  /** False for one that cannot search within some of its pages only. Its answer to `only` is then always empty, which does not mean that nothing is there. */
+  readonly searchesPart?: false;
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
@@ -331,6 +340,8 @@ export interface MemoryAdapter {
      * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
      */
     seen?: string;
+    /** Ids of proposals by the same author that still wait. This one has what they said and takes their place. It rejects when one of them was decided meanwhile. */
+    replaces?: string[];
   }): Promise<MemoryProposal>;
   /**
    * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
@@ -341,6 +352,11 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /**
+   * The names of the pages, where the memory gives out no list with titles. To read one can still be refused, because only its own
+   * program knows who may.
+   */
+  paths?(): Promise<string[]>;
   /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
   unreadable?(): string[];
   commitWrite(
@@ -352,7 +368,15 @@ export interface MemoryAdapter {
     review?: ReviewedChange,
   ): Promise<{ revisionId: string; path: string }>;
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
-  rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
+  /**
+   * Gives a page the text from before a change. `seen` is the `pageHash` of the page as somebody has looked at it beside that text.
+   * Without it, a page that has changed since that change is refused.
+   */
+  rollback(revisionId: string, actor: string, provenance: ProvenanceTag, seen?: string): Promise<{ restoredRevision: string }>;
+  /** Missing for a memory that somebody else looks after: Solum neither keeps its earlier texts nor deletes its pages. */
+  readonly versions?: MemoryVersions;
+  /** Removes for good what is older. 0 days is never. A page counts from when it was deleted, a version from when it was replaced. `versions` are those of other pages than `pages`. */
+  forgetOld?(days: { versionDays: number; trashDays: number }, now?: Date): Promise<Forgotten & { pages: number }>;
   listProposals(): Promise<MemoryProposal[]>;
   /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
   damagedStates?(): Promise<{ file: string; at: string }[]>;
@@ -402,7 +426,7 @@ export interface RunLate {
   /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
   missed?: number;
   /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
-  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito" | "no_room";
   /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
   since?: string;
   until?: string;
@@ -697,6 +721,8 @@ export interface SolumSettings {
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
     /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
     embeddingModel: string;
+    /** The memory plugin that Home may search, or empty. It gets words of the question, and can be a program that sends them on, so a yes counts for this one alone. */
+    homePlugin: string;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
@@ -711,6 +737,10 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** The model that writes the questions of the retrieval eval, and gets the text of the pages for that. Empty for none. */
+    questionModel: string;
+    /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
+    briefModel: string;
   };
   privacy: {
     /** Restricts Home chat only, including queued chat. */
@@ -719,6 +749,8 @@ export interface SolumSettings {
     /** Automatic post-meeting summary is off unless the local-only method was chosen. */
     meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
+    /** How long a change that an agent over MCP asks for waits for a yes: an hour, until nine in the evening, or a day. */
+    agentAskWait: "hour" | "evening" | "day";
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
@@ -756,6 +788,8 @@ export interface SolumSettings {
     soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
+    /** Days until an earlier version of a memory page is removed for good. 0 keeps them all. */
+    versionRetentionDays: number;
     /** Where backups go. Empty until the user has chosen a folder. */
     backupDir: string;
     /** How many of the backups that the scheduler makes stay. */

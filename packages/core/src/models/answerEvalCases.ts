@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
-import type { MemoryHub } from "../memory/memoryHub.js";
 import { assertNotIncognito, isIncognito } from "../incognito/session.js";
 import { inEnglish, textOf, told, type SolumText } from "../texts.js";
 import { AnswerFeedbackStore, buildAnswerEvalCase, checkedExpectation, MAX_QUESTION, type AnswerEvalCase, type AnswerEvalExpectation, type AnswerFeedback } from "./answerFeedback.js";
 import { LOCAL_MODEL } from "./modelRouter.js";
-import { canAsk, ModelError, placeOf } from "./providers.js";
-import { answerChat } from "./routing.js";
+import { decodeChatRecordContext } from "./chatRecords.js";
+import { canAsk, ModelError, type Destination } from "./providers.js";
 import { budgetStatus } from "./usage.js";
 
 const TABLES = `
@@ -43,13 +42,31 @@ CREATE TABLE IF NOT EXISTS answer_eval_results (
   problem TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_answer_eval_results ON answer_eval_results(case_id, id);
+-- What the search of the memory is asked, see RetrievalQuestions.
+CREATE TABLE IF NOT EXISTS retrieval_questions (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  -- The kind of memory and the page in it that has the answer.
+  system TEXT NOT NULL,
+  path TEXT NOT NULL,
+  -- Of the text that it was written for. With another text, nobody knows whether the page is still the right one.
+  page_hash TEXT NOT NULL,
+  -- Empty for a page that the model had nothing to ask about.
+  question TEXT NOT NULL,
+  other_language INTEGER NOT NULL,
+  made_by TEXT,
+  case_id TEXT REFERENCES answer_eval_cases(id) ON DELETE CASCADE,
+  asked_at TEXT,
+  rank INTEGER,
+  left_out TEXT,
+  UNIQUE (case_id, system, path)
+);
 `;
 
 /** More would make a run take very long, and each one that a service answers costs something. */
 export const MAX_EVAL_CASES = 100;
 /** How many results are kept for each case. */
 const RESULTS_KEPT = 20;
-const NOTES = 5;
 
 export type EvalOutcome = "pass" | "fail" | "error";
 export interface AnswerEvalResult {
@@ -87,6 +104,8 @@ function runner(value: string | undefined): string {
   return id;
 }
 
+const recordsIn = (turn: Row | undefined) => decodeChatRecordContext(turn?.record_context)?.sources.map(({ recordId }) => recordId) ?? [];
+
 /** The questions that the user saved from rated answers, with what a right answer has to do, and how each went. Never leaves One DB by itself. */
 export class AnswerEvalCases {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
@@ -106,12 +125,23 @@ export class AnswerEvalCases {
       if (Number(this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM answer_eval_cases").get()!.n) >= MAX_EVAL_CASES) {
         throw told(TypeError, "There are {count} saved cases already. Delete one first.", { count: MAX_EVAL_CASES });
       }
-      const turn = this.db.sqlite.prepare("SELECT message, pages, on_device FROM conversation_turns WHERE id = ?").get(feedback.turnId)!;
-      const made = buildAnswerEvalCase(feedback, { question: question ?? turn.message as string, citedPages: turn.pages === null ? [] : JSON.parse(turn.pages as string) as string[], expectation }, this.now);
+      const turn = this.db.sqlite.prepare("SELECT message, pages, record_context, on_device FROM conversation_turns WHERE id = ?").get(feedback.turnId)!;
+      const made = buildAnswerEvalCase(feedback, { question: question ?? turn.message as string, citedPages: turn.pages === null ? [] : JSON.parse(turn.pages as string) as string[], citedRecords: recordsIn(turn), expectation }, this.now);
       this.db.sqlite.prepare("INSERT INTO answer_eval_cases (id, created_at, updated_at, revision, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(made.id, made.createdAt, made.createdAt, made.question, JSON.stringify(made.cited), made.model,
         made.task ?? null, made.rules ? JSON.stringify(made.rules) : null, JSON.stringify(made.expectation), JSON.stringify(made.source), runner(runWith), turn.on_device as number);
       return this.get(made.id)!;
     });
+  }
+
+  /** The records by title. One that is gone is left out. */
+  titlesOf(ids: readonly string[]): Record<string, string> {
+    return Object.fromEntries([...new Set(ids)].flatMap((id) => { const record = this.db.getRecord(id); return record ? [[id, record.title]] : []; }));
+  }
+
+  /** What a case of this answer can go by, and who wrote the answer. Undefined when the rating is not there or not of this answer any more. */
+  sourcesOf(ratingId: string): { model: string; records: Record<string, string> } | undefined {
+    const feedback = new AnswerFeedbackStore(this.db).getById(ratingId);
+    return feedback && { model: feedback.model, records: this.titlesOf(recordsIn(this.db.sqlite.prepare("SELECT record_context FROM conversation_turns WHERE id = ?").get(feedback.turnId))) };
   }
 
   get(id: string): SavedEvalCase | undefined {
@@ -134,6 +164,8 @@ export class AnswerEvalCases {
         .run(text ?? null, expectation === undefined ? null : JSON.stringify(checkedExpectation(expectation)), runWith === undefined ? null : runner(runWith), this.now().toISOString(), id).changes;
       if (!changed) return undefined;
       this.db.sqlite.prepare("DELETE FROM answer_eval_results WHERE case_id = ?").run(id);
+      // Its question for the search is made again from what the case says now.
+      this.db.sqlite.prepare("DELETE FROM retrieval_questions WHERE case_id = ?").run(id);
       this.db.markScrubNeeded();
       return this.get(id);
     });
@@ -204,33 +236,35 @@ const ENOUGH = 0.6;
  * Whether an answer does what the user expects of it, by simple rules that can be explained, and by no other model:
  * - it says that it does not know,
  * - it holds the numbers of the expected answer and most of its words,
- * - it was given each page that it has to go by, and words of each are in it that the question does not have.
+ * - it cites each page and each record that it has to go by, as the answers on Home do.
  */
-export function meetsExpectation(expectation: AnswerEvalExpectation, { question, reply, pages }: { question: string; reply: string; pages: readonly { path: string; excerpt: string }[] }): boolean {
+export function meetsExpectation(expectation: AnswerEvalExpectation, { reply, cited }: LikeHomeAnswer): boolean {
   if (expectation.kind === "says-it-does-not-know") return DOES_NOT_KNOW.test(reply.normalize("NFKC"));
   if (expectation.kind === "expected-answer") {
     const { words, numbers } = shareOf(expectation.text, reply);
     return numbers && words >= ENOUGH;
   }
-  const asked = plain(question), said = plain(reply);
-  return [...expectation.pageIds, ...expectation.recordIds].every((id) => {
-    const page = pages.find(({ path }) => path === id);
-    const own = page ? wordsOf(page.excerpt).filter((word) => word.length > 2 || /\p{N}/u.test(word)).flatMap(piecesOf).filter((word) => !asked.includes(word)) : [];
-    return own.filter((word) => said.includes(word)).length >= Math.min(3, own.length) && own.length > 0;
-  });
+  return expectation.pageIds.every((id) => cited.pageIds.includes(id)) && expectation.recordIds.every((id) => cited.recordIds.includes(id));
 }
 
 export interface CasesRun { cases: number; passed: number; failed: number; errors: number; log: string }
 
+/** What a case is asked with. `check` is called right before anything goes to a model, with who gets it. */
+export interface LikeHomeQuestion { question: string; modelId: string; onDevice: boolean; signal?: AbortSignal; check: (to: Destination) => void }
+/** The answer, and the sources that it cites with their labels, `[R1]` or `[M1]`. */
+export interface LikeHomeAnswer { reply: string; cited: { recordIds: string[]; pageIds: string[] } }
+/** Asks a question in the way of Home: the model chooses what to look for, in the same places and within the same limits. Nothing is saved. */
+export type AskLikeHome = (question: LikeHomeQuestion) => Promise<LikeHomeAnswer>;
+
 /**
- * Asks each saved question again, the way a chat does: with the rules and the memory of now, without the chat it is from. A case goes to
- * the model that the user picked for it and to nobody else, and stays on this computer when the question was asked for that.
+ * Asks each saved question again as Home would now, without the chat it is from. A case goes to the model that the user picked for it and
+ * to nobody else, and stays on this computer when the question was asked for that.
  */
-export async function runEvalCases({ db, hub, signal, now = () => new Date() }: { db: OneDb; hub: MemoryHub; signal?: AbortSignal; now?: () => Date }): Promise<CasesRun> {
-  const empty: CasesRun = { cases: 0, passed: 0, failed: 0, errors: 0, log: "" };
+export async function runEvalCases({ db, ask, signal, now = () => new Date() }: { db: OneDb; ask?: AskLikeHome; signal?: AbortSignal; now?: () => Date }): Promise<CasesRun> {
+  const run: CasesRun = { cases: 0, passed: 0, failed: 0, errors: 0, log: "" }, log: string[] = [];
   // While Solum is incognito no saved case is asked: the answer would be a model request that nothing of may be kept.
-  if (isIncognito(db)) return empty;
-  const store = new AnswerEvalCases(db, now), run: CasesRun = { cases: 0, passed: 0, failed: 0, errors: 0, log: "" }, log: string[] = [];
+  if (isIncognito(db)) return run;
+  const store = new AnswerEvalCases(db, now);
   for (const { id } of store.list().reverse()) {
     signal?.throwIfAborted();
     // The user can have changed or deleted it while the ones before it were at work.
@@ -239,18 +273,13 @@ export async function runEvalCases({ db, hub, signal, now = () => new Date() }: 
     const { question, runWith, onDevice, expectation } = saved, base = { at: now().toISOString(), model: runWith };
     let result: AnswerEvalResult;
     try {
-      const hits = (await hub.search(question, { limit: NOTES })).filter(({ excerpt }) => excerpt);
-      const count = (type?: "task" | "project" | "event") => db.countRecords(type && { type });
-      const here = runWith === LOCAL_MODEL || (await placeOf(runWith)).at === "here";
-      const { reply } = await answerChat(db, {
-        message: question, modelId: runWith, onDevice, usedFor: "answer_eval", contextSnippets: hits.map(({ excerpt }) => excerpt), about: [{ kind: "memory", names: hits.map(({ title }) => title) }],
-        recordStats: { total: count(), tasks: count("task"), projects: count("project"), events: count("event") },
-      }, { signal, now, check: () => {
+      if (!ask) throw new Error("Nobody can answer as Home does here.");
+      const { reply, cited } = await ask({ question, modelId: runWith, onDevice, signal, check: ({ place }) => {
         // Nobody is there to go on in spite of the budget.
         const { usedUp, limitUsd } = budgetStatus(db);
-        if (usedUp && !here) throw told(ModelError, "This month's budget of ${limit} is used up.", { limit: limitUsd });
+        if (usedUp && place.at !== "here") throw told(ModelError, "This month's budget of ${limit} is used up.", { limit: limitUsd });
       } });
-      result = { ...base, outcome: meetsExpectation(expectation, { question, reply, pages: hits }) ? "pass" : "fail", answer: reply };
+      result = { ...base, outcome: meetsExpectation(expectation, { reply, cited }) ? "pass" : "fail", answer: reply };
     } catch (error) {
       signal?.throwIfAborted();
       const problem = textOf(error);

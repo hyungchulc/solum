@@ -35,7 +35,7 @@ const metadata = (id: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: SheetsReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const sheetsRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/sheets/"));
 
 async function connect(): Promise<void> {
@@ -85,8 +85,8 @@ describe("Sheets reading before it is connected", () => {
     const connected = google.store.service("google", "sheets")!;
     expect(connected).toMatchObject({ state: "authenticated", enabled: { read: true, write: false, send: false } });
     expect(connected.scopes).toEqual([SHEETS_READONLY]);
-    expect(tokensOf()!.scopes).toContain(SHEETS_READONLY);
-    expect(tokensOf()!.scopes).not.toContain(SHEETS_WRITE);
+    expect((await tokensOf())!.scopes).toContain(SHEETS_READONLY);
+    expect((await tokensOf())!.scopes).not.toContain(SHEETS_WRITE);
 
     google.store.setEnabled("google", "sheets", "read", false);
     await expect(reader.getSpreadsheetMetadata("ss1")).rejects.toBeInstanceOf(SheetsError);
@@ -130,7 +130,7 @@ describe("Sheets reading", () => {
 
     const call = sheetsRequests().find((request) => request.url.pathname === "/sheets/v4/spreadsheets/ss1")!;
     expect(call.url.searchParams.get("fields")).toBe("spreadsheetId,properties(title),sheets(properties(sheetId,title,index,sheetType,hidden,gridProperties(rowCount,columnCount)))");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
     expect(google.store.service("google", "sheets")?.state).toBe("connected");
     expect(google.store.account("google")?.state).toBe("connected");
   });
@@ -170,7 +170,7 @@ describe("Sheets reading", () => {
     expect(call.url.searchParams.get("majorDimension")).toBe("ROWS");
     expect(call.url.searchParams.get("valueRenderOption")).toBe("UNFORMATTED_VALUE");
     expect(call.url.searchParams.get("fields")).toBe("range,majorDimension,values");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
   });
 
   it("reads displayed values with FORMATTED_VALUE when asked, and never asks for formulas", async () => {
@@ -341,20 +341,20 @@ describe("Sheets errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on("/sheets/v4/spreadsheets/ss1", (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: metadata("ss1") };
     });
     expect(await reader.getSpreadsheetMetadata("ss1")).toMatchObject({ spreadsheetId: "ss1" });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "sheets")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.getSpreadsheetMetadata("ss1")).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "sheets")?.state).toBe("needs_reauth");
   });

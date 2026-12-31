@@ -30,7 +30,7 @@ function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   const refuse = async (): Promise<never> => { throw unreachable(dir); };
   const changed: Partial<MemoryAdapter> = {
     proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse, previewImport: refuse,
-    upsertImportedCapture: refuse,
+    upsertImportedCapture: refuse, versions: undefined, forgetOld: refuse,
     status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
   };
   return new Proxy(adapter, {
@@ -312,11 +312,11 @@ export class MemoryHub {
   }
 
   status() { return this.active.status(); }
-  /** Searches the way the user chose. */
-  search(query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean } = {}) {
+  /** Searches the way the user chose. With `local`, without the model that compares by meaning, for what must not reach any service. */
+  search(query: string, { local, ...options }: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean; local?: boolean } = {}) {
     const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
     // The vectors are those of all pages, and a search with some of them would throw the others away.
-    if (options.only && "similar" in retrieval) delete retrieval.similar;
+    if ((options.only || local) && "similar" in retrieval) delete retrieval.similar;
     return this.active.search(query, {
       ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
     });

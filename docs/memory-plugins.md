@@ -2,7 +2,7 @@
 
 This is about the place where the memory is kept. For commands and panels in the app, see [app plugins](plugins.md).
 
-A memory plugin lets Solum keep its memory somewhere else, such as in a database or in another app's notes. You write where pages are stored. Solum adds proposals, approvals, undo, search and migration on top, the same for every memory.
+A memory plugin lets Solum keep its memory somewhere else, such as in a database or in another app's notes. You write where pages are stored. Solum adds proposals, approvals, search and migration on top, the same for every memory. Going back to an earlier version, deleting a page in the app, and removing old text for good are only there for pages that Solum keeps itself, see [below](#what-is-kept-of-earlier-texts).
 
 **A plugin is a program.** Solum runs it with all the rights you have on this computer, so add only plugins you trust. Agents cannot add one.
 
@@ -54,6 +54,26 @@ If your plugin works with data outside `dataDir`, read its own settings from a f
 
 [`examples/memory-plugin-mem0`](../examples/memory-plugin-mem0) keeps pages on a Mem0 server that you run yourself, and shows what other agents have saved there. With Mem0's default settings your pages go to OpenAI for that. Read [the guide](memory-mem0.md) first. It also says why there is no such plugin for Honcho or Zep.
 
+## What is kept of earlier texts
+
+Before every change that goes through Solum, it keeps the whole page as it was, and the text of every proposal once you have decided on it. That is in `.solum-meta` in the folder of the memory, for a plugin in `memory-plugins/<id>/.solum-meta` in the workspace. So a word that somebody takes out of a page is still there. It stays without an end, until you remove it or set a number of days.
+
+| | Memory Forest and LLM Wiki in Solum, also in a folder that you connected | A plugin | A connected Agent Memory Forest |
+|---|---|---|---|
+| **Earlier versions** of a page in Memory: when, who, what was different, and the way back | Yes | No | No |
+| **Delete** a page, and bring it back | Yes | No | No |
+| **Remove earlier versions for good**, of one page or all | Yes | No | No |
+| Settings, Advanced, "Keep earlier versions of memory pages for (days)" | Yes | Yes, for what Solum has kept of the pages | No. Solum keeps nothing of them |
+
+A plugin decides itself what becomes of a page that was replaced or removed, such as in the versions of a server. Solum cannot know that, so it promises nothing there, and Memory says so.
+
+- **Going back** is a change like any other. It has its own entry, and can be undone. When the page has another text by now than right after that change, both texts are shown first, and only the page that you have seen is replaced.
+- **A deleted page** is listed under "Deleted pages and earlier versions", with a way back. It goes by "Keep the trash for (days)", like a deleted record. Before you delete it, Solum names the pages that link to it.
+- **Removing for good** takes the earlier versions, the texts of decided proposals with what an agent gave as evidence, pages in the trash, damaged lists of proposals that Solum had put aside, files of a save that was cut off, the copies of all that in the database (the queue of proposals of agents, and the vectors of the search by meaning), and what SQLite keeps of deleted rows. It shows the list first. Of one page, it leaves the versions of the others, which can have the same words. After it, Solum cannot always tell who wrote a line. The names of pages stay, such as in `log.md` of a wiki and in the audit log.
+- **It cannot reach** [backups](backups.md#earlier-versions-of-memory-pages) from before, a workspace that a restore has set aside, copies on other devices or in a cloud or sync folder, and what chats, records or a model have taken from a page. A file is removed, not overwritten, see [security](security.md#deleted-and-changed-records).
+- **What is older than the days in the settings** goes with the step "Empty the old trash" of the nightly run. The days count from when a text was replaced. 0, as at first, keeps everything.
+- Only you do any of this, in the app. An agent can only propose. `memory_rollback` over MCP is refused and noted.
+
 ## Check it
 
 ```sh
@@ -74,5 +94,7 @@ Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header
 | `POST /api/memory/switch` with `{ "kind": "custom:your-id" }` | Makes it the active memory |
 | `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it. `POST /api/memory/migrate/preview` with the same body says what that would do and gives a `digest`, with which only exactly that is copied |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |
+
+Home, the timeline and Quick Ask do not search a plugin by themselves, because it gets words of the question. **Settings → Memory → Let Home search this memory** allows it for that one plugin. Until then the answer says that the memory was left out. A question that stays on this computer never reaches it.
 
 Solum loads added plugins again when it starts. If one cannot be loaded, Solum says so in the memory status and writes nothing until it works again. It does not fall back to another memory by itself.

@@ -1,4 +1,6 @@
 import type { DashboardSummary } from './components/DashboardSummaryCards'
+import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuthor } from '../../../packages/core/src/memory/versions'
+export type { DeletedPage, PageVersion, VersionAuthor }
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
@@ -8,6 +10,10 @@ export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive }
 export interface TaskReconciliationPreview {
   runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
   eligible:boolean;reason:'ready'|'acknowledged'|'running'|'owner_unverified'|'worker_still_claimed'|'evidence_unavailable';
+  /** When the last worker that may still be at work has run out of time. */
+  waitUntil?:number;
+  /** Solum stopped while it ran. */
+  cutOff?:true;
   digest?:string;acknowledgedAt?:string;reservedCostMicros?:number;reservedTokens:{model:string;tokens:number}[];
   workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
 }
@@ -45,12 +51,13 @@ import type { ProgramView } from '../../../packages/core/src/models/programs'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
-import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { CleanupPlan, CleanupResult, SpaceUse, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
 import type { ModelSwitch } from '../../../packages/core/src/models/modelSwitch'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { Brief, BriefItem } from '../../../packages/core/src/scheduler/brief'
 import type { ErrorPlace, RecoveryStatus } from '../../../packages/core/src/recovery/recovery'
 import type { ErrorEntry } from '../../../packages/core/src/recovery/errorLog'
 import type { StopNotice, StoppedWork } from '../../../packages/core/src/recovery/stopped'
@@ -71,7 +78,7 @@ import type { EventWritingChange } from '../../../packages/core/src/calendar/eve
 import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
-import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
+import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
@@ -81,7 +88,7 @@ import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRe
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
-import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
+import type { Device, DeviceDoor, DeviceRight, DeviceWish, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
@@ -92,6 +99,7 @@ import type { Nowhere, Position } from '../../../packages/core/src/connectors/po
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
+import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
@@ -165,7 +173,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 /** What the user said about an answer. `id` is of the rating. */
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
-export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, RetrievalQuestion, SavedEvalCase }
 export type HiddenKind = OutboundKind
 export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -194,6 +202,8 @@ export interface DevicesState {
   /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
   codeUntil?:string
   waiting:WaitingDevice[]
+  /** What devices that are let in ask for. */
+  wishes:DeviceWish[]
   devices:Device[]
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
@@ -204,11 +214,13 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 /** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet, and `kept` the folder with what would have been lost otherwise. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
-export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
+export type { Brief, BriefItem }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
-export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
+export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
-export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:AgentMade[]}
+/** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
+export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:ExpiredAsk[]; moreExpired?:number; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -521,13 +533,28 @@ export interface MemoryPageList {
   dailyNotes:{date:string;path:string;title:string}[]
   /** Where a new note of a day goes. */
   dailyFolder:string
+  /** Whether Solum keeps earlier versions of these pages, or who looks after them instead. */
+  versions?:'kept'|'plugin'|'elsewhere'
 }
 export interface MemoryPage {
   instance:string; path:string; title:string; layer:MemoryPageOutline['layer']; content:string; readOnly:boolean; listed:boolean
   /** Goes back with a change, so that it reaches only this text. */
   seen:string
+  /** Not a page of a memory that is looked after elsewhere, and none that Solum writes itself. */
+  mayDelete?:boolean
   links:ResolvedMemoryLink[]; backlinks:MemoryBacklink[]; backlinkCount:number
 }
+export interface MemoryPageVersion {
+  instance:string; path:string; revision:string
+  /** Null stands for no page. */
+  before:string|null; now:string|null
+  /** Goes back with `putPageBack` once the user has looked at both texts. */
+  seen:string|null
+  isNow:boolean
+  /** Missing when nobody has the text after this change. */
+  diff?:string
+}
+export type MemoryForgetPlan = ForgetPlan&{instance:string;path?:string;setAside:string[]}
 
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
@@ -564,6 +591,8 @@ export const api = {
   saveSidebarLayout: (layout:import('../../../packages/core/src/settings/sidebarLayout').SidebarLayout,signal?:AbortSignal) => request<unknown>('layouts/sidebar','PUT',layout,signal,ASKED),
   exportSidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar/export','GET',undefined,signal),
   importSidebarLayout: (document:import('../../../packages/core/src/settings/layoutPresets').LayoutExportDocument<unknown>,signal?:AbortSignal) => request<unknown>('layouts/sidebar/import','POST',document,signal,ASKED),
+  saveDashboardLayout: (layout:import('../../../packages/core/src/settings/dashboardLayout').DashboardLayout,signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','PUT',layout,signal,ASKED),
+  resetDashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard/reset','POST',{presetId:'default'},signal,ASKED),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
@@ -649,8 +678,13 @@ export const api = {
 
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
+  /** The brief of this morning as things are now. Null when there is none for today. */
+  brief: async () => (await request<{brief:Brief|null}>('brief')).brief,
+  dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
+  /** Answers when the keychain has, which can take as long as the person needs to unlock it. */
+  askKeychainAgain: () => request<NoticeList&{answered:boolean}>('passwords/try-again','POST',{},undefined,ASKED),
   recovery: () => request<{recovery:RecoveryState}>('recovery'),
   setSafeMode: (on:boolean) => request<{recovery:RecoveryState}>('recovery/safe-mode','PUT',{on}),
   seeStop: (id:string,as:'told'|'closed') => request<{recovery:RecoveryState}>('recovery/stop','PUT',{id,as}),
@@ -811,7 +845,7 @@ export const api = {
   agentAsks: () => request<AgentAskList>('agent-asks'),
   /** Counts only for exactly what was shown. A yes does it at once. */
   answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean}&AgentAskList>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
-  /** The user has looked at what a stop left unclear. */
+  /** The user has looked at what a stop left unclear, or lets the agent ask again for what nobody answered. */
   clearAgentAsk: (ask:string) => request<AgentAskList>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
@@ -900,9 +934,13 @@ export const api = {
   devices: () => request<DevicesState>('devices'),
   changeDevices: (change:Partial<DeviceDoor>) => request<DevicesState>('devices','PATCH',change),
   newDeviceCode: () => post<DevicesState&{code:string}>('devices/code'),
-  /** A yes to exactly the device that was shown. */
-  allowDevice: (device:string) => post<DevicesState>('devices/waiting/'+id(device)),
+  /** A yes to exactly the device that was shown, for what is switched on. */
+  allowDevice: (device:string,may:DeviceRight[]) => post<DevicesState>('devices/waiting/'+id(device),{may}),
   refuseDevice: (device:string) => request<DevicesState>('devices/waiting/'+id(device),'DELETE'),
+  /** The same for exactly the question that was shown, of a device that is let in. */
+  allowDeviceWish: (wish:string,may:DeviceRight[]) => post<DevicesState>('devices/wishes/'+id(wish),{may}),
+  refuseDeviceWish: (wish:string) => request<DevicesState>('devices/wishes/'+id(wish),'DELETE'),
+  setDeviceRight: (device:string,right:DeviceRight,allowed:boolean) => request<DevicesState>('devices/'+id(device),'PATCH',{right,allowed}),
   endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
   /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
@@ -936,7 +974,10 @@ export const api = {
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
   /** The text of a file. The exact words are in it only while the user has them kept. */
   exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
-  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  answerSources: (rating:string) => request<{model:string;records:Record<string,string>}>('rated-answers/'+id(rating)+'/sources'),
+  retrievalQuestions: () => request<{questions:RetrievalQuestion[]}>('retrieval-questions'),
+  deleteRetrievalQuestion: (key:string) => request<{deleted:boolean}>('retrieval-questions/'+id(key),'DELETE'),
+  evalCases: () => request<{cases:SavedEvalCase[];records:Record<string,string>}>('eval-cases'),
   addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
   changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
   deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
@@ -1001,7 +1042,7 @@ export const api = {
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
   startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
-  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
@@ -1055,6 +1096,7 @@ export const api = {
   previewRules: (model:string,draft:Record<string,string>,task?:string) =>
     post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
   storage: () => request<StorageAudit>('storage'),
+  spaceUse: () => request<SpaceUse>('storage/use'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
@@ -1097,6 +1139,15 @@ export const api = {
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
   /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
+  pageVersions: (instance:string,path:string,limit:number) => request<PageVersionList&{instance:string}>('memory/versions?'+new URLSearchParams({instance,path,limit:String(limit)}),'GET',undefined,undefined,ASKED),
+  pageVersion: (instance:string,path:string,revision:string) => request<MemoryPageVersion>('memory/versions/one?'+new URLSearchParams({instance,path,revision}),'GET',undefined,undefined,ASKED),
+  /** Without `seen` only when the page is still as that change left it. Otherwise the error has the page as it is now in `page`. */
+  putPageBack: (input:{instance:string;path:string;revision:string;seen?:string|null}) => post<{path:string;revision:string}>('memory/versions/put-back',input),
+  deleteMemoryPage: (input:{instance:string;path:string;seen:string}) => post<{path:string;revision:string}>('memory/pages/delete',input),
+  deletedMemoryPages: (instance:string) => request<{instance:string;pages:DeletedPage[]}>('memory/pages/deleted?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  /** What `forgetPageVersions` would remove for good, of one page or of all. */
+  planForget: (instance:string,path?:string) => request<MemoryForgetPlan>('memory/versions/forget?'+new URLSearchParams({instance,...(path!==undefined&&{path})}),'GET',undefined,undefined,ASKED),
+  forgetPageVersions: (input:{instance:string;path?:string;digest:string}) => post<{versions:number;proposals:number;filesLeft:number}>('memory/versions/forget',input),
   /** With `instance`, only to that connection of the memory. */
   switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),

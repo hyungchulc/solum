@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { searchFor } from "../models/likeHome.testProgram.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import type { ForestRunner } from "./agentForest.js";
 import { MemoryHub } from "./memoryHub.js";
@@ -302,10 +303,20 @@ describe("connecting an Agent Memory Forest", () => {
     const db = new OneDb({ workspaceDir: dir });
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
-    for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) {
-      expect(await scheduler.runJobNow(id, hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped") });
-    }
-    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { fileCount: 3 } });
+    expect(await scheduler.runJobNow("nightly_maintenance", hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped. The connected memory is maintained outside Solum.") });
+    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { told: 0 } });
+    db.close();
+  });
+
+  it("is measured by both evals, which only read in it", async () => {
+    await connect();
+    const db = new OneDb({ workspaceDir: dir }), scheduler = new SchedulerEngine(db), before = tree(forest);
+    await scheduler.init(); await searchFor(db, hub, "04 stm/studio/kiln/settings.md", "How hot are the glaze loads?"); await searchFor(db, hub, "03 mtm/studio/kiln.md", "What are the rules?");
+    run.mockClear();
+    expect(await scheduler.runJobNow("retrieval_eval", hub)).toMatchObject({ status: "ok", metrics: { cases: 2, top1Pct: 50, top3Pct: 100 } });
+    expect(await scheduler.runJobNow("answer_eval", hub)).toMatchObject({ status: "ok", metrics: { cases: 1 } });
+    expect([...new Set(run.mock.calls.map(([args]) => args[0]))].sort()).toEqual(["read", "search"]);
+    expect(tree(forest)).toEqual(before);
     db.close();
   });
 

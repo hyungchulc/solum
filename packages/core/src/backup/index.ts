@@ -5,4 +5,5 @@ export type { BackupManifest, BackupSummary, NewBackup } from "./backup.js";
 export { encryptBackups, encryptionId, stopEncryptingBackups } from "./encryption.js";
 export * from "./restore.js";
 export { NARROWED_SETTINGS, RESTORED } from "./restoredSettings.js";
-
+export type { OnStart, StartProgress, StartStep } from "./progress.js";
+export { onDatabase, REMOVING } from "./progress.js";

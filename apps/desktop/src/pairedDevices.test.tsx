@@ -4,12 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Api, DevicesState } from './api'
 import { PairedDevices } from './components/PairedDevices'
 import { initializeI18n } from './i18n'
+import { readQrCode } from './qrReader'
 import { WorkspaceApi } from './workspace'
 
-const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],devices:[]}
+const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],wishes:[],devices:[]}
 const open:DevicesState = {...closed,door:{...closed.door,enabled:true,open:true,address:'https://mac.tail1.ts.net:9443'}}
 const waiting = [{id:'w1',name:'Phone',may:['note','today'] as const,check:'012345',until:'2026-12-01T00:05:00Z'},{id:'w2',name:'Phone',may:['today'] as const,check:'999999',until:'2026-12-01T00:05:00Z'}].map(one=>({...one,may:[...one.may]}))
-const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn()}
+const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn(),allowDeviceWish:vi.fn(),refuseDeviceWish:vi.fn(),setDeviceRight:vi.fn()}
 const click = async(name:string|RegExp,index=0) => act(async()=>{ fireEvent.click(screen.getAllByRole('button',{name})[index]!) })
 const show = async(state:DevicesState) => {
   api.devices.mockResolvedValue(state)
@@ -39,7 +40,7 @@ it('lets devices in only after saying what that opens, and makes a code only wit
 })
 
 it('shows the code only while it is good, and not when another window has made a newer one',async()=>{
-  vi.useFakeTimers({shouldAdvanceTime:true})
+  vi.useFakeTimers({shouldAdvanceTime:true,now:new Date('2026-12-01T00:00:00Z')})
   await show(open)
   api.newDeviceCode.mockResolvedValueOnce({...open,codeUntil:'2026-12-01T00:05:00Z',code:'solum://pair?made-up'})
   await click('Pair a device'); within(screen.getByRole('group',{name:'Code for pairing'})).getByText('solum://pair?made-up')
@@ -48,16 +49,88 @@ it('shows the code only while it is good, and not when another window has made a
   expect(screen.queryByText('solum://pair?made-up')).toBeNull()
 })
 
+/** The squares of the picture, as a camera sees them: what is drawn, on white. */
+const squares = (picture:Element) => {
+  const [left,top,size] = picture.getAttribute('viewBox')!.split(' ').map(Number) as [number,number,number], [paper,ink] = [...picture.children]
+  expect([left,top,paper!.getAttribute('width'),paper!.getAttribute('fill'),ink!.getAttribute('fill')]).toEqual([-4,-4,String(size),'white','black'])
+  const rows = Array.from({length:size-8},()=>Array<boolean>(size-8).fill(false))
+  for (const [,x,y,run] of ink!.getAttribute('d')!.matchAll(/M(\d+) (\d+)h(\d+)v1h-\3z/g)) rows[Number(y)]!.fill(true,Number(x),Number(x)+Number(run))
+  return rows
+}
+it('shows the code as a picture for a camera too, which goes away with the text in time',async()=>{
+  vi.useFakeTimers({shouldAdvanceTime:true,now:new Date('2026-12-01T00:00:00Z')})
+  const text = 'solum://pair?v=1&address=https%3A%2F%2Fmac.tail1.ts.net%3A9443&secret=solum_pair_'+'x'.repeat(43), good = {...open,codeUntil:'2026-12-01T00:05:00Z'}
+  const view = await show(open), make = async() => { api.devices.mockResolvedValue(good);api.newDeviceCode.mockResolvedValueOnce({...good,code:text});await click('Pair a device') }
+  const passes = (ms:number) => act(async()=>{ await vi.advanceTimersByTimeAsync(ms) })
+  const gone = () => { expect(screen.queryByRole('img',{name:'QR code for pairing'})).toBeNull();expect(view.container.innerHTML).not.toContain('solum_pair_') }
+  await make()
+  const picture = within(screen.getByRole('group',{name:'Code for pairing'})).getByRole('img',{name:'QR code for pairing'})
+  expect(readQrCode(squares(picture)).text).toBe(text)
+  await passes(20_000); screen.getByRole('img',{name:'QR code for pairing'})
+  // Used.
+  api.devices.mockResolvedValue({...open,waiting:[waiting[0]!]}); await passes(5_000); gone()
+  // Over, while solumd cannot say so.
+  await make(); api.devices.mockRejectedValue(new Error('solumd is away'))
+  await passes(4*60_000); screen.getByRole('img',{name:'QR code for pairing'})
+  await passes(60_000); gone()
+})
+
 it('asks about exactly one device, with its number and what it wants, and says yes or no to that one',async()=>{
   await show({...open,waiting})
   const [one,two] = screen.getAllByRole('group',{name:'Phone wants to be let in'}).map(group=>within(group))
-  one!.getByText('012345'); one!.getByText(/Write quick notes · See the tasks/); two!.getByText('999999')
+  one!.getByText('012345'); one!.getByText(/Write quick notes/); one!.getByText(/See the tasks/); two!.getByText('999999')
   expect(two!.queryByText(/Write quick notes/)).toBeNull()
   api.refuseDevice.mockResolvedValueOnce({...open,waiting:[waiting[1]!]})
   await click('No, not Phone'); expect(api.refuseDevice).toHaveBeenCalledExactlyOnceWith('w1'); expect(api.allowDevice).not.toHaveBeenCalled()
-  api.allowDevice.mockResolvedValueOnce({...open,devices:[{id:'w2',name:'Phone',may:['today'],pairedAt:'2026-12-01T00:00:00Z'}]})
-  await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w2')
+  api.allowDevice.mockResolvedValueOnce({...open,devices:[{id:'w2',name:'Phone',may:['today'],mayNot:[],since:{today:'2026-12-01T00:00:00Z'},pairedAt:'2026-12-01T00:00:00Z'}]})
+  await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w2',['today'])
   screen.getByText(/Not used yet/)
   api.endDevice.mockRejectedValueOnce(new Error('solumd is away')); await click('End Phone'); screen.getByText('solumd is away')
   api.endDevice.mockResolvedValueOnce(open); await click('End Phone'); expect(api.endDevice).toHaveBeenLastCalledWith('w2'); screen.getByText('No device is paired.')
+})
+
+const tablet:DevicesState['devices'][number] = {id:'d1',name:'Tablet',may:['note'],mayNot:['done'],since:{note:'2026-12-01T00:00:00Z'},pairedAt:'2026-12-01T00:00:00Z'}
+const turn = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('switch',{name})) })
+it('has a switch for each right at the pairing, all on, and says yes to what is left on',async()=>{
+  await show({...open,waiting:[{...waiting[0]!,may:['note','today','done']}]})
+  const group = within(screen.getByRole('group',{name:'Phone wants to be let in'})), yes = group.getByRole('button',{name:'Yes, let Phone in'}) as HTMLButtonElement
+  expect(group.getAllByRole('switch').map(one=>[one.getAttribute('aria-label'),one.getAttribute('aria-checked')])).toEqual([['Phone may: Write quick notes','true'],['Phone may: See the tasks and events that are due today or overdue','true'],['Phone may: Check off tasks that are due today or overdue','true']])
+  await turn(/Check off/); await turn(/Write quick/); await turn(/See the/); expect(yes.disabled).toBe(true)
+  await turn(/Write quick/); await turn(/See the/); expect(yes.disabled).toBe(false)
+  api.allowDevice.mockResolvedValueOnce(open); await click('Yes, let Phone in')
+  expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','today'])
+})
+
+it('shows the two weeks and the photos as rights of their own, at the pairing and in the list',async()=>{
+  const weeks = 'Phone may: See the titles and times of the tasks and events of the next two weeks', photos = 'Phone may: Send photos and files with a note'
+  await show({...open,waiting:[{...waiting[0]!,may:['note','ahead','files']}]})
+  await turn(photos); api.allowDevice.mockResolvedValueOnce({...open,devices:[{...tablet,name:'Phone',may:['note','ahead'],mayNot:['files'],since:{note:'2026-12-01T00:00:00Z',ahead:'2026-12-01T00:00:00Z'}}]})
+  await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','ahead'])
+  const row = within(screen.getByRole('list',{name:'Paired devices'}))
+  expect([weeks,photos].map(name=>row.getByRole('switch',{name}).getAttribute('aria-checked'))).toEqual(['true','false'])
+  await turn(photos); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','files',true)
+})
+
+it('asks about more for a device that is let in, with what it may already, and answers exactly that question',async()=>{
+  await show({...open,wishes:[{id:'q1',device:'d1',name:'Tablet',may:['note'],more:['today','done'],until:'2026-12-01T00:05:00Z'}],devices:[tablet]})
+  const group = () => within(screen.getByRole('group',{name:'Tablet wants to do more'}))
+  group().getByText('It may already: Write quick notes'); expect(group().queryByRole('switch',{name:/Write quick notes/})).toBeNull()
+  await act(async()=>{ fireEvent.click(group().getByRole('switch',{name:/See the tasks/})) })
+  api.allowDeviceWish.mockRejectedValueOnce(new Error('It is over')); await click('Yes, allow it for Tablet'); screen.getByText('It is over')
+  expect(api.allowDeviceWish).toHaveBeenLastCalledWith('q1',['done'])
+  api.refuseDeviceWish.mockResolvedValueOnce({...open,devices:[tablet]}); await click('No, nothing more for Tablet')
+  expect(api.refuseDeviceWish).toHaveBeenCalledExactlyOnceWith('q1'); expect(screen.queryByRole('group',{name:'Tablet wants to do more'})).toBeNull()
+  expect(api.setDeviceRight).not.toHaveBeenCalled()
+})
+
+it('takes one right away or gives it back with its switch, and says since when each is on',async()=>{
+  await show({...open,devices:[tablet]})
+  const row = within(screen.getByRole('list',{name:'Paired devices'})), on = () => row.getAllByRole('switch').map(one=>one.getAttribute('aria-checked'))
+  expect(on()).toEqual(['true','false']); expect(row.getAllByText(/Since/)).toHaveLength(1)
+  api.setDeviceRight.mockResolvedValueOnce({...open,devices:[{...tablet,may:[],mayNot:['note','done'],since:{}}]})
+  await turn('Tablet may: Write quick notes'); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','note',false)
+  expect(on()).toEqual(['false','false']); expect(row.queryByText(/Since/)).toBeNull()
+  api.setDeviceRight.mockResolvedValueOnce({...open,devices:[{...tablet,may:['done'],mayNot:['note'],since:{done:'2026-12-02T00:00:00Z'}}]})
+  await turn('Tablet may: Check off tasks that are due today or overdue'); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','done',true)
+  expect(on()).toEqual(['false','true'])
 })

@@ -56,11 +56,11 @@ describe("the places of Solum", () => {
   });
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+    for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
       "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
       before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
@@ -433,6 +433,8 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
       // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
+      // Files that a paired device sends: incoming/ while they come, and uploads/ when they are whole (#771).
+      "packages/core/src/adapters/deviceFiles.ts",
       // Writes the handover file of one agent-history batch under forest/ (mode 0600), removed right after `forest intake` took it (#622).
       "packages/core/src/agentHistory/bootstrap.ts",
       // Opens the head of a history file O_RDONLY for its first timestamp; writes nothing (#622).
@@ -440,7 +442,10 @@ describe("what this list goes by", () => {
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
       "packages/core/src/appPlugins/enforcement.ts",
       "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
+      "packages/core/src/backup/backup.ts",
+      // Which files of a prepared restore were checked, beside its copy in `restore/`, and gone with it (#726).
+      "packages/core/src/backup/checked.ts",
+      "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts",
       // Opens the list of a folder in a chat O_RDONLY to know its files; writes nothing.
@@ -461,7 +466,7 @@ describe("what this list goes by", () => {
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
       "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
-      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).
       "packages/core/src/onboarding/install.ts",
       // Writes the recovery log and safe mode file in the workspace.
@@ -492,7 +497,7 @@ describe("what this list goes by", () => {
       ...["answer-adapter", "retrieval-eval", "memory-check", "quota", "model-catalog"].map((name) => `join(tmpdir(), "solum-${name}-")`),
       // The folder of a model run carries the id of its Solum, so that what a crash leaves can be found again.
       "join(tmpdir(), `${RUN_FOLDER}${process.pid}-`)",
-      "join(tmpdir(), \"solum-quota-\")",
+      "join(tmpdir(), \"solum-quota-\")", "join(tmpdir(), \"solum-quota-\")",
       // One for an AI that is fetched, installed or signed in, in each of its three steps (#421).
       "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")",
     ]);
@@ -509,14 +514,15 @@ describe("what this list goes by", () => {
       "packages/core/src/appPlugins/enforcement.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts",
       // Runs macOS's osascript with one of three fixed scripts that read Notes, Contacts and Mail, or open a draft in Mail, after a press of the user. It writes no file (#491, #490, #489).
       "packages/core/src/connectors/automation.ts",
-      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
       // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
       "packages/core/src/onboarding/windowsPath.ts",
       // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
       "packages/core/src/processTree.ts",
-      "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",
+      // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
+      "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
@@ -564,10 +570,8 @@ describe("what this list goes by", () => {
       // Only a test: what desktop_download.c saves in a linked Downloads folder.
       "fs,", "fs::{symlink,PermissionsExt}", "fs::remove_dir_all", "fs::create_dir_all", "fs::set_permissions", "fs::Permissions", "fs::read", "fs::read_dir", "fs::set_permissions", "fs::Permissions", "fs::remove_dir_all",
     ]], ["linux_instance.rs", [
-      // One Solum at a time on Linux: an empty lock and a socket in the runtime folder of the session, which the system clears at the end of the session.
-      // Without such a folder they are in `solum-<number of the user>` in the temporary one. The writes after that are test fixtures.
-      "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata",
-      "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
+      // One Solum at a time on Linux: a lock and a socket it owns, in $XDG_RUNTIME_DIR or a folder of this user alone in the temp folder (0600, O_NOFOLLOW, checked by metadata). The rest are writes to test fixtures.
+      "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata", "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
     ]], ["managed_daemon.rs", [
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
@@ -614,10 +618,11 @@ describe("what this list goes by", () => {
     // Quick write tells Solum's own windows from the app in front by the same read-only number, and starts nothing.
     const writes = native.find((path) => basename(path) === "quick_write.rs")!;
     expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
-    // These name a file or a test folder by their own number, or add variables to the start of solumd. They start nothing.
-    const named = new Set(["autostart.rs", "desktop_actions.rs", "linux_instance.rs"]);
-    const session = native.find((path) => basename(path) === "linux_session.rs")!;
-    expect(readFileSync(session, "utf8").split("#[cfg(test)]")[0]).not.toMatch(/Command::new|\.(?:spawn|status|output)\(/);
+    // On Linux the lock and socket of one Solum at a time; the number is only in its test fixture.
+    const oneAtATime = native.find((path) => basename(path) === "linux_instance.rs")!;
+    expect([...readFileSync(oneAtATime, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
+    // These name a file or a test folder by their own number. They start nothing.
+    const named = new Set(["autostart.rs", "desktop_actions.rs"]);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -629,9 +634,12 @@ describe("what this list goes by", () => {
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
     expect(native.filter((path) => {
-      if(path===quick||path===session)return false;
+      if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
-    }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
+    }).map((path) => basename(path))).toEqual([
+      // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program.
+      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs",
+    ]);
   });
 });

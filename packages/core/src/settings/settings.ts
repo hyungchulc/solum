@@ -67,17 +67,18 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
-    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
+    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "", homePlugin: "",
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
+  // Nobody reads pages of the memory to write questions about them before the user picks who.
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "", questionModel: "" },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
-    gateStrictness: "standard", flagSuspiciousDirectives: true,
+    gateStrictness: "standard", agentAskWait: "hour", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
@@ -85,7 +86,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
+  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -98,6 +99,9 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "models.openaiAuthMode",
   "privacy.telemetryCollectionAuthorized",
 ]);
+
+/** How long a question of an agent can wait, from the shortest on. */
+export const AGENT_ASK_WAITS = ["hour", "evening", "day"] as const satisfies readonly SolumSettings["privacy"]["agentAskWait"][];
 
 /** What lets agents in, and lets them ask for changes. */
 const AGENT_SWITCHES: ReadonlySet<string> = new Set(["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "privacy.gateStrictness"]);
@@ -135,6 +139,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.whenOffline": ["tell", "wait", "local"],
   "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
+  "privacy.agentAskWait": AGENT_ASK_WAITS,
 };
 
 /** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */
@@ -185,6 +190,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "privacy.sentRetentionDays": [0, 36_500],
   "advanced.soundRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
+  "advanced.versionRetentionDays": [0, 36_500],
   "advanced.backupsKept": [1, 1000],
 };
 
@@ -260,12 +266,19 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
     }
+    if (path === "memory.homePlugin" && value && !/^custom:[a-z0-9-]+$/.test(value)) throw new TypeError(`${path} must be custom: and the id of a memory plugin, or empty.`);
     if (path === "scheduler.timeZone" && value.trim()) {
       try {
         zoneOffset(value.trim());
       } catch {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
+    }
+    // It asks at night, so it is one model by name, and Solum Local writes nothing.
+    if (path === "scheduler.questionModel" && value.trim() && (isChoosing(value.trim()) || value.trim() === DEFAULT_SOLUM_SETTINGS.models.defaultProvider || value.length > 200)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value });
+    // Solum Local writes no sentences, and one that nobody can run would fail each morning.
+    if (path === "scheduler.briefModel" && value.trim() && !isChoosing(value.trim()) && (value.trim() === "solum-local" || !/^[\w.:/-]{1,200}$/.test(value.trim()))) {
+      throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value.trim().slice(0, 100) });
     }
     // Only this window knows which voices there are.
     if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);

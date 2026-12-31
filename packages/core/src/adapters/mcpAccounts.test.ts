@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
+import { Outages } from "../connectors/outages.js";
 import { OneDb } from "../db/oneDb.js";
+import type { Credentials } from "../security/credentials.js";
+import { PasswordsLocked } from "../security/passwordGate.js";
+import { told } from "../texts.js";
 import { updateSettings } from "../settings/settings.js";
 import { bearerChallenge } from "./mcpOauth.js";
 import { McpError } from "./mcpReach.js";
@@ -319,7 +323,7 @@ describe("the way back", () => {
   it.each([
     ["the user calls it off", (id: string) => { servers.cancelSignIn(id); }],
     ["the server is switched off", (id: string) => { servers.setEnabled(id, false); }],
-    ["the server is removed", (id: string) => { servers.remove(id); }],
+    ["the server is removed", async (id: string) => { await servers.remove(id); }],
     ["the user starts anew", async (id: string) => { await servers.signIn(id); }],
     ["the user signs out", async (id: string) => { await servers.signOut(id); }],
     ["solumd stops", () => servers.close()],
@@ -395,8 +399,11 @@ describe("the tokens", () => {
     await expect(servers.open(id)).rejects.toThrow("has ended");
     expect((await servers.refresh(id))!).toMatchObject({ check: { ok: false }, account: { state: "needed", issuer: service.origin }, tools: [{ name: "look" }] });
     expect([log, files()]).toEqual([["token refresh_token"], []]);
+    // The bell hears of it, and of the end.
+    expect(new Outages(db).list()).toMatchObject([{ source: "mcp", account: id, name: "Team", kind: "tools", cause: "sign_in" }]);
     service.rotates = false;
     await signIn(id);
+    expect(new Outages(db).list()).toEqual([]);
     // It gave no refresh token.
     const last = await servers.open(id);
     valid.clear();
@@ -444,12 +451,30 @@ describe("the tokens", () => {
     expect(new McpServers(db).get(id)!.account!.state).toBe("in");
   });
 
+  it("stay when the keychain does not give them out, and signing out does not wait for it", async () => {
+    const id = await ready(), { credentials } = servers as unknown as { credentials: Credentials }, before = servers.get(id);
+    const get = vi.spyOn(credentials, "get").mockRejectedValue(told(PasswordsLocked, "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices."));
+    await expect(servers.open(id)).rejects.toThrow("the keychain is locked");
+    // A look that failed is no sign-in that ended.
+    expect((await servers.refresh(id))!).toMatchObject({ check: { ok: false, error: expect.stringContaining("the keychain is locked") }, account: { state: "in" }, tools: before!.tools });
+    get.mockRestore();
+    (await servers.open(id)).close();
+    let answer!: () => void;
+    const asked = new Promise<void>((resolve) => { answer = resolve; }), read = credentials.get.bind(credentials);
+    vi.spyOn(credentials, "get").mockImplementation(async (name, signal) => { await asked; return read(name, signal); });
+    const out = servers.signOut(id);
+    expect(servers.get(id)!.account!.state).toBe("out");
+    answer();
+    expect([(await out)!.revoked, files()]).toEqual([true, []]);
+  });
+
   it("belong to the address and the service that they were made for", async () => {
     const id = await ready();
     db.sqlite.prepare("UPDATE mcp_servers SET url = ?").run(`${server.origin}/other`);
-    expect(servers.get(id)!.account!.state).toBe("needed");
     log.length = 0;
+    // A look at the state reads no token, so the first use finds it out.
     await expect(servers.open(id)).rejects.toThrow("has ended");
+    expect(servers.get(id)!.account!.state).toBe("needed");
     expect(log).toEqual([]);
     expect(files()).toEqual([]);
     db.sqlite.prepare("UPDATE mcp_servers SET url = ?").run(server.url);
@@ -548,7 +573,7 @@ describe("signing out", () => {
     server.hold = new Promise((resolve) => { go = resolve; });
     const call = session.call("look", {}).then(() => undefined, (error: Error) => error);
     await vi.waitFor(() => expect(asked("tools/call")).toHaveLength(1));
-    servers.remove(added.id);
+    await servers.remove(added.id);
     const outcome = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 400))]);
     go();
     expect(outcome).not.toBe("still waiting");
@@ -566,7 +591,7 @@ describe("signing out", () => {
     server.hold = new Promise((resolve) => { go = resolve; });
     const call = session.call("look", {}).then(() => undefined, (error: Error) => error);
     await vi.waitFor(() => expect(asked("tools/call")).toHaveLength(1));
-    servers.remove(id);
+    await servers.remove(id);
     const outcome = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 400))]);
     go();
     expect(outcome).not.toBe("still waiting");
@@ -583,7 +608,7 @@ describe("signing out", () => {
     await expect(session.call("look", {})).rejects.toThrow("signed in anew");
     await vi.waitFor(() => expect(valid.has(access)).toBe(false));
     expect(files()).toHaveLength(1);
-    servers.remove(id);
+    await servers.remove(id);
     await servers.close();
     expect([files(), valid.size]).toEqual([[], 0]);
   });

@@ -2,12 +2,14 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, noteQuit, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { isIncognito, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { keepErrors } from "./errorLog.js";
-import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { callOffRestore } from "./callOffRestore.js";
+import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
@@ -40,10 +42,14 @@ let stopSetupWatch = async () => {};
 let stopCalendars = async () => {};
 let stopModelLooks = async () => {};
 let stopSync = async () => {};
+let stopDiskSpace = () => {};
+let stopLimitWatch = async () => {};
 let stopAiInstaller = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
+/** The app has gone without asking for the end, so this run counts as cut off, however orderly it ends. */
+let cutOff = false;
 let startupDeadline: ReturnType<typeof setTimeout> | undefined;
 
 // Keep the lease closure (and its database) alive up to process termination.
@@ -56,7 +62,7 @@ function exitDaemon(code: number): never {
 function shutdown() {
   stopping = true;
   // Only for the owner of the workspace. If this end takes too long, the next start does not take it for a crash.
-  if (release) try { noteQuit(workspace); } catch { /* The end goes on. */ }
+  if (release && !cutOff) try { noteQuit(workspace); } catch { /* The end goes on. */ }
   if (!ready) {
     // If a plugin or restore hangs during startup, the launcher must not be
     // left with an indefinitely unresponsive child. The restore journal and
@@ -68,26 +74,30 @@ function shutdown() {
   if (shuttingDown) return;
   clearTimeout(startupDeadline);
   shuttingDown = true;
+  stopDiskSpace();
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
   const installerStopped = stopAiInstaller();
+  // First, because the others wait for what they are at, and that can be a question of the keychain that nobody answers.
+  const passwordsStopped = ctx && !ctx.recoveryOnly ? passwordGate(ctx.db.workspaceDir).stop() : Promise.resolve();
   const googleStopped=ctx&&!ctx.recoveryOnly?closeGoogleConnections(ctx.db):Promise.resolve();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
   deadline.unref();
   server.close(async () => {
     try {
-      await Promise.all([stopped, installerStopped, googleStopped]);
+      await Promise.all([stopped, installerStopped, googleStopped, passwordsStopped]);
       // A request that has ended since then can have asked for a new token, and the old one is used up.
       await ctx?.mcpServers.close();
       ctx?.db.close();
       clearTimeout(deadline);
-      exitDaemon(0);
+      // Another code than 0 leaves the marker of the run, and the next start tells what was cut off.
+      exitDaemon(cutOff ? 1 : 0);
     } catch {
       // An uncertain shutdown must not release the lease before exit.
       late();
@@ -95,11 +105,18 @@ function shutdown() {
   });
   server.closeIdleConnections();
 }
+function appGone() {
+  if (!stopping) cutOff = true;
+  shutdown();
+}
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
-  managed = await readManagedLaunch();
+  managed = await readManagedLaunch(appGone);
+  const progress = managed && managedProgress(managed.digest);
+  const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
+  delete process.env.SOLUM_CANCEL_RESTORE;
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
@@ -114,9 +131,13 @@ try {
       resolve();
     });
   });
-  if (!stopping) release = await acquireDaemonWorkspace(workspace);
+  if (!stopping) release = await acquireDaemonWorkspace(workspace, progress && { ms: 10_000, waiting: () => progress({ step: "lock" }), stopped: () => stopping });
   if (release) errors = keepErrors(workspace, () => !ctx || ctx.recoveryOnly || !isIncognito(ctx.db));
-  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed });
+  if (!stopping && calledOff) {
+    progress!({ step: "open", quiet: REMOVING });
+    await callOffRestore(workspace, calledOff);
+  }
+  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
@@ -124,6 +145,8 @@ try {
       const owner=ctx;
       owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
     }
+    // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
+    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
     // Private inherited control descriptor only; no renderer/HTTP route.
     // Setup/recovery never authorize writing. Production admission remains
@@ -137,6 +160,8 @@ try {
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
     if (!ctx.recoveryOnly) {
       const live=ctx;
+      // First, and not waited for: a disk that does not answer holds up no start, and what was paused when Solum ended still is.
+      stopDiskSpace=startDiskSpace(live.disk,()=>{new Recordings(live.db).endOnLastRoom();});
       if(managed)live.chatQueue.holdLegacyForCanonicalHome();
       const start=async(signal?:AbortSignal)=>{
         if(managed){
@@ -153,6 +178,7 @@ try {
         void live.followSettings().then(()=>live.historyWork.recall()).catch((error:Error)=>console.error(error.message));
         stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopCalendars=startCalendars(live.calendars);
+        stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         // Device sync remains disabled in the grouped product; no background timer is installed.

@@ -26,6 +26,8 @@ import { rememberBackupFolder } from "./backupFolderPointer.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
+import { addColumn } from "./addColumn.js";
+export { addColumn };
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
 // kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
@@ -483,18 +485,6 @@ export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
   }
 }
 
-/** For a table that earlier versions of Solum made without it. */
-export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
-  const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
-  if (has()) return;
-  try {
-    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-  } catch (error) {
-    // Another process on the workspace can have added it in between.
-    if (!has()) throw error;
-  }
-}
-
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Date-only values are local calendar days; `new Date()` would read them as UTC. */
@@ -665,6 +655,8 @@ export class OneDb {
   readonly createdDatabase:boolean;
   private readonly persistent: boolean;
   private transactionDepth = 0;
+  /** Why SQLite has taken back the whole transaction in the middle of an inner one. */
+  private lostTransaction?: { error: unknown };
   private readonly later: ScrubLater | undefined;
   private closed = false;
   /**
@@ -1369,13 +1361,23 @@ export class OneDb {
     this.transactionDepth++;
     try {
       const result = work();
+      if (this.lostTransaction) throw this.lostTransaction.error;
       this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
+      try {
+        this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
+      } catch {
+        // On a full disk SQLite takes all of it back by itself. An outer one that went on would then write each statement for good,
+        // so it gets a new one to write into, which is never kept.
+        if (inner && !this.lostTransaction) {
+          this.lostTransaction = { error };
+          this.sqlite.exec("BEGIN");
+        }
+      }
       throw error;
     } finally {
-      this.transactionDepth--;
+      if (--this.transactionDepth === 0) this.lostTransaction = undefined;
     }
   }
 

@@ -4,12 +4,16 @@ import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, s
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { isDiskFull, isPausedForSpace, LAST_ROOM, PAUSE_BELOW, requireRoom, roomOn } from "../db/diskSpace.js";
+import { sizeOf } from "../db/storage.js";
 import { rememberBackupFolder } from "../db/backupFolderPointer.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
 import { AgeError, collect, decrypt, encrypt, HEADER_LIMIT, lockTo, recipientOf, sizeInside, unlockWithIdentity, type Unlock } from "./age.js";
 import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
+import { CheckedFiles } from "./checked.js";
+import { FileCount, type StartProgress } from "./progress.js";
 import { noteUnfinished, removeCutOff } from "./cutOff.js";
 import { BackupError, StaleBackupError, StoppedBackupError } from "./errors.js";
 
@@ -81,9 +85,12 @@ const isComplete = ({ complete, leftOut }: BackupSummary) => complete ?? !leftOu
 const posix = (path: string) => path.split(sep).join("/");
 const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
 
-export async function hashFile(path: string, signal?: AbortSignal): Promise<string> {
+export async function hashFile(path: string, signal?: AbortSignal, read?: (bytes: number) => void): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(path, { signal })) {
+    hash.update(chunk as Buffer);
+    read?.((chunk as Buffer).length);
+  }
   return hash.digest("hex");
 }
 
@@ -95,7 +102,7 @@ export async function hashFile(path: string, signal?: AbortSignal): Promise<stri
 const isOfSystem = (name: string, beside: (name: string) => boolean) => /^(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(name) || (name.startsWith("._") && beside(name.slice(2)));
 
 /** Every regular file under a folder, in a fixed order, and the links, which are not followed. Not what the system has left there. */
-async function listFiles(root: string): Promise<{ files: string[]; links: string[]; state: string }> {
+async function listFiles(root: string, found?: () => void): Promise<{ files: string[]; links: string[]; state: string }> {
   const files: string[] = [], links: string[] = [], state: string[] = [];
   const walk = async (dir: string) => {
     const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1)), names = new Set(entries.map(({ name }) => name));
@@ -106,6 +113,7 @@ async function listFiles(root: string): Promise<{ files: string[]; links: string
       else if (entry.isFile()) {
         const { size, mtimeMs } = await lstat(path);
         files.push(path);
+        found?.();
         state.push(`${path}\n${size}\n${mtimeMs}`);
       } else links.push(path);
     }
@@ -319,6 +327,16 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
   return real;
 }
 
+/** What a copy of the workspace takes: the files with everything in these folders of memories, and the database without what is empty in it. */
+export async function workspaceBytes({ sqlite }: Pick<OneDb, "sqlite">, memories: readonly string[]): Promise<{ files: number; database: number }> {
+  const number = (sql: string) => Number(Object.values(sqlite.prepare(sql).get()!)[0]);
+  const has = (table: string) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table) !== undefined;
+  const files = number("SELECT COALESCE(SUM(size_bytes), 0) FROM attachments") + (has("trash") ? number("SELECT COALESCE(SUM(json_extract(a.value, '$.size_bytes')), 0) FROM trash, json_each(trash.attachments) a") : 0)
+    + (has("recordings") ? number("SELECT COALESCE(SUM(bytes), 0) FROM recordings") : 0);
+  const memory = await Promise.all(memories.map(sizeOf));
+  return { files: files + memory.reduce((sum, bytes) => sum + bytes, 0), database: (number("PRAGMA page_count") - number("PRAGMA freelist_count")) * number("PRAGMA page_size") };
+}
+
 /** A copy of the database as it is at one moment, and the files that belong to exactly that copy. */
 async function copyDatabase(db: OneDb, shelf: Shelf, before: () => void): Promise<{ counts: Omit<BackupManifest["counts"], "memoryFiles">; missing: string[] }> {
   for (let attempt = 1; ; attempt++) {
@@ -399,22 +417,25 @@ class OtherKeyError extends BackupError {}
  * made: a wish to back up is no yes to a plain backup, or to another passphrase. When it is not `wanted` any more, it is thrown away. `signal`
  * ends it at once, and also throws it away. What an earlier one has left when it was cut off goes first, so that its space is free.
  */
-export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined } = {}): Promise<NewBackup> {
+export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined, read = roomOn } = {}): Promise<NewBackup> {
   await removeCutOff(db);
   for (let attempt = 1; ; attempt++) {
     try {
-      return await makeBackup(db, folder, scheduled, now, seen, wanted, signal);
+      return await makeBackup(db, folder, scheduled, now, seen, wanted, signal, read);
     } catch (error) {
       if (!(error instanceof OtherKeyError) || attempt === TRIES) throw error;
     }
   }
 }
 
-async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined, wanted: () => boolean, signal?: AbortSignal): Promise<NewBackup> {
+async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined, wanted: () => boolean, signal?: AbortSignal, read = roomOn): Promise<NewBackup> {
   const root = await backupFolder(db.workspaceDir, folder, !scheduled);
   const base = `solum-backup-${stamp(now)}`;
   let name = base;
   for (let n = 2; await exists(join(root, name)); n++) name = `${base}-${n}`;
+  const { files, database } = await workspaceBytes(db, MEMORY_FOLDERS.map((folder) => join(db.workspaceDir, folder))), paused = isPausedForSpace(db);
+  // To be encrypted, the database is first copied inside the workspace. One by the schedule leaves so much that nothing has to stop for it.
+  await requireRoom([{ dir: root, bytes: files + database }, ...(backupKey(db) ? [{ dir: db.workspaceDir, bytes: database }] : [])], { keep: scheduled && !paused ? PAUSE_BELOW : LAST_ROOM, read, Kind: BackupError });
   const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`), copy = join(db.workspaceDir, `${DATABASE_COPY}${randomUUID()}.db`);
   const end = noteUnfinished(db, target);
   let gone = false;
@@ -428,6 +449,7 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
     const same = () => {
       if (signal?.aborted) throw stoppedBackup();
       if (!wanted()) throw told(BackupError, "The job was switched off while this backup was made, so it was thrown away.");
+      if (scheduled && !paused && isPausedForSpace(db)) throw told(BackupError, "The disk became almost full while this backup was made, so it was thrown away.");
       if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again.");
     };
     const shelf: Shelf = { ...to, put: async (path, source) => { same(); await to.put(path, source); } };
@@ -454,7 +476,7 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
   } catch (error) {
     await rm(target, { recursive: true, force: true });
     gone = true;
-    throw signal?.aborted ? stoppedBackup() : error;
+    throw signal?.aborted ? stoppedBackup() : isDiskFull(error) ? told(BackupError, "The disk was full, so this backup was thrown away. Make room, and try again.") : error;
   } finally {
     end(gone);
     await rm(copy, { force: true });
@@ -633,6 +655,9 @@ function requireSound(database: string, key: SolumText["key"]): void {
   }
 }
 
+/** Stands for the check of the database that SQLite makes. No file has a name with nothing before the slash. */
+const SOUND = "/sound";
+
 /**
  * Solum gives every file a name of its own right below these folders. The database of a backup that somebody else has made or changed
  * could name any other file of the user, and Solum would then send it with a chat, export it, or remove it with its record.
@@ -654,27 +679,45 @@ function requireOwnFiles(database: string): void {
 /**
  * Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. Of an
  * encrypted backup it checks the encrypted files, and needs no passphrase. It refuses all that a restore refuses before the passphrase
- * matters. Only the passphrase shows whether what is in them is right.
+ * matters. Only the passphrase shows whether what is in them is right. With `keep`, which is for the copy of a restore, a file that was
+ * checked before and has not changed since is not read again.
  */
-export async function verifyFolder(dir: string): Promise<StoredManifest> {
+export async function verifyFolder(dir: string, { tell, keep }: { tell?: (progress: Omit<StartProgress, "step">) => void; keep?: { file: string; copy: string } } = {}): Promise<StoredManifest> {
+  // Reading the lists themselves takes seconds with hundreds of thousands of files.
+  tell?.({ quiet: 120 });
   const manifest = await readManifest(dir);
-  const { files, links } = await listFiles(dir);
+  const checked = keep && !manifest.encrypted ? new CheckedFiles(keep.file, keep.copy, manifest.digest) : undefined;
+  const count = tell && new FileCount(manifest.files, tell);
+  const { files, links } = await listFiles(dir, count && (() => count.found()));
   const found = new Set(files.map((path) => posix(relative(dir, path))));
   found.delete(MANIFEST);
   for (const { path, bytes, sha256 } of manifest.files) {
     if (!found.delete(path)) throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
-    if ((await lstat(join(dir, path))).size !== bytes || await hashFile(join(dir, path)) !== sha256) {
-      throw notAsItWas(path);
-    }
+    const at = join(dir, path), now = await lstat(at, { bigint: true }), since = Date.now();
+    if (Number(now.size) !== bytes) throw notAsItWas(path);
+    if (!checked?.has(path, sha256, now)) {
+      if (await hashFile(at, undefined, count && ((read) => count.bytes(read))) !== sha256) throw notAsItWas(path);
+      checked?.add(path, sha256, at, now, since);
+    } else count?.bytes(bytes);
+    count?.file();
     if (manifest.encrypted && SEALED_FILE.test(path)) requireSealed(path, await collect(createReadStream(join(dir, path), { end: HEADER_LIMIT - 1 }) as AsyncIterable<Buffer>), bytes);
   }
   const extra = [...found, ...links.map((path) => posix(relative(dir, path)))];
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
   if (manifest.encrypted) await readLocks(dir, manifest);
   else {
-    requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
-    requireOwnFiles(join(dir, DATABASE));
+    const at = join(dir, DATABASE), now = await lstat(at, { bigint: true }), since = Date.now();
+    const { sha256 } = manifest.files.find(({ path }) => path === DATABASE)!;
+    if (!checked?.has(SOUND, sha256, now)) {
+      checked?.write();
+      count?.quiet(Number(now.size));
+      requireSound(at, "This backup is damaged: its database is not sound.");
+      checked?.add(SOUND, sha256, at, now, since);
+    }
+    // Always, because it costs little and the copy may have been prepared by an older version.
+    requireOwnFiles(at);
   }
+  checked?.write();
   return manifest;
 }
 

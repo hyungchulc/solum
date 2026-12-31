@@ -134,7 +134,7 @@ approval and is not asked about here. What was refused before, such as any other
 refused as before, and nobody is asked.
 
 - **The agent** gets `isError: true` with `status: "waiting"`: nothing was changed, the user has been asked, and until when it
-  waits. The same call again asks nothing new and hears what became of it: `waiting`, `doing`, `refused`, `unclear` or `done`.
+  waits. The same call again asks nothing new and hears what became of it: `waiting`, `doing`, `refused`, `unclear`, `done` or `expired`.
 - **The user** sees it in Connections, in Security and as a notice: the way that the agent came, what it calls itself, and the
   whole record, the job with its name and description, or each setting with its old and new value. The answers are Allow once and Do
   not allow. The steps of a job are not listed there.
@@ -157,13 +157,25 @@ refused as before, and nobody is asked.
 - **A record that was made can be taken back.** The question is its receipt, in the history of the record. Connections and Security show
   what agents have added in the last day with Undo, and the history of the record has it after that too. See
   [security](security.md#changes-by-the-assistant-and-by-agents). A setting and a run of a job have no Undo.
-- **Limits:** a question runs out after an hour. 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
+- **When nobody answers in time**, the question has ended for good: no yes counts for it, also not from a card that is still open, and
+  setting the clock back brings nothing back. For a day it is listed under **Not answered in time**, with who asked, when, and what it was about
+  (the kind and the title of a record, the job, or the names of the settings). A title is without what looks like a key, and cut after 80
+  characters. The rest of the content is gone from then on. The day begins when Solum notices that the time is over, so what ended while it
+  was closed is still seen. The agent hears `expired` once, with the advice to ask again if it still matters or to tell the user in its own
+  chat. The same call after that is a new question, and the old one leaves the list. **Let it ask again** takes it off the list at once and
+  lets the next call be a new question without `expired` first. It allows nothing. Of one name the 5 newest are shown, 20 in all, and the
+  others are counted. The notice is one for all of them, and is new again only when another one ends.
+- **How long a question waits** is a setting under Privacy & Security (`privacy.agentAskWait`): an hour, until nine in the evening by the
+  clock that the jobs go by, or a day. With the evening it is never less than an hour, and an hour from nine to midnight. It counts for
+  questions that come after the change. Agents cannot change it, and after a restore the shorter time of both counts.
+- **Limits:** 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
   20,000 characters. An agent over the limit hears that nothing waits.
-- **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, a start of
-  solumd, which another workspace needs too, and a restore, which also ends what is unclear. Without a running solumd, `solum-mcp`
-  says that nobody can be asked, and keeps nothing.
-- **What is kept:** the content only until it is made or refused. After that the id of what was made, and of an unclear job its id. The
-  table `agent_asks` is in no export, and a restore empties it. A backup that is made while something waits has it.
+- **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, and a
+  restore, which also ends what is unclear and what is listed as not answered. A start of solumd ends nothing: what waits is there again with
+  the same content and the same time, and the yes is compared as always. Without a running solumd, `solum-mcp`
+  says that nobody can be asked, keeps nothing new, and does not use up the one `expired`.
+- **What is kept:** the content only until it is made or refused. After that the id of what was made, and of an unclear job its id. Of one that nobody
+  answered, see above. The table `agent_asks` is in no export and not synced, and a restore empties it. A backup that is made while something waits has it.
 - **In the log:** the yes or no of the user with the way in, the name and the kind of change, and each use. Never the content. A
   question that waits or runs out is not in it.
 
@@ -227,7 +239,12 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
     read, `memory_search` passes an `only` filter for it, `resources/list` paginates over the visible pages only, and
     `resources/read` / `memory_read` are refused with the store's reason. A `tags` scope reads the page to see its
     YAML front matter `tags:` (a page without one has no tags) and then decides; hits, timeline entries, resources and
-    list changes are filtered the same way. `subscriptions/listen` requires the same active grant: only subscribed
+    list changes are filtered the same way. The filter always comes before a limit: a search goes on until the limit is
+    reached or no hits are left, and `memory_timeline` with a `limit` gives the newest entries of what the agent may see,
+    with a `note` when there are older ones (`keep: "oldest"` gives the oldest). A connected Agent Memory Forest ranks
+    over all of its pages, so `memory_search` with a `folders` scope is refused there with words that say so and what to
+    do instead, never with an empty list. No answer says how many pages were left out or what they are called.
+    `subscriptions/listen` requires the same active grant: only subscribed
     URIs inside the scope are acknowledged, a `folders` scope hears `resources/list_changed` only when a page of its
     folders changes (a `tags` scope hears no list change, because that would need every page read on each look), and
     a closed grant or a new or changed grant ends the stream with `notifications/cancelled` ("revoked", "switched off",
@@ -454,7 +471,10 @@ and are served at `/api/layouts/sidebar` and `/api/layouts/dashboard` (`packages
 routes in `app.ts`): `GET` returns the stored layout restored safely with `usedDefault`, `repaired`, `ignored` and
 `updatedAt`; `PUT` validates it strictly and refuses with 400 a wrong shape or version or a layout that removes a
 protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card — hiding either is kept
-and accepted; `DELETE` removes the stored row so the default applies again. Slice 3 adds:
+and accepted; `DELETE` removes the stored row so the default applies again. The desktop app arranges the sidebar in
+Settings → Appearance and the dashboard under **Arrange the first screen**, both with `PUT`. It never removes a
+dashboard card, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
+(`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). Slice 3 adds:
 
 - `GET /api/layouts/presets` (`packages/core/src/settings/layoutPresets.ts`): read-only. Every built-in preset of
   both kinds — `default`, `minimal` (sidebar: only Home, Connections and Security; dashboard: the live-activity card

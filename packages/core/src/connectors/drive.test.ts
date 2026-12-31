@@ -27,7 +27,7 @@ const file = (id: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: DriveReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const driveRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/drive"));
 
 async function connect(): Promise<void> {
@@ -78,8 +78,8 @@ describe("Drive reading before it is connected", () => {
     const connected = google.store.service("google", "drive")!;
     expect(connected).toMatchObject({ state: "authenticated", enabled: { read: true, write: false, send: false } });
     expect(connected.scopes).toEqual([DRIVE_FILE]);
-    expect(tokensOf()!.scopes).toContain(DRIVE_FILE);
-    expect(tokensOf()!.scopes).not.toContain("https://www.googleapis.com/auth/drive.readonly");
+    expect((await tokensOf())!.scopes).toContain(DRIVE_FILE);
+    expect((await tokensOf())!.scopes).not.toContain("https://www.googleapis.com/auth/drive.readonly");
 
     google.store.setEnabled("google", "drive", "read", false);
     await expect(reader.listFiles()).rejects.toBeInstanceOf(DriveError);
@@ -135,7 +135,7 @@ describe("Drive reading", () => {
     expect(call.url.searchParams.get("fields")).toContain("nextPageToken, files(");
     expect(call.url.searchParams.get("fields")).toContain("id,name,mimeType");
     expect(call.url.searchParams.get("fields")).not.toContain("description");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     expect(google.store.service("google", "drive")?.state).toBe("connected");
     expect(google.store.account("google")?.state).toBe("connected");
@@ -198,7 +198,7 @@ describe("Drive reading", () => {
     expect(byDefault.truncated).toBe(true);
     const exported = driveRequests().find((request) => request.url.pathname === "/drive/v3/files/doc1/export")!;
     expect(exported.url.searchParams.get("mimeType")).toBe("text/plain");
-    expect(exported.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(exported.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const cut = await reader.readTextExport("doc1", { maxChars: 50 });
     expect(cut.text).toBe(docText.slice(0, 50));
@@ -360,20 +360,20 @@ describe("Drive errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on("/drive/v3/files", (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: { files: [] } };
     });
     expect(await reader.listFiles()).toMatchObject({ files: [] });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "drive")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.listFiles()).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "drive")?.state).toBe("needs_reauth");
   });

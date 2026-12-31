@@ -555,6 +555,23 @@ export function removeDashboardCard(layout: DashboardLayout, cardId: string): Da
   return readDashboardLayout(current);
 }
 
+/**
+ * A layout that has a card of every kind, because a person hides a card and never removes one: a kind that a layout does not have is
+ * one that a later version brought. It goes where it stands by default, ahead of the first card that comes later there. A layout with
+ * nothing but live activity (the `minimal` preset) leaves the others out on purpose, so they come hidden. A full layout stays as it is.
+ */
+export function completeDashboardLayout(layout: DashboardLayout): DashboardLayout {
+  const current = readDashboardLayout(layout);
+  const hidden = current.cards.every(isDashboardAnchorCard);
+  for (const [mine, kind] of DEFAULT_CARD_ORDER.entries()) {
+    if (current.cards.length >= DASHBOARD_LIMITS.cards || current.cards.some((card) => card.kind === kind)) continue;
+    const at = current.cards.findIndex((card) => DEFAULT_CARD_ORDER.indexOf(card.kind) > mine);
+    const id = derivedCardId(kind, new Set(current.cards.map((card) => card.id)));
+    current.cards.splice(at === -1 ? current.cards.length : at, 0, { id, kind, ...(hidden && { hidden }) });
+  }
+  return readDashboardLayout(current);
+}
+
 /** Shows or hides a card. Hiding keeps the card in the layout, and the live-activity card may be hidden too. */
 export function setDashboardCardHidden(layout: DashboardLayout, cardId: string, hidden: boolean): DashboardLayout {
   if (typeof hidden !== "boolean") throw new TypeError("hidden must be true or false.");

@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { addColumn, type OneDb, type UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { causeOf, Outages } from "../connectors/outages.js";
 import { isIncognito } from "../incognito/session.js";
 import { DueReminders } from "../reminders/due.js";
 import { Credentials } from "../security/credentials.js";
+import { lockedAs } from "../security/passwordGate.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
@@ -105,8 +107,11 @@ export interface CalendarInfo extends EventWritingInfo {
 export interface UnreadName { title?: string; date?: string }
 export interface CalendarAccountInfo {
   id: string; kind: CalendarKind; name: string; host: string; username?: string; enabled: boolean; lastOk?: string; nextAt?: string;
-  problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean };
+  /** `signIn`: only the user can go on, such as with another password. `locked`: the keychain did not give out the password. */
+  problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean; locked?: boolean };
   running: boolean;
+  /** Since when it has stopped, once that is told. What was read of it before can be out of date. */
+  stopped?: string;
   /** Each is only read until the user allows more. */
   calendars: CalendarInfo[];
   /** Its lists of tasks, which can be written to as well. */
@@ -132,15 +137,19 @@ export class Calendars {
   private readonly trash: RecordTrash;
   private readonly taskLists: TaskLists;
   private readonly writing: EventWriting;
+  private readonly outages: Outages;
   private readonly due: DueReminders;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
+  /** One after the other, so that the same calendar is not connected twice while the keychain is asked. */
+  private adding: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly db: OneDb, private readonly rules: () => ExclusionRules, private readonly options: { now?: () => Date; zone?: string; lookup?: Lookup } = {}) {
     db.sqlite.exec(TABLES);
     addColumn(db, "calendar_files", "unread_names", "TEXT");
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
+    this.outages = new Outages(db, () => this.now().getTime());
     const about = { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR };
     this.due = new DueReminders(db);
     this.taskLists = new TaskLists(db, this.trash, rules, about);
@@ -158,9 +167,11 @@ export class Calendars {
       (SELECT COALESCE(SUM(unread), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS unread,
       (SELECT COALESCE(SUM(withheld), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS withheld
       FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`), names = sqlite.prepare("SELECT unread_names FROM calendar_files WHERE calendar_id = ? AND unread_names IS NOT NULL ORDER BY href LIMIT ?");
+    const stopped = new Map(this.outages.list().filter(({ source }) => source === "calendar").map(({ account, since }) => [account, since]));
     return (sqlite.prepare("SELECT * FROM calendar_accounts ORDER BY created_at, id").all() as Row[]).map((row) => ({
       id: row.id as string, kind: row.kind as CalendarKind, name: row.name as string, host: row.host as string, enabled: !!row.enabled, running: this.running.has(row.id as string),
       ...(row.username && { username: row.username as string }), ...(row.last_ok && { lastOk: row.last_ok as string }), ...(row.next_at && { nextAt: row.next_at as string }),
+      ...(stopped.has(row.id as string) && { stopped: stopped.get(row.id as string)! }),
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
@@ -176,24 +187,26 @@ export class Calendars {
   /** Asks the address once. Nothing is saved when that fails. A subscription is one calendar. Of an account, the user chooses, and none is chosen at first. */
   async add(wanted: NewCalendarAccount, signal: AbortSignal): Promise<CalendarAccountInfo> {
     const username = wanted.username?.trim() || undefined, met = await this.meet(wanted.kind, wanted.address, username, wanted.password, signal), { host } = new URL(met.secret.url);
-    const same = (this.db.sqlite.prepare("SELECT * FROM calendar_accounts WHERE kind = ?").all(wanted.kind) as Row[]).some((row) => {
-      const known = this.secretOf(row);
-      return row.kind === "ics" ? known?.url === met.secret.url : row.host === host && row.username === username;
-    });
-    if (same) throw told(TypeError, "This calendar is connected already.");
     const id = randomUUID(), file = `calendar-${randomUUID()}`;
-    this.credentials.removeUnused((this.db.sqlite.prepare("SELECT secret_file FROM calendar_accounts").all() as Row[]).map((row) => row.secret_file as string));
-    this.credentials.add(file, JSON.stringify(met.secret));
-    try {
-      this.db.transaction(() => {
-        this.db.sqlite.prepare("INSERT INTO calendar_accounts (id, kind, name, host, username, secret_file, enabled, created_at, next_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
-          .run(id, wanted.kind, wanted.name?.trim().slice(0, 80) || met.name || host, host, username ?? null, file, this.now().toISOString(), this.later(0));
-        this.keepCalendars(id, met.calendars, wanted.kind === "ics");
-      });
-    } catch (error) {
-      this.credentials.delete(file);
-      throw error;
-    }
+    const mine = this.adding.then(async () => {
+      for (const row of this.db.sqlite.prepare("SELECT * FROM calendar_accounts WHERE kind = ?").all(wanted.kind) as Row[]) {
+        if (row.kind === "ics" ? (await this.secretOf(row, signal))?.url === met.secret.url : row.host === host && row.username === username) throw told(TypeError, "This calendar is connected already.");
+      }
+      await this.credentials.removeUnused((this.db.sqlite.prepare("SELECT secret_file FROM calendar_accounts").all() as Row[]).map((row) => row.secret_file as string));
+      await this.credentials.add(file, JSON.stringify(met.secret));
+      try {
+        this.db.transaction(() => {
+          this.db.sqlite.prepare("INSERT INTO calendar_accounts (id, kind, name, host, username, secret_file, enabled, created_at, next_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
+            .run(id, wanted.kind, wanted.name?.trim().slice(0, 80) || met.name || host, host, username ?? null, file, this.now().toISOString(), this.later(0));
+          this.keepCalendars(id, met.calendars, wanted.kind === "ics");
+        });
+      } catch (error) {
+        await this.credentials.forget(file);
+        throw error;
+      }
+    });
+    this.adding = mine.catch(() => {});
+    await mine;
     if (wanted.kind === "ics") void this.sync(id);
     return this.get(id)!;
   }
@@ -226,13 +239,14 @@ export class Calendars {
 
   private feedAt(url: URL) { return new IcsFeed(url, () => this.now().getTime() - BACK); }
 
-  private secretOf(row: Row): Secret | undefined {
-    const text = this.credentials.get(row.secret_file as string);
+  private async secretOf(row: Row, signal?: AbortSignal): Promise<Secret | undefined> {
+    const text = await this.credentials.get(row.secret_file as string, signal);
     return text === undefined ? undefined : JSON.parse(text) as Secret;
   }
 
-  private providerOf(row: Row): CalendarProvider {
-    const secret = this.secretOf(row);
+  private async providerOf(row: Row, signal?: AbortSignal): Promise<CalendarProvider> {
+    // Not one that wants the person: the password is there, and this goes on by itself when the keychain is open.
+    const secret = await this.secretOf(row, signal).catch((error: unknown) => { throw lockedAs(error, (key) => Object.assign(told(CalendarError, key), { locked: true as const })); });
     if (!secret) {
       const error = told(CalendarError, row.kind === "ics" ? "The address of this calendar is not on this computer, such as after a backup was restored. Enter it again." : "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.");
       error.signIn = true;
@@ -245,16 +259,16 @@ export class Calendars {
   async renew(id: string, { address, password }: { address?: string; password?: string }, signal: AbortSignal): Promise<CalendarAccountInfo | null> {
     const row = this.row(id);
     if (!row) return null;
-    const known = row.kind === "caldav" ? this.secretOf(row)?.url ?? `https://${row.host as string}` : address;
+    const known = row.kind === "caldav" ? (await this.secretOf(row, signal))?.url ?? `https://${row.host as string}` : address;
     if (!known) throw told(TypeError, "Write the address of the calendar, such as https://example.com/calendar.ics.");
     const met = await this.meet(row.kind as CalendarKind, known, row.username as string ?? undefined, password, signal), file = `calendar-${randomUUID()}`;
-    this.credentials.add(file, JSON.stringify(met.secret));
+    await this.credentials.add(file, JSON.stringify(met.secret));
     const saved = this.db.transaction(() => {
       const { changes } = this.db.sqlite.prepare("UPDATE calendar_accounts SET secret_file = ?, host = ?, tries = 0, problem = NULL, next_at = ? WHERE id = ? AND secret_file = ?").run(file, new URL(met.secret.url).host, this.later(0), id, row.secret_file!);
-      if (changes) this.keepCalendars(id, met.calendars);
+      if (changes) { this.keepCalendars(id, met.calendars); this.outages.end("calendar", id); }
       return !!changes;
     });
-    this.credentials.delete(saved ? row.secret_file as string : file);
+    await this.credentials.forget(saved ? row.secret_file as string : file);
     if (!saved) throw told(Error, "Stale choice: this calendar was changed elsewhere. Look at it again.");
     // What runs has begun with the old one.
     await this.halt(id);
@@ -267,7 +281,7 @@ export class Calendars {
     const row = this.row(id);
     if (!row) return null;
     if (row.kind === "caldav") {
-      const found = await this.providerOf(row).calendars(signal);
+      const found = await (await this.providerOf(row, signal)).calendars(signal);
       this.db.transaction(() => { if (this.row(id)?.secret_file === row.secret_file) this.keepCalendars(id, found); });
     }
     return this.get(id);
@@ -329,7 +343,7 @@ export class Calendars {
       this.taskLists.releaseAccount(id);
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
-    this.credentials.delete(row.secret_file as string);
+    await this.credentials.forget(row.secret_file as string);
     return true;
   }
 
@@ -337,6 +351,12 @@ export class Calendars {
   runDue(): Promise<unknown> {
     const due = this.closed || isIncognito(this.db) ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND next_at <= ?").all(this.now().toISOString()) as Row[];
     return Promise.all(due.map(({ id }) => this.sync(id as string)));
+  }
+
+  /** The keychain is open again. */
+  unlocked(): Promise<unknown> {
+    this.db.sqlite.prepare("UPDATE calendar_accounts SET next_at = ? WHERE enabled = 1 AND json_extract(problem, '$.locked')").run(this.later(0));
+    return this.runDue();
   }
 
   /** Never fails: how it went is in the account. One that runs already is the one. */
@@ -374,7 +394,7 @@ export class Calendars {
     };
     let problem: unknown;
     try {
-      const provider = this.providerOf(row), check = () => { if (signal.aborted || !sqlite.prepare("SELECT 1 FROM calendar_accounts WHERE id = ? AND enabled AND secret_file = ?").get(id, row.secret_file!)) throw new Ended(); };
+      const provider = await this.providerOf(row, signal), check = () => { if (signal.aborted || !sqlite.prepare("SELECT 1 FROM calendar_accounts WHERE id = ? AND enabled AND secret_file = ?").get(id, row.secret_file!)) throw new Ended(); };
       for (const calendar of sqlite.prepare("SELECT * FROM calendars WHERE account_id = ? AND chosen = 1 ORDER BY id").all(id) as Row[]) {
         // One calendar that is not there any more does not keep the others from being read.
         try {
@@ -399,9 +419,12 @@ export class Calendars {
       if (signal.aborted || error instanceof Ended) return;
       problem = error;
     }
-    if (!problem) return end(0, this.later(EVERY_MS), null);
-    const tries = Number(row.tries) + 1, { signIn, waitMs = 0 } = problem as CalendarError, error = (problem as Error).message, errorText = textOf(problem);
-    end(tries, signIn ? null : this.later(Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(tries - 1, 10), LONGEST_WAIT_MS))), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }) });
+    if (!problem) { this.outages.works("calendar", id); return end(0, this.later(EVERY_MS), null); }
+    const { signIn, locked, waitMs = 0 } = problem as CalendarError, tries = Number(row.tries) + Number(!locked), error = (problem as Error).message, errorText = textOf(problem);
+    const againMs = Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(Math.max(tries - 1, 0), 10), LONGEST_WAIT_MS));
+    // Nobody has asked the calendar, and the notice of the keychain says it already.
+    if (!locked) this.outages.stopped("calendar", id, causeOf(problem), againMs);
+    end(tries, signIn ? null : this.later(againMs), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }), ...(locked && { locked }) });
   }
 
   /** False when so much is missing at once that nothing goes on before the user has said what to do. */

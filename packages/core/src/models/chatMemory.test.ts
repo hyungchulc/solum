@@ -25,9 +25,9 @@ describe("Home memory source snapshot",()=>{
   f.hub.changes++;
   expect(got?.current()).toBe(false);
  });
- it("reads only bounded neighboring lines of a returned source and rejects stale or foreign pages",async()=>{
+ it("reads only bounded neighboring lines of a returned source and nothing of another memory or of a page that is gone",async()=>{
   const f=fixture([hit("05-daily/2031-04-15.md",{layer:"daily",line:1}),hit("04-stm/decoy.md")]);
-  const snapshot=await snapshotChatMemory(f.typed,"Fixture",()=>false,"daily");
+  const snapshot=await snapshotChatMemory(f.typed,"Fixture",()=>false,{layer:"daily"});
   expect(f.search).toHaveBeenCalledExactlyOnceWith("Fixture",{limit:5,layer:"daily"});
   expect(snapshot?.citations).toHaveLength(1);
   const source=snapshot!.citations[0]!;
@@ -35,12 +35,17 @@ describe("Home memory source snapshot",()=>{
   expect(f.read).not.toHaveBeenCalled();
   expect(await snapshot!.readSource(source)).toEqual({startLine:1,endLine:3,text:"# Fixture\n\nActual local memory sentence."});
   expect(f.read).toHaveBeenCalledExactlyOnceWith("05-daily/2031-04-15.md",1,10);
+  // Another page of the memory can have changed since. That is no reason not to read this one.
   f.read.mockResolvedValueOnce({path:source.path,content:"new",revision:"2",totalLines:1});
-  await expect(snapshot!.readSource(source)).rejects.toBeInstanceOf(ChatMemoryChanged);
+  expect(await snapshot!.readSource(source)).toEqual({startLine:1,endLine:1,text:"new"});
+  f.read.mockRejectedValueOnce(Object.assign(new Error("gone"),{code:"ENOENT"}));
+  expect(await snapshot!.readSource(source)).toBeUndefined();
+  f.read.mockResolvedValueOnce({path:"04-stm/decoy.md",content:"other",revision:"1",totalLines:1});
+  await expect(snapshot!.readSource(source)).rejects.toThrow("another page");
   f.hub.changes++;
   await expect(snapshot!.readSource(source)).rejects.toBeInstanceOf(ChatMemoryChanged);
  });
- it("never runs unapproved custom adapter; detects registration or revision replacement",async()=>{
+ it("never runs unapproved custom adapter; detects another registration, and goes on when only a page has changed",async()=>{
   const custom=fixture([], "custom:dummy");
   expect(await snapshotChatMemory(custom.typed,"fixture",()=>false)).toBeUndefined();
   expect(custom.status).not.toHaveBeenCalled();
@@ -50,7 +55,10 @@ describe("Home memory source snapshot",()=>{
   await expect(snapshotChatMemory(f.typed,"fixture",()=>false)).rejects.toBeInstanceOf(ChatMemoryChanged);
   const changed=fixture([hit("04-stm/note.md")]);
   changed.status.mockResolvedValueOnce({kind:"memory-forest",currentRevision:"1"}).mockResolvedValueOnce({kind:"memory-forest",currentRevision:"2"});
-  await expect(snapshotChatMemory(changed.typed,"fixture",()=>false)).rejects.toBeInstanceOf(ChatMemoryChanged);
+  expect((await snapshotChatMemory(changed.typed,"fixture",()=>false))?.hits).toHaveLength(1);
+  // A search that fails while the memory is switched is the switch.
+  f.search.mockImplementationOnce(async()=>{f.hub.changes++;throw new Error("closed")});
+  await expect(snapshotChatMemory(f.typed,"fixture",()=>false)).rejects.toBeInstanceOf(ChatMemoryChanged);
  });
  it("validates saved metadata and refuses foreign/malformed refs",()=>{
   const first={system:"memory-forest",instance,path:"04-stm/note.md",line:3,title:"Fixture"};

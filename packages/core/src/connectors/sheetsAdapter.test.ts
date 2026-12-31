@@ -20,7 +20,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const sheetsRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/sheets/"));
 
 async function connectSheets(): Promise<void> {
@@ -197,7 +197,7 @@ describe("connection broker Sheets reads and audit (#521)", () => {
       tabs: [expect.objectContaining({ sheetId: 0, title: "Secret Tab", rowCount: 500, columnCount: 9, provenance: "sheets" })],
     });
     const metaCall = sheetsRequests().find((request) => request.url.pathname === "/sheets/v4/spreadsheets/ss1")!;
-    expect(metaCall.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(metaCall.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const range = await broker.connectionsCall(call({ capability: undefined, action: "readRange", input: { spreadsheetId: "ss1", range: "Secret Tab!A1:B2", maxRows: 1, maxCols: 1, maxChars: 12 } }));
     expect(range.allowed).toBe(true);
@@ -225,7 +225,7 @@ describe("connection broker Sheets reads and audit (#521)", () => {
     const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_grants").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["CELL-SECRET-7c1e", "Private Budget", "Secret Tab", "another cell", "attacker@example.com", "owner@example.com", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET]) {
       expect(stored).not.toContain(secret);
     }
@@ -242,6 +242,6 @@ describe("connection broker Sheets reads and audit (#521)", () => {
     expect(pickle.available).toEqual([expect.objectContaining({ serviceId: "sheets", capabilities: ["read"], scopes: [SHEETS_READONLY_SCOPE] })]);
     const everything = JSON.stringify(pickle);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
+    expect(everything).not.toContain((await tokensOf())!.access);
   });
 });

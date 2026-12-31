@@ -132,8 +132,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
+| GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
+| POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
+| POST | `/api/passwords/try-again` | yes | write | no secrets | #749 | Asks the keychain once more after it was locked or nobody had answered it, and waits for that, up to a minute. `{ answered }` and the notices. What had waited goes on when it has answered |
 | POST | `/api/notices/claim` | — | write | — | #735 | Asks whether this window is the one to show a message about what is due. Yes once for each |
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
@@ -152,7 +155,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
 | POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
 | POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
-| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
+| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes of Claude Code, Codex, Grok, Antigravity and Cursor) and lets a whole reading with room end a limit; `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
@@ -270,12 +273,16 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
-| POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
+| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
+| PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
+| DELETE | `/api/home/next/:id` | yes | write | — | #717 | Takes a message that waits back, and answers with it. 409 when it has gone out |
+| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
+| GET | `/api/home/live` | yes | read | — | #718 | The text of the running answer up to now, as `{ turn, at, partial, doing?, ended }`. Waits up to 20 seconds until `at` is larger than `after` (`?turn=<active id>&after=<n>`); `partial` is always the whole text. A turn that is over answers at once with `ended: true`. It writes nothing and opens nothing |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
@@ -348,6 +355,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`) |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
 | POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
+| GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |
+| GET | `/api/memory/versions/one` | yes | read | — | #744 | One change: the text before it, what was different, and the page now (`revision`) |
+| POST | `/api/memory/versions/put-back` | — | write | — | #744 | Gives a page the text from before a change. 409 with the page as it is now when that has changed and `seen` does not fit |
+| GET | `/api/memory/versions/forget` | yes | read | — | #744 | What removing earlier versions for good would take, of one page or all, with a `digest` |
+| POST | `/api/memory/versions/forget` | — | write | — | #744 | Removes exactly that for good, 409 otherwise |
+| GET | `/api/memory/pages/deleted` | yes | read | — | #744 | Deleted pages of the memory in use |
+| POST | `/api/memory/pages/delete` | — | write | — | #744 | Moves a page to the trash of its memory, when it is still the one that was `seen` |
 | GET | `/api/forest` | yes | read | — | — | Memory Forest status |
 | POST | `/api/forest/preview` | yes | read | — | — | Previews setting up a Memory Forest |
 | POST | `/api/forest/setup` | yes | write | — | — | Sets up the Memory Forest |
@@ -439,6 +453,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 
 ### 3.10 App plugins, devices & agent inbox (23)
 
+What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
+[devices.md](devices.md#protocol).
+
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
@@ -448,11 +465,14 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
-| GET | `/api/devices` | — | read | — | — | Paired devices, waiting requests, door state, code expiry |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`) and since when, waiting requests, `wishes` for more rights, door state, code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (enabled, port, address) |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
-| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
+| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
+| POST | `/api/devices/wishes/:id` | — | write | — | — | Allows a paired device what this one question is about, or a part of it (`may`) |
+| DELETE | `/api/devices/wishes/:id` | — | write | — | — | Refuses that |
+| PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
 | GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
@@ -469,7 +489,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/connectors` | — | read* | ⚠ account | **#521** · #548 | Connector catalog with every service's state, granted scopes and enabled capabilities, the saved Google OAuth client (`clientId`, `hasClientSecret` — never the secret) and the account row. **The account row carries the Google address in `account.account`** — for a masked label use `/api/connectors/google/status` |
+| GET | `/api/connectors` | — | read* | ⚠ account | **#521** · #548 | Connector catalog with every service's state, granted scopes and enabled capabilities, the saved Google OAuth client (`configured`; `clientId` and `hasClientSecret` only once something has needed the client since Solum started — never the secret) and the account row. **The account row carries the Google address in `account.account`** — for a masked label use `/api/connectors/google/status` |
 | PUT | `/api/connectors/google/client` | — | write | no secrets | **#521** · #548 | Saves the user's own Google OAuth Desktop client `{ clientId, clientSecret? }` in `Credentials` (keychain); a different client disconnects the old one first. Returns `client` + catalog; never the secret |
 | POST | `/api/connectors/google/connect` | — | write | no secrets | **#521** · #548 | Starts connecting a service (or one more capability): `{ serviceId, capabilities? }` (default `["read"]`); answers `signIn` (consent URL to open) + catalog. 409 until a client is saved |
 | POST | `/api/connectors/google/disconnect` | — | write | no secrets | **#521** · #548 | Disconnects the Google account: deletes tokens here first, asks Google to revoke; `{ revoked, … }` |
@@ -547,6 +567,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
 | PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
 | DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |
+| GET | `/api/retrieval-questions` | — | read | — | #743 | What Retrieval Eval asks the memory in use: each question with its page, who wrote it, where the page came last (`rank`, 0 for not found) or why it was left out |
+| DELETE | `/api/retrieval-questions/:id` | — | write | — | #743 | Deletes a question that a model wrote; 404 for one of a saved case, which goes with the case |
+| GET | `/api/rated-answers/:id/sources` | — | read | — | #743 | What a case of this rated answer can have to cite: `{ model, records }`, the records by title |
 | GET | `/api/scheduler/:id/runs` | — | read | — | — | Runs of a job |
 | GET | `/api/scheduler/:id/runs/:run` | — | read | — | — | One run's detail |
 | GET | `/api/scheduler/:id/pipeline` | — | read | — | — | Pipeline view of a job |
@@ -560,9 +583,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
-| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, and as `made` what agents have added in the last day, with their receipts |
+| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, as `expired` the newest that nobody answered in time (`moreExpired` counts the others), and as `made` what agents have added in the last day, with their receipts |
 | POST | `/api/agent-asks/:id` | yes | write | — | — | Answers an agent's change question |
-| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask |
+| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask that is unclear, or one that nobody answered in time. The same call is a new question then; it allows nothing |
 | GET | `/api/sent` | — | read | — | — | "What leaves your computer" log (`before`, `limit` ≤ 200) |
 | GET | `/api/sent/export` | — | read | ⚠ sent text | — | Exports the sent log (`format=json\|csv`), including kept text |
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |

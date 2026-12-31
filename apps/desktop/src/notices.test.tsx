@@ -5,10 +5,11 @@ import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { formatMoment, initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
+import { openedConnection } from './openedConnection'
 import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
-const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',run:'run-'+id,job,summary:'Out of reach'})
+const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',run:'run-'+id,job,summary:'Out of reach',since:at,runs:1})
 const proposal:Notice={id:'p',at,seen:false,kind:'proposal',system:'llm-wiki',title:'02-ltm/a.md',author:'claude'}
 const go=vi.fn()
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
@@ -33,6 +34,27 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
 })
 
+it('rings once for an outage, whatever is added to it, and says since when, for which jobs and what to do',async()=>{
+  const outage=(runs:number,more={}):Notice=>({id:'run:r1',at,seen:false,kind:'job_failed',run:'r'+runs,job,summary:'Claude: Not logged in',since:at,runs,signIn:['Claude'],...more})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={0} popups memory="llm-wiki" go={go}/>); await settle()
+  const popups:string[]=[]
+  for(let n=1;n<=10;n++){
+    get.mockResolvedValue({notices:[outage(n,n>7?{others:[{id:'backup',type:'backup',name:'Backup'}]}:{})],unchecked:[]})
+    rerender(<NoticeCenter fresh={n} popups memory="llm-wiki" go={go}/>); await settle()
+    popups.push(screen.getByRole('status').textContent!)
+    if(n===1)fireEvent.click(button('Close'))
+  }
+  expect(popups).toEqual([expect.stringMatching(/^Nightly failedSign in to Claude again.*Claude: Not logged in/),...Array(9).fill('')])
+  expect(native.mock.calls.filter(([hasNew])=>hasNew)).toHaveLength(1)
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^2 jobs failed10 failed runs since .*Sign in to Claude again, then it can go on at the next time\. Nightly, .+\. Claude: Not logged in/)
+  // Several jobs are in the list of the Scheduler.
+  fireEvent.click(button('Open Scheduler')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Scheduler')
+})
+
 it('says how a task in the background ended, and leads to its record',async()=>{
   const task=(outcome:'done'|'failed'|'unclear'):Notice=>({id:'task:'+outcome,at,seen:false,kind:'task_ended',recordId:'r-'+outcome,title:'Compare the offers',outcome})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
@@ -46,6 +68,10 @@ it('says how a task in the background ended, and leads to its record',async()=>{
   fireEvent.click(button('Notices, 3 new'))
   expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^A task is finishedCompare the offers/),expect.stringMatching(/^A task did not succeed/),
     expect.stringMatching(/^A task was cut off.*Solum does not start it again by itself/)])
+  // When Solum itself had stopped, it says that and not only that nobody knows.
+  get.mockResolvedValue({notices:[task('done'),task('failed'),{...task('unclear'),kind:'task_ended',cutOff:true} as Notice],unchecked:[]})
+  rerender(<NoticeCenter fresh={4} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getAllByRole('listitem')[2]!.textContent).toMatch(/^A task was cut offCompare the offers · Solum stopped while it ran\. It may have done a part of its work\./)
   fireEvent.click(screen.getAllByRole('button',{name:'Open the record'})[1]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })
@@ -67,6 +93,29 @@ it('says what is gone when the list of a memory was damaged, and where the old o
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
+})
+
+it('says which connection has stopped, since when and what is missing, and leads to its card without a word of it to the system',async()=>{
+  const since='2026-12-28T00:00:00Z', stopped=(id:string,more:object)=>({id,at:since,since,seen:false,kind:'connection_stopped',account:id,...more}) as unknown as Notice
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  const list=[stopped('work',{source:'calendar',of:'calendar',name:'Work of Ann',cause:'sign_in',lastRead:'2026-12-27T09:00:00Z'}),stopped('bot',{source:'telegram',of:'messages',name:'Telegram',cause:'away'}),
+    stopped('g',{source:'google',of:'service',name:'Google Workspace',cause:'sign_in',parts:['Gmail','Google Calendar']}),stopped('m',{source:'mcp',of:'tools',name:'Team',cause:'sign_in'})]
+  get.mockResolvedValue({notices:list,unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  // The system hears that there is something new, and nothing else. The ids stay in this window, see nativeNotices.test.ts.
+  expect(native.mock.calls.at(-1)).toEqual([true,'en',expect.any(Function),['work','bot','g','m']])
+  fireEvent.click(button('Notices, 4 new'))
+  const [from,read]=[since,'2026-12-27T09:00:00Z'].map(time=>formatMoment('en',time))
+  expect(screen.getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,item.querySelector('p')!.textContent])).toEqual([
+    ['Work of Ann no longer lets Solum in',`Since ${from}. Only you can fix this. Nothing new has come in since ${read}, so what you see of it can be out of date.`],
+    ['Telegram is not working',`Since ${from}. Solum goes on trying. Messages there get no answer.`],
+    ['Google Workspace no longer lets Solum in',`Since ${from}. Only you can fix this. Out of reach now: Gmail, Google Calendar.`],
+    ['Team no longer lets Solum in',`Since ${from}. Only you can fix this. Its tools cannot be used until then.`]])
+  fireEvent.click(screen.getAllByRole('button',{name:'Open Connections'})[0]!); await settle()
+  expect([go.mock.calls,openedConnection.get()]).toEqual([[['Connections']],{source:'calendar',account:'work'}])
+  openedConnection.set(undefined)
 })
 
 it('says that a chat of a messenger has paused, and leads to its card',async()=>{
@@ -420,4 +469,45 @@ it('tells of new models by name, together when one check has found several, and 
   fireEvent.click(screen.getAllByRole('button',{name:'Look at them'})[0]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Models'); expect(see).toHaveBeenCalledExactlyOnceWith(['new-models:2'])
   expect([openedModels.take(),openedModels.take()]).toEqual([true,false])
+})
+
+it('asks the keychain again only for a press on Try again, says when it still gives no answer, and lets the notice go when it does',async()=>{
+  const locked:Notice={id:'passwords:1',at,seen:false,kind:'passwords_locked'}, text=/^Solum cannot read its saved passwordsThe keychain is locked, or the system is asking you in a window that may be behind this one\. What needs a password waits\. Everything else goes on\./
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'onTap')
+  let answer!:(list:NoticeList&{answered:boolean})=>void
+  const ask=vi.spyOn(api,'askKeychainAgain').mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[locked],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  get.mockResolvedValue({notices:[locked],unchecked:[]}); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('status').textContent).toMatch(text)
+  // A tap on the message of the system only shows it.
+  act(()=>native.mock.calls[0]![0](['passwords:1'])); await settle()
+  expect([ask.mock.calls.length,screen.getByRole('listitem').textContent]).toEqual([0,expect.stringMatching(text)])
+  fireEvent.click(button('Try again')); await settle()
+  expect((button('Try again') as HTMLButtonElement).disabled).toBe(true)
+  await act(async()=>answer({answered:false,notices:[locked],unchecked:[]}))
+  expect(screen.getByRole('alert').textContent).toBe('There is still no answer, so nothing has changed. Unlock the keychain and try again.')
+  fireEvent.click(button('Try again')); await settle()
+  await act(async()=>answer({answered:true,notices:[],unchecked:[]}))
+  expect([screen.queryByRole('alert'),screen.queryByRole('listitem'),ask.mock.calls.length]).toEqual([null,null,2])
+  expect(go).not.toHaveBeenCalled()
+  // Windows has no keychain to unlock.
+  get.mockResolvedValue({notices:[{...locked,id:'passwords:2',windows:true}],unchecked:[]}); rerender(<NoticeCenter fresh={3} popups={false} memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('listitem').textContent).toMatch(/Windows does not hand them over now\./)
+})
+
+it('says how full the disk is and what has stopped, with what Solum uses only once it is looked at',async()=>{
+  const disk=(paused:boolean):Notice=>({id:'disk:'+paused,at,seen:false,kind:'disk_space',paused,freeBytes:paused?1_000_000_000:8_000_000_000})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[disk(false)],unchecked:[]}), see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const use=vi.spyOn(api,'spaceUse').mockResolvedValue({uses:[{kind:'sound',bytes:41_000_000_000},{kind:'database',bytes:900_000_000}],room:{free:8_000_000_000,total:500_000_000_000}})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(use).not.toHaveBeenCalled()
+  get.mockResolvedValue({notices:[disk(true)],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('status').textContent).toMatch(/^The disk is almost full, so Solum has stopped what can wait1 GB are free\. No captures.*Chats and notes go on/)
+  fireEvent.click(button('Notices, 1 new')); await settle()
+  expect(within(screen.getByRole('list',{name:'What Solum uses, by kind'})).getAllByRole('listitem').map(item=>item.textContent)).toEqual(['Sound of meetings41 GB','Texts and the database900 MB'])
+  expect(screen.getByText(/Solum uses 41\.9 GB on this disk\. 8 GB are free\./)).toBeTruthy()
+  fireEvent.click(button('Open the settings for it')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Storage'); expect(see).toHaveBeenCalledExactlyOnceWith(['disk:true'])
 })

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createBackup, removeOldBackups } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -9,18 +9,22 @@ import { ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses, type PageChange, type PassSettings } from "../memory/forestPasses.js";
 import type { ForestPass } from "../memory/forestTools.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
-import { trustedWrite } from "../memory/memoryForest.js";
-import { runEvalCases } from "../models/answerEvalCases.js";
+import { forgetProposalTexts } from "../memory/forestProposals.js";
+import { dropOldVectors } from "../memory/vectors.js";
+import { trustedWrite, WELCOME_NOTE } from "../memory/memoryForest.js";
+import { runEvalCases, type AskLikeHome } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted } from "../models/routing.js";
 import { accountLabel } from "../models/aiAccounts.js";
-import type { SentPart } from "../models/sentLog.js";
+import { homePolicy } from "../models/homePolicy.js";
+import type { SentPart, SentUse } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
-import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
+import { inEnglish, told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
 import { dayIn } from "./cron.js";
+import { firstLineOf, pathsOf, readPageOf, retrievalLog, runRetrievalEval, type RetrievalRun } from "./retrievalEval.js";
 
 export type StepText = typeof STEP_TEXTS[number];
 export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
@@ -72,11 +76,14 @@ export interface StepCall {
   signal?: AbortSignal;
   /** Whether the job, or the step of a job, is still switched on. For work that is thrown away when it is not. */
   isOn(): boolean;
+  /** Answers a question as Home does, and saves nothing. Only the daemon has a Home. */
+  askLikeHome?: AskLikeHome;
   /** What a job of the user does in place of asking the prompt alone. */
   own?: (call: StepCall) => Promise<StepResult>;
   /** The step in its run, and what writes its end down before `run` returns. */
   run?: { runId: string; position: number };
-  done?: (result: StepResult) => void;
+  /** With `goesOn`, it is what there is up to now. */
+  done?: (result: StepResult, goesOn?: boolean) => void;
 }
 
 /** All that there is to know about a kind of step. The app describes a step by this alone. */
@@ -86,13 +93,15 @@ export interface StepInfo {
   does: StepText;
   reads: StepText[];
   writes: StepText[];
-  /** "local" is Solum Local, which is no model and sends nothing. */
-  model: "none" | "local" | "chosen";
+  /** "own" is what the user has picked for this kind of step elsewhere, and "chosen" what is picked in the step. */
+  model: "none" | "own" | "chosen";
   twice: boolean;
   /** Which pass of the routine of a forest it is. It needs a yes of its own. */
   pass?: ForestPass;
   /** It works with the memory in use. So that has to be in reach, and Solum has to be the one who keeps it. */
   memory: boolean;
+  /** It changes nothing in the memory, so it also runs with one that somebody else keeps. */
+  onlyReads?: true;
   /** It works on what this kind has brought earlier in the same run. */
   needs?: StepKind;
   /** It changes nothing after this kind. */
@@ -118,7 +127,7 @@ const plain = { model: "none", twice: false, memory: false } as const;
 /** `memory` is about the memory in use. These go by the forest that Solum is an agent of, and check for themselves who keeps it. */
 const forestPass = (pass: ForestPass) => ({
   ...plain, model: "chosen", pass, reads: ["The raw turns of every agent and the pages of the forest. They go to the model."], unset: "Skipped. Solum is not set up in a forest.",
-  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model" },
+  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model", daysLeft: "Days still to do" },
   run: async ({ db, pass: settings, signal, run, done }: StepCall) => new ForestPasses(db).pass({ pass, settings: settings!, signal, run, done }),
 }) satisfies Partial<StepDefinition>;
 
@@ -143,13 +152,13 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   old_trash: {
     ...plain, kind: "old_trash", title: "Empty the old trash",
-    does: "Deletes for good what has been in the trash for longer than the number of days you have set. Old captures in there go by the number of days for captures.",
-    reads: ["The trash", DAYS], writes: ["Deletes items of the trash and their files"],
-    removes: true, unset: NOT_SET, counts: { trashRemoved: "Deleted from the trash" }, run: async ({ db }) => oldTrash(db),
+    does: "Deletes for good what has been in the trash for longer than the number of days you have set, with deleted pages of the memory. Old captures in there go by the number of days for captures, and earlier versions of memory pages by their own.",
+    reads: ["The trash", DAYS], writes: ["Deletes items of the trash and their files", "Deletes earlier versions of memory pages"],
+    removes: true, unset: NOT_SET, counts: { trashRemoved: "Deleted from the trash", versionsRemoved: "Earlier versions of pages removed" }, run: ({ db, hub }) => oldTrash(db, hub),
   },
   collect_notes: {
     ...plain, memory: true, kind: "collect_notes", title: "Collect daily notes",
-    does: "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Steps after it work with these lines.",
+    does: "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Pages with text from your screen are left out. Steps after it work with these lines.",
     reads: ["Daily notes of the memory in use"], writes: ["Lines for later steps, only while this runs"],
     counts: { notesRead: "Daily notes", linesRead: "Lines read" }, run: collectNotes,
   },
@@ -161,19 +170,20 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   propose_highlights: {
     ...plain, memory: true, kind: "propose_highlights", title: "Propose highlights",
-    does: "Puts up to 30 of these lines on one page of highlights for the day. It is only a proposal, and you decide about it in Memory.",
+    does: "Puts up to 30 of these lines on one page of highlights, each with the note it is from, when no night has proposed them before and no page has them. While an earlier page still waits for you, they are added to it. It is only a proposal, and you decide about it in Memory. No model judges the lines.",
     reads: ["The lines from “Collect daily notes”"], writes: ["A proposal for one memory page"],
-    needs: "collect_notes", counts: { facts: "Highlights", proposalsCreated: "New proposals" }, run: proposeHighlights,
+    needs: "collect_notes", counts: { facts: "Highlights", proposalsCreated: "New proposals" }, run: (call) => proposeHighlights(call),
   },
   retrieval_eval: {
-    ...plain, memory: true, kind: "retrieval_eval", title: "Memory Retrieval Eval",
-    does: "Searches for up to 12 stored pages by words from each, and measures how often the right page comes first, in the first three and in the first five.",
-    reads: ["Pages of the memory in use"], writes: ["Only its scores, with the run"], job: "retrieval_eval",
-    counts: { top1Pct: "Top 1", top3Pct: "Top 3", hit5Pct: "Hit at 5", cases: "Queries" }, run: ({ hub }) => evaluate(hub, false),
+    ...plain, memory: true, onlyReads: true, model: "own", kind: "retrieval_eval", title: "Memory Retrieval Eval",
+    does: "Asks the memory the same questions in every run, and measures how often the page with the answer comes first, in the first three and in the first five. The questions are those of your saved cases that have to go by a page. A model that you pick for it under Retrieval Eval writes up to 12 more, once for each page, and gets the text of those pages for that.",
+    reads: ["Pages of the memory in use", "Your saved cases"], writes: ["Its questions, and where the right page came", "Only its scores, with the run"], job: "retrieval_eval",
+    unset: "Skipped. There are no questions yet. Pick who writes them under Retrieval Eval, or save a case that has to go by a page.",
+    counts: { top1Pct: "Top 1", top3Pct: "Top 3", hit5Pct: "Hit at 5", cases: "Queries", fromCases: "From your saved cases", otherLanguage: "In another language than the page", leftOut: "Questions left out" }, run: retrievalEval,
   },
   answer_eval: {
-    ...plain, memory: true, model: "local", kind: "answer_eval", title: "Answer & Provenance Eval",
-    does: "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it.",
+    ...plain, memory: true, onlyReads: true, model: "own", kind: "answer_eval", title: "Answer & Provenance Eval",
+    does: "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it and in the same way as Home, without saving a chat.",
     reads: ["Pages of the memory in use", "Your saved cases"], writes: ["Only its scores, with the run", "The result of each saved case"], job: "answer_eval",
     counts: { groundedPct: "Grounded answers", cases: "Answers", untrustedRejected: "Untrusted rejected", provenanceChecks: "Provenance checks", savedCases: "Saved cases", savedPassed: "Saved cases that passed", savedNotRun: "Saved cases without an answer" }, run: answerEval,
   },
@@ -191,12 +201,12 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   forest_daily: {
     ...forestPass("daily"), kind: "forest_daily", title: "Write the daily record of the forest", before: "forest_filing",
-    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
     writes: ["Pages of days in the forest"],
   },
   forest_filing: {
     ...forestPass("filing"), kind: "forest_filing", title: "File the daily record of the forest",
-    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
     writes: ["Pages about subjects in the forest"],
   },
   forest_upkeep: {
@@ -336,11 +346,36 @@ function oldSound(db: OneDb): StepResult | null {
 }
 
 /** By the days for the trash, and those for captures. Being in the trash does not keep a capture for longer. One scrub runs at the end of both. */
-function oldTrash(db: OneDb): StepResult | null {
-  const { dataRetentionDays, trashRetentionDays: days } = getSettings(db).advanced;
-  if (!days && !dataRetentionDays) return null;
-  const removed = new RecordTrash(db).purgeOldRetention(days, dataRetentionDays).removed;
-  return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
+async function oldTrash(db: OneDb, hub: MemoryHub): Promise<StepResult | null> {
+  const { dataRetentionDays, trashRetentionDays: days, versionRetentionDays: versionDays } = getSettings(db).advanced;
+  if (!days && !dataRetentionDays && !versionDays) return null;
+  const removed = days || dataRetentionDays ? new RecordTrash(db).purgeOldRetention(days, dataRetentionDays).removed : 0;
+  const { pages, versions } = days || versionDays ? await oldVersions(db, hub, versionDays, days) : { pages: 0, versions: 0 };
+  return {
+    summary: lines((days > 0 || dataRetentionDays > 0) && `Removed ${removed} records from the trash.`, pages && `Removed ${pages} deleted memory pages.`, (versions > 0 || !days && !dataRetentionDays) && `Removed ${versions} earlier versions of memory pages.`),
+    metrics: { trashRemoved: removed + pages, ...(versionDays > 0 && { versionsRemoved: versions }) },
+  };
+}
+
+/** Of every memory that is within reach, also one that is not in use now. One that fails does not keep the others from it, and is a failure after that. */
+async function oldVersions(db: OneDb, hub: MemoryHub, versionDays: number, trashDays: number) {
+  const removed = { pages: 0, versions: 0 }, failures: unknown[] = [];
+  for (const kind of hub.kinds) {
+    const memory = hub.getAdapter(kind);
+    if (hub.unavailableDir(kind) || !memory.forgetOld) continue;
+    try {
+      const { pages, versions, proposals } = await memory.forgetOld({ versionDays, trashDays });
+      removed.pages += pages; removed.versions += versions;
+      if (!versions && !pages && !proposals.length) continue;
+      forgetProposalTexts(db, proposals);
+      db.markScrubNeeded();
+      // Only for pages that are files here. The next search does it for the others.
+      if (memory.versions) dropOldVectors(db, kind, await memory.exportEntries());
+    } catch (error) { failures.push(error); }
+  }
+  db.flushScrub();
+  if (failures.length) throw failures[0];
+  return removed;
 }
 
 async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
@@ -359,63 +394,78 @@ async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
 interface CollectedNotes {
   /** The connection of the memory that they are from. */
   instance: string;
-  paths: string[];
-  lines: string[];
+  lines: { text: string; path: string }[];
 }
 
-const NO_NOTES = "No daily notes to compact.";
+const NO_NOTES = "No daily notes to compact.", NOTHING_NEW = "Nothing new to keep.";
+
+/** Pages of a day that are text from a screen, and what Solum itself has put on the first one. Neither is a note of the user. */
+const isCapture = (path: string) => path.startsWith("05-daily/reprise/");
+const welcome = new Set(WELCOME_NOTE.split("\n").map((line) => line.trim()));
 
 async function collectNotes({ hub, work }: StepCall): Promise<StepResult> {
   // Before the first wait, so that a switch meanwhile is seen as one.
   const instance = hub.instance();
-  const notes = (await hub.exportEntries()).filter((entry) => entry.layer === "daily").sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
-  const found = notes.flatMap(({ content }) => content.split(/\r?\n/).map((raw) => raw.trim().replace(/^[-*+]\s+/, "")).filter((line) => line && !/^#\s/.test(line)));
-  work.collect_notes = { instance, paths: notes.map(({ path }) => path), lines: found };
+  const notes = (await hub.exportEntries()).filter(({ layer, path }) => layer === "daily" && !isCapture(path)).sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
+  const found = notes.flatMap(({ path, content }) => content.split(/\r?\n/).map((raw) => raw.trim()).filter((raw) => !welcome.has(raw)).map((raw) => ({ path, text: raw.replace(/^[-*+]\s+/, "") })).filter(({ text }) => text && !/^#\s/.test(text)));
+  work.collect_notes = { instance, lines: found };
   return {
     summary: found.length ? `Read ${found.length} lines in ${notes.length} daily notes.` : NO_NOTES,
     metrics: { notesRead: notes.length, linesRead: found.length },
   };
 }
 
+/** A line by what it says, whatever its spacing and capitals. */
+const saying = (line: string) => line.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+
 function leaveOutRepeats(notes: CollectedNotes): StepResult {
-  const once = new Map<string, string>();
-  for (const line of notes.lines) {
-    const key = line.toLowerCase().replace(/\s+/g, " ");
-    if (!once.has(key)) once.set(key, line);
-  }
+  const once = new Map<string, CollectedNotes["lines"][number]>();
+  for (const line of notes.lines) if (!once.has(saying(line.text))) once.set(saying(line.text), line);
   const repeated = notes.lines.length - once.size;
   notes.lines = [...once.values()];
   return { summary: `Left out ${repeated} repeated lines.`, metrics: { duplicatesRemoved: repeated } };
 }
 
-async function proposeHighlights({ db, hub, work }: StepCall): Promise<StepResult> {
-  const { instance, paths, lines: found } = work.collect_notes!;
+/** New ones in a night, and all that one proposal can hold. More than that would be a page that nobody reads. The others wait. */
+const MOST_NEW = 30, MOST_WAITING = 100, MOST_LINE = 500;
+const NIGHT = /(^|\/)03-mtm\/nightly\/\d{4}-\d{2}-\d{2}\.md$/, SOURCE = /( \(\[\[[^\][]+\]\]\))+$/;
+const highlight = ({ text, path }: CollectedNotes["lines"][number]) => `- ${text.slice(0, MOST_LINE)} ([[${path.replace(/\.md$/, "")}]])`;
+/** What a line of a page says, without its bullet and the page that it came from. */
+const plainLine = (raw: string) => saying(raw.trim().replace(/^[-*+]\s+/, "").replace(SOURCE, "").slice(0, MOST_LINE));
+
+async function proposeHighlights(call: StepCall, again = true): Promise<StepResult> {
+  const { db, hub, work } = call, { instance, lines: found } = work.collect_notes!, { sqlite } = db;
   const same = () => {
     if (hub.instance() !== instance) throw told(Error, "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.");
   };
   same();
-  const facts = found.slice(0, 30);
-  if (!facts.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
-  const { currentRevision, kind } = await hub.status();
+  if (!found.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
+  const { currentRevision, kind } = await hub.status(), pages = await hub.exportEntries();
+  // Only one waits. An earlier one goes into the new one, also when its page has changed since, so that nobody can approve it any more.
+  const waiting = (await hub.listProposals()).filter(({ path, status, provenance, authorModel }) => status === "pending" && provenance === "tool_output" && authorModel === LOCAL_MODEL && NIGHT.test(path));
+  same();
+  const kept = new Set(pages.filter(({ layer }) => layer !== "daily").flatMap(({ content }) => content.split(/\r?\n/).map(plainLine)));
+  const handled = sqlite.prepare("SELECT 1 FROM highlight_lines WHERE memory = ? AND line = ?"), keyOf = (text: string) => createHash("sha256").update(plainLine(text)).digest("hex");
+  const carried = new Map(waiting.flatMap(({ content }) => content.split(/\r?\n/)).filter((line) => line.startsWith("- ") && !kept.has(plainLine(line))).map((line) => [plainLine(line), line]));
+  const fresh = found.filter(({ text }) => !kept.has(plainLine(text)) && !carried.has(plainLine(text)) && !handled.get(kind, keyOf(text))).slice(0, Math.min(MOST_NEW, Math.max(0, MOST_WAITING - carried.size)));
+  if (!fresh.length && (waiting.length < 2 && !waiting[0]?.stale || !carried.size)) return { summary: NOTHING_NEW, metrics: { facts: 0, proposalsCreated: 0, ...(waiting[0] && { proposalId: waiting[0].id }) } };
   // In the zone of the schedule. At two at night in Seoul, it is still yesterday in UTC.
   const date = dayIn(getSettings(db).scheduler.timeZone, new Date());
-  const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
-  const content = ["# Daily highlights " + date, "", ...facts.map((line) => "- " + line.slice(0, 500))].join("\n");
-  const pages = await hub.exportEntries();
-  // Approved before. Without this, a job that waits for a change would propose it again after every approval.
-  if (pages.some((page) => page.path === path && page.content.trim() === content.trim())) {
-    return { summary: "The highlights are up to date.", metrics: { facts: facts.length, proposalsCreated: 0 } };
-  }
-  // An unrelated write leaves an earlier proposal valid, so reuse it unless its own page changed.
-  const existing = (await hub.listProposals()).find((p) => p.path === path && p.content === content && p.status === "pending" && !p.stale);
-  same();
-  const proposal = existing ?? await hub.proposeWrite({
-    path, layer: "mtm", mode: "replace", content, baseRevision: currentRevision,
-    authorModel: LOCAL_MODEL, provenance: "tool_output", evidenceRefs: paths,
+  const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md", all = [...carried.values(), ...fresh.map(highlight)];
+  // A page that was approved earlier on this day stays as it is, with the new lines after it.
+  const before = pages.find((page) => page.path === path)?.content.trimEnd() ?? `# Daily highlights ${date}\n`;
+  const write = () => hub.proposeWrite({
+    path, layer: "mtm", mode: "replace", content: [before, ...all].join("\n"), baseRevision: currentRevision, replaces: waiting.map(({ id }) => id),
+    authorModel: LOCAL_MODEL, provenance: "tool_output", evidenceRefs: [...new Set([...waiting.flatMap(({ evidenceRefs }) => evidenceRefs), ...fresh.map((line) => line.path)])],
   });
+  // Somebody can have decided about an earlier one or written another page at that very moment. Then it is worked out anew, once.
+  const proposal = await write().catch((error: unknown) => { if (again) return undefined; throw error; });
+  if (!proposal) return proposeHighlights(call, false);
+  // A stop right before this changes nothing: what waits is read from the proposal, too.
+  db.transaction(() => { for (const line of all) sqlite.prepare("INSERT OR IGNORE INTO highlight_lines (memory, line) VALUES (?, ?)").run(kind, keyOf(line)); });
   return {
-    summary: `Compacted ${paths.length} daily notes into ${facts.length} highlights for owner review.`,
-    metrics: { facts: facts.length, proposalsCreated: existing ? 0 : 1, proposalId: proposal.id },
+    summary: lines(`Collected ${fresh.length} new lines from ${new Set(fresh.map((line) => line.path)).size} daily notes for your review. No model has judged them.`, !!waiting.length && "They are on one page with what was still waiting for you."),
+    metrics: { facts: fresh.length, proposalsCreated: 1, proposalId: proposal.id },
   };
 }
 
@@ -425,44 +475,62 @@ function noteDate(note: MemoryExportEntry) {
 
 const untrusted: ProvenanceTag[] = ["web", "mail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "forms", "meet", "tasks", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
 
-async function evaluate(hub: MemoryHub, answers: boolean): Promise<StepResult> {
-  const entries = await hub.exportEntries();
-  const cases = entries.filter(page => page.content.trim() && page.path !== "log.md").slice(0, 12);
-  let top1 = 0, top3 = 0, hit5 = 0, grounded = 0;
-  for (const page of cases) {
-    const query = page.content.split(/\r?\n/).find(line => line.trim() && !line.startsWith("#")) ?? page.title;
-    const hits = await hub.search(query.split(/\s+/).slice(0, 6).join(" "), { limit: 5 });
-    const rank = hits.findIndex(hit => hit.path === page.path);
-    if (rank === 0) top1++;
-    if (rank >= 0 && rank < 3) top3++;
-    if (rank >= 0 && rank < 5) hit5++;
-    if (!answers) continue;
-    const snippets = hits.slice(0, 3).map(hit => hit.excerpt);
+const pct = (count: number, of: number) => of ? Math.round(count * 10000 / of) / 100 : 0;
+
+async function retrievalEval({ db, hub, signal }: StepCall): Promise<StepResult | null> {
+  const run = await runRetrievalEval({ db, hub, signal, ask: (modelId, { check, ...request }) => askAlone(db, { name: "", prompt: "", modelId, onDevice: homePolicy(db).localOnly }, { ...request, usedFor: "retrieval_eval", check }, signal) });
+  const { asked, leftOut, made, problem } = run, within = (places: number) => pct(asked.filter(({ rank }) => rank && rank <= places).length, asked.length);
+  if (!asked.length && !leftOut.length) {
+    if (problem) throw typeof problem === "string" ? new Error(problem) : told(ModelError, problem.key, problem.params);
+    return null;
+  }
+  const fromCases = asked.filter(({ madeBy }) => !madeBy).length, otherLanguage = asked.filter((one) => one.otherLanguage).length;
+  return { summary: retrievalSummary(run, within, fromCases, otherLanguage, made), log: retrievalLog(run),
+    metrics: { cases: asked.length, top1Pct: within(1), top3Pct: within(3), hit5Pct: within(5), fromCases, otherLanguage, leftOut: leftOut.length } };
+}
+
+function retrievalSummary({ asked, leftOut, problem }: RetrievalRun, within: (places: number) => number, fromCases: number, otherLanguage: number, made: number): string {
+  const missed = asked.filter(({ rank }) => !rank).length;
+  return lines(
+    asked.length ? `Top 1 ${within(1)}%, top 3 ${within(3)}%, hit at 5 ${within(5)}% across ${asked.length} queries.` : "No question could be asked.",
+    !!asked.length && `${fromCases} of them from your saved cases, ${asked.length - fromCases} written by a model, ${otherLanguage} in another language than the page.`,
+    !!missed && `The right page was not found for ${missed}. The list of questions says which.`,
+    !!made && `${made} questions are new in this run.`,
+    !!leftOut.length && `Left out ${leftOut.length}, because their page has changed or is gone.`,
+    !!problem && "The model wrote no more questions. The rest was asked all the same.",
+    !!problem && (typeof problem === "string" ? problem : inEnglish(problem)),
+  );
+}
+
+/** Solum Local writes these answers. It shows whether what is stored is found and quoted, and sends nothing. */
+async function groundedAnswers(hub: MemoryHub, signal?: AbortSignal): Promise<StepResult> {
+  const pages = [];
+  for (const path of await pathsOf(hub.active)) {
+    const page = await readPageOf(hub.active, path);
+    if (page?.content.trim()) pages.push(page);
+    if (pages.length === 12) break;
+  }
+  let grounded = 0;
+  for (const page of pages) {
+    signal?.throwIfAborted();
+    const hits = await hub.search((firstLineOf(page.content) ?? page.title).split(/\s+/).slice(0, 6).join(" "), { limit: 5 });
     const { reply } = await generateAssistantReply({
       message: "What does the workspace say about " + page.title + "?",
-      modelId: LOCAL_MODEL, contextSnippets: snippets, recordStats: { total: 0, tasks: 0, projects: 0, events: 0 },
+      modelId: LOCAL_MODEL, contextSnippets: hits.slice(0, 3).map(hit => hit.excerpt), recordStats: { total: 0, tasks: 0, projects: 0, events: 0 },
     });
     const evidence = hits.find(hit => hit.path === page.path)?.excerpt;
     if (evidence && page.content.includes(evidence) && reply.includes(evidence)) grounded++;
   }
-  const pct = (count: number) => cases.length ? Math.round(count * 10000 / cases.length) / 100 : 0;
-  if (answers) {
-    const rejected = untrusted.filter(tag => !trustedWrite(tag)).length;
-    if (rejected !== untrusted.length) throw new Error("Untrusted provenance authorized a memory write");
-    return {
-      summary: `${grounded}/${cases.length} answers cited stored evidence. Rejected ${rejected} untrusted sources.`,
-      metrics: { cases: cases.length, groundedPct: pct(grounded), untrustedRejected: rejected, provenanceChecks: untrusted.length },
-    };
-  }
+  const rejected = untrusted.filter(tag => !trustedWrite(tag)).length;
+  if (rejected !== untrusted.length) throw new Error("Untrusted provenance authorized a memory write");
   return {
-    summary: `Top 1 ${pct(top1)}%, top 3 ${pct(top3)}%, hit at 5 ${pct(hit5)}% across ${cases.length} queries.`,
-    metrics: { cases: cases.length, top1Pct: pct(top1), top3Pct: pct(top3), hit5Pct: pct(hit5) },
+    summary: `${grounded}/${pages.length} answers cited stored evidence. Rejected ${rejected} untrusted sources.`,
+    metrics: { cases: pages.length, groundedPct: pct(grounded, pages.length), untrustedRejected: rejected, provenanceChecks: untrusted.length },
   };
 }
 
-/** The cases of the user come after the pages. One that fails is a result, and one that got no answer does not stop the others. */
-async function answerEval({ db, hub, signal }: StepCall): Promise<StepResult> {
-  const pages = await evaluate(hub, true), saved = await runEvalCases({ db, hub, signal });
+async function answerEval({ db, hub, signal, askLikeHome }: StepCall): Promise<StepResult> {
+  const pages = await groundedAnswers(hub, signal), saved = await runEvalCases({ db, ask: askLikeHome, signal });
   if (!saved.cases) return pages;
   return {
     summary: lines(pages.summary, `${saved.passed}/${saved.cases} saved cases passed.`, saved.errors && `${saved.errors} saved cases got no answer.`),
@@ -491,14 +559,15 @@ export interface LoneRequest {
   system: string;
   prompt: string;
   about: SentPart[];
+  usedFor?: SentUse;
   /** Right before it goes out, also to the next model of the list. */
   check?: (to: Destination) => void;
 }
 
 /** One request for which nobody is there to choose or to answer: within the budget, and without what the user keeps of a limit. */
-export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: PromptSettings, { system, prompt, about, check }: LoneRequest, signal?: AbortSignal) {
+export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: PromptSettings, { system, prompt, about, usedFor = "scheduled_prompt", check }: LoneRequest, signal?: AbortSignal) {
   return runRouted(db, {
-    usedFor: "scheduled_prompt", about, modelId, onDevice, task: classifyTask(wish), role: roleOf(wish, classifyTask(wish)), paced: true, textLength: system.length + prompt.length, bare: true,
+    usedFor, about, modelId, onDevice, task: classifyTask(wish), role: roleOf(wish, classifyTask(wish)), paced: true, textLength: system.length + prompt.length, bare: true,
     run: async (id, _, send) => {
       // Auto can come to it, and goes on to the next then.
       if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");

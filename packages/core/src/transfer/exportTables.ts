@@ -95,9 +95,11 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
+  // Messages sent on Home during an answer that have not gone out yet. What the user let them do counts only here.
+  home_next: { file: "home-next", plain: "number id message model effort chosen adds_to state reason revision created_at", json: "files", flags: "on_device", not: "help policy authorized" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
   meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at failure_reason speech_language"},
@@ -152,6 +154,8 @@ export const EXPORTED: Record<string, Kept> = {
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
   answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device", not: "revision" },
   answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },
+  // What the search of the memory is asked, who wrote it, and where the right page came. The hash of the page is only for the comparison.
+  retrieval_questions: { file: "search-questions", plain: "id created_at system path question made_by case_id asked_at rank left_out", flags: "other_language", not: "page_hash" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
   extensions: { file: "extensions", plain: "id kind name title source added_at", json: "spec", flags: "leaving" },
   // The files of a skill that Solum installed, with their content as Base64.
@@ -170,7 +174,7 @@ export const EXPORTED: Record<string, Kept> = {
   sync_conflicts: { file: "sync-conflicts", plain: "id kind item_id device found_at", json: "content", not: "version" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
   // The phones and other devices of the user, never the hash of a token.
-  devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may", not: "token_hash" },
+  devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may rights", not: "token_hash" },
   // Of a workspace that a company shares: who is in it, who may read what, and the log. An import gives nobody a right.
   team_people: { file: "team-people", plain: "id name created_at", flags: "active" },
   team_identities: { file: "team-identities", plain: "channel external_id person_id verified_at" },
@@ -228,9 +232,10 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  * And what the user has allowed, with its log: a yes counts only here, and a command that was allowed can hold a key.
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
-  "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "due_told",
-  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
-  // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
+  "brief_items",
+  "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "disk_space", "due_told",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  // What agents have asked to change. It waits for a day at most, is listed for another one when nobody answered, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
@@ -265,12 +270,18 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe. A choice and a yes count only in this workspace, a restore drops the
   // presets, consents and probe snapshots, and the log names folders of this computer (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // By which a request that a paired device sends again is known: hashes, and nothing for the user. What came of each is in the history of its record.
+  "device_requests",
+  // Files that a paired device is sending: what is not whole yet, and by which one is known that is sent again. What was saved is a file of its note.
+  "device_uploads",
   // For which model companies there is a key, by the name of the key in the keychain, and which of their models were chosen. The yes to the bill counts only here (#516).
   "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
   "drive_picked_files",
+  // Which connection has stopped, and since when. It is looked at again with every try, so it says nothing anywhere else (#721).
+  "connection_outages",
   // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
   "connection_grants",
   // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this

@@ -7,7 +7,28 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Recordings** write their audio to a file from the first seconds, and the next start (or the next recording) finishes one that nobody is making any more; a record of a meeting that was recorded always stays.
 - **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
+- **An answer that was being written** on Home is written down about every three seconds, a very long one less often, so a crash costs the last few seconds of it. After the start it stands below its message once, as not complete. Nothing is asked again by itself. The same message again takes its place, and anything else puts it into the conversation, marked as not complete (`conversation_turns.unfinished`). While Solum is incognito nothing of an answer is written down, see `docs/decisions.md`.
+- **Messages that wait on Home**, because they were sent during an answer, are rows of One DB. After a crash they are all there, held, and go out when you say so. One that had gone out is not sent again.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
+
+## When the disk is full
+
+solumd asks how much is free on the disk of the workspace once a minute, and every 10 seconds while there is little (#750). That is one call to the system (`statfs`) and reads no file. The code is in `packages/core/src/db/diskSpace.ts`.
+
+| Free | What happens |
+| --- | --- |
+| Below 10 GB, or below 5 % of the disk when that is less, but at least 4 GB | One notice, with what Solum uses by kind and a way to Settings → Advanced. It goes away at 1 GB more. |
+| Below 2 GB | Solum stops what can wait: captures, new recordings, scheduled backups, the sync from Reprise, and vectors for search by meaning. Chats, notes, and what the nightly run removes go on. It starts again by itself at 3 GB. |
+| Below 300 MB | A recording that is running ends too. |
+
+- **A recording that is running** goes on below 2 GB, because nobody can say a meeting again and an hour of it takes about 115 MB. The bar of the recording says so. Below 300 MB, solumd ends it while there is still room to make the file whole. What was recorded until then is kept as usual.
+- **Scheduled work** keeps its time open and is caught up once when there is room. The run says that the disk was almost full. A backup that is being made by the schedule is thrown away when it gets that far.
+- **What you start by hand** is refused with both numbers. A backup or restore is refused only when it does not fit itself, so a backup onto another disk works also then.
+- **The Timeline** names the time in which nothing was captured for this reason. The times are in the table `disk_space`. A restore ends a pause of the backup.
+- **Setup health**, `solum doctor` and the setup part of a problem report have a row for it.
+- **A disk that gives no number**, such as some network drives, stops nothing. A question that gets no answer is given up after 3 seconds and not asked again while it hangs.
+- **A write that finds the disk full** leaves no half file, and SQLite takes the whole transaction back.
+- macOS can free some space by itself that `statfs` does not count, so the Finder can show more than Solum.
 
 ## What the app says after a crash
 
@@ -19,7 +40,7 @@ The start after a stop that was not a clean one looks at what the run before had
 
 | What was cut off | How it is known | The way on |
 | --- | --- | --- |
-| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile |
+| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile, and what there was of its answer stands below it |
 | A Task | its start is noted, and no end | its record, with what is known of each worker |
 | A recording | it was not ended | Meetings. What was recorded until then is kept |
 | An import (Reprise, chats, notes), or the reading of a Notion workspace for one | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
@@ -32,6 +53,23 @@ What an earlier stop has cut off is not named again, unless the next run stopped
 A stop that somebody asked for is no crash: quitting the app, an update, a restart of the computer, `SIGTERM` or `SIGINT`. solumd notes that it was asked to end before it does anything else. When it takes too long and is ended by force, there is no entry in the crash log and no question about safe mode, and a notice only when that has cut something off.
 
 **Reopen last session is left out on purpose.** The app opens with one Home, which has its conversation, its draft and a question that was cut off, and the view to open first is a setting. What else was on the screen is a click away, and after a crash it can be the very thing that made Solum stop.
+
+## When the app is gone and solumd is not
+
+The packaged app starts solumd as its child. solumd must not outlive it, whatever ended the app (#725):
+
+- **solumd ends with its app.** The app keeps its end of solumd's standard input open for as long as it lives. A crash, **Force Quit**, `kill -9` or a power-off closes it, and solumd then ends as with `SIGTERM`, within about three seconds, or five while it is still starting. Only the app has that end, so no program that solumd has started can keep it open, and sleep, a closed window or a switch to another user do not touch it. The run still counts as cut off: solumd exits with 1, and its marker stays for the next start.
+- **A new start waits** up to ten seconds for the lock of the workspace, because the old solumd may just be ending.
+- **When the lock is still held**, the window says so, and since when that service has been running. It offers **End it and start Solum** only when the process is proved to be a solumd of this workspace that this app has started: the process number and the start time of the marker, the program file, the script, the account, and that its own app is gone. All of it is looked at again right before each signal: `SIGTERM`, and `SIGKILL` after six seconds. The window never sees a process number.
+- **Anything else is never ended**, such as a solumd that you started in a terminal, `solum-mcp`, or another program that has the same number by now. A solumd that was started by hand does not look at who started it.
+
+What can take longer: while SQLite checks or opens a large database, solumd does not hear anything until that is done.
+
+## A start that takes long
+
+While it starts, solumd says what it is doing: it waits for the lock, checks the copy of a restore, puts it in place, checks the database, looks for a sound backup, opens the database, the memory and the rest. The window shows that step, and for a restore the percentage and the number of files. The app gives up when nothing **new** has come for 25 seconds, not after a total (#726). A step that cannot say how far it is, because SQLite tells nothing until it is done, says beforehand how long it may be quiet: a minute, and a second more for each 5 MB of the database, at most half an hour. When a start is given up, the window names the step where it stopped.
+
+A restore that waits can be called off in that window, also when solumd does not come up. See [Backup and restore](backups.md#restoring).
 
 ## Safe mode
 
@@ -128,10 +166,7 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 
 ## Still open
 
-- Keeping the part of an answer that had come when Solum stopped needs answers that are shown while they are written (#718).
-- A Task that was running when Solum stopped is named, and still keeps later Tasks from starting (#716).
-- A restore or a check of the database that takes too long is ended by the app at every start (#726). Each of those counts as an unclean stop here.
-- When the app itself is ended by force, solumd keeps running, so there is nothing to tell at the next start (#725).
+- A start that the app gives up because it went silent counts as an unclean stop here.
 - Sending a crash report is not built, and would be off until the user switches it on (#170).
 
 ## A mistake in the window

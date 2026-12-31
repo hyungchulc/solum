@@ -12,7 +12,7 @@ mod linux_dialog;
 mod linux_instance;
 #[cfg(target_os = "linux")]
 mod linux_session;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "macos")]
 mod login_item;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod managed_daemon;
@@ -226,6 +226,10 @@ pub fn run() {
             managed_daemon::managed_daemon_status,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_retry,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::managed_daemon_end_earlier,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::managed_daemon_cancel_restore,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_last_error,
             #[cfg(target_os = "macos")]
