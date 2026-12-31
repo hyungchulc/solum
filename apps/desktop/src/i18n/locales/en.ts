@@ -695,7 +695,6 @@ export const en = {
   "What this search found on {date}. Search again for newer records.": "What this search found on {date}. Search again for newer records.",
   "The answer names none of the records. Check it before you rely on it.": "The answer names none of the records. Check it before you rely on it.",
   "[?] marks a source that does not exist. Check those statements.": "[?] marks a source that does not exist. Check those statements.",
-  "Searched for": "Searched for",
   "from {date}": "from {date}",
   "until {date}": "until {date}",
   "No answer was written. These records fit the question.": "No answer was written. These records fit the question.",

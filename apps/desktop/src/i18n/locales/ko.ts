@@ -696,7 +696,6 @@ export const ko = {
   "What this search found on {date}. Search again for newer records.": "{date}에 이 검색으로 찾은 결과입니다. 새 기록까지 보려면 다시 검색하세요.",
   "The answer names none of the records. Check it before you rely on it.": "답에 출처가 하나도 없습니다. 믿기 전에 확인하세요.",
   "[?] marks a source that does not exist. Check those statements.": "[?]는 존재하지 않는 출처입니다. 해당 내용을 확인하세요.",
-  "Searched for": "검색한 내용:",
   "from {date}": "{date}부터",
   "until {date}": "{date}까지",
   "No answer was written. These records fit the question.": "작성된 답이 없습니다. 질문에 맞는 기록은 다음과 같습니다.",

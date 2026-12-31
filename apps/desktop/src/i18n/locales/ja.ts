@@ -661,7 +661,6 @@ export const ja = {
   "What this search found on {date}. Search again for newer records.": "{date} の検索で見つかったものです。新しいレコードを探すには、もう一度検索してください。",
   "The answer names none of the records. Check it before you rely on it.": "この回答はどのレコードも出典に挙げていません。頼る前に確かめてください。",
   "[?] marks a source that does not exist. Check those statements.": "[?] は存在しない出典です。その部分を確かめてください。",
-  "Searched for": "検索した言葉",
   "from {date}": "{date} から",
   "until {date}": "{date} まで",
   "No answer was written. These records fit the question.": "回答は作成されませんでした。質問に合うレコードは次のとおりです。",
