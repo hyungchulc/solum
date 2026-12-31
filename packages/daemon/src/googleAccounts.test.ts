@@ -27,7 +27,8 @@ describe("managed account handlers and instance manager",()=>{
     const root="/api/connectors/google/accounts";
     expect(GOOGLE_ACCOUNT_ROUTES.map(([method,path])=>[method,path])).toEqual([
       ["GET",root],["POST",root],["PUT",root+"/:accountId/client"],["POST",root+"/:accountId/connect"],
-      ["POST",root+"/:accountId/services/:serviceId/capabilities"],["POST",root+"/:accountId/disconnect"],
+      ["POST",root+"/:accountId/services/:serviceId/capabilities"],["POST",root+"/:accountId/services/:serviceId/home"],
+      ["GET",root+"/:accountId/drive/picked"],["POST",root+"/:accountId/drive/pick"],["DELETE",root+"/:accountId/drive/picked/:fileId"],["POST",root+"/:accountId/disconnect"],
       ["GET",root+"/:accountId/grants"],["POST",root+"/:accountId/grants"],["POST",root+"/:accountId/grants/:grantId"],
     ]);
     for(const [, , handler] of GOOGLE_ACCOUNT_ROUTES)

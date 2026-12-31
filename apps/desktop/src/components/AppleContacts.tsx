@@ -5,6 +5,7 @@ import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { appleStates } from './appleStates'
 import { CopyButton } from './Markdown'
+import { AppleHomeLookSwitch } from './HomeLook'
 import { StatusPill, errorMessage, stamp, useAction } from './ui'
 
 /** The labels that Contacts brings along. Another one is the user's own, and stays as it is. */
@@ -36,7 +37,7 @@ export function AppleContacts() {
     {label && <span className="muted">{Object.hasOwn(labels, label.toLowerCase()) ? t(labels[label.toLowerCase()]!) : label}</span>}<span className="break-all min-w-0">{value}</span><CopyButton text={value} label={t('Copy {text}', { text: value })}/></li>)
   return <section className="space-y-3">
     <h2>{t('Apple Contacts')}</h2>
-    <p className="muted">{t('Look up somebody in the Contacts app on this Mac, to see which address or number is the right one. Solum looks there only when you press a button here, changes nothing, and keeps nothing of what it finds. No model and no agent gets it.')}</p>
+    <p className="muted">{t('Look up somebody in the Contacts app on this Mac, to see which address or number is the right one. Solum looks there only when you press a button here, or when you ask in Home and have let it look here. It changes nothing, makes no copy, and gives nothing to an agent.')}</p>
     <article className="card space-y-3" aria-label={t('Apple Contacts')}>
       <div className="flex items-center gap-2 flex-wrap"><ContactRound className="text-accent"/><h3>{t('Apple Contacts')}</h3>
         {status && <StatusPill tone={!status.supported || busy ? 'neutral' : tone}>{t(!status.supported ? 'Only on a Mac' : busy ? 'Reading' : state)}</StatusPill>}</div>
@@ -52,6 +53,7 @@ export function AppleContacts() {
         </div>
         {busy && <p role="status" className="muted">{t(busy === 'connect' ? 'Waiting for Apple Contacts. If macOS asks whether Solum may use Contacts, answer there.' : 'Waiting for Apple Contacts…')}</p>}
 
+        {status.on && <AppleHomeLookSwitch source="apple-contacts"/>}
         {status.on && <form className="flex flex-wrap gap-2 border-t pt-3" onSubmit={event => { event.preventDefault(); if (!busy && !short) void search() }}>
           <input className="field flex-1 min-w-48" aria-label={t('Name or organization')} placeholder={t('Name or organization, at least 2 characters')} maxLength={200} value={query} disabled={!!busy} onChange={event => setQuery(event.target.value)}/>
           <button className="btn" disabled={!!busy || short}>{t('Search')}</button></form>}

@@ -159,9 +159,10 @@ describe("how a program is started by the choice of the user (#525)", () => {
     await bypass("claude");
     expect(await reason("claude", { picked: false, outside: false })).toContain("only when you choose the program yourself");
     expect(await reason("claude", { picked: true, outside: true })).toContain("uses the web or a tool");
+    expect(await reason("claude", { picked: true, outside: "connected" })).toContain("uses a connected service or app");
     updateSettings(db, { privacy: { privateMode: true } });
     expect(await reason("claude")).toContain("private mode is on");
-    expect(runs().map(({ args }) => args)).toEqual([LOCKED.claude, LOCKED.claude, LOCKED.claude]);
+    expect(runs().map(({ args }) => args)).toEqual([LOCKED.claude, LOCKED.claude, LOCKED.claude, LOCKED.claude]);
     updateSettings(db, { privacy: { privateMode: false } });
     await auto("claude");
     expect(await reason("claude", { picked: false, outside: false })).toContain("Auto (approve for me)");

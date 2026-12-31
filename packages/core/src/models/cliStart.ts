@@ -49,8 +49,8 @@ export function cliPresetOffers(cli: CliPermissionCli, capabilities: CliPermissi
 export interface CliTurn {
   /** The user has chosen this very program for it, and not Auto. */
   picked: boolean;
-  /** It carries text that came in from outside for this answer: from the web, or from a tool of a server. */
-  outside: boolean;
+  /** It carries text that came in from outside for this answer: from the web, from a tool of a server, or from a connected service or app. */
+  outside: boolean | "connected";
   /** Something was taken out of it, so the program would work with words that stand for others. */
   covered?: boolean;
 }
@@ -61,6 +61,7 @@ Say what you have done, and what did not work.`;
 
 const MANUAL = {
   outside: "It ran in Manual this time, because the answer uses the web or a tool of a server.",
+  connected: "It ran in Manual this time, because the answer uses a connected service or app.",
   private: "It ran in Manual this time, because private mode is on.",
   covered: "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   routed: "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
@@ -109,7 +110,7 @@ export class CliStart {
     const { turn, cli, db } = this;
     const preset = isCliPermissionCli(cli) && !NOT_HERE[cli] && listCliPresets(db).find((one) => one.cli === cli)?.preset || "manual";
     if (preset === "manual" || isIncognito(db)) return { preset: "manual" };
-    const above = turn.outside ? MANUAL.outside : privateMode(db).on ? MANUAL.private : turn.covered ? MANUAL.covered : preset === "bypass" && !turn.picked ? MANUAL.routed : undefined;
+    const above = turn.outside ? MANUAL[turn.outside === "connected" ? "connected" : "outside"] : privateMode(db).on ? MANUAL.private : turn.covered ? MANUAL.covered : preset === "bypass" && !turn.picked ? MANUAL.routed : undefined;
     return { preset, ...(above && { above: { key: above } }) };
   }
 

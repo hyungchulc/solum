@@ -121,8 +121,10 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
-    // Not `rmSync`: Windows keeps the file of a program that still runs, and to end that one needs this process.
-    await rm(this.dir, { recursive: true, force: true, maxRetries: 10 });
+    // Not `rmSync`: Windows keeps the file of a program that still runs, and to end that one needs this process. The folder is temporary, so a
+    // retry that still fails is no reason to fail the test.
+    try { await rm(this.dir, { recursive: true, force: true, maxRetries: 10 }); }
+    catch (error) { if (!["EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
   }
 
   send(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {
