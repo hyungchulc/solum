@@ -355,9 +355,8 @@ const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string 
 
 /**
  * The tool steps of a turn as they go to another device: which tool, and what became of it. What a tool was asked and what it said can be
- * a capture, a mail or a page of the memory, and those stay here. So do the receipts of this computer for a saved note, a change, a Task,
- * a job or a widget, which no other device may act on. What comes in goes through this as well, so a file from another device cannot put a
- * receipt here.
+ * a capture, a mail or a page of the memory, and those stay here. So do the receipts of this computer for a saved note, a change, a Task, a
+ * job or a widget, which no other device may act on. What comes in goes through this as well, so a file from another device cannot put a receipt here.
  */
 function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (typeof tools !== "string" || !tools) return null;
