@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
+import { lockedAs } from "../security/passwordGate.js";
 import { textOf, told } from "../texts.js";
 import { canSignIn, McpAccounts, McpSignInNeeded, type McpSignIn, type McpSignInState } from "./mcpAccounts.js";
 import { COUNT_MS, parseMcpEndpoint, type McpServerCheck } from "./mcpClient.js";
@@ -133,6 +134,8 @@ export class McpServers {
   private readonly accounts: McpAccounts;
   /** Ends what uses a server now. */
   private readonly running = new Map<string, Set<() => void>>();
+  /** One after the other, so that the same server is not added twice while the keychain is asked. */
+  private adding: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date(), /** For tests. */ signInMs?: number) {
     db.sqlite.exec(TABLE);
@@ -181,22 +184,27 @@ export class McpServers {
     }
     const names = Object.keys(secrets);
     if (url && names.length && url.protocol !== "https:" && !isHere(url)) throw told(TypeError, "A secret goes only to an address with https, or to this computer.");
-    this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
+    const assertNew = () => this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
+    await assertNew();
     const { check, tools, problem } = await this.look(url ? { url, headers: secrets, ...(canSignIn(url, names) && { auth: this.accounts.auth(!names.length) }) } : { command: command!, env: secrets }, signal);
     const wanted = problem instanceof McpSignInNeeded;
     if (problem && !keep && !wanted) throw problem;
-    this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
     const id = randomUUID(), file = names.length ? randomUUID() : null;
-    // Also what a stop in the middle of this has left behind.
-    this.credentials.removeUnused([...this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers").all().map((row) => row.secret_file as string), ...this.accounts.files()]);
-    if (file) this.credentials.add(file, JSON.stringify(secrets));
-    try {
-      this.db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, last_check) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
-        .run(id, title, url?.href ?? null, command ? JSON.stringify(command) : null, JSON.stringify(names), file, JSON.stringify(tools.map((tool) => choice(tool))), JSON.stringify(check));
-    } catch (error) {
-      if (file) this.credentials.delete(file);
-      throw error;
-    }
+    const mine = this.adding.then(async () => {
+      await assertNew();
+      // Also what a stop in the middle of this has left behind.
+      await this.credentials.removeUnused([...this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers").all().map((row) => row.secret_file as string), ...this.accounts.files()]);
+      if (file) await this.credentials.add(file, JSON.stringify(secrets));
+      try {
+        this.db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, last_check) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
+          .run(id, title, url?.href ?? null, command ? JSON.stringify(command) : null, JSON.stringify(names), file, JSON.stringify(tools.map((tool) => choice(tool))), JSON.stringify(check));
+      } catch (error) {
+        if (file) await this.credentials.forget(file);
+        throw error;
+      }
+    });
+    this.adding = mine.catch(() => {});
+    await mine;
     if (wanted) this.accounts.write(id, { state: "needed" });
     return this.get(id)!;
   }
@@ -205,7 +213,7 @@ export class McpServers {
   async refresh(id: string, signal?: AbortSignal): Promise<McpServerInfo | null> {
     if (!this.get(id)) return null;
     // Without the secret, there is nothing to ask with.
-    this.place(id);
+    await this.place(id, signal);
     const { check, tools: offered, problem } = await this.look(id, signal);
     const info = this.db.transaction(() => {
       const known = this.get(id);
@@ -305,11 +313,12 @@ export class McpServers {
     return this.accounts.close();
   }
 
-  remove(id: string): boolean {
-    this.accounts.remove(id);
-    const row = this.db.sqlite.prepare("DELETE FROM mcp_servers WHERE id = ? RETURNING secret_file").get(id);
+  async remove(id: string): Promise<boolean> {
+    // What uses it ends and its row goes at once, whatever the keychain says.
+    const removed = this.accounts.remove(id), row = this.db.sqlite.prepare("DELETE FROM mcp_servers WHERE id = ? RETURNING secret_file").get(id);
     tell(this.db);
-    if (row?.secret_file) this.credentials.delete(row.secret_file as string);
+    await removed;
+    if (row?.secret_file) await this.credentials.forget(row.secret_file as string);
     return !!row;
   }
 
@@ -331,7 +340,7 @@ export class McpServers {
     const users = this.running.get(id) ?? new Set();
     this.running.set(id, users.add(end));
     try {
-      const place = this.place(id), known = anew ? undefined : this.get(id)?.check.protocolVersion;
+      const place = await this.place(id, both(signal)), known = anew ? undefined : this.get(id)?.check.protocolVersion;
       session = await this.start(place, both(signal), known);
       ended.signal.throwIfAborted();
       const opened = session, { protocolVersion } = session, read = (during = signal) => both(AbortSignal.any([AbortSignal.timeout(READ_MS), ...(during ? [during] : [])]));
@@ -352,7 +361,7 @@ export class McpServers {
 
   /** Asks without a token, for what the server says about signing in. Nothing when it lets everybody in or does not say it. */
   private async challenge(id: string, signal: AbortSignal): Promise<McpChallenge | undefined> {
-    const { auth: _, ...place } = this.place(id) as Extract<McpPlace, { url: URL }>, late = AbortSignal.timeout(START_MS);
+    const { auth: _, ...place } = await this.place(id, signal) as Extract<McpPlace, { url: URL }>, late = AbortSignal.timeout(START_MS);
     try {
       (await openMcp(place, AbortSignal.any([signal, late]))).close();
     } catch (error) {
@@ -364,13 +373,13 @@ export class McpServers {
   }
 
   /** The same place with another secret is another server, like two accounts of one service. */
-  private assertNew(url: string | null, command: string | null, secrets: Record<string, string>): void {
+  private async assertNew(url: string | null, command: string | null, secrets: Record<string, string>): Promise<void> {
     const same = (kept: string) => {
       const known = JSON.parse(kept) as Record<string, string>, names = Object.keys(known);
       return names.length === Object.keys(secrets).length && names.every((name) => known[name] === secrets[name]);
     };
     for (const { secret_file: file } of this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers WHERE url IS ? AND command IS ?").all(url, command)) {
-      const kept = file ? this.credentials.get(file as string) : "{}";
+      const kept = file ? await this.credentials.get(file as string) : "{}";
       if (kept !== undefined && same(kept)) throw told(TypeError, "This server is in the list already.");
     }
   }
@@ -392,10 +401,10 @@ export class McpServers {
     }
   }
 
-  private place(id: string): McpPlace {
+  private async place(id: string, signal?: AbortSignal): Promise<McpPlace> {
     const row = this.db.sqlite.prepare("SELECT url, command, secret_file FROM mcp_servers WHERE id = ?").get(id);
     if (!row) throw told(McpError, "This server was removed meanwhile.");
-    const kept = row.secret_file ? this.credentials.get(row.secret_file as string) : "{}";
+    const kept = row.secret_file ? await this.credentials.get(row.secret_file as string, signal).catch((error: unknown) => { throw lockedAs(error, (key) => told(McpError, key)); }) : "{}";
     if (kept === undefined) throw told(McpError, "The saved secret is gone. Remove this server and add it again.");
     const secrets = JSON.parse(kept) as Record<string, string>;
     const url = row.url ? new URL(row.url as string) : undefined;

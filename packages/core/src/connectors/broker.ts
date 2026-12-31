@@ -569,7 +569,14 @@ export class ConnectionBroker {
     let snapshot:ConnectionCallInput;
     try { snapshot={...input,...(input.input!==undefined&&{input:structuredClone(input.input)})}; }
     catch { return deniedCall("invalid","The connection input cannot be copied."); }
-    const check = this.authorizeConnectionCall(snapshot);
+    let check = this.authorizeConnectionCall(snapshot);
+    // A yes counts only with what is saved at this moment. A keychain that does not answer allows nothing, and who is refused anyway
+    // cannot bring up its question.
+    if (check.allowed && this.google) {
+      await this.google.look(snapshot.signal);
+      if (!currentHost()) return hostDenied();
+      check = this.authorizeConnectionCall(snapshot);
+    }
     if (!check.allowed) {
       if (check.agentId && check.connectorId && check.serviceId) {
         this.note(check.agentId, check.connectorId, check.serviceId, check.action ?? "invalid", "denied", "deny", check.grantId);

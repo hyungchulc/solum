@@ -28,7 +28,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const gmailRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/gmail"));
 
 async function connectGmail(): Promise<void> {
@@ -255,7 +255,7 @@ describe("connection broker Gmail reads and audit (#521)", () => {
     const list = gmailRequests().find((request) => request.url.pathname === "/gmail/v1/users/me/messages")!;
     expect(list.url.searchParams.get("q")).toBe("from:ann");
     expect(list.url.searchParams.get("maxResults")).toBe("2");
-    expect(list.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(list.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const thread = await broker.connectionsCall(call({ action: "readThread", input: { threadId: "t1", maxChars: 1000, maxMessageChars: 500 } }));
     expect(thread.allowed).toBe(true);
@@ -283,13 +283,13 @@ describe("connection broker Gmail reads and audit (#521)", () => {
       expect.objectContaining({ event: "denied", target: "send", decision: "deny", actor: "agent:pickle" }),
     ]));
     const auditRows = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["BODY-SECRET-9f3a", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET, "owner@example.com", "attacker@example.com"]) {
       expect(auditRows).not.toContain(secret);
     }
   });
 
-  it("lists this agent's grant with a masked account, never another agent's grant or a token", () => {
+  it("lists this agent's grant with a masked account, never another agent's grant or a token", async () => {
     const pickle = broker.connectionsList("pickle");
     expect(pickle.agentId).toBe("pickle");
     expect(pickle.connections).toHaveLength(1);
@@ -306,8 +306,8 @@ describe("connection broker Gmail reads and audit (#521)", () => {
 
     const everything = JSON.stringify([pickle, muse]);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
-    expect(everything).not.toContain(tokensOf()!.refresh);
+    expect(everything).not.toContain((await tokensOf())!.access);
+    expect(everything).not.toContain((await tokensOf())!.refresh);
     expect(everything).not.toContain("workspaceKey");
   });
 
