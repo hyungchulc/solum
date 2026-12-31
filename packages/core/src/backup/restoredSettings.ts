@@ -174,6 +174,9 @@ export const RESTORED: {
       // What private mode takes out. On, and each name of either, is less.
       privateMode: onWins, privateLocalOnly: onWins, privateNames: both(privacy.privateNames),
       keepSentText: offWins, sentRetentionDays: keepsLonger,
+      // A choice given here, with a question that showed the model and the company that gets the picture. A backup is no new yes:
+      // a restore keeps this computer's choice, and a new computer (whose choice is empty) asks again (#520).
+      pictureOutside: "now",
       // An answer that was given here, with the question. One of a backup is no yes for this computer.
       telemetryAsked: "now", telemetryShare: "now", telemetryCollectionAuthorized: "now",
     },

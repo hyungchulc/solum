@@ -14,7 +14,7 @@ import {newestAsked,useDecision,useHomeSend,useLiveAnswer,useNextMessages,useWen
 import {useChatScroll} from '../useChatScroll'
 import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
-import {useI18n} from '../i18n'
+import {useI18n,type MessageKey} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {AskedOn,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
 import {useMyTools} from './ChatTools'
@@ -27,7 +27,7 @@ import {errorMessage} from './ui'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark:Mark)=>Promise<boolean>)|undefined>}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer (#520). */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark:Mark)=>Promise<boolean>)|undefined>}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
   const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
@@ -64,6 +64,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
   const needsYes=!!model&&unasked(model)
   const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
+  // What the model gets of the marked part, as the choice in Settings stands now (#520).
+  const pictureNote: MessageKey = pictureChoice==='always' ? 'The model gets the text of the whole screen and where the marked part is. A model that can see pictures also gets the picture of the marked part, on this computer and outside it.'
+    : pictureChoice==='text_only' ? 'The model gets only the text of the whole screen and where the marked part is. The picture of the marked part is not sent.'
+    : pictureChoice==='local_only' ? 'The model gets the text of the whole screen and where the marked part is. Only a model on this computer that can see pictures gets the picture of the marked part; a model outside this computer gets nothing of it.'
+    : pictureChoice==='never' ? 'The model gets the text of the whole screen and where the marked part is. No model gets the picture of the marked part.'
+    : "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures gets the picture of the marked part. A model outside this computer, such as an official API model whose company’s model list says it takes images, asks you first."
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
   // The same help as on Home. solumd leaves the web out when that is off in the settings.
   const mine=useMyTools('chat',true,true)
@@ -171,7 +177,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
       {moment?.text&&!has&&<button type="button" className="btn justify-self-start" disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip size={14} aria-hidden="true"/>{t('Ask about this moment: {moment}',{moment:moment.name})}</button>}
       {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="btn justify-self-start" aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil size={14} aria-hidden="true"/>{t('Draw to ask')}</button>}
-      {(drawing||withPart)&&<p className="muted">{t('The model gets the text of the whole screen and where the marked part is. A model that is listed as able to see pictures also gets the picture of the marked part: one on this computer, or an official API model whose company\u2019s model list says it takes images. Other models do not.')}</p>}
+      {(drawing||withPart)&&<p className="muted">{t(pictureNote)}</p>}
       <textarea ref={field} className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
       <div className="actions">
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}

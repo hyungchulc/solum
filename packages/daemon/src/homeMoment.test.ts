@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { API_BILLING_TERMS, ApiKeys, SentLog, type AttachmentMeta } from "@solum/core";
+import { API_BILLING_TERMS, ApiKeys, getSettings, SentLog, updateSettings, type AttachmentMeta } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -19,7 +19,7 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   ctx.db.close();
-  vi.unstubAllEnvs();
+  vi.unstubAllEnvs(); vi.unstubAllGlobals();
   rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }) => {
@@ -226,16 +226,23 @@ async function anthropicKey() {
   return "anthropic-api/claude-opus-5-6";
 }
 
-it("gives the picture of the marked part to an official API model whose company's list says it takes images, and records a cloud crop", async () => {
+it("asks first for a company's API model whose list says it takes images, sends the picture by the answer, and records a cloud crop", async () => {
   const stub = await anthropicStub({ seesPictures: true });
   try {
     vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
     const modelId = await anthropicKey();
     const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
     const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
-    const { reply, error } = await askHome(modelId, [data.attachment.id, data.picture!.id]);
+    const asked = await askHome(modelId, [data.attachment.id, data.picture!.id]) as unknown as { waiting?: { id: string; tool: string; picture?: { model: string; to: { kind: string; name?: string }; attachmentId: string } }; reply?: string; error?: string };
+    // Nothing has gone to the company before the user's choice; the question names the company and the model.
+    expect(stub.asked).toHaveLength(0);
+    expect(asked.waiting).toMatchObject({ tool: "picture_consent", picture: { model: modelId, to: { kind: "company", name: "Anthropic API" }, attachmentId: data.picture!.id } });
+    const answered = await call("POST", `home/calls/${asked.waiting!.id}`, { approved: true, pictureChoice: "this_time" });
+    expect(answered.status, JSON.stringify(answered.data)).toBe(200);
+    const { reply, error } = answered.data as unknown as { reply?: string; error?: string };
     expect(error).toBeUndefined();
     expect(reply).toContain("Invented answer");
+    expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
     const withPicture = stub.asked.filter(({ messages }) => Array.isArray(messages?.[0]?.content));
     expect(withPicture).toHaveLength(1);
     expect(withPicture[0]!.messages![0]!.content).toEqual([
@@ -248,6 +255,80 @@ it("gives the picture of the marked part to an official API model whose company'
     for (const secret of [data.picture!.relativePath, ctx.workspaceDir]) expect(JSON.stringify(withPicture)).not.toContain(secret);
     const entry = new SentLog(ctx.db).list({ usedFor: "chat" }).entries.find(({ parts }) => parts.some(({ kind }) => kind === "crop"));
     expect(entry?.parts).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "crop", includesImage: true, destination: "cloud" })]));
+  } finally { await stub.close(); }
+});
+
+/** Asks about a marked part with the Anthropic stand-in; returns the turn's data as the window gets it. */
+async function askAnthropic(modelId: string, ids: string[]) {
+  return await askHome(modelId, ids) as unknown as { waiting?: { id: string; tool: string; picture?: { model: string; to: { kind: string; name?: string } } }; reply?: string; error?: string };
+}
+const sentPictures = (stub: { asked: { messages?: { role: string; content: string | { type: string }[] }[] }[] }) => stub.asked.filter(({ messages }) => Array.isArray(messages?.[0]?.content)).length;
+
+it("carries out each remembered answer for a company's model: always, text only, only on this computer, not allowed", async () => {
+  for (const [choice, note] of [["always", "The picture of the marked part is attached to this message:"], ["text_only", "The user chose that a model outside this computer gets only the text of the screen."], ["never", "The user chose that no model gets a picture of the screen."], ["local_only", "only to an AI on this computer"]] as const) {
+    updateSettings(ctx.db, { privacy: { pictureOutside: "" } });
+    const stub = await anthropicStub({ seesPictures: true });
+    try {
+      vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+      const modelId = await anthropicKey();
+      const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+      const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
+      const ids = [data.attachment.id, data.picture!.id];
+      const asked = await askAnthropic(modelId, ids);
+      expect(asked.waiting, choice).toMatchObject({ tool: "picture_consent", picture: { to: { kind: "company", name: "Anthropic API" } } });
+      expect(stub.asked).toHaveLength(0);
+      const answered = await call("POST", `home/calls/${asked.waiting!.id}`, { approved: true, pictureChoice: choice });
+      expect(getSettings(ctx.db).privacy.pictureOutside, choice).toBe(choice);
+      if (choice === "local_only") {
+        // Neither the picture nor its text goes to a model elsewhere: the turn stops and the company is never called.
+        expect(answered.status, choice).toBe(502);
+        expect(String((answered.data as { error?: string }).error)).toContain("You chose that screen pictures go only to an AI on this computer, so nothing was sent to " + modelId);
+        expect(stub.asked).toHaveLength(0);
+        continue;
+      }
+      expect(answered.status, `${choice} ${JSON.stringify(answered.data)}`).toBe(200);
+      expect((answered.data as { reply?: string }).reply).toContain("Invented answer");
+      if (choice === "always") {
+        expect(sentPictures(stub)).toBe(1);
+      } else {
+        expect(sentPictures(stub)).toBe(0);
+        expect(JSON.stringify(stub.asked)).toContain(note);
+      }
+      // Remembered: the next message is not asked again and behaves the same way.
+      const before = stub.asked.length, picturesBefore = sentPictures(stub);
+      const next = await askAnthropic(modelId, ids);
+      expect(next.waiting, choice).toBeUndefined();
+      expect(next.reply, choice).toContain("Invented answer");
+      expect(stub.asked.length).toBeGreaterThan(before);
+      expect(sentPictures(stub) - picturesBefore, choice).toBe(choice === "always" ? 1 : 0);
+    } finally { await stub.close(); }
+  }
+});
+
+it("keeps private mode stronger than always for a company's model, in the settings and for this chat, with no question asked", async () => {
+  const stub = await anthropicStub({ seesPictures: true });
+  try {
+    vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    const modelId = await anthropicKey();
+    const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+    const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
+    const ids = [data.attachment.id, data.picture!.id];
+    // Private mode in the settings, with Always chosen: no question, only the text goes.
+    updateSettings(ctx.db, { privacy: { pictureOutside: "always", privateMode: true } });
+    const dark = await askAnthropic(modelId, ids);
+    expect(dark.waiting).toBeUndefined();
+    expect(dark.reply).toContain("Invented answer");
+    expect(sentPictures(stub)).toBe(0);
+    expect(JSON.stringify(stub.asked)).toContain("Private mode is on, so only the text goes to a model outside this computer.");
+    // Private mode for this chat alone, with nothing chosen yet: no question, only the text goes.
+    updateSettings(ctx.db, { privacy: { pictureOutside: "", privateMode: false } });
+    expect((await call("PUT", "home/private-mode", { on: true })).status).toBe(200);
+    const before = stub.asked.length;
+    const darkChat = await askAnthropic(modelId, ids);
+    expect(darkChat.waiting).toBeUndefined();
+    expect(darkChat.reply).toContain("Invented answer");
+    expect(sentPictures(stub)).toBe(0);
+    expect(JSON.stringify(stub.asked.slice(before))).toContain("Private mode is on, so only the text goes to a model outside this computer.");
   } finally { await stub.close(); }
 });
 

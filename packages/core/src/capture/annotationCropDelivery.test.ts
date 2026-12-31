@@ -1,22 +1,52 @@
 import { describe, expect, it } from "vitest";
 import {
   ANNOTATION_CROP_DELIVERY_REASONS, ANNOTATION_CROP_MARKER, annotationCropDeliveryNote, annotationCropPair,
-  decideAnnotationCropDelivery, type AnnotationCropDeliveryInput,
+  decideAnnotationCropDelivery, isPictureConsentAnswer, pictureOutsideChoiceOf, type AnnotationCropDeliveryInput,
 } from "./annotationCropDelivery.js";
 
 const open: AnnotationCropDeliveryInput = {
   modelSeesPictures: true, modelOnThisComputer: true, incognito: false, homeLocalOnly: false,
-  privateMode: false, privateLocalOnly: false, offline: false, pictureReadable: true,
+  privateMode: false, offline: false, pictureReadable: true, choice: "",
 };
 
 describe("decideAnnotationCropDelivery", () => {
-  it("sends the picture only when every gate passes, and says where it goes", () => {
-    expect(decideAnnotationCropDelivery(open)).toEqual({ sendPicture: true, reason: "picture_sent", destination: "local" });
-    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false })).toEqual({ sendPicture: true, reason: "picture_sent", destination: "cloud" });
+  it("sends the picture to a model on this computer without asking, and says where it goes", () => {
+    for (const extra of [{}, { choice: "always" }, { choice: "text_only" }, { choice: "local_only" }, { oneTime: true }]) {
+      expect(decideAnnotationCropDelivery({ ...open, ...extra }), JSON.stringify(extra)).toEqual({ sendPicture: true, reason: "picture_sent", destination: "local", blocked: false });
+    }
   });
 
-  it("refuses in incognito before anything else", () => {
-    expect(decideAnnotationCropDelivery({ ...open, incognito: true, modelSeesPictures: false })).toEqual({ sendPicture: false, reason: "incognito", destination: "local" });
+  it("asks the first time a picture would go to a model outside this computer, and sends it only by the answer", () => {
+    // Nothing chosen yet: not sent, and the caller is the one that asks (needs_consent).
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false })).toEqual({ sendPicture: false, reason: "needs_consent", destination: "cloud", blocked: false });
+    // "This time only" and the remembered "always" send it; anything unknown is no choice yet.
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, oneTime: true })).toEqual({ sendPicture: true, reason: "picture_sent", destination: "cloud", blocked: false });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "always" })).toEqual({ sendPicture: true, reason: "picture_sent", destination: "cloud", blocked: false });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "yes" })).toMatchObject({ sendPicture: false, reason: "needs_consent" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "this_time" })).toMatchObject({ sendPicture: false, reason: "needs_consent" });
+  });
+
+  it("carries out the remembered choices: text only, only an AI on this computer, and not allowed", () => {
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "text_only" })).toEqual({ sendPicture: false, reason: "choice_text_only", destination: "cloud", blocked: false });
+    // Only on this computer: neither the picture nor its text goes to a model elsewhere (blocked).
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "local_only" })).toEqual({ sendPicture: false, reason: "local_only_policy", destination: "cloud", blocked: true });
+    // Not allowed: no model gets the picture, on this computer or outside it.
+    for (const modelOnThisComputer of [true, false]) {
+      expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer, choice: "never" })).toEqual({ sendPicture: false, reason: "choice_never", destination: modelOnThisComputer ? "local" : "cloud", blocked: false });
+      expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer, oneTime: true, choice: "never" })).toMatchObject({ sendPicture: false, reason: "choice_never" });
+    }
+    // The choices that concern a model outside this computer do not hold back a model on it.
+    expect(decideAnnotationCropDelivery({ ...open, choice: "text_only" })).toMatchObject({ sendPicture: true });
+    expect(decideAnnotationCropDelivery({ ...open, choice: "local_only" })).toEqual({ sendPicture: true, reason: "picture_sent", destination: "local", blocked: false });
+  });
+
+  it("keeps private mode, the local-only setting and incognito stronger than Always", () => {
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, privateMode: true, choice: "always" })).toEqual({ sendPicture: false, reason: "private_mode", destination: "cloud", blocked: false });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, privateMode: true, oneTime: true })).toMatchObject({ reason: "private_mode" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, homeLocalOnly: true, choice: "always" })).toEqual({ sendPicture: false, reason: "local_only_policy", destination: "cloud", blocked: false });
+    // A model on this computer is not held back: nothing leaves the computer.
+    expect(decideAnnotationCropDelivery({ ...open, privateMode: true, homeLocalOnly: true, choice: "always" })).toMatchObject({ sendPicture: true });
+    expect(decideAnnotationCropDelivery({ ...open, incognito: true, modelSeesPictures: false })).toEqual({ sendPicture: false, reason: "incognito", destination: "local", blocked: false });
   });
 
   it("refuses a model that is not positively known to see pictures", () => {
@@ -25,20 +55,15 @@ describe("decideAnnotationCropDelivery", () => {
     }
   });
 
-  it("keeps a remote picture back under the local-only settings, and offline, but not a local one", () => {
-    for (const extra of [{ homeLocalOnly: true }, { privateMode: true, privateLocalOnly: true }]) {
-      expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, ...extra })).toMatchObject({ sendPicture: false, reason: "local_only_policy", destination: "cloud" });
-      expect(decideAnnotationCropDelivery({ ...open, ...extra })).toMatchObject({ sendPicture: true, reason: "picture_sent", destination: "local" });
-    }
-    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, offline: true })).toMatchObject({ sendPicture: false, reason: "offline" });
-    expect(decideAnnotationCropDelivery({ ...open, offline: true })).toMatchObject({ sendPicture: true, reason: "picture_sent" });
-    // Private mode alone, without privateLocalOnly, does not hold a remote picture back.
-    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, privateMode: true, privateLocalOnly: false })).toMatchObject({ sendPicture: true });
-  });
-
-  it("keeps the order of the gates: policy before offline, offline before the picture itself", () => {
-    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, homeLocalOnly: true, offline: true, pictureReadable: false })).toMatchObject({ reason: "local_only_policy" });
-    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, offline: true, pictureReadable: false })).toMatchObject({ reason: "offline" });
+  it("keeps the order of the gates: choice, private mode, policy, offline, the picture itself, then consent", () => {
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "never", privateMode: true, offline: true, pictureReadable: false })).toMatchObject({ reason: "choice_never" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "always", privateMode: true, homeLocalOnly: true, offline: true })).toMatchObject({ reason: "private_mode" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "always", homeLocalOnly: true, offline: true })).toMatchObject({ reason: "local_only_policy" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "text_only", offline: true, pictureReadable: false })).toMatchObject({ reason: "choice_text_only" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "always", offline: true, pictureReadable: false })).toMatchObject({ reason: "offline" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "always", pictureReadable: false })).toMatchObject({ reason: "picture_unusable" });
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, offline: true })).toMatchObject({ reason: "offline" });
+    expect(decideAnnotationCropDelivery({ ...open, offline: true })).toMatchObject({ sendPicture: true });
     expect(decideAnnotationCropDelivery({ ...open, pictureReadable: false })).toMatchObject({ sendPicture: false, reason: "picture_unusable" });
   });
 
@@ -50,6 +75,13 @@ describe("decideAnnotationCropDelivery", () => {
     expect(decideAnnotationCropDelivery({ ...open, homeLocalOnly: "yes" as unknown as boolean })).toMatchObject({ sendPicture: true });
   });
 
+  it("narrows the stored choice and accepts only the five answers", () => {
+    expect(pictureOutsideChoiceOf("always")).toBe("always");
+    for (const not of ["", "this_time", "yes", null, 1, undefined]) expect(pictureOutsideChoiceOf(not)).toBe("");
+    for (const answer of ["always", "this_time", "text_only", "local_only", "never"]) expect(isPictureConsentAnswer(answer)).toBe(true);
+    for (const not of ["", "ask", "yes", null]) expect(isPictureConsentAnswer(not)).toBe(false);
+  });
+
   it("tells the model about the picture in every case, and only a sent one says it is attached", () => {
     for (const reason of ANNOTATION_CROP_DELIVERY_REASONS) {
       const note = annotationCropDeliveryNote(reason);
@@ -57,6 +89,8 @@ describe("decideAnnotationCropDelivery", () => {
       if (reason === "picture_sent") expect(note).toContain("attached to this message");
       else expect(note).toMatch(/^Not included: the picture of that part\./);
     }
+    // The note stands under the text of the screen, so it does not say "below".
+    expect(annotationCropDeliveryNote("needs_consent")).not.toContain("below");
   });
 });
 

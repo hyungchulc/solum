@@ -16,7 +16,7 @@ import { errorMessage } from './ui'
 export function NativeTimelineWindow(){
   const {t}=useI18n()
   const quickAsk=isNativeQuickAskWindow()
-  const [context,setContext]=useState<{workspaceKey:string;shortcut:string;identity?:Identity;homeLocalOnly:boolean;defaultModel:string}>()
+  const [context,setContext]=useState<{workspaceKey:string;shortcut:string;identity?:Identity;homeLocalOnly:boolean;defaultModel:string;pictureOutside:import('../../../../packages/core/src/types').PictureOutsideChoice}>()
   const [error,setError]=useState('')
   const [tries,retry]=useState(0)
   const [closing,setClosing]=useState(false)
@@ -34,7 +34,7 @@ export function NativeTimelineWindow(){
       showWorkspace(next.workspaceKey)
       initializeTheme().syncFromSettings(next.appearance)
       initializeI18n().setPreference(next.language)
-      setContext({workspaceKey:next.workspaceKey,shortcut:next.shortcut,identity:next.identity,homeLocalOnly:next.homeLocalOnly,defaultModel:next.defaultModel});setError('')
+      setContext({workspaceKey:next.workspaceKey,shortcut:next.shortcut,identity:next.identity,homeLocalOnly:next.homeLocalOnly,defaultModel:next.defaultModel,pictureOutside:next.pictureOutside});setError('')
     }
     const refresh=async()=>{
       try {accept(await api.timelineContext(stop.signal))}
@@ -59,7 +59,7 @@ export function NativeTimelineWindow(){
   const inset=timelineInsets()
   const style={'--timeline-top':inset.top+'px','--timeline-right':inset.right+'px','--timeline-bottom':inset.bottom+'px','--timeline-left':inset.left+'px'} as CSSProperties
   return <main className={quickAsk?"native-quick-ask-window":"native-timeline-window"} style={quickAsk?undefined:style}>
-    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} close={close}/>:<Timeline key={context.workspaceKey} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} onExpandHome={()=>nativeTimelineWindow.expandHome(context.workspaceKey)} nativeOverlay localShortcut={new URLSearchParams(location.search).get('global')!=='1'}/>}</Part></WorkspaceApi>:
+    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} close={close}/>:<Timeline key={context.workspaceKey} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} pictureChoice={context.pictureOutside} modelDefault={context.defaultModel} onExpandHome={()=>nativeTimelineWindow.expandHome(context.workspaceKey)} nativeOverlay localShortcut={new URLSearchParams(location.search).get('global')!=='1'}/>}</Part></WorkspaceApi>:
       <div className="card space-y-3"><p role={error?'alert':'status'}>{error||t(quickAsk?'Loading Quick Ask…':'Loading the timeline…')}</p>{!closing&&<button className="btn" onClick={()=>retry(n=>n+1)}>{t('Retry')}</button>}<button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }

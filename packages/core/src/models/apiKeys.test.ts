@@ -318,6 +318,8 @@ describe("pictures for a model whose company's list says it takes them (#520)", 
 
   it("gives the picture to Anthropic as an image block before the text of the question", async () => {
     const id = await ready("anthropic-api");
+    // The phrase went to the user and was remembered in Settings, or was answered for this message.
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
     const reply = await chat({ modelId: id, images: [picture] });
     expect(reply.reply).toBe("Hello there");
     const [ask] = companies.asks();
@@ -330,6 +332,7 @@ describe("pictures for a model whose company's list says it takes them (#520)", 
 
   it("gives the picture to xAI as an input_image data URL beside the text input, with the system message first", async () => {
     const id = await ready("xai-api");
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
     const reply = await chat({ modelId: id, images: [picture] });
     expect(reply.reply).toBe("Hello there");
     const [ask] = companies.asks();
@@ -354,6 +357,31 @@ describe("pictures for a model whose company's list says it takes them (#520)", 
     const xai = await ready("xai-api");
     expect(keys.list().find(({ vendor }) => vendor === "xai-api")!.models[0]).not.toHaveProperty("seesPictures");
     await pictureRefused(xai);
+  });
+
+  it("sends the picture to a company's model only by the user's choice, and never in private mode", async () => {
+    const anthropic = await ready("anthropic-api");
+    // Nothing chosen yet: the daemon would ask first, and no request goes out before an answer.
+    await pictureRefused(anthropic);
+    // Not allowed and text only give the picture to no model.
+    for (const pictureOutside of ["never", "text_only"] as const) {
+      updateSettings(db, { privacy: { pictureOutside } });
+      await pictureRefused(anthropic);
+    }
+    // Private mode stays stronger than Always: only the text goes.
+    updateSettings(db, { privacy: { pictureOutside: "always", privateMode: true } });
+    await pictureRefused(anthropic);
+    // Always and this time only send it; the next request is the user's to decide again.
+    updateSettings(db, { privacy: { pictureOutside: "always", privateMode: false } });
+    const sent = await chat({ modelId: anthropic, images: [picture] });
+    expect(sent.reply).toBe("Hello there");
+    expect(companies.asks().at(-1)!.body.messages[0].content[0]).toMatchObject({ type: "image", source: { data: picture.dataBase64 } });
+    await chat({ modelId: anthropic, images: [picture], pictureOnce: true });
+    expect(companies.asks().at(-1)!.body.messages[0].content[0]).toMatchObject({ type: "image" });
+    // A model whose list does not say it takes images is refused even with Always.
+    const openai = await ready("openai-api");
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
+    await pictureRefused(openai);
   });
 
   it("refuses a picture that is not a JPEG or is over the bound before anything is sent", async () => {

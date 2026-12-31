@@ -183,7 +183,7 @@ export class ApiKeys {
   }
 
   /** Asks one chosen model once, see `askModel`. */
-  async ask(modelId: string, { web, tools, serviceTier, ...request }: ModelRequest, { signal, timeoutMs = 300_000, check, localOnly, live }: AskOptions = {}): Promise<ModelAnswer> {
+  async ask(modelId: string, { web, tools, serviceTier, ...request }: ModelRequest, { signal, timeoutMs = 300_000, check, localOnly, live, pictureCheck }: AskOptions = {}): Promise<ModelAnswer> {
     const choice = apiChoice(modelId), refuse = (error: ModelError) => Object.assign(error, { unsent: true as const });
     if (!choice) throw refuse(told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId }));
     if (localOnly) throw refuse(told(ModelError, "It does not run on this computer."));
@@ -199,7 +199,12 @@ export class ApiKeys {
       if (request.images?.length && model.seesPictures !== true) throw refuse(told(ModelError, "The picture of the marked part cannot be used."));
       // A level that the company does not name for this model is left to the model, as for one that has none.
       const effort = model.efforts?.find((level) => level === request.effort);
-      return askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => check?.(), live);
+      // Right before the body leaves: the routing check, and for a picture of the marked part the user's choice and
+      // private mode as they are now (#520). A model of a company's API runs outside this computer.
+      return askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => {
+        check?.();
+        if (request.images?.length) pictureCheck?.({ seesPictures: model.seesPictures === true, onThisComputer: false });
+      }, live);
     });
   }
 }

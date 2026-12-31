@@ -120,6 +120,8 @@ const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
   ["privacy.meetingAutoSummary", "off"], ["privacy.keepSentText", false], ["privacy.telemetryShare", false], ["privacy.telemetryCollectionAuthorized", false],
+  // A picture of the screen going to a model outside this computer (#520): without a consent that can be read, ask again.
+  ["privacy.pictureOutside", ""],
   ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false], ["general.voiceAnswers", false],
   ["general.quickWrite", false], ["general.quickWriteCleanUp", false],
 ];

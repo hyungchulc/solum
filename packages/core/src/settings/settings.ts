@@ -83,6 +83,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
     skipSecureFields: true, scrubCaptures: true, privateMode: false, privateLocalOnly: false, privateNames: [], keepSentText: false, sentRetentionDays: 30,
+    // Not asked yet: the first time a picture of the screen would go to a model outside this computer (#520).
+    pictureOutside: "",
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
@@ -140,6 +142,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
   "privacy.agentAskWait": AGENT_ASK_WAITS,
+  "privacy.pictureOutside": ["", "always", "text_only", "local_only", "never"],
 };
 
 /** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */

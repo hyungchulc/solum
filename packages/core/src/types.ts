@@ -702,6 +702,14 @@ export interface RoleSettings {
 }
 /** With "strict", agents can only read and propose memory. */
 export type GateStrictness = "strict" | "standard";
+
+/**
+ * What the user chose about a picture of the screen going to a model that is not on this computer (#520). Empty until the
+ * first time Solum asks (when a picture would go to such a model); then remembered: `always`, `text_only` (only the text of
+ * the screen, never the picture), `local_only` (only a model on this computer: neither the picture nor its text goes
+ * elsewhere) or `never` (no model gets the picture). "This time only" is never stored.
+ */
+export type PictureOutsideChoice = "" | "always" | "text_only" | "local_only" | "never";
 export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
 
 export interface SolumSettings {
@@ -867,6 +875,8 @@ export interface SolumSettings {
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */
     sentRetentionDays: number;
+    /** Whether a picture of the screen may go to a model outside this computer (#520). Empty: not asked yet. A choice for this computer, never brought back by a backup or an export. */
+    pictureOutside: PictureOutsideChoice;
     /** The user answered the telemetry question. Until then, sharing stays off and nothing is sent. */
     telemetryAsked: boolean;
     /** Share anonymous usage. Off unless the user opts in. This preference is not authorization to collect. */

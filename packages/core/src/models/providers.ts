@@ -31,6 +31,8 @@ export interface ModelRequest {
   prompt: string;
   /** Pictures of marked parts of a screen that the user asked about (#520). Only a model whose own metadata says it sees pictures is given them: an Ollama model whose `/api/show` lists `vision`, or an official API model whose company's model list says it takes images. */
   images?: readonly ModelImage[];
+  /** The user answered "this time only" for the picture of this message: a picture outside this computer goes once, and the next message asks again (#520). */
+  pictureOnce?: true;
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
   effort?: Effort;
   /** The program's own name of the model. Missing leaves it to the program. */
@@ -644,6 +646,11 @@ export interface AskOptions extends Omit<CallOptions, "check" | "turn"> {
   once?: boolean;
   /** The selected model must still be positively verified on this computer immediately before the call. */
   localOnly?: boolean;
+  /**
+   * Right before a body that carries a picture of a marked part is sent, with the model's own support and locality as
+   * they are at the address that gets the body (#520). Throws a ModelError (unsent) when the picture may no longer go.
+   */
+  pictureCheck?: (support: ModelPictureSupport) => void;
 }
 
 /** Far more than an answer with all its events. A program that never stops writing would otherwise fill the memory. */
@@ -1002,11 +1009,18 @@ export function picturesOf(images: readonly ModelImage[] | undefined): string[] 
   });
 }
 
-async function runOllama(model: string, { system, prompt, images }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean, live?: AnswerLive): Promise<ModelAnswer> {
+async function runOllama(model: string, { system, prompt, images }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean, live?: AnswerLive, pictureCheck?: AskOptions["pictureCheck"]): Promise<ModelAnswer> {
   const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
-  // Pictures go only to a model that Ollama itself names as seeing pictures, checked again right before the call.
+  // Pictures go only to a model that Ollama itself names as seeing pictures, checked again at the address that gets the
+  // body right before the call, together with whether that tag is one of this computer and what the user chose (#520).
   const pictures = picturesOf(images);
-  if (pictures.length && !(await ollamaPictureSupport(model, signal)).seesPictures) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+  if (pictures.length) {
+    const support = await ollamaPictureSupport(model, signal);
+    if (!support.seesPictures) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+    // Nobody to say whether a picture may leave: a model that is not certainly on this computer gets none.
+    if (pictureCheck) pictureCheck(support);
+    else if (!support.onThisComputer) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+  }
   // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
   // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
   if (!destination || (localOnly && !(await localTagAt(destination, model, signal))))
@@ -1082,7 +1096,7 @@ export const canUseTools = (modelId: string) => CLI_PROVIDERS[providerOfChoice(m
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start, live }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start, live, pictureCheck }: AskOptions = {},
 ): Promise<ModelAnswer> {
   // A plain name is the login of this computer here. Which account is chosen has been decided by `atAccount` before.
   const exact=namedChoice(modelId), account=accountRun(modelId), at=accountIn(modelId)?modelId:undefined;
@@ -1123,7 +1137,7 @@ export async function askModel(
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     const answer = runner
       ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, account, live)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly, live);
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly, live, pictureCheck);
     // Who has stopped it gets no answer any more, also not one that was complete by then.
     if (signal?.aborted || start?.signal.aborted) throw Object.assign(new Error("It was stopped."), { usage: answer.usage, limits: answer.limits });
     return answer;

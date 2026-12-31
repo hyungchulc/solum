@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -56,6 +56,7 @@ import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./works
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { privacyOverview } from "./privacyOverview.js";
+import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";
 import { chooseProgram, programs } from "./programRoutes.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
@@ -697,6 +698,8 @@ interface RouteCall {
   home: HomePolicy;
   /** The message has waited for a connection. This is asked right before a request of it goes out. */
   resend?: { message: string; written: WrittenFor; check: QueueCheck };
+  /** The daemon sends this message by itself (one that waited in the queue): nobody is at a window to answer a question. */
+  byItself?: true;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -1310,7 +1313,7 @@ async function timelineImage({ ctx, params }: RouteCall) {
 
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
-  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models)};
+  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models),pictureOutside:settings.privacy.pictureOutside};
 }
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
@@ -1482,24 +1485,40 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
-/**
- * Whether the chosen model positively sees pictures, from the metadata of where it comes from (#520): Ollama's `/api/show`
- * on this computer, or the model list that the company itself gave for the user's API key. Never from a model's name.
- * An API model runs in the cloud; anything that is not positively known is false.
- */
-async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined): Promise<{ seesPictures: boolean; onThisComputer: boolean }> {
-  if (!modelId || isChoosing(modelId)) return { seesPictures: false, onThisComputer: false };
-  if (modelId.startsWith(OLLAMA_PREFIX)) return ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
-  const api = apiChoice(modelId);
-  if (!api) return { seesPictures: false, onThisComputer: false };
-  const seesPictures = new ApiKeys(ctx.db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true;
-  return { seesPictures, onThisComputer: false };
-}
-
 const readAttached = async (ctx: SolumContext, items: AttachmentMeta[]) => attachedFiles(await Promise.all(items.map(async (meta) => ({ meta, bytes: await readFile(path.join(ctx.workspaceDir, meta.relativePath)) }))));
 
 /** What the files of a message give the model, and the picture of a marked part of a Timeline frame when it goes along (#520). */
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string): Promise<{ attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" } }> {
+interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" }; pictureOnce?: true }
+
+/**
+ * Whether a model can be given pictures, whether it is one of this computer, and who would get it if not (#520).
+ * Only a model that positively sees pictures gets the picture, and the model's own metadata is asked right now.
+ */
+async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined): Promise<{ seesPictures: boolean; onThisComputer: boolean; to: PictureConsentTo }> {
+  if (!modelId || isChoosing(modelId)) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
+  // Who would get it is what the place of the model says (another computer by OLLAMA_HOST, the company Ollama for a
+  // model of its cloud, a company for one of its API, or unknown).
+  const place = await placeOf(modelId).catch(() => ({ at: "unknown" as const }));
+  const to: PictureConsentTo = place.at === "provider" || place.at === "host" ? { kind: place.at === "provider" ? "company" : "computer", name: place.name } : { kind: "unknown" };
+  if (modelId.startsWith(OLLAMA_PREFIX)) {
+    // Only an Ollama model whose own metadata lists `vision` (asked right now) can be given a picture here.
+    const support = await ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
+    return { ...support, to: support.onThisComputer ? { kind: "unknown" } : to };
+  }
+  // A model of a company's API with the user's key: its list says which model takes images, and it runs outside this computer.
+  const api = apiChoice(modelId);
+  if (!api) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
+  const seesPictures = new ApiKeys(ctx.db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true;
+  return { seesPictures, onThisComputer: false, to };
+}
+
+/**
+ * What the files of a message give the model, and the picture of a marked part of a Timeline frame when it goes along (#520).
+ * `ask` is given when a window can answer about a picture that would go to a model outside this computer: the user is
+ * asked once, with the picture, the model and the company or computer that gets it. Without it (a waiting message, a
+ * phone, a job) no picture goes until the user has chosen, and the text says so.
+ */
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture): Promise<PictureSnippets> {
   const base = await readAttached(ctx, items), images: ModelImage[] = [];
   if (!base) return { images };
   // The two files of a mark on a Timeline picture (#520): its text and the JPEG beside it.
@@ -1510,14 +1529,29 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   if (!wrote.includes(ANNOTATION_CROP_MARKER)) return { attached: base, images };
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
-  // Only a model whose own metadata says it sees pictures can be given one here (#520).
   const support = await pictureSupportOf(ctx, modelId);
-  const { privacy } = getSettings(ctx.db);
-  const delivery = decideAnnotationCropDelivery({
-    modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer, incognito: isIncognito(ctx.db),
-    homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privacy.privateMode === true, privateLocalOnly: privacy.privateLocalOnly === true,
-    offline: taskRoutingEnvironmentOf(ctx.db).offline === true, pictureReadable: readable,
-  });
+  const decide = (oneTime = false) => {
+    const { privacy } = getSettings(ctx.db);
+    return decideAnnotationCropDelivery({
+      modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer, incognito: isIncognito(ctx.db),
+      homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privateMode(ctx.db).on,
+      offline: taskRoutingEnvironmentOf(ctx.db).offline === true, pictureReadable: readable,
+      choice: privacy.pictureOutside, ...(oneTime && { oneTime: true }),
+    });
+  };
+  let delivery = decide(), oneTime = false;
+  // The first time a picture would go to a model outside this computer: ask. Nothing is sent before the answer.
+  if (delivery.reason === "needs_consent" && ask && modelId) {
+    const answer = await ask({ model: modelId, to: support.to, attachmentId: pair.picture.id, attachmentName: pair.picture.name });
+    if (answer === undefined) throw told(ModelError, "The question about the picture was closed, so nothing was sent.", undefined, "stopped");
+    // All but "this time only" are remembered in the settings, for this computer alone.
+    if (answer !== "this_time") updateSettings(ctx.db, { privacy: { pictureOutside: answer } });
+    oneTime = answer === "this_time";
+    // Look again at the settings and private mode as they are now, with the answer for this message.
+    delivery = decide(oneTime);
+  }
+  // The user chose that only an AI on this computer gets it: neither the picture nor its text goes to a model elsewhere.
+  if (delivery.blocked) throw told(ModelError, "You chose that screen pictures go only to an AI on this computer, so nothing was sent to {model}. Choose a model on this computer, or change it in Settings.", { model: modelId ?? "" });
   const pictureAt = items.indexOf(pair.picture);
   const withCrop = (texts: string[]): string[] => {
     const out = [...texts];
@@ -1528,7 +1562,7 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   const attached: AttachedFiles = { texts: withCrop(base.texts), to: async (forModel) => withCrop(await base.to(forModel)) };
   if (delivery.sendPicture && bytes) {
     images.push({ mimeType: "image/jpeg", dataBase64: bytes.toString("base64") });
-    return { attached, images, crop: { destination: delivery.destination } };
+    return { attached, images, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
   }
   return { attached, images };
 }
@@ -1592,6 +1626,8 @@ export interface Question {
   conversationId?:string;
   /** Asks the user for a yes to where they are. Only for a turn of the Home conversation, and only when that is switched on. */
   askWhere?:AskWhere;
+  /** The user answered "this time only" for the picture of this message (#520). */
+  pictureOnce?: true;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -1628,7 +1664,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1711,7 +1747,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
-    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(attached&&{attached:async(id:string)=>fromFiles=await attached.to(id)}),recordStats, ...(images?.length && { images }), place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
+    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(attached&&{attached:async(id:string)=>fromFiles=await attached.to(id)}),recordStats, ...(images?.length && { images, ...(pictureOnce && { pictureOnce: true as const }) }), place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
       {kind:"files",names:files.map(({name})=>name)},
@@ -1824,7 +1860,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, resend }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, resend, byItself }: RouteCall) {
   const conversationId = optString(body, "conversationId");
   // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
   if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
@@ -1838,20 +1874,32 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const message=reqString(body,"message"), sessionId=optString(body,"localSearchSessionId");
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
-  const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
+  const fromDevice = optBoolean(body, "device"), chosen = chosenNow(ctx.db, modelId);
+  const base = {
+    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
-    ...await attachmentSnippets(ctx, files, chosenNow(ctx.db, modelId)), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
-  requireHomePolicy(ctx.db,home);
-  const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
-  if (behind) return behind;
-  try {
-    return await answerNow(ctx, question, tools, body, signal, resend?.check);
-  } catch (error) {
-    if (canonicalToken && error instanceof ModelError && homeConversation(ctx).attempt?.again) delete error.unsent;
-    return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
+  /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
+  const continueWith = async (snippets: PictureSnippets) => {
+    const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }) };
+    requireHomePolicy(ctx.db,home);
+    const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
+    if (behind) return behind;
+    try {
+      return await answerNow(ctx, question, tools, body, signal, resend?.check);
+    } catch (error) {
+      if (canonicalToken && error instanceof ModelError && homeConversation(ctx).attempt?.again) delete error.unsent;
+      return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
+    }
+  };
+  // A window can answer about a picture that would go to a model outside this computer (#520). A message from a phone,
+  // one that goes out by itself after waiting and a job of the scheduler have nobody to ask.
+  if (asked === true && !fromDevice && !byItself) {
+    const live = canonicalToken ? homeConversation(ctx).attempt?.live : undefined;
+    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask).then(continueWith));
+    return goOn(ctx, { run, finish: () => run.work, live }, undefined, signal);
   }
+  return continueWith(await attachmentSnippets(ctx, files, chosen));
 }
 
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
@@ -2029,7 +2077,7 @@ async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
     return;
   }finally{owner.going=false;}
   // Why there is no answer stands at the message.
-  await runHomeTurn({ctx,params:[],query:{},body,signal:attempt.controller.signal,asked:true,taskAuthorized:next.authorized,workspaceSeen:ctx.workspaceKey,waiting:next.waits&&next.waits!=="here"?next.waits.consent:"",home,resend},attempt,conversationId).catch(()=>{});
+  await runHomeTurn({ctx,params:[],query:{},body,signal:attempt.controller.signal,asked:true,taskAuthorized:next.authorized,workspaceSeen:ctx.workspaceKey,waiting:next.waits&&next.waits!=="here"?next.waits.consent:"",home,resend,byItself:true},attempt,conversationId).catch(()=>{});
 }
 /** Asks the model whether a message that waits belongs to one before it. Until it says so, and when it cannot be asked, it is a message of its own. */
 async function judgeNext(ctx:SolumContext,id:string):Promise<void> {
