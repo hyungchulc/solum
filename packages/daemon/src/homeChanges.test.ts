@@ -240,3 +240,22 @@ it("reads a phone's wall times in the phone's zone when the computer is in anoth
     expect(ctx.db.getRecord(id)!.startAt).toBe("2027-01-05T14:00:00.000Z");
   } finally { vi.unstubAllEnvs(); }
 });
+
+it("refuses a repeating task whose day on the phone is another day on the computer, and keeps one whose days agree", () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    const repeatTask = (title: string, when: string, rule: string, zone: string | undefined) =>
+      plannedChange(ctx.db, `${title} ${when}`, JSON.stringify({ tool: "create_task", title, when, repeat: { rule } }), zone);
+    // Monday 07:00 in Seoul is Sunday 23:00 in Berlin, and weekdays at 21:00 in New York are the next morning in Berlin: the series would count the wrong day.
+    expect(repeatTask("Standup", "2027-01-04T07:00", "FREQ=WEEKLY;BYDAY=MO", "Asia/Seoul")).toEqual({ refused: "unclear" });
+    expect(repeatTask("Standup", "2027-01-04T21:00", "FREQ=WEEKLY;BYDAY=MO,WE,FR", "America/New_York")).toEqual({ refused: "unclear" });
+    expect(repeatTask("Standup", "2027-01-15T07:00", "FREQ=MONTHLY;BYMONTHDAY=15", "Asia/Seoul")).toEqual({ refused: "unclear" });
+    // The same day on both clocks keeps the rule, and a day without a time is that day everywhere.
+    expect(repeatTask("Standup", "2027-01-04T10:00", "FREQ=WEEKLY;BYDAY=MO", "America/New_York"))
+      .toMatchObject({ made: "create", record: { dueAt: "2027-01-04T15:00:00.000Z", repeat: { rule: "FREQ=WEEKLY;BYDAY=MO" } } });
+    expect(repeatTask("Standup", "2027-01-04", "FREQ=WEEKLY;BYDAY=MO", "Asia/Seoul"))
+      .toMatchObject({ made: "create", record: { dueAt: "2027-01-04", repeat: { rule: "FREQ=WEEKLY;BYDAY=MO" } } });
+    expect(repeatTask("Standup", "2027-01-04T07:00", "FREQ=WEEKLY;BYDAY=MO", undefined))
+      .toMatchObject({ made: "create", record: { dueAt: "2027-01-04T06:00:00.000Z" } });
+  } finally { vi.unstubAllEnvs(); }
+});

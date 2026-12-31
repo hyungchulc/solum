@@ -83,15 +83,16 @@ export class NextMessages {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number ?? null, id, message, Number(onDevice), modelId ?? null, effort ?? null, chosen, JSON.stringify(files), JSON.stringify(help), policy, Number(authorized), state, waits === undefined ? null : JSON.stringify(waits), reason === undefined ? null : JSON.stringify(reason), revision, createdAt);
   }
 
-  /** Other words are another message, so what it belongs to is asked again. */
+  /** Other words are another message, so what it belongs to is asked again, and they are written now, so that "today" and "tomorrow" count from this moment. */
   change(id: string, message: string, revision: number, waits?: Waits): NextRow {
     const row = this.there(id);
     if (row.state === "offline" && !waits) throw refuse(409, "This message waits for a connection, and with these words it cannot, because you exclude one of them. Nothing was changed.");
-    if (!this.db.sqlite.prepare("UPDATE home_next SET message = ?, waits = ?, adds_to = NULL, revision = revision + 1 WHERE id = ? AND revision = ?").run(message, waits ? JSON.stringify(waits) : null, id, revision).changes) throw refuse(409, "Another window changed this message. Look at it again.");
+    const writtenAt = new Date().toISOString();
+    if (!this.db.sqlite.prepare("UPDATE home_next SET message = ?, created_at = ?, waits = ?, adds_to = NULL, revision = revision + 1 WHERE id = ? AND revision = ?").run(message, writtenAt, waits ? JSON.stringify(waits) : null, id, revision).changes) throw refuse(409, "Another window changed this message. Look at it again.");
     // Its new words can name a private project. Other words take nothing away.
     const help: NextHelp = { ...row.help, ...(namesPrivateProject(this.db, message) && { privateMode: true }) };
     this.db.sqlite.prepare("UPDATE home_next SET help = ? WHERE id = ?").run(JSON.stringify(help), id);
-    return { ...row, message, help };
+    return { ...row, message, help, createdAt: writtenAt };
   }
 
   take(id: string): NextRow {

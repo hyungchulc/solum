@@ -1,7 +1,7 @@
 import { buildQuickCaptureRecord, ChangeReceipts, HOME_CHANGE_TEXTS, repeatFor, type CreateRecordInput, type OneDb, type OneDbRecord, type RecordStatus, type ToolStep, type UpdateRecordInput } from "@solum/core";
 import { refuse } from "./refuse.js";
 import { optRepeat, RECORD_STATUSES } from "./validate.js";
-import { momentIn, validTimeZone, wallClock } from "./questionClock.js";
+import { computerZone, momentIn, validTimeZone, wallClock } from "./questionClock.js";
 
 export const MAX_NOTE = 20_000;
 /** The text as it stands in the message, or undefined. The model chooses which part of it is meant, and can add or change nothing. A name that was pasted from the Finder has its letters in parts, and a model writes them whole. */
@@ -89,7 +89,14 @@ export function plannedChange(db: OneDb, message: string, reply: string, timeZon
     if (!draft || (tool === "create_event" ? !from || again !== undefined : until !== undefined)) return unclear;
     // Checked as the record itself would be, so what Solum cannot repeat, or has no first day, is asked again and never made as something else.
     let repeat: CreateRecordInput["repeat"];
-    try { repeat = optRepeat(call, "repeat"); if (repeat) repeatFor("", from, repeat); } catch { return unclear; }
+    try {
+      repeat = optRepeat(call, "repeat");
+      if (repeat) {
+        // A series counts its weekday or day of the month in the computer's zone. A timed task whose day on the phone is another day on the computer would repeat on the wrong day there, so it is refused until a series can keep a zone.
+        if (zone && from && !isDay(from) && wallClock(Date.parse(from), zone).date !== wallClock(Date.parse(from), computerZone()).date) return unclear;
+        repeatFor("", from, repeat);
+      }
+    } catch { return unclear; }
     return { made: "create", record: tool === "create_task" ? { ...draft, type: "task", ...(from && { dueAt: from }), ...(repeat && { repeat }) } : { ...draft, type: "event", startAt: from, ...(to && { endAt: to }) } };
   }
   if (tool !== "change_record" || again !== undefined || (status === undefined && when === undefined) || (status !== undefined && !RECORD_STATUSES.includes(status as RecordStatus))) return unclear;
