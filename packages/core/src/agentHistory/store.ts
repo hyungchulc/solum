@@ -1,5 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
-import type { AgentHistoryProvider } from "./sources.js";
+import type { ForestIdentity } from "./bootstrap.js";
+import { sha256Hex, type AgentHistoryProvider } from "./sources.js";
 
 /**
  * Where a first-run bootstrap keeps what it froze and how far it got. Raw records stay here, apart from the derived
@@ -50,6 +51,9 @@ CREATE TABLE IF NOT EXISTS agent_history_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_history_imported_digest ON agent_history_imported(digest);
 `;
+
+/** Goes before what the ledger knows of a forest: what is in the memory of Solum is not in there yet, and the other way round. */
+export const ledgerOf = ({ real, agent }: Pick<ForestIdentity, "real" | "agent">) => (agent ? `${sha256Hex(JSON.stringify([real, agent])).slice(0, 16)}|` : "");
 
 export type AgentHistoryImportState = "open" | "done";
 
@@ -124,6 +128,11 @@ export class AgentHistoryStore {
     return this.rows("receipt = ? AND project = ? AND role <> 'tool' ORDER BY position", receipt, project);
   }
 
+  /** The first messages of the user. */
+  said(receipt: string): StoredAgentRecord[] {
+    return this.rows("receipt = ? AND role = 'owner' ORDER BY position LIMIT 20", receipt);
+  }
+
   private rows(where: string, ...values: (string | number)[]): StoredAgentRecord[] {
     const rows = this.sqlite.prepare(`SELECT position, record_id, provider, session_id, at, role, text, locator, digest, redactions, project, handed_at
       FROM agent_history_records WHERE ${where}`).all(...values) as Record<string, unknown>[];
@@ -135,11 +144,11 @@ export class AgentHistoryStore {
   }
 
   /** Marks a handed-over batch and keeps its records in the ledger, so that a later preview knows what is in the Forest already. */
-  markHanded(receipt: string, records: StoredAgentRecord[], at: string): void {
+  markHanded(receipt: string, records: StoredAgentRecord[], at: string, ledger = ""): void {
     const mark = this.sqlite.prepare("UPDATE agent_history_records SET handed_at = ? WHERE receipt = ? AND record_id = ? AND handed_at IS NULL");
     const remember = this.sqlite.prepare("INSERT OR IGNORE INTO agent_history_imported (record_id, digest, receipt, imported_at) VALUES (?, ?, ?, ?)");
     for (const record of records) {
-      if (mark.run(at, receipt, record.recordId).changes) remember.run(record.recordId, record.digest, receipt, at);
+      if (mark.run(at, receipt, record.recordId).changes) remember.run(ledger + record.recordId, ledger + record.digest, receipt, at);
     }
     const handed = (this.sqlite.prepare("SELECT count(*) AS count FROM agent_history_records WHERE receipt = ? AND handed_at IS NOT NULL").get(receipt) as { count: number }).count;
     const total = (this.sqlite.prepare("SELECT total FROM agent_history_imports WHERE receipt = ?").get(receipt) as { total: number }).total;
@@ -147,14 +156,31 @@ export class AgentHistoryStore {
       .run(handed, handed >= total ? "done" : "open", at, receipt);
   }
 
+  /** Takes what still waits and has such a text out of the batch. */
+  leaveOut(receipt: string, is: (text: string) => boolean): void {
+    const waiting = this.sqlite.prepare("SELECT record_id, text FROM agent_history_records WHERE receipt = ? AND handed_at IS NULL");
+    const ids: string[] = [];
+    for (const { record_id: id, text } of waiting.iterate(receipt) as Iterable<{ record_id: string; text: string }>) if (is(text)) ids.push(id);
+    const remove = this.sqlite.prepare("DELETE FROM agent_history_records WHERE receipt = ? AND record_id = ?");
+    this.db.transaction(() => {
+      for (const id of ids) remove.run(receipt, id);
+      this.sqlite.prepare("UPDATE agent_history_imports SET total = total - ? WHERE receipt = ?").run(ids.length, receipt);
+    });
+  }
+
+  /** The words of a batch that is over. That it was brought in, and what it was, stays known. */
+  dropWords(receipt: string): void {
+    this.sqlite.prepare("UPDATE agent_history_records SET text = '', locator = '', project = '' WHERE receipt = ?").run(receipt);
+  }
+
   finish(receipt: string, at: string): void {
     const total = (this.sqlite.prepare("SELECT total FROM agent_history_imports WHERE receipt = ?").get(receipt) as { total: number }).total;
     this.sqlite.prepare("UPDATE agent_history_imports SET state = 'done', handed = ?, updated_at = ? WHERE receipt = ?").run(total, at, receipt);
   }
 
-  /** Whether a record with this stable ID or this scoped content digest was handed over before, in this workspace. */
-  imported(recordId: string, digest: string): boolean {
-    return !!this.sqlite.prepare("SELECT 1 FROM agent_history_imported WHERE record_id = ? OR digest = ? LIMIT 1").get(recordId, digest);
+  /** Whether a record with this stable ID or this scoped content digest was handed over before, in this workspace, to where `ledger` stands for. */
+  imported(ledger: string, recordId: string, digest: string): boolean {
+    return !!this.sqlite.prepare("SELECT 1 FROM agent_history_imported WHERE record_id = ? OR digest = ? LIMIT 1").get(ledger + recordId, ledger + digest);
   }
 
   /** Takes a batch out with all that is known of it, so that the same records can come in again. */

@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { todosOf } from '../../../packages/core/src/meetings/todos'
 import { summaryOf, transcriptOf, withSummary } from '../../../packages/core/src/meetings/transcript'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { Api, Bootstrap, OneDbRecord } from './api'
 import { nowPlaying } from './captions'
 import { MeetingsView } from './components/MeetingsView'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
+import { ComputerHere } from './computer'
 import { initializeI18n } from './i18n'
-import { recorder } from './recorder'
+import { recorder, RecorderProblem } from './recorder'
 import { WorkspaceApi } from './workspace'
 
 const meeting = (id: string, more: Partial<OneDbRecord> = {}): OneDbRecord => ({
@@ -148,6 +150,8 @@ it('shows on every page that it records, and why it does not any more', async ()
   const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.'), lostMs: 61_000 }
   get.mockReturnValue(none); render(<><RecordingBar/><RecordingProblem/></>)
   expect([screen.queryByRole('group'), screen.getByRole('alert').textContent]).toEqual([null, 'No microphone was found. The last 01:01 may be missing.Close'])
+  cleanup(); get.mockReturnValue({ ...none, lostMs: undefined, problem: new RecorderProblem('Solum may not use the microphone. Allow it in the settings of your computer, and try again.') })
+  render(<ComputerHere value={computerAbilities('linux')}><RecordingProblem/></ComputerHere>); expect(screen.getByRole('alert').textContent).toBe('Solum may not use the microphone. Try again and choose “Allow”.Close')
   // The microphone gave nothing for a while. Nothing else went wrong, and it is said all the same.
   cleanup(); const seen = vi.spyOn(recorder, 'seen').mockReturnValue(undefined)
   get.mockReturnValue({ ...none, problem: undefined, lostMs: undefined, gapMs: 61_000 }); render(<RecordingProblem/>)

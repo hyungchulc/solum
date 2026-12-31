@@ -79,10 +79,11 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
       // Another window may have edited the draft meanwhile. Never send a model, a message or files that differ from what
       // was visible when Send was pressed, and never lower its privacy.
       if(accepted.value.trim()!==message||accepted.modelId!==modelId||accepted.effort!==effort||JSON.stringify(accepted.attachmentIds)!==files){setError(t('The shared draft changed. Review it before sending.'));return}
+      if(!!accepted.privateMode!==!!draft.privateMode){setError(t('The shared draft changed. Review it before sending.'));return}
       if(accepted.onDevice!==onDevice){setError(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
       before?.()
       mine.revision=accepted.revision
-      const asked=api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,...more?.(accepted)})
+      const asked=api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,...(accepted.privateMode&&{privateMode:true}),expectedRevision:accepted.revision,...more?.(accepted)})
       // The message shows as soon as it is taken, and not with the next look.
       soon=setTimeout(()=>{if(alive.current)void look()},150)
       const result=await asked
@@ -168,7 +169,7 @@ export function useWentOutByItself(snapshot:HomeSnapshot|undefined) {
 }
 
 /** Words that no longer go out, for as long as the field has others. */
-export type KeptWords={message:string;onDevice:boolean;files:string[]}
+export type KeptWords={message:string;onDevice:boolean;files:string[];privateMode?:true}
 type Editing={id:string;text:string;before:string;revision:number;onDevice:boolean}
 const GONE='This message has gone out already.'
 export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonical) {
@@ -189,7 +190,7 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
   /** Behind what is in the field, so that nothing is lost. */
   const put=(...words:KeptWords[])=>words.length>0&&editDraft(now=>({
     value:[now.value.trimEnd(),...words.map(item=>item.message)].filter(Boolean).join('\n\n'),
-    attachmentIds:[...new Set([...now.attachmentIds,...words.flatMap(item=>item.files)])],onDevice:now.onDevice||words.some(item=>item.onDevice)}))
+    attachmentIds:[...new Set([...now.attachmentIds,...words.flatMap(item=>item.files)])],onDevice:now.onDevice||words.some(item=>item.onDevice),...(words.some(item=>item.privateMode)&&{privateMode:true})}))
   async function act(item:HomeNext,run:()=>Promise<unknown>):Promise<boolean> {
     if(acting.current)return false
     acting.current=true;setBusy(item.id);setError('')
@@ -216,10 +217,10 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
     },
     takeBack:(item:HomeNext)=>act(item,async()=>{
       const answer=await api.takeBackHomeNext(item.id) as {message?:unknown}|null
-      const words={message:typeof answer?.message==='string'?answer.message:item.message,onDevice:item.onDevice,files:item.files.map(file=>file.id)}
+      const words={message:typeof answer?.message==='string'?answer.message:item.message,onDevice:item.onDevice,files:item.files.map(file=>file.id),...(item.privateMode&&{privateMode:true as const})}
       setEditing(mine=>mine?.id===item.id?undefined:mine)
       let empty=false
-      if(ready&&!conflict)editDraft(now=>{empty=!now.value.trim()&&!now.attachmentIds.length;return empty?{value:words.message,attachmentIds:words.files,onDevice:now.onDevice||words.onDevice}:{}})
+      if(ready&&!conflict)editDraft(now=>{empty=!now.value.trim()&&!now.attachmentIds.length;return empty?{value:words.message,attachmentIds:words.files,onDevice:now.onDevice||words.onDevice,...(words.privateMode&&{privateMode:true})}:{}})
       if(!empty)keep(words)
     }),
     sendAgain:(item:HomeNext)=>act(item,()=>api.sendHomeNext(item.id)),

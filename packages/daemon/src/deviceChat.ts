@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DEVICE_LIMITS, homePolicy, IncognitoError, inEnglish, isIncognito, ModelError, type ConversationTurn, type DeviceRight, type HomeConversationState, type ToolCall } from "@solum/core";
+import { DEVICE_LIMITS, homePolicy, IncognitoError, inEnglish, isIncognito, ModelError, namesPrivateProject, type ConversationTurn, type DeviceRight, type HomeConversationState, type ToolCall } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import type { HomeConversationController } from "./homeConversation.js";
 import type { NextHelp } from "./homeNext.js";
@@ -132,7 +132,7 @@ export class DeviceChat {
       const most = devices.door().questions;
       if (devices.questions.today() >= most) throw new ChatRefused(429, { why: "day_full" }, `Devices can ask ${most} questions in 24 hours. The user can change that on this computer.`, Math.ceil(devices.questions.again(most) / 1000));
       const id = db.transaction(() => {
-        const id = store.next.add({ message: text, onDevice: false, modelId, effort, files: [], help: { ...hands.help(modelId), device: true }, chosen: hands.chosen(modelId), authorized: !!ctx.taskLifecycle });
+        const id = store.next.add({ message: text, onDevice: false, modelId, effort, files: [], help: { ...hands.help(modelId), device: true, ...((store.private() || namesPrivateProject(db, text)) && { privateMode: true }) }, chosen: hands.chosen(modelId), authorized: !!ctx.taskLifecycle });
         devices.questions.add(id, device, { key, text });
         return id;
       });
