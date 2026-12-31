@@ -4,60 +4,88 @@
 
 ```bash
 pnpm build
-node scripts/measure-responsiveness.mjs                    # both sizes, about a minute and a half
-node scripts/measure-responsiveness.mjs --size small       # one size, a few seconds and the 10 seconds it is left alone
+node scripts/measure-responsiveness.mjs                    # both sizes, about four minutes
+node scripts/measure-responsiveness.mjs --size small       # one size, about a minute, most of it left alone
 node scripts/measure-responsiveness.mjs --rounds 50 --json # more runs, as JSON
 node scripts/measure-responsiveness.mjs --check            # exits with 1 when something is over its budget
 ```
 
-| Size | Notes and tasks | Screen captures | Chats, with 6 messages each |
-| --- | --- | --- | --- |
-| small | 300 | 1,000 | 30 |
-| large | 10,000 | 50,000 | 1,000 |
+| Size | Notes and tasks | Screen captures | Chats, with 6 messages each | Pages in the memory |
+| --- | --- | --- | --- | --- |
+| small | 300 | 1,000 | 30 | 200 |
+| large | 10,000 | 50,000 | 1,000 | 5,000 |
 
 The text is the same each time. A few of its words are in nearly every record and most are rare, so a search for two common words is about the slowest there is.
 
 ## Baseline and budgets
 
-Milliseconds, as p50 / p95 of 30 runs. Measured on 2026-12-30 on a shared virtual Linux machine with 4 cores (Intel Xeon, 2.3 GHz), 16 GB of memory and Node 22.24. It was not a Mac, so compare a Mac only with itself.
+Milliseconds, as p50 / p95 of 30 runs (small) and 10 runs (large). Measured on 2026-12-31 on a shared virtual Linux machine with 4 cores (Intel Xeon, 2.3 GHz), 16 GB of memory and Node 22.24. Other builds and tests ran on it at the same time (a load of 5 for the small one and of 10 for the large one), so an idle computer is faster. It was not a Mac, so compare a Mac only with itself.
 
 | What | Small | Budget | Large | Budget |
 | --- | --- | --- | --- | --- |
-| start until everything is there | 343 / 416 | 2,500 | 602 / 710 | 4,000 |
-| first search, indexes everything | 79.2 | 600 | 6,955 | 40,000 |
-| load everything | 15.5 / 22.5 | 150 | 265 / 290 | 1,600 |
-| focus, nothing changed | 5.2 / 7.1 | 50 | 5.6 / 9.3 | 100 |
-| what is running (every 1.5 s) | 1.4 / 1.7 | 50 | 1.3 / 1.9 | 50 |
-| search, two common words | 4.9 / 8.9 | 50 | 54.8 / 71.2 | 400 |
-| search, a rare word | 2.3 / 5.4 | 50 | 4.0 / 5.6 | 50 |
-| list the records with a rare word | 2.8 / 4.1 | 50 | 74.7 / 125 | 700 |
-| save a setting | 3.1 / 4.5 | 50 | 3.3 / 6.4 | 50 |
-| write a note | 1.7 / 2.2 | 50 | 1.8 / 6.6 | 50 |
-| open the timeline | 2.7 / 9.1 | 50 | 2.4 / 6.3 | 50 |
-| go to a time in the timeline | 2.9 / 4.6 | 50 | 2.8 / 3.5 | 50 |
-| list the chats | 1.7 / 2.4 | 50 | 5.3 / 5.9 | 50 |
-| search the chats | 1.8 / 2.3 | 50 | 12.2 / 23.8 | 150 |
-| an answer while everything loads | 2.0 / 6.3 | 100 | 223 / 243 | 1,500 |
-| search in the database alone | 4.2 / 6.8 | 50 | 47.2 / 64.4 | 400 |
+| start until everything is there | 483 / 586 | 3,000 | 842 / 944 | 5,000 |
+| first search, indexes everything | 153 | 800 | 7,038 | 40,000 |
+| load everything | 24.0 / 44.8 | 250 | 304 / 358 | 2,000 |
+| focus, nothing changed | 8.6 / 23.0 | 150 | 35.8 / 80.7 | 450 |
+| what is running (every 1.5 s) | 1.2 / 2.0 | 50 | 3.5 / 4.9 | 50 |
+| search, two common words | 5.1 / 8.8 | 50 | 59.9 / 81.8 | 450 |
+| search, a rare word | 2.1 / 3.0 | 50 | 5.7 / 33.7 | 200 |
+| list the records with a rare word | 2.3 / 3.8 | 50 | 69.9 / 111 | 700 |
+| save a setting | 2.5 / 5.0 | 50 | 3.1 / 5.9 | 50 |
+| write a note | 1.4 / 3.8 | 50 | 1.5 / 2.7 | 50 |
+| open the timeline | 2.1 / 6.8 | 50 | 2.4 / 10.3 | 60 |
+| go to a time in the timeline | 2.1 / 3.8 | 50 | 2.5 / 7.0 | 50 |
+| list the chats | 1.3 / 2.7 | 50 | 3.9 / 9.4 | 50 |
+| search the chats | 1.5 / 1.8 | 50 | 10.9 / 23.6 | 150 |
+| an answer while everything loads | 1.3 / 9.1 | 100 | 3.8 / 7.3 | 200 |
+| first search in the memory, reads every page | 56.0 | 300 | 1,266 | 7,000 |
+| search the memory, two common words | 26.4 / 37.2 | 200 | 197 / 325 | 2,000 |
+| search the memory, a rare word | 7.0 / 10.9 | 100 | 137 / 192 | 1,000 |
+| list the pages of the memory | 5.4 / 12.6 | 100 | 251 / 1,307 | 7,000 |
+| the timeline of the memory | 12.0 / 20.6 | 150 | 91.6 / 217 | 1,500 |
+| four jobs at once, until the last ends | 289 | 1,500 | 10,640 | 55,000 |
+| an answer while four jobs run | 5.6 / 14.6 | 100 | 2.6 / 63.7 | 350 |
+| a search while four jobs run | 4.0 / 8.1 | 50 | 6.8 / 16.3 | 100 |
+| search in the database alone | 5.1 / 14.8 | 80 | 53.0 / 67.6 | 400 |
 
 - **start until everything is there** goes from starting `solumd` to the end of the first answer of `/api/bootstrap`, which holds everything the app needs for its first screen. The files are in the memory of the computer by then, so the first start after switching it on takes longer.
 - **first search, indexes everything** happens once, after so many records came in at once. `solumd` answers others in between. A later search indexes only what is new.
 - **focus, nothing changed** asks `/api/bootstrap` with the revision that the app has already. The records are not sent again.
 - **search** is `POST /api/search`, and **list the records with a rare word** is `GET /api/records?q=`, which reads every text instead of the index and gives back whole records. The app searches with the first one.
 - **an answer while everything loads** is how long a small request waits for a big one, because `solumd` does one thing at a time.
+- **search the memory** is `GET /api/memory/search`, over a connected folder with pages of about 150 words. Solum looks at each file every time, because another program can have changed it, and reads only what has changed. That look is most of the time.
+- **list the pages of the memory** is what the Memory page asks for. The first time reads each page, and that is the p95 of the large one.
+- **four jobs at once** starts the daily brief, the nightly maintenance, the retrieval eval and the answer eval together. None asks a model here, and the retrieval eval ends at once, because this workspace has no questions for it. **An answer** and **a search while four jobs run** are what somebody waits for meanwhile.
 - **search in the database alone** is `RecordSearch` for two common words, without the server around it.
 
-A budget is five times the measured p95, rounded up, and at least 50 ms. That is wide on purpose: a slower or busy computer should stay under it, and only a real step back should go over. `--check` also fails when an unchanged workspace sends its records again. It is not part of CI. Run it before and after a change to the database, the search or `/api/bootstrap`, and compare the two tables too, because something can become four times slower within its budget.
+A budget is at least five times the measured p95, and at least 50 ms. That is wide on purpose: a slower or busy computer should stay under it, and only a real step back should go over. `--check` also fails when an unchanged workspace sends its records again. It is not part of CI. Run it before and after a change to the database, the search or `/api/bootstrap`, and compare the two tables too, because something can become four times slower within its budget.
 
 When a new baseline is right, change the table here and `BUDGETS` in the script together. `scripts/measure-responsiveness.test.mjs` compares the two.
 
-## Changed together with this baseline
+## Processor and memory
 
-A search for two common words in the large workspace took 159 ms (p95 185 ms) before and 59 ms (p95 77 ms) after, on the same machine and with the same results. It used to read every record with one of the words, only to put those with the same score in order. Now it reads those that score well enough to be shown.
+The same workspaces, the same day and the same machine. The processor is a share of one core, and the memory is what the system has given to `solumd` (RSS).
+
+| What | Small | Budget | Large | Budget |
+| --- | --- | --- | --- | --- |
+| processor, left alone | 0.0 % | 5 | 0.4 % | 5 |
+| processor, with a window open | 0.3 % | 5 | 0.8 % | 5 |
+| memory after the start | 141 MB | 300 | 237 MB | 500 |
+| memory after all of this | 168 MB | 350 | 306 MB | 700 |
+
+- **left alone** is 25 seconds (21 for the large one) in which nobody asks for anything. The scheduler looks at the clock every 20 seconds and the queue of chats every 5.
+- **with a window open** asks what the app asks as long as its window is in sight: what is running and the conversation of Home every 1.5 seconds, and the rest once.
+- The budgets are 5% of a core, which is far over what was measured and far under what somebody would hear or feel, and about twice the memory.
+
+## Changed together with a baseline
+
+- **2026-12-31, search in the memory:** with 5,000 pages, a search took 291 ms (median of 20) before and 197 ms after, on the same busy machine and with the same results. Pages that were looked at together each looked at their folders, too. Now they share one look at each folder. The list of pages and the timeline of the memory gain from the same.
+- **2026-12-30, search in the records:** a search for two common words in the large workspace took 159 ms (p95 185 ms) before and 59 ms (p95 77 ms) after, on the same machine and with the same results. It used to read every record with one of the words, only to put those with the same score in order. Now it reads those that score well enough to be shown.
 
 ## Not measured
 
 - Anything in the window: drawing, typing, switching views, the overlay, scrolling and moving through the timeline by hand.
 - A Mac, WKWebView and the packaged app.
-- The first word of a model, a provider's network, and memory search.
-- Processor and memory use, and what several background jobs at once do to all this.
+- The first word of a model and a provider's network.
+- Processor and memory of the window itself, and of jobs that ask a model.
+- A search in the memory with an embedding model, in a connected Agent Memory Forest, or on a network drive.
