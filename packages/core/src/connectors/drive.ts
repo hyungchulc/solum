@@ -9,7 +9,7 @@ import { GoogleError, type GoogleConnection } from "./google.js";
  * scope the default consent asks for is the least-privilege, non-sensitive `drive.file`: only files the user opened
  * with Solum's picker or that Solum created. `drive.readonly` and `drive.metadata.readonly` stay advanced and off,
  * and writes, deletes, sharing and permissions are not asked for; the registry refuses the write capability in this
- * build. The picker that hands files to `drive.file` comes in a following slice.
+ * build. The user hands files to `drive.file` in Google's picker (`drivePick.ts`).
  *
  * Everything is bounded: at most `mostList` files per page, a Drive query of at most `query` characters, text only
  * for Google Docs, Google Sheets and text files up to `maxTextBytes`, cut at `maxTextChars` characters. A binary

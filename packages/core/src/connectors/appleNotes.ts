@@ -7,6 +7,7 @@ import { importNotes, previewImport, type ConflictChoice, type ImportOptions, ty
 import type { ImportSource } from "../transfer/notes.js";
 import { markdownOf } from "../transfer/notionHtml.js";
 import { frontText } from "../transfer/yaml.js";
+import { forgetHomeLooks } from "./homeLooks.js";
 import { AppleApp, type AppleAppOptions, type AppleAppState } from "./appleApp.js";
 import { APPLE_NOTES_SCRIPT } from "./appleNotesScript.js";
 
@@ -173,6 +174,14 @@ export class AppleNotes {
     });
   }
 
+  /** One note as text, for somebody who only reads it. Nothing when it is locked, gone or too long. */
+  open(id: string, signal: AbortSignal): Promise<{ title: string; folder: string; modifiedAt?: string; text: string; attachments: string[] } | undefined> {
+    return this.app.during(signal, async (signal) => {
+      const { notes: [note] } = await this.read([id], signal);
+      return note && { title: nfc(note.title), folder: nfc(note.folder), ...(note.modified && { modifiedAt: note.modified }), text: appleNoteText(note.html, note.title), attachments: note.attachments.map(nfc) };
+    });
+  }
+
   /** What copying these would do. Nothing is written. */
   preview(target: ImportTarget, ids: readonly string[], conflicts: ConflictChoice, signal: AbortSignal): Promise<AppleNotesPreview> {
     return this.app.during(signal, async (signal) => {
@@ -202,6 +211,7 @@ export class AppleNotes {
     await this.stop();
     this.seen.clear();
     this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(APPLE_NOTES_KEY);
+    forgetHomeLooks(this.db, "apple-notes");
     return this.status();
   }
 
