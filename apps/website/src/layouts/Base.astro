@@ -68,6 +68,7 @@ const otherHref = localePath(t.otherLang as Locale, path);
         <nav class="nav" aria-label={t.nav.main} data-nf-mainnav>
           <a class="nav-link hide-sm" href={`${home}#day`} data-nf-nav="day">{t.nav.day}</a>
           <a class="nav-link hide-sm" href={`${home}#forest`} data-nf-nav="forest">{t.nav.forest}</a>
+          <a class="nav-link hide-sm" href={localePath(locale, "/docs/")} data-nf-nav="docs">{t.nav.docs}</a>
           <a class="nav-link hide-sm" href={localePath(locale, "/privacy/")} data-nf-nav="privacy">{t.nav.privacy}</a>
           <a class="nav-link hide-sm" href={`${home}#companies`} data-nf-nav="companies">{t.nav.companies}</a>
           <a class="nav-link lang" href={otherHref} hreflang={t.otherLang} lang={t.otherLang} data-set-lang={t.otherLang} data-nf-lang aria-label={`${t.otherLangLabel}, ${t.otherLangName}`}>{t.otherLangLabel}</a>
@@ -84,6 +85,7 @@ const otherHref = localePath(t.otherLang as Locale, path);
             <div class="nav-menu-panel">
               <a href={`${home}#day`} data-nf-nav="day" data-nf-href="day">{t.nav.day}</a>
               <a href={`${home}#forest`} data-nf-nav="forest" data-nf-href="forest">{t.nav.forest}</a>
+              <a href={localePath(locale, "/docs/")} data-nf-nav="docs" data-nf-href="docs">{t.nav.docs}</a>
               <a href={localePath(locale, "/privacy/")} data-nf-nav="privacy" data-nf-href="privacy">{t.nav.privacy}</a>
               <a href={`${home}#companies`} data-nf-nav="companies" data-nf-href="companies">{t.nav.companies}</a>
               <a href={`${home}#waitlist`} class="nav-menu-waitlist" data-nf-nav="waitlist">{t.nav.waitlist}</a>
@@ -100,6 +102,8 @@ const otherHref = localePath(t.otherLang as Locale, path);
         <a class="brand" href={home} data-nf-brand><Logo />Solum</a>
         <span data-nf-foot="tagline">{t.footer.tagline}</span>
         <nav>
+          <a href={localePath(locale, "/docs/")} data-nf-foot="docs">{t.footer.docs}</a>
+          <a href={localePath(locale, "/changelog/")} data-nf-foot="changelog">{t.footer.changelog}</a>
           <a href={localePath(locale, "/faq/")} data-nf-foot="faq">{t.footer.faq}</a>
           <a href={localePath(locale, "/compare/")} data-nf-foot="compare">{t.footer.compare}</a>
           <a href={localePath(locale, "/privacy/")} data-nf-foot="privacy">{t.footer.privacy}</a>

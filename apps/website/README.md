@@ -13,6 +13,9 @@ Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is 
 | `/compare/`, `/ko/compare/` | Comparison with Notion and Obsidian, with sources and the day they were checked |
 | `/privacy/`, `/ko/privacy/` | Privacy and data page |
 | `/license/`, `/ko/license/` | License summary |
+| `/docs/`, `/ko/docs/` | Docs index: install, connect AI tools, Memory Forest, backup and restore, updates, privacy |
+| `/docs/install/` … `/docs/privacy/`, `/ko/docs/…` | Six guides written from the facts in `README.md` and `docs/` on `main` |
+| `/changelog/`, `/ko/changelog/` | Development history, dated from the first-parent `git log` of `main` |
 | `/robots.txt`, `/sitemap.xml`, `/llms.txt` | For search engines and AI assistants |
 | `/og-en.png`, `/og-ko.png` | Open Graph images |
 | `functions/api/waitlist.ts` | `POST /api/waitlist` |
@@ -21,14 +24,20 @@ Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is 
 | `migrations/0001_init.sql` | D1 tables: `waitlist`, `inquiries`, `rate_limits` |
 | `wrangler.toml` | Pages config and the D1 binding, with a placeholder database id |
 
-Still to come from #174: download page (waits for the distribution channel in #173), docs and changelog.
+Still to come from #174: download page (waits for the distribution channel in #173).
+
+## Docs and changelog
+
+The docs guides live in `src/i18n/{en,ko}.ts` under `docs.pages`, one entry per slug in `DOC_PAGES` (`src/sitePages.ts`). Each guide is rendered by `src/components/DocsPage.astro` from `src/pages/docs/<slug>.astro` and `src/pages/ko/docs/<slug>.astro`. They describe only what the repository on `main` does now; when a feature lands or changes, update the guide and its `updated` date.
+
+The changelog lives under `changelog` in the same files and is rendered by `src/components/Changelog.astro`. Entries are taken from `git log --first-parent origin/main --date=short`, grouped by day in KST. It is a development log, not a release announcement: there is no released version yet.
 
 ## Search engines and AI assistants
 
 The reasons and sources are in [docs/research/geo.md](../../docs/research/geo.md).
 
 - **Facts about Solum** are written once for each language, in `about`, `faq` and `compare` in `src/i18n`. The schema.org data (`src/schema.ts`) and `llms.txt` (`src/llms.ts`) repeat those sentences. Change them when Solum changes, first of all at the first release.
-- **A new page** goes into `PAGE_PATHS` in `src/sitePages.ts`, which the sitemap and `llms.txt` read.
+- **A new page** goes into `PAGE_PATHS` in `src/sitePages.ts`, which the sitemap and `llms.txt` read, and into the required list in `scripts/check-build.mjs`.
 - **Crawlers** are in one list, `src/crawlers.ts`. All are let in. Set `allow: false` to turn one away.
 - **The comparison** was checked against the pages in `src/compareSources.ts`. After a new check, change the facts, `COMPARE_CHECKED` and the date in `compare.checked` of both languages together.
 - **The build fails** (`scripts/check-build.mjs`) on a dead internal link, a page without exactly one h1, a page that is missing in the sitemap or the other way round, structured data that does not parse or says what the page does not show, a rating, review, version or download in it, and any claim that Solum is open source.

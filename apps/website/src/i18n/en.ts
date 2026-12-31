@@ -1,3 +1,506 @@
+type DocsSection = {
+  id: string;
+  h: string;
+  p: string[];
+  list?: string[];
+  code?: { label: string; text: string };
+  links?: [string, string][];
+};
+
+export type DocsGuide = {
+  nav: string;
+  title: string;
+  description: string;
+  lead: string;
+  sections: DocsSection[];
+};
+
+type DocsPageKey = "install" | "connect-cli" | "memory" | "backups" | "updates" | "privacy";
+
+export type DocsText = {
+  kicker: string;
+  indexTitle: string;
+  indexDescription: string;
+  indexLead: string;
+  indexNote: string;
+  updated: string;
+  navTitle: string;
+  navLabel: string;
+  readMore: string;
+  cards: { href: string; title: string; body: string }[];
+  moreTitle: string;
+  moreLinks: [string, string][];
+  pages: Record<DocsPageKey, DocsGuide>;
+  back: string;
+  prev: string;
+  next: string;
+};
+
+export type ChangelogText = {
+  kicker: string;
+  title: string;
+  description: string;
+  lead: string;
+  updated: string;
+  stageTitle: string;
+  stage: [string, string][];
+  entriesTitle: string;
+  entries: { date: string; label: string; items: string[] }[];
+  note: string;
+};
+
+// Docs: only what the repository on main does now. Every fact comes from README.md, docs/ or the code.
+const docs: DocsText = {
+  kicker: "Documentation",
+  indexTitle: "Solum docs",
+  indexDescription: "How to build and run Solum today, connect the AI command-line tools you already use, work with Memory Forest, back up and restore, update, and keep your data private.",
+  indexLead: "How to build and run Solum today, connect the AI tools you already use, work with its memory, back it up, and keep what is yours on your computer.",
+  indexNote: "Solum is in development. There is no public download, released version, or release date yet. These pages describe what the source on main does now, and say when something is not built yet.",
+  updated: "Written from the repository on December 31, 2026 (main at b2c2e5b7e)",
+  navTitle: "Docs",
+  navLabel: "Documentation pages",
+  readMore: "Read",
+  cards: [
+    {
+      href: "/docs/install/",
+      title: "Install and run",
+      body: "Requirements, running in a browser, building the macOS desktop app, and where your workspace lives.",
+    },
+    {
+      href: "/docs/connect-cli/",
+      title: "Connect AI tools",
+      body: "Claude Code, Codex, Gemini, OpenCode, Ollama, your own API keys, and other agents over MCP.",
+    },
+    {
+      href: "/docs/memory/",
+      title: "Memory Forest",
+      body: "How the default memory is laid out, who may change it, and how to review, restore, or remove changes.",
+    },
+    {
+      href: "/docs/backups/",
+      title: "Backup and restore",
+      body: "What a backup holds, how to schedule it, encrypt it with a passphrase, and restore safely.",
+    },
+    {
+      href: "/docs/updates/",
+      title: "Updates",
+      body: "What is in place for updates today, and how to move a self-build to newer code.",
+    },
+    {
+      href: "/docs/privacy/",
+      title: "Privacy and your data",
+      body: "What stays on your computer, what leaves it, and the switches in Privacy & Security that control it.",
+    },
+  ],
+  moreTitle: "More about Solum",
+  moreLinks: [
+    ["Privacy and data", "/privacy/"],
+    ["License", "/license/"],
+    ["Questions and answers", "/faq/"],
+  ],
+  pages: {
+    "install": {
+      nav: "Install and run",
+      title: "Install and run",
+      description: "Requirements, running Solum from source in a browser, building the macOS desktop app, and where the workspace is stored.",
+      lead: "Solum is built from its source today. There is no installer or public download yet. These are the steps the repository gives for the current main.",
+      sections: [
+        {
+          id: "before",
+          h: "Before you start",
+          p: [
+            "Solum is not released yet: there is no public download, installer, or release date. The first beta is planned for macOS. Today it is developed and run on macOS; Windows and Linux can run it from source, and a Linux package build has not been tried on a real computer yet.",
+          ],
+          list: [
+            "Node.js 22.13 or newer (tested on Node 24) and pnpm 10 or newer.",
+            "For the chat: a signed-in Claude Code, Codex, Grok, or Gemini CLI, OpenCode, a local Ollama model, or your own API key. Without one, notes, search, memory, and live dashboards still work, and the app says that the chat cannot answer.",
+            "For the native desktop app: Rust and the Tauri v2 system prerequisites.",
+          ],
+          links: [
+            ["License", "/license/"],
+            ["Questions and answers", "/faq/"],
+          ],
+        },
+        {
+          id: "browser",
+          h: "Run in a browser",
+          p: [
+            "Clone the public repository and start the development build. Then open http://127.0.0.1:1420 in your browser.",
+            "pnpm dev starts the local daemon solumd on http://127.0.0.1:47821 and the app UI. Workspace data is stored in ~/.solum; set SOLUM_WORKSPACE_DIR to choose another folder and SOLUM_PORT to change the daemon port.",
+          ],
+          code: {
+            label: "Terminal",
+            text: "git clone https://github.com/hyungchulc/solum.git\ncd solum\npnpm install --frozen-lockfile\npnpm build\npnpm dev",
+          },
+        },
+        {
+          id: "desktop",
+          h: "Build the macOS desktop app",
+          p: [
+            "The packaged desktop app starts its own background service and requires an authenticated connection before it opens a workspace. On a Mac, pnpm release:mac:local builds it. The Tauri CLI is not installed by pnpm install, so a debug app is built from apps/desktop with a pinned CLI version:",
+            "On Linux on x64, pnpm build:linux:local makes a folder with the app, its Node, and its solumd, and pnpm build:linux:package makes an unsigned .deb, AppImage, and .rpm. Nobody has installed one on a real computer yet. On Windows there is no installer; Solum runs from source and its package is not built yet.",
+          ],
+          code: {
+            label: "macOS debug app",
+            text: "cd apps/desktop\npnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app",
+          },
+        },
+        {
+          id: "workspace",
+          h: "Where your data lives",
+          p: [
+            "A workspace is one local folder, by default ~/.solum. It holds the One DB database (solum.db), uploads, memory folders, and settings. The database itself is not encrypted; backups can be encrypted with a passphrase.",
+            "Keep the workspace on a local disk. Sync folders such as iCloud Drive, Dropbox, OneDrive, and Google Drive, and network filesystems, can copy or lock the database and its sidecar files out of step and corrupt SQLite. Solum warns about sync folders and refuses a network filesystem unless SOLUM_ALLOW_NETWORK_WORKSPACE=1 is set. Use backups to keep a copy somewhere else.",
+          ],
+          links: [
+            ["Backup and restore", "/docs/backups/"],
+            ["Privacy and your data", "/docs/privacy/"],
+          ],
+        },
+        {
+          id: "doctor",
+          h: "Check the setup",
+          p: [
+            "solum doctor checks Node, workspace access and database file modes, loopback port availability, where each AI program is and its sign-in status, memory folder reachability, scheduler settings, and local Ollama inventory without changing anything. Warnings exit 0 and failures exit 1; add --json for a machine-readable report.",
+            "When the daemon is running, Settings → Advanced → Setup health → Check setup runs the same redacted diagnostics. The report omits user and provider output and whole paths unless --full is given.",
+          ],
+          code: {
+            label: "Terminal",
+            text: "node packages/daemon/dist/solum.js doctor",
+          },
+        },
+      ],
+    },
+    "connect-cli": {
+      nav: "Connect AI tools",
+      title: "Connect AI tools",
+      description: "How Solum finds and runs Claude Code, Codex, Gemini (Antigravity), OpenCode, Ollama and your own API keys, and how other agents reach Solum over MCP.",
+      lead: "Solum starts the official command-line tools already on your computer and uses their own logins. It never reads a CLI's token.",
+      sections: [
+        {
+          id: "setup",
+          h: "What Setup looks for",
+          p: [
+            "At first launch, Setup looks for Claude Code (claude), Codex (codex), Gemini (agy), Grok (grok), the Cursor CLI, OpenCode (opencode), and Ollama. It asks each installed Claude, Codex, Grok, or Gemini whether it is signed in and preselects one of those, or Auto when there are more. You can change it before you finish.",
+            "Each CLI keeps its own login, and Solum never reads a CLI token. Grok and the Cursor CLI are detected, but Solum sends nothing to either of them yet. OpenCode 2 needs no account; Solum asks before using a free model whose terms may let your data improve it.",
+          ],
+          list: [
+            "Claude Code (claude): models through your Claude subscription or Anthropic account.",
+            "Codex (codex): models through your OpenAI account.",
+            "Antigravity CLI (agy, Gemini): models through your Google account.",
+            "OpenCode 2 (opencode): free models with no account required.",
+            "Ollama: models downloaded on this computer. Solum uses an Ollama that is already running and does not install or start one.",
+          ],
+        },
+        {
+          id: "fetch",
+          h: "When a CLI is missing",
+          p: [
+            "Setup can fetch Claude Code, Codex, the Antigravity CLI, or OpenCode from its maker, compare it with the maker's checksum, check the maker's signature, and then go on to sign-in in your browser. OpenCode needs no sign-in. Nothing is fetched before you press the button that names the program.",
+            "On macOS the programs go to the user's own folders (~/.local/bin, or the location Claude's installer uses). On Windows Solum fetches Claude Code, Codex, Antigravity, and OpenCode into %USERPROFILE%\\.local\\bin. Linux keeps the maker's page. A program installed another way, such as from Homebrew or npm, is never replaced.",
+          ],
+        },
+        {
+          id: "models",
+          h: "Choose models and add a key",
+          p: [
+            "Under Settings → Models, Auto picks a model by the kind of message and how hard it is, Quota picks by what is left of each subscription and when it resets, and both can be on. Each answer says which model answered and who chose it.",
+            "You can add your own API key for OpenAI, Anthropic, xAI, or Google (Gemini) as a second way beside the CLIs. The company bills you for each use, and Solum asks for your yes to that first. Keys stay in the secure storage of this computer (macOS keychain, Linux Secret Service keyring, or Windows Credential Manager). These models get no tools and no web search.",
+          ],
+        },
+        {
+          id: "permissions",
+          h: "What a CLI may do when it answers",
+          p: [
+            "For each installed program you choose how Solum starts it: Manual (the default: no tools, the program only writes an answer), Auto (its own tools, and it checks itself what is safe), or Bypass permissions (its own tools without questions, after a warning that names the version). Only the levels your installed version's help lists can be chosen, and an update of the program puts it back to Manual.",
+            "Jobs, messengers, meetings, incognito, private mode, and answers that use the web or your tools always stay in Manual.",
+          ],
+        },
+        {
+          id: "agents",
+          h: "Other agents on this computer (MCP)",
+          p: [
+            "Solum runs a local MCP server. Under Connections → Agents on this computer, one press adds Solum to Claude Code or Codex after showing the exact command, and takes it out again. Any other MCP agent gets a command or JSON lines to copy. Each agent has a key of its own that you can take back alone, and this works with the packaged app; it is not on Windows yet.",
+            "An agent can search and read records, the timeline, meetings, and usage. Memory pages need your permission for each agent: the first time one asks, a notice leads to Memory Forest access in Security, where you choose all pages, some layers, folders, or tags, and whether the agent may also propose changes. Until then it reads no page. Proposals wait for your approval.",
+            "When you run Solum from the sources, an MCP client can also point at http://127.0.0.1:47821/mcp, or start node packages/daemon/dist/mcpStdio.js over stdio.",
+          ],
+          code: {
+            label: "MCP over HTTP, from the sources",
+            text: '{\n  "mcpServers": {\n    "solum": {\n      "url": "http://127.0.0.1:47821/mcp"\n    }\n  }\n}',
+          },
+          links: [
+            ["Memory Forest", "/docs/memory/"],
+            ["Privacy and your data", "/docs/privacy/"],
+          ],
+        },
+      ],
+    },
+    "memory": {
+      nav: "Memory Forest",
+      title: "Memory Forest",
+      description: "How Solum's default memory works: Markdown layers, proposals you approve, author tags, earlier versions, and other memory options.",
+      lead: "Memory Forest is Solum's default memory. It is a set of Markdown pages kept in your workspace, so every AI you connect reads and writes the same memory of you.",
+      sections: [
+        {
+          id: "what",
+          h: "What the Memory Forest is",
+          p: [
+            "Memory Forest is a hierarchical set of Markdown pages. Pages under 01-xltm, 02-ltm, 03-mtm, 04-stm, and 05-daily belong to those layers; all other pages count as wiki pages. The files sit in the memory-forest folder of your workspace and can be opened, edited, or backed up with any editor.",
+            "Other memory options exist behind the same interface: LLM Wiki (an interlinked Markdown wiki with index.md, entities/, topics/, and log.md), a folder of Markdown notes you already have, or your own memory as a plugin, such as Mem0 on a server you run yourself. One memory is in use at a time. You can connect an existing folder, start fresh, or copy between memories after seeing what would change.",
+          ],
+        },
+        {
+          id: "proposals",
+          h: "Writes wait for your approval",
+          p: [
+            "Every agent writes into the same pages, and each entry shows who wrote it. When an agent proposes a memory, the proposal waits until you approve it; once approved, the entry is tagged with the agent, its model, and its session, and the memory timeline can show one author alone. Writes to the upper layers of the forest always go through an approval queue.",
+            "Nothing reaches a page before you approve it. When a page has changed since an earlier version was taken, both texts are shown before one is put back.",
+          ],
+        },
+        {
+          id: "versions",
+          h: "Earlier versions, delete, and removal",
+          p: [
+            "A page shows its earlier versions, who made each change and what was different, and can put a version back. You can delete a page and bring it back from the trash. For the memories Solum keeps itself, you can remove old texts for good, for one page or all, with a list of what goes and what Solum cannot reach.",
+            "Settings → Advanced sets how many days earlier versions of memory pages and the trash are kept. At first they stay without an end. Removing them sooner does not touch backups that already exist.",
+          ],
+        },
+        {
+          id: "access",
+          h: "What an agent may read",
+          p: [
+            "Memory pages are not open to every agent by default. The first time an agent asks, a notice leads to Memory Forest access in Security, where you choose all pages, some layers, folders, or tags, and whether it may also propose changes. You can take the answer back at any time, and the next read is refused.",
+            "In Memory, search runs on this computer by words, meaning, structure, or a hybrid of them. Private mode and exclusion rules hold for memory text that goes to a model elsewhere, and words you exclude are kept back from what agents read.",
+          ],
+          links: [["Privacy and your data", "/docs/privacy/"]],
+        },
+        {
+          id: "agent-forest",
+          h: "An Agent Memory Forest of your own",
+          p: [
+            "If you use the separate Agent Memory Forest program (github.com/hyungchulc/agent-memory-forest) on this computer, Solum can set itself up as one of its agents. It asks the questions of forest setup in the app and shows what would be written before writing anything, then brings your chats there as you answered them and shows what forest doctor finds.",
+            "After a yes of its own, you can add three nightly passes that keep that forest: the daily record, filing, and upkeep. Each has a model that you pick and is off until you say yes to exactly this forest, agent, model, and pass. A pass works on a copy with a few tools and only writes what forest check and forest lint show is no worse than before.",
+          ],
+          links: [["Backup and restore", "/docs/backups/"]],
+        },
+      ],
+    },
+    "backups": {
+      nav: "Backup and restore",
+      title: "Backup and restore",
+      description: "What a Solum backup contains, how to schedule and encrypt it, and what happens when you restore.",
+      lead: "Settings → Advanced → Backups makes, checks, schedules, and restores backups of a workspace. Solum never sends a backup anywhere.",
+      sections: [
+        {
+          id: "what",
+          h: "What a backup contains",
+          p: [
+            "A backup is a folder named solum-backup- followed by its date, in the folder you chose. It holds solum.db (records, trash, history, chats, rules, settings, job runs, usage, audit log), the uploads the database lists, the memory folders in the workspace, and a manifest.json with the size and SHA-256 of every file. The database is copied with VACUUM INTO, so it is consistent even while Solum writes.",
+            "Not in a backup: passwords of connected messengers, MCP server sign-ins, calendar passwords, your own API keys, the key of a sync folder, copies of CLI settings, and anything Claude, Codex, or Ollama keep. Connect those again on another computer.",
+          ],
+        },
+        {
+          id: "where",
+          h: "Where to keep backups",
+          p: [
+            "Keep the workspace on a local disk, and choose a backup folder outside it. Another disk or a cloud backup service is fine. Do not keep the workspace itself in a sync folder or a network filesystem; use backups for that instead.",
+            "A backup is marked Not complete when a file the database lists is missing from disk or a link inside a folder cannot be copied. Solum still makes it, names each path, and tells you before a restore.",
+          ],
+        },
+        {
+          id: "schedule",
+          h: "Schedule and encrypt backups",
+          p: [
+            "Back up on a schedule turns on the job Workspace Backup; its time can be changed in the Scheduler. It keeps the number of backups you set and checks the newest before removing older ones. A backup can also be a step of the nightly run. When the backup folder is not there, such as on a disk that is not connected, the job fails and Solum tells you.",
+            "Encrypt new backups asks for a passphrase of at least 12 characters, twice. Nobody can recover it and Solum does not keep it. Encrypted backups use the age format, so they also open without Solum. Encryption applies to new backups only; older plain backups stay readable, and you can delete them yourself. Restoring an encrypted backup asks for the passphrase before anything changes.",
+          ],
+        },
+        {
+          id: "restore",
+          h: "Restore a backup",
+          p: [
+            "Choose a backup in the Backups panel and confirm, with its passphrase if it is encrypted. Solum checks every file and puts a copy into the workspace, which needs as much room as the backup and 300 MB more. A damaged backup, one changed since it was made, or one from a newer version is refused.",
+            "Close agents that use solum-mcp and restart Solum. The workspace from before is moved into before-restore-… and Solum never deletes it; to go back, stop Solum and move its content back. Cancel the restore in the Backups panel while it is being prepared.",
+          ],
+        },
+        {
+          id: "after",
+          h: "After a restore, some things stay off",
+          p: [
+            "A restore is not a new yes. What you switched off or narrowed here stays off, and access for agents, capture, scheduled jobs, messengers, connected MCP servers, paired devices, and app plugins wait until you turn them on again. The Backups panel names each one. Settings never allow more than the workspace did before the restore.",
+            "If the earlier database is missing or too damaged to read, records and history come back but agent access, capture, scheduled work, external model routing, and telemetry stay off until you choose again.",
+          ],
+          links: [
+            ["Updates", "/docs/updates/"],
+            ["Privacy and your data", "/docs/privacy/"],
+          ],
+        },
+      ],
+    },
+    "updates": {
+      nav: "Updates",
+      title: "Updates",
+      description: "What Solum does about updates today: there is no released version and no update check in the app yet, and how to update a self-build.",
+      lead: "There is no released version of Solum yet, so nothing updates itself today. This page says what is in the code for updates and what to do with a self-build meanwhile.",
+      sections: [
+        {
+          id: "today",
+          h: "What works today",
+          p: [
+            "No Solum version has been released, and the app has no update check, download, or automatic install yet. The update code in packages/core/src/updates/updateCheck.ts is not called by the app. Update checks and automatic updates are tracked as #134 in the public repository.",
+            "Public GitHub Releases carry no binaries. The only way to get Solum today is to build it from source. To move a self-build to the newest code:",
+          ],
+          code: {
+            label: "Update a self-build",
+            text: "git pull\npnpm install --frozen-lockfile\npnpm build",
+          },
+        },
+        {
+          id: "check",
+          h: "What the update code will require",
+          p: [
+            "The planned update feed is a small signed JSON document. Its signature is an Ed25519 signature checked against the owner's public key that the app holds; anything that key did not sign is refused. A release lists a version, notes, a publication date, and one file per platform with its size and SHA-256.",
+            "Solum will tell you about a new version and install it only after you press. On Linux, an installed .deb or .rpm package is never replaced by Solum: it says that a version exists and opens its page.",
+          ],
+        },
+        {
+          id: "linux",
+          h: "Linux packages",
+          p: [
+            "An unsigned .deb, AppImage, and .rpm can be built with pnpm build:linux:package. Nobody has installed one on a real computer yet. A computer with a .deb hears only of a version that has a .deb, and one with an AppImage only of a version for it.",
+          ],
+        },
+        {
+          id: "verify",
+          h: "Check a build before you rely on it",
+          p: [
+            "A start after a crash or a force quit names what was cut off, and two unclean stops within ten minutes ask whether to start in safe mode. Settings → Advanced → Setup health and solum doctor check the setup without changing anything.",
+          ],
+          links: [
+            ["Install and run", "/docs/install/"],
+            ["Backup and restore", "/docs/backups/"],
+          ],
+        },
+      ],
+    },
+    "privacy": {
+      nav: "Privacy and your data",
+      title: "Privacy and your data",
+      description: "What Solum keeps on your computer, what leaves it when you ask a model, and the switches in Privacy & Security that control it.",
+      lead: "Solum is local-first: your notes, tasks, chats, and memory live in a folder on your computer, and the background service listens only on loopback. What leaves the computer is what you send to a model or a tool you connected.",
+      sections: [
+        {
+          id: "local",
+          h: "What stays on your computer",
+          p: [
+            "Notes, tasks, projects, chats, meetings, memory pages, settings, and the audit log live in the workspace folder (by default ~/.solum). The local database is not encrypted, so anyone who can read your files or an unencrypted backup can read it; backups can be encrypted with a passphrase.",
+            "solumd listens only on 127.0.0.1 and refuses requests from other websites. Search runs on this computer. The current build sends no usage or crash reports; the switch to share anonymous usage in Settings → Privacy & Security is off and still sends nothing.",
+          ],
+          links: [["Full privacy and data page", "/privacy/"]],
+        },
+        {
+          id: "leaves",
+          h: "What leaves, and the list of what was sent",
+          p: [
+            "A model that runs on this computer receives nothing over the network. When you ask a cloud model, your message and whatever context was added go to that provider through your own account.",
+            "Every request to a model, every call of a tool, every answer sent through a messenger, and every task an agent takes gets an entry under Usage → What leaves your computer: when, to whom, what kinds of content by name, how much, and which yes of yours allowed it. The exact words are kept only if you switch that on. Solum sends the list nowhere, and agents over MCP cannot read it.",
+          ],
+        },
+        {
+          id: "private",
+          h: "Private mode and incognito",
+          p: [
+            "Private mode takes out what it recognizes before a request goes to a model that does not run on this computer: email addresses, phone and card numbers, Korean resident numbers, keys and passwords it recognizes, and names on your list, and puts them back into the answer here. Other names, street addresses, and dates of birth go only where the words around them make it sure. It misses some, and it does not recognize health or money matters. You can turn it on for one message, the Home conversation, or a project, and what a private message had stays out of later requests.",
+            "Incognito discards chats and their files when you leave. In an incognito session, capture and recordings are refused, and jobs, messengers, imports, changes by agents, and plugins wait. What you save yourself is kept.",
+          ],
+        },
+        {
+          id: "controls",
+          h: "Exclusions, captures, and problem reports",
+          p: [
+            "Exclude App and Exclude Notifications rules filter sensitive content before it is stored and keep it back from agents in everything they read. Captured text has what looks like a key or a password taken out before it is stored (on by default), though it does not look at pictures.",
+            "Help → Report a problem builds a text with versions, the doctor report, counts, and switches, but no names, titles, paths, addresses, model output, or error messages. Solum shows the exact text first and cannot send it; you save or copy it yourself. Settings → Privacy & Security → Privacy at a glance summarizes what is on this computer and what can leave.",
+          ],
+          links: [
+            ["Memory Forest", "/docs/memory/"],
+            ["Privacy and data", "/privacy/"],
+          ],
+        },
+      ],
+    },
+  },
+  back: "All docs",
+  prev: "Previous",
+  next: "Next",
+};
+
+// Changelog: dates and changes taken from the first-parent history of main (git log, December 28-31, 2026).
+const changelog: ChangelogText = {
+  kicker: "Changelog",
+  title: "What has changed in Solum",
+  description: "Dated notes from Solum's development history, taken from the repository's git history. No version has been released yet.",
+  lead: "Solum has no released version yet. This page records what changed on main, day by day, taken from the repository's git history. Each entry lists work merged to main, not features available in an installer.",
+  updated: "Through December 31, 2026 (main at b2c2e5b7e)",
+  stageTitle: "Where the project is",
+  stage: [
+    ["Version", "0.1.0 in development. No version has been released, and there is no public download, installer, or release date yet."],
+    ["First release planned", "macOS first. Windows and Linux can run Solum from source today."],
+    ["Source", "The repository is public on GitHub. Personal, non-commercial self-builds are free; companies and organizations need a license."],
+  ],
+  entriesTitle: "Development history",
+  entries: [
+    {
+      date: "2026-12-31",
+      label: "Connections, the first screen, and platform groundwork",
+      items: [
+        "Home can look in connected Google Workspace, Apple Mail, Apple Notes, and Apple Contacts, and read Google Drive files you pick (#521, #629, #849).",
+        "Google Calendar and task lists sync both ways, and repeating events can be changed at Google (#143, #144, #851, #871).",
+        "Arrange the parts of the first screen by hand (#519), and ask in chat for a widget of your own (#770, #847).",
+        "Use more than one account of Claude Code or Codex (#629, #709), and send the next message on Home while an answer is still being written (#717, #718, #777).",
+        "Bring earlier Claude Code and Codex conversations into a connected Memory Forest (#622, #842); undo and delete memory pages and remove earlier versions for good (#744, #835).",
+        "Private mode for one message, a conversation, or a project (#292, #840), and jobs that run when an event or a meeting ends (#638, #843).",
+        "Windows Setup can fetch four AI programs from their makers and check their signatures (#760, #859); Linux packages now include the app, Node, and solumd (#762, #866); Swedish joins as the tenth language (#477, #865).",
+      ],
+    },
+    {
+      date: "2026-12-30",
+      label: "The macOS milestone: private mode, permissions, and the website forms",
+      items: [
+        "The macOS milestone branch merged: continuous assistant, Task receipts, and native foundations (#385).",
+        "Private mode takes personal data out of requests to models that do not run on this computer (#292, #396).",
+        "Per-agent Memory Forest read permissions: choose all pages, some layers, folders, or tags, and whether an agent may propose changes (#524, #626).",
+        "CLI permission presets — Manual, Auto, and Bypass permissions — with a check of what the installed program supports (#525, #538).",
+        "Setup can install Claude Code or Codex from its maker and go on to sign-in (#421, #632), and OpenCode's free models need no account (#132, #302).",
+        "New-model suggestions with a card to review them (#527, #614); Google Drive files can be read with drive.file (#521, #560).",
+        "Take everything Solum added to other programs out in one step (#193, #507); connector secrets move to Windows Credential Manager (#168, #658); restore backups whose memory pages have a colon or backslash in the name (#508, #509).",
+      ],
+    },
+    {
+      date: "2026-12-29",
+      label: "First full day: setup, the website, memory, and connections",
+      items: [
+        "First-run Setup opens on launch: it detects AI CLIs, checks sign-in, and keeps anonymous usage sharing off unless you switch it on (#322, #341).",
+        "The website with the waitlist and company contact form arrives on Cloudflare Pages (#174, #224).",
+        "Privacy at a glance shows what is on this computer, what can leave, and how long it is kept (#384).",
+        "Export everything in open formats and prepare to remove Solum (#193, #222); app plugins run from a folder, each in its own process (#194, #383); a skill installs once for every CLI (#183, #290).",
+        "Import a whole Notion workspace export and only what changed next time (#277, #380); memory plugins include a Mem0 example (#52, #391); concurrent memory proposals are kept consistent (#413).",
+        "Slack direct messages join messaging through an app of your own, and iMessage answers on a new Mac (#17, #434); a phone pairs with a QR code and a yes on the computer (#158, #400).",
+        "Meetings get a native on-device speech bridge and recording pipeline (#13, #301, #376); encrypted sync between your own devices is built and switched off (#189, #389); the license terms are rewritten for source and personal builds (#460).",
+      ],
+    },
+    {
+      date: "2026-12-28",
+      label: "The first day",
+      items: [
+        "The repository starts with the design, engineering blueprint, and decisions, the core engine — One DB, the security gate, pluggable memory, scheduler, and adapters — and the Tauri v2 shell.",
+        "The daemon (REST and MCP) and the React desktop UI arrive with tests and screenshots.",
+        "The first pull requests merge: approval for every memory proposal (#1), connecting an existing Agent Memory Forest read-only (#3), importing Reprise moments without duplicates (#2), scheduled jobs at their time (#24), one typed settings store (#26), and chat with Claude, Codex, or Ollama (#27).",
+      ],
+    },
+  ],
+  note: "This is a development log, not a release announcement. Entries list work merged to main, not features available in an installer.",
+};
+
 export const en = {
   "lang": "en",
   "htmlLang": "en",
@@ -25,6 +528,7 @@ export const en = {
     "forest": "Memory",
     "main": "Main",
     "privacy": "Privacy",
+    "docs": "Docs",
     "companies": "Teams",
     "waitlist": "Join waitlist",
     "skip": "Skip to content",
@@ -329,7 +833,9 @@ export const en = {
     "license": "License",
     "github": "GitHub",
     "faq": "FAQ",
-    "compare": "Compare"
+    "compare": "Compare",
+    "docs": "Docs",
+    "changelog": "Changelog"
   },
   "privacy": {
     "kicker": "Privacy & how it works",
@@ -642,6 +1148,8 @@ export const en = {
     "sourcesTitle": "Sources",
     "trademark": "Notion and Obsidian are products of their own companies. Solum is not affiliated with either company."
   },
+  "docs": docs,
+  "changelog": changelog,
   "notFound": {
     "title": "No memory of this page.",
     "body": "The link may have moved, or it never existed.",
