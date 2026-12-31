@@ -72,7 +72,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
       </div>
       <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={data.settings.models.defaultProvider} refresh={refresh}/>
       {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
-      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id}/>
+      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))}/>
       <BenchmarkHistory runs={runs}/>
       <Disclosure title={t('Evaluation & maintenance details')}>
       <div className="grid gap-4 lg:grid-cols-3">

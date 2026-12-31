@@ -49,7 +49,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
   "brief_items",
-  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
+  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "retrieval_questions", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
@@ -95,7 +95,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "agent_history_imports", "agent_history_records", "agent_history_imported", "agent_history_runs",
   // Sync itself.
   "sync_items", "sync_changed", "sync_devices", "sync_links", "sync_conflicts",
-  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "chat_note_origins",
+  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "home_next", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "chat_note_origins",
 ]);
 
 const RECORD = words(SYNCED.records!.sent), TURN = words(SYNCED.conversation_turns!.sent), CHAT = words(SYNCED.conversations!.sent);

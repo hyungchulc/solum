@@ -9,6 +9,7 @@ import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { updateSettings } from "../settings/settings.js";
 import { AnswerEvalCases, MAX_EVAL_CASES, meetsExpectation, runEvalCases, type AnswerEvalResult, type NewEvalCase } from "./answerEvalCases.js";
 import { AnswerFeedbackStore } from "./answerFeedback.js";
+import { likeHome } from "./likeHome.testProgram.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
 
@@ -65,7 +66,7 @@ describe("a saved case", () => {
 
   it("loses the results of what it was before when it is changed", async () => {
     const made = save();
-    await runEvalCases({ db, hub });
+    await runEvalCases({ db, ask: likeHome(db, hub) });
     expect(cases.get(made.id)!.results).toHaveLength(1);
     expect(cases.update(made.id, { expectation: { kind: "expected-answer", text: " On Friday " } })).toMatchObject({ question: made.question, expectation: { kind: "expected-answer", text: "On Friday" }, results: [] });
     expect(() => cases.update(made.id, { question: " " })).toThrow("needs a question");
@@ -124,7 +125,7 @@ describe("a run of the saved cases", () => {
   it("answers here by default, sends nothing, and says which passed", async () => {
     save(); save({ question: "How tall is the lighthouse in Aberdeen?", expectation: { kind: "says-it-does-not-know" } });
     save({ expectation: { kind: "expected-answer", text: "It flies on Monday at 9:15." } });
-    const run = await runEvalCases({ db, hub });
+    const run = await runEvalCases({ db, ask: likeHome(db, hub) });
     expect(run).toMatchObject({ cases: 3, passed: 2, failed: 1, errors: 0 });
     expect(run.log).toContain("FAIL (solum-local): When does the heron fly?");
     expect(cases.list().map(({ results }) => results.map(({ outcome, model }) => [outcome, model]))).toEqual([[["fail", "solum-local"]], [["pass", "solum-local"]], [["pass", "solum-local"]]]);
@@ -134,7 +135,7 @@ describe("a run of the saved cases", () => {
   it("asks the model that was picked with the memory of now, and writes that down", async () => {
     claude("It flies over the harbour on Friday at 7:40.");
     const made = save({ runWith: "claude", expectation: { kind: "expected-answer", text: "On Friday at 7:40, over the harbour." } });
-    expect(await runEvalCases({ db, hub })).toMatchObject({ cases: 1, passed: 1 });
+    expect(await runEvalCases({ db, ask: likeHome(db, hub) })).toMatchObject({ cases: 1, passed: 1 });
     expect(asked()).toHaveLength(1);
     expect(asked()[0]).toContain("The heron flies over the harbour on Friday");
     expect(cases.get(made.id)!.results[0]).toMatchObject({ outcome: "pass", model: "claude", answer: "It flies over the harbour on Friday at 7:40." });
@@ -145,7 +146,7 @@ describe("a run of the saved cases", () => {
   it("keeps a question for this computer here, whatever the case says", async () => {
     claude("Friday");
     const made = save({ runWith: "claude" }, { onDevice: true });
-    expect(await runEvalCases({ db, hub })).toMatchObject({ cases: 1, errors: 1 });
+    expect(await runEvalCases({ db, ask: likeHome(db, hub) })).toMatchObject({ cases: 1, errors: 1 });
     expect(asked()).toEqual([]);
     expect(cases.get(made.id)!.results[0]).toMatchObject({ outcome: "error", problem: { key: "This message may only go to a model on this computer. Choose one of those." } });
   });
@@ -155,25 +156,32 @@ describe("a run of the saved cases", () => {
     updateSettings(db, { models: { monthlyBudgetUsd: 1 } });
     new UsageLog(db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd: 2, durationMs: 1, status: "ok" } as Parameters<UsageLog["record"]>[0]);
     save({ runWith: "claude" }); save();
-    expect(await runEvalCases({ db, hub })).toMatchObject({ cases: 2, errors: 1, passed: 1 });
+    expect(await runEvalCases({ db, ask: likeHome(db, hub) })).toMatchObject({ cases: 2, errors: 1, passed: 1 });
     expect(asked()).toEqual([]);
   });
 
   it("drops the result of a case that was changed while the model answered", async () => {
     const made = save(), search = hub.search.bind(hub);
     vi.spyOn(hub, "search").mockImplementation(async (...args) => { cases.update(made.id, { question: "What does the heron do?" }); return search(...args); });
-    expect(await runEvalCases({ db, hub })).toMatchObject({ cases: 0 });
+    expect(await runEvalCases({ db, ask: likeHome(db, hub) })).toMatchObject({ cases: 0 });
     expect(cases.get(made.id)!.results).toEqual([]);
   });
 
   it("is part of the job, which stays green when a case fails and shows the numbers", async () => {
     save(); save({ expectation: { kind: "expected-answer", text: "On Monday at 9:15" } });
-    const engine = new SchedulerEngine(db); await engine.init();
+    const engine = new SchedulerEngine(db); await engine.init(); engine.askLikeHome = likeHome(db, hub);
     const job = (await engine.listJobs()).find(({ type }) => type === "answer_eval")!;
     const run = await engine.runJobNow(job.id, hub);
     expect(run).toMatchObject({ status: "ok", metrics: { savedCases: 2, savedPassed: 1, savedNotRun: 0, provenanceChecks: expect.any(Number) } });
     expect(run.summary).toContain("1/2 saved cases passed.");
     expect(cases.list().map(({ results }) => results[0]!.outcome)).toEqual(["fail", "pass"]);
+  });
+
+  it("says that nobody has answered where there is no Home, and stops where the run is stopped", async () => {
+    save(); const second = save(), stop = new AbortController();
+    expect(await runEvalCases({ db })).toMatchObject({ cases: 2, errors: 2 });
+    await expect(runEvalCases({ db, signal: stop.signal, ask: async () => { stop.abort("user"); throw new Error("Cut off"); } })).rejects.toBe("user");
+    expect(cases.get(second.id)!.results).toHaveLength(1);
   });
 
   it("keeps only the newest results of a case", async () => {
@@ -186,7 +194,7 @@ describe("a run of the saved cases", () => {
 
 describe("what an answer has to do", () => {
   const meets = (expectation: Parameters<typeof meetsExpectation>[0], reply: string, more: Partial<Parameters<typeof meetsExpectation>[1]> = {}) =>
-    meetsExpectation(expectation, { question: "When does the heron fly?", reply, pages: [], ...more });
+    meetsExpectation(expectation, { reply, cited: { recordIds: [], pageIds: [] }, ...more });
 
   it.each([
     "I don't know when it flies.", "I don’t have enough information.", "I couldn’t find supporting notes for that question. One DB has 3 records.", "There is no information about that in your notes.", "Your notes don't mention it.",
@@ -205,10 +213,11 @@ describe("what an answer has to do", () => {
     expect(meets(right("金曜日の港"), "金曜日の港の上を飛びます。")).toBe(true);
   });
 
-  it("wants the page to be found, and words of it that the question does not have", () => {
-    const cites = { kind: "cites" as const, recordIds: [], pageIds: [PAGE] }, page = { path: PAGE, excerpt: "The heron flies over the harbour on Friday at 7:40." };
-    expect(meets(cites, "Over the harbour, on Friday at 7:40.", { pages: [page] })).toBe(true);
-    expect(meets(cites, "Over the harbour, on Friday at 7:40.", { pages: [{ ...page, path: "other.md" }] })).toBe(false);
-    expect(meets(cites, "The heron does fly.", { pages: [page] })).toBe(false);
+  it("wants each page and each record to be cited, and counts one like the other", () => {
+    const wanted = { kind: "cites" as const, recordIds: ["trip"], pageIds: [PAGE] };
+    expect(meets(wanted, "On Friday [M1], with the trip [R1].", { cited: { recordIds: ["other", "trip"], pageIds: [PAGE] } })).toBe(true);
+    expect(meets(wanted, "On Friday [M1].", { cited: { recordIds: [], pageIds: [PAGE] } })).toBe(false);
+    expect(meets(wanted, "The trip [R1].", { cited: { recordIds: ["trip"], pageIds: ["other.md"] } })).toBe(false);
+    expect(meets({ ...wanted, pageIds: [] }, "The trip [R1].", { cited: { recordIds: ["trip"], pageIds: [] } })).toBe(true);
   });
 });
