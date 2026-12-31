@@ -483,7 +483,8 @@ describe("what this list goes by", () => {
       "packages/core/src/onboarding/install.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
-      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
+      // A full-size picture in the folder of an import, from where it moves to uploads/ (#131).
+      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseFrames.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",

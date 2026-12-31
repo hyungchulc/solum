@@ -47,7 +47,7 @@ const regular=(p:string,bytes:number):BigIntStats=>{
 const sameSource=(a:MeetingTranscriptSource,b:MeetingTranscriptSource)=>a.recordId===b.recordId&&a.attachmentId===b.attachmentId&&a.workspaceKey===b.workspaceKey&&a.relativePath===b.relativePath&&a.sizeBytes===b.sizeBytes&&a.language===b.language;
 const failed=(code:string="recognitionFailed")=>({version:1,status:"failed",code});
 
-interface TrustedHelper{path:string;current():boolean}
+export interface TrustedHelper{path:string;current():boolean}
 /** Only the managed launcher may name its exact sibling packaged resource. No PATH/config/HTTP fallback, no credentials. */
 export function installedSpeechHelper(hint:string|undefined,entry=process.argv[1]):TrustedHelper|undefined{
   if(process.platform!=="darwin"||!hint||!entry||!isAbsolute(hint))return;
