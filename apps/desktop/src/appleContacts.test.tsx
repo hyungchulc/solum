@@ -14,7 +14,7 @@ const two:AppleContactsHits = {all:9,more:true,people:[
   {id:'a',name:'김 민수',organization:'Acme',emails:[{label:'Work',value:'minsu@acme.example'}],phones:[{label:'낚시',value:'010-1'}],left:2,modifiedAt:'2026-12-20T09:00:00Z'},
   {id:'b',name:'김 민수',organization:'',emails:[],phones:[],left:0},
 ]}
-const api = {appleContacts:vi.fn(),connectAppleContacts:vi.fn(),searchAppleContacts:vi.fn(),stopAppleContacts:vi.fn(),disconnectAppleContacts:vi.fn()}
+const api = {appleHomeLooks:vi.fn(async()=>({looks:[] as string[]})),changeAppleHomeLook:vi.fn(),appleContacts:vi.fn(),connectAppleContacts:vi.fn(),searchAppleContacts:vi.fn(),stopAppleContacts:vi.fn(),disconnectAppleContacts:vi.fn()}
 const show = async(status:AppleContactsStatus) => { api.appleContacts.mockResolvedValue({status}); await act(async()=>{ render(<WorkspaceApi value={api as unknown as Api}><AppleContacts/></WorkspaceApi>) }) }
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const type = (value:string) => fireEvent.change(screen.getByRole('textbox'),{target:{value}})

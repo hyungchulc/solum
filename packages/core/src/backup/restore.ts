@@ -40,6 +40,7 @@ import { restoreRights, rightsIn } from "../team/restore.js";
 import { APPLE_CONTACTS_KEY } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY } from "../connectors/appleMail.js";
 import { APPLE_LOCATION_KEY } from "../connectors/appleLocation.js";
+import { HOME_LOOKS_KEY } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
@@ -585,7 +586,10 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     writeState(workspaceDir, state);
 
     sqlite.exec("BEGIN IMMEDIATE");
-    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) {
+      // The backup can be from before the user took two chats apart, so they say again which of them are theirs together.
+      sqlite.exec("UPDATE channel_connections SET enabled = 0, chat = CASE WHEN json_valid(chat) THEN json_remove(chat, '$.joined') ELSE chat END");
+    }
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) {
       const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
       for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
@@ -623,8 +627,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // Nothing of Apple Notes is read again before the user has connected it and chosen folders, nobody is looked up in Apple Contacts
-    // and no mail in Apple Mail, and no model can ask where the user is.
-    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    // and no mail in Apple Mail, no model can ask where the user is, and Home looks in nothing that is connected.
+    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY, HOME_LOOKS_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     // Automatic meeting completion needs a fresh local opt-in after every restore.
     // Explicit Off is essential now that a new workspace defaults to local completion.
     sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
