@@ -185,7 +185,7 @@ describe("recordAnnotationSent", () => {
     expect(row).not.toContain("prompt"); expect(row).not.toContain("system");
     // Only the summary, the ids and the entry's own fields are there.
     expect(Object.keys(raw(result.id)).sort()).toEqual([
-      "at", "characters", "id", "name", "parts", "place", "reason", "searched", "status", "task", "text", "usage_id", "used_for", "web",
+      "allowed", "at", "characters", "effort", "id", "name", "parts", "place", "reason", "searched", "status", "task", "text", "usage_id", "used_for", "web",
     ]);
     expect(raw(result.id)).toMatchObject({
       used_for: "annotation", name: "claude", place: JSON.stringify({ at: "provider", name: "Anthropic" }), characters: 42, web: 0, status: "ok",
