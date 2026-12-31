@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Api, MeetingSpeechState, OneDbRecord } from './api'
+import type { SpeechSetup as Setup } from '../../../packages/core/src/models/speechModels'
 import type { SpeechFailure } from '../../../packages/core/src/meetings/meetingCompletion'
 import { MeetingSpeech } from './components/MeetingSpeech'
 import { initializeI18n } from './i18n'
@@ -12,7 +13,7 @@ vi.mock('./speechPermission', () => ({ requestSpeechPermission: vi.fn(), SPEECH_
 const permission = vi.mocked(requestSpeechPermission)
 const state = (completion: Partial<NonNullable<MeetingSpeechState['completion']>> | null, speech: Partial<MeetingSpeechState['speech']> = {}): MeetingSpeechState =>
   ({ completion: completion && { state: 'waiting_transcript', createdAt: '', ...completion }, speech: { here: true, canAsk: true, ...speech } })
-const api = { autoSummary: vi.fn(async (_id?:string,_signal?:AbortSignal) => state(null)), retryAutoSummary: vi.fn(async () => state({ state: 'transcribing' }, { canAsk: false })), cancelAutoSummary: vi.fn(async () => state({ state: 'cancelled' })) }
+const api = { speechSetup: vi.fn(async (): Promise<Setup | null> => null), autoSummary: vi.fn(async (_id?:string,_signal?:AbortSignal) => state(null)), retryAutoSummary: vi.fn(async () => state({ state: 'transcribing' }, { canAsk: false })), cancelAutoSummary: vi.fn(async () => state({ state: 'cancelled' })) }
 const refresh = vi.fn(async () => {})
 const show = async (first: MeetingSpeechState, more: Partial<{ hasTranscript: boolean; visible: boolean; endAt: string | null }> = {}) => {
   api.autoSummary.mockResolvedValue(first)
@@ -91,6 +92,16 @@ it('shows why the start was refused', async () => {
   await show(state({ state: 'cancelled' })); api.retryAutoSummary.mockRejectedValueOnce(new Error('The recording cannot be retried now.'))
   await press('Transcribe the recording'); expect(screen.getByRole('alert').textContent).toBe('The recording cannot be retried now.')
   expect(button('Transcribe the recording').disabled).toBe(false)
+})
+
+it('says what is missing for a transcript here, and offers it once that is there', async () => {
+  const setup = (ready: boolean): Setup => ({ ready, program: ready ? 'found' : 'missing', folder: '/home/me/.local/share/whisper.cpp', freeBytes: null, models: [{ id: 'small-q5_1', name: 'Whisper small', bytes: 190e6, there: true, partBytes: 0 }] })
+  api.speechSetup.mockResolvedValueOnce(setup(false))
+  await show(state({ state: 'failed', reason: 'helperUnavailable' }, { here: false, canAsk: false }))
+  expect(document.body.textContent).toContain('unpack it into this folder: /home/me/.local/share/whisper.cpp'); expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  api.speechSetup.mockResolvedValueOnce(setup(true)); api.autoSummary.mockResolvedValue(state({ state: 'failed', reason: 'helperUnavailable' }))
+  await press('Check again'); expect(refresh).toHaveBeenCalledOnce()
+  await press('Try again'); expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ko-KR')
 })
 
 it('offers nothing that cannot work, and does not look when there is nothing to see', async () => {
