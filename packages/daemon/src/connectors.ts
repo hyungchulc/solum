@@ -1,7 +1,7 @@
 import {
-  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityUsable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito,
+  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityUsable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito, homeLooks, googleHomeLook, GOOGLE_HOME_SERVICES,
   type ConnectorAccount, type ConnectorCapability, type ConnectorDefinition, type ConnectorOs, type ConnectorScope, type ConnectorService,
-  type ConnectorServiceState, type ConnectorShare, type ConnectorState, type ConnectorStatus, type GoogleConnection, type OneDb,
+  type ConnectorServiceState, type ConnectorShare, type ConnectorState, type ConnectorStatus, type GoogleConnection, type GoogleHomeService, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -92,6 +92,8 @@ export interface ConnectorServiceView {
   connectedAt?: string;
   updatedAt?: string;
   lastError?: string;
+  /** Whether Home may look there too. Only for an account, and only for a service where it can. */
+  home?: boolean;
 }
 
 export interface ConnectorView {
@@ -280,7 +282,7 @@ function googleWorkspaceCurrent(ctx:SolumContext):()=>boolean {
     catch {return false;}
   };
 }
-function ownerAccountCurrent(call: GoogleAccountCall): () => boolean {
+export function ownerAccountCurrent(call: GoogleAccountCall): () => boolean {
   requireAccountOwner(call);return googleWorkspaceCurrent(call.ctx);
 }
 /** Bind before any actual connector use, including a renewal shared by several authorized agents. */
@@ -289,11 +291,11 @@ export function bindGoogleWorkspaceLifetime(ctx:SolumContext):void {
   const db=ctx.db, lease=()=>googleWorkspaceCurrent(ctx);googleLifetimes.set(db,lease);
   for(const google of googles.get(db)?.values()??[])google.bindWorkspaceLifetime(lease);
 }
-function assertOwnerAccountCurrent(call: GoogleAccountCall,current:()=>boolean) {
+export function assertOwnerAccountCurrent(call: GoogleAccountCall,current:()=>boolean) {
   call.signal?.throwIfAborted();
   if(!current())throw new HttpError(409,"The account operation's workspace or privacy state changed. Refresh to see current status.");
 }
-function accountBody(body:Input,allowed:readonly string[]):void {
+export function accountBody(body:Input,allowed:readonly string[]):void {
   if(Object.keys(body).some(key=>!allowed.includes(key)))throw new InputError("Unexpected account connection field.");
 }
 function accountClientInput(body:Input){
@@ -303,14 +305,14 @@ function accountClientInput(body:Input){
   return {clientId,...(clientSecret&&{clientSecret})};
 }
 export interface GoogleAccountView {accountId:string; identityVerified:boolean; account?:ConnectorAccount;client:GoogleClientView;services:ConnectorServiceView[]}
-function accountView(google:GoogleConnection):GoogleAccountView {
-  const definition=CONNECTOR_CATALOG.find(item=>item.id==="google")!,evidence=google.accountEvidence(),account=google.currentAccount(evidence);
-  return {accountId:google.accountId,identityVerified:evidence.bound,...(account&&{account}),client:googleClientView(google),services:definition.services.map(service=>serviceView(service,google.currentService(service.id,evidence)!))};
+export function googleAccountView(db:OneDb,google:GoogleConnection):GoogleAccountView {
+  const definition=CONNECTOR_CATALOG.find(item=>item.id==="google")!,evidence=google.accountEvidence(),account=google.currentAccount(evidence),looks=homeLooks(db);
+  return {accountId:google.accountId,identityVerified:evidence.bound,...(account&&{account}),client:googleClientView(google),services:definition.services.map(service=>({...serviceView(service,google.currentService(service.id,evidence)!),...(GOOGLE_HOME_SERVICES.some(id=>id===service.id)&&{home:looks.has(googleHomeLook(google.accountId,service.id as GoogleHomeService))})}))};
 }
 function viewsOf(db:OneDb):GoogleAccountView[] {
   const legacy=googleConnectionOf(db),ids=new Set(legacy.store.accounts("google").map(row=>row.accountId));
   if(legacy.clientState().configured||legacy.accountEvidence().needsReview)ids.add(LEGACY_CONNECTOR_ACCOUNT_ID);
-  return [...ids].map(id=>accountView(googleConnectionOf(db,id)));
+  return [...ids].map(id=>googleAccountView(db,googleConnectionOf(db,id)));
 }
 export function listGoogleAccounts(call:GoogleAccountCall){requireAccountOwner(call);return {accounts:viewsOf(call.ctx.db)};}
 export async function createGoogleAccount(call:GoogleAccountCall){
@@ -318,14 +320,14 @@ export async function createGoogleAccount(call:GoogleAccountCall){
   const existing=new ConnectorStore(db).accounts("google");
   if(existing.length>=32)throw new HttpError(409,"Reconnect an existing account before adding more Google account connections.");
   const id=newConnectorAccountId();authorize(call.ctx,`configure a new Google Workspace account ${id}`);
-  const google=buildGoogleConnection(db,id);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:accountView(google)};
+  const google=buildGoogleConnection(db,id);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:googleAccountView(call.ctx.db,google)};
 }
-function chosenAccount(call:GoogleAccountCall):GoogleConnection{
+export function chosenAccount(call:GoogleAccountCall):GoogleConnection{
   requireAccountOwner(call);const id=call.params[0];if(!id)throw new InputError("Choose a Google account connection.");return googleConnectionOf(call.ctx.db,id);
 }
 export async function saveGoogleAccountClient(call:GoogleAccountCall){
   const google=chosenAccount(call),current=ownerAccountCurrent(call),client=accountClientInput(call.body);
-  authorize(call.ctx,`save the Google OAuth client for account ${google.accountId}`);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:accountView(google)};
+  authorize(call.ctx,`save the Google OAuth client for account ${google.accountId}`);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:googleAccountView(call.ctx.db,google)};
 }
 export async function connectGoogleAccountService(call:GoogleAccountCall){
   const google=chosenAccount(call),current=ownerAccountCurrent(call);accountBody(call.body,["serviceId","capabilities"]);
@@ -337,11 +339,11 @@ export async function connectGoogleAccountService(call:GoogleAccountCall){
   if(!await google.client())throw new HttpError(409,"Save this account's Google OAuth client ID first.");
   assertOwnerAccountCurrent(call,current);
   authorize(call.ctx,`connect ${service.name} for ${capabilities.join(" and ")} for Google account ${google.accountId}`);
-  const signIn=await google.beginSignIn({serviceId,capabilities,signal:call.signal,current});assertOwnerAccountCurrent(call,current);return {account:accountView(google),signIn};
+  const signIn=await google.beginSignIn({serviceId,capabilities,signal:call.signal,current});assertOwnerAccountCurrent(call,current);return {account:googleAccountView(call.ctx.db,google),signIn};
 }
 export async function disconnectGoogleAccount(call:GoogleAccountCall){
   const google=chosenAccount(call),current=ownerAccountCurrent(call);accountBody(call.body,[]);authorize(call.ctx,`disconnect Google account ${google.accountId}`);
-  const {revoked}=await google.disconnect();assertOwnerAccountCurrent(call,current);return {account:accountView(google),revoked};
+  const {revoked}=await google.disconnect();assertOwnerAccountCurrent(call,current);return {account:googleAccountView(call.ctx.db,google),revoked};
 }
 export async function setGoogleAccountCapability(call:GoogleAccountCall){
   const google=chosenAccount(call);accountBody(call.body,["capability","enabled"]);
@@ -354,5 +356,5 @@ export async function setGoogleAccountCapability(call:GoogleAccountCall){
     const state=google.currentService(serviceId)!;
     if(!ACTIVE_STATES.includes(state.state)||!scopeStringsFor("google",serviceId,capability).every(scope=>state.scopes.includes(scope)))throw new HttpError(409,"Connect this capability first.");}
   authorize(call.ctx,`turn ${enabled?"on":"off"} ${service.name} ${capability} for Google account ${google.accountId}`);
-  google.store.setEnabled("google",serviceId,capability,enabled);return {account:accountView(google)};
+  google.store.setEnabled("google",serviceId,capability,enabled);return {account:googleAccountView(call.ctx.db,google)};
 }
