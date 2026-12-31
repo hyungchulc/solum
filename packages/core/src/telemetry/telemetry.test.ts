@@ -91,8 +91,10 @@ describe("telemetry opt-in and payload preview", () => {
     // The install ID is random: not a hash of the workspace, the folder or anything the user has.
     expect(install.installId).not.toBe(createHash("sha256").update(workspaceDir).digest("hex").slice(0, 36));
     expect(install.installId).not.toBe(workspaceKey(db));
-    // Nothing in the local file names the user or the folder.
-    expect(installText()).not.toMatch(/Ada|Users|solum-telemetry|example/i);
+    // Nothing in the local file names the user or the folder. The install ID is random hex, so "ada" can fall inside it by chance;
+    // check every other part of the file, and the whole file for the folder itself.
+    expect(installText().replace(install.installId, "")).not.toMatch(/Ada|Users|solum-telemetry|example/i);
+    expect(installText()).not.toContain(workspaceDir);
     if (process.platform !== "win32") expect(statSync(join(telemetryDir(workspaceDir), "install.json")).mode & 0o777).toBe(0o600);
 
     const preview = previewAt();
@@ -102,7 +104,7 @@ describe("telemetry opt-in and payload preview", () => {
       osVersion: "25.2.0", arch: "arm64", language: "ko", locale: "ko-KR", firstSeenDay: "2026-12-31", lastSeenDay: "2026-12-31", crashes: [],
     });
     const json = JSON.stringify(preview.next);
-    expect(json).not.toMatch(/Ada|Users|example|solum-telemetry/);
+    expect(json.replace(install.installId, "")).not.toMatch(/Ada|Users|example|solum-telemetry/);
     expect(Object.keys(preview.next!)).toEqual(preview.schema.fields.map(({ name }) => name));
     expect(validateTelemetryPayload(preview.next)).toEqual(preview.next);
     expect(telemetryGate(db)).toMatchObject({ allowed: true, share: true, crash: false });
