@@ -12,6 +12,7 @@ import { AppPlugins } from "../appPlugins/appPlugins.js";
 import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import { installHomeContinuitySchema } from "../models/homeContinuity.js";
 import { Conversations } from "../db/conversations.js";
+import { DiskSpace } from "../db/diskSpace.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { RecordSearch } from "../db/recordSearch.js";
@@ -94,6 +95,7 @@ async function everything() {
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);
   void new WorkspaceLayoutStore(db);
+  void new DiskSpace(db);
   // Its table comes with the first entry.
   const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
