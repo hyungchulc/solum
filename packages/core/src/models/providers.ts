@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { isIPv6 } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FORGETTING_CLIS } from "../incognito/clis.js";
@@ -760,12 +761,11 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
-  let executable=path,metadata:CatalogIdentity|undefined;
+  let metadata:CatalogIdentity|undefined;
   if(command==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
   if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||command==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
     if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
-    executable=metadata.executable;
     // A listed AGY slug already specifies any model-level effort; never
     // add an independent flag that could silently select another variant.
     if(command==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
@@ -776,7 +776,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const seen = await start.measure(path, signal);
     // What was measured is what starts, and not whatever is found under that name by then.
     if (seen && metadata && seen.key !== metadata.key) throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
-    if (seen) ({ executable } = metadata = seen);
+    if (seen) metadata = seen;
   }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
@@ -813,7 +813,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     let seen = 0, wrote = 0;
     // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
     const pieces = shown && live && linesOf(shown, live);
-    const { code, stderr } = await runProgram(executable, args, {
+    const { code, stderr } = await runProgram(path, args, {
       cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
       read: (chunk) => {
         wrote += chunk.length;
@@ -896,11 +896,13 @@ function endOf(code: number | null, stderr: string): string {
 
 /** The one address of Ollama that Solum talks to. */
 export function ollamaUrl(path: string) {
-  const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
-  const url = new URL(host.includes("://") ? host : `http://${host}`);
-  if (!url.port && !host.includes("://")) url.port = "11434";
-  // Ollama uses this address to listen everywhere. It is not one to connect to.
-  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  const set = process.env.OLLAMA_HOST?.trim() || "127.0.0.1:11434";
+  const [, scheme, host] = /^(.*?:\/\/)?([^/]*)/.exec(set) as unknown as [string, string | undefined, string], bare = isIPv6(host);
+  // Ollama takes a port alone and an IPv6 address without brackets as well.
+  const url = new URL((scheme ?? "http://") + (bare ? `[${host}]` : host.replace(/^(?=:\d*$)/, "127.0.0.1")));
+  if (!scheme && (bare || !/:\d+$/.test(host))) url.port = "11434";
+  // Ollama uses these addresses to listen everywhere. They are none to connect to.
+  if (url.hostname === "0.0.0.0" || url.hostname === "[::]") url.hostname = "127.0.0.1";
   // The name of this computer is the address that only ever means this computer, whatever a resolver says.
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return new URL(path, url);

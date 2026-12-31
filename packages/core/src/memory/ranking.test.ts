@@ -57,4 +57,20 @@ describe("rankPages", () => {
     expect(hit).toMatchObject({ line: 1, at: 4 });
     expect(queryTerms("CAFÉ")).toEqual(["cafe"]);
   });
+
+  it("finds a noun of one syllable with another particle, and never takes the end of a longer one for a particle", () => {
+    const numbers = page("numbers", "# 6시 30분\n197,000원, 5만 원\n3개, 두 개, 5 개\n12월 31일 (목)\n일 월 화 수 목 금 토\n약 30분");
+    for (const query of [
+      "시도", "원가", "국가", "회의", "동의", "분만", "일과", "개의", "강의", "종이", "나이", "길이", "온도", "지도", "휴가", "평가", "불만", "결과", "효과", "사과", "주의", "도로", "회로", "기와", "마을", "가을",
+      "시를", "원을", "개를", "일을", "목을", "약을", "분은", "수를", "또는",
+    ]) expect(found(query, numbers), query).toEqual([]);
+    const pages = [
+      numbers, page("home", "집중\n모집은 끝\n집에서 쉬는 날\n집이 좁다"), page("book", "책이 두 권"), page("dog", "개가 3개를 물었다"), page("work", "31일까지 할 일이 많다"),
+      page("meeting", "회의 때 정한 것"), page("car", "자동차 보험"), page("lecture", "강의 시도 국가"),
+    ];
+    for (const [query, path] of [["집을", "home"], ["책은", "book"], ["개는", "dog"], ["일은", "work"], ["회의에서", "meeting"], ["자동차에서", "car"]] as const) expect(found(query, ...pages), query).toEqual([path]);
+    for (const query of ["회를", "강을", "시를", "국을"]) expect(found(query, ...pages), query).toEqual([]);
+    expect(rankPages("집을", pages)[0]).toMatchObject({ line: 3, at: 0, also: [{ line: 2, at: 0 }] });
+    expect(found("집을", ...pages, page("exact", "집을 고쳤다"))[0]).toBe("exact");
+  });
 });

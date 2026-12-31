@@ -73,9 +73,11 @@ function inbox({ db, inbox, inboxServer }: SolumContext): Found[] {
 
 /** A paired device stays on the list while the door is closed, because it can come in again with it. */
 function devices({ devices, deviceServer }: SolumContext): Found[] {
-  const { enabled, port, address, problem } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
+  const { enabled, port, address, problem, home } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
   return [
     ...(enabled ? [{ id: "devices", kind: "devices", name: "", level, place: address || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
+    // On a line of its own, because everybody in the network can knock there. While it is closed in another network, it is still allowed.
+    ...(home ? [{ id: "devices-home", kind: "devices-home", name: "", level: "on", ...(home.open && { place: home.at.join(", ") }), tracked: false } as const] : []),
     ...all.map(({ id, name, may, since, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, maySince: since, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
   ];
 }
@@ -231,6 +233,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
     revokeConnectionsOfInboxAgent(ctx, agentId, name, "permission_taken_back");
   },
   devices: ({ deviceServer }) => deviceServer.change({ enabled: false }),
+  "devices-home": ({ deviceServer }) => deviceServer.homeOff(),
   device: ({ deviceServer }, { id }) => deviceServer.end(id.slice("device:".length)),
   channel: ({ channels }, { id }) => { const [, channel, chat] = id.split(":"); return channels.setEnabled(channel as ChannelId, false, chat); },
   folder: leaveMemory,

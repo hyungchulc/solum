@@ -189,6 +189,8 @@ fn build(app: &tauri::AppHandle) -> Result<(), String> {
     .content_protected(true)
     .visible(false)
     .focused(false)
+    // It is told of a key or of new words while it is hidden, which macOS puts to sleep after some minutes.
+    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     // The first click on Stop has to stop, and not only choose the window.
     .accept_first_mouse(true)
     .build()

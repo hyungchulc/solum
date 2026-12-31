@@ -250,9 +250,13 @@ it("gives the runs of jobs without the titles that are kept back", async () => {
   // The brief leaves out what is excluded when it is made, and this was made before.
   updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: [] } });
   await ctx.scheduler.runJobNow("brief", ctx.memoryHub);
+  await ctx.scheduler.toggleJob("backup", true);
+  expect((await ctx.scheduler.runJobNow("backup", ctx.memoryHub)).problems).toHaveLength(1);
   expect(JSON.stringify(await tool("scheduler_list"))).toMatch(LEAK);
   updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["zanzibar"] } });
   const listed = await tool("scheduler_list");
   expect(JSON.stringify(listed)).not.toMatch(LEAK);
+  // Why a run failed is in its summary. The parts of it are for the app.
+  expect(JSON.stringify(listed)).toContain("Choose a folder for backups first."); expect(JSON.stringify(listed)).not.toMatch(/problems/i);
   expect([listed.keptBack, JSON.stringify(listed).includes("Water the plants")]).toEqual([true, true]);
 });

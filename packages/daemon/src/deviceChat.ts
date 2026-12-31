@@ -76,6 +76,8 @@ export function turnFor(turn: ConversationTurn & { device?: string }, name: (id:
 }
 
 type Models = Awaited<ReturnType<HomeHands["models"]>>;
+/** What a phone needs of a conversation that goes on for years, and one more, which tells that there is more. It is read several times a second while an answer is written. */
+const PART = { last: DEVICE_CHAT.turns + 1, shared: true } as const;
 /** Something that Solum has asked the user in the chat. */
 interface Open { id: string; kind: "tool" | "place" | "task"; title: string; /** The number of the turn that proposes it. */ turn?: number }
 
@@ -149,7 +151,7 @@ export class DeviceChat {
 
   /** How far one question is. */
   private question(id: string, { name }: Models): object {
-    const state = this.hands.owner().state(), { active, next = [] } = state, turn = this.ctx.devices.questions.get(id)?.turn, said = turn !== undefined && state.turns.find((one) => one.id === turn);
+    const turn = this.ctx.devices.questions.get(id)?.turn, state = this.hands.owner().state({ last: 1, from: turn }), { active, next = [] } = state, said = turn !== undefined && state.turns.find((one) => one.id === turn);
     if (said && !said.onDevice) return { ...turnFor(said, name), id };
     if (active && !active.onDevice && (active.id === id || active.additions?.some((added) => added.id === id))) return { ...runningFor(active, name), id };
     const waits = next.find((one) => one.id === id);
@@ -186,7 +188,7 @@ export class DeviceChat {
   }
 
   private view(since: number | undefined, models: Models) {
-    const { ctx, hands } = this, state = hands.owner().state(), { active } = state, all = shared(state), fresh = since === undefined ? all : all.filter(({ id }) => id! > since), turns = fresh.slice(-DEVICE_CHAT.turns);
+    const { ctx, hands } = this, state = hands.owner().state(PART), { active } = state, all = shared(state), fresh = since === undefined ? all : all.filter(({ id }) => id! > since), turns = fresh.slice(-DEVICE_CHAT.turns);
     const { available, ...who } = models.who(state.draft.modelId), most = ctx.devices.door().questions;
     const now = {
       conversation: state.conversation?.id ?? null, who: { ...who, available }, questions: { left: Math.max(0, most - ctx.devices.questions.today()), most },
@@ -198,7 +200,7 @@ export class DeviceChat {
   }
 
   private older(before: number, { name }: Models): object {
-    const state = this.hands.owner().state(), all = shared(state).filter(({ id }) => id! < before), turns = all.slice(-DEVICE_CHAT.turns);
+    const state = this.hands.owner().state({ ...PART, before }), all = shared(state), turns = all.slice(-DEVICE_CHAT.turns);
     return { conversation: state.conversation?.id ?? null, turns: turns.map((turn) => turnFor(turn, name)), more: turns.length < all.length };
   }
 
