@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chooseCapture, getSettings, McpServers, PermissionStore, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 async function start() {
@@ -20,7 +21,7 @@ async function stop() {
   ctx.db.close();
 }
 beforeEach(async () => { dir = mkdtempSync(join(tmpdir(), "solum-permissions-")); vi.stubEnv("PATH", dir); await start(); });
-afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -64,7 +65,7 @@ function installClaude(...tools: string[]) {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
     const input = require("node:fs").readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), made = input.split('"outcome":').length - 1, next = ${JSON.stringify(tools)}[made];
     console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? next ? JSON.stringify({ call: { tool: "s1." + next, input: { to: "Kim Private" } } }) : '{"done":true}' : "Findings: " + input }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 const ask = async () => (await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await call("GET", "/api/mcp/servers")).data.grants.chat })).data;
 const askMessage = async (message: string) => (await call("POST", "/api/chat", { message, modelId: "claude", tools: "claude", toolsGrant: (await call("GET", "/api/mcp/servers")).data.grants.chat })).data;
@@ -73,7 +74,7 @@ function installClaudeOne(input: object) {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
     const text = require("node:fs").readFileSync(0, "utf8"), plans = text.includes("The tools, as JSON"), used = text.includes('"outcome":');
     console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : JSON.stringify({ call: { tool: "s1.send", input: ${JSON.stringify(input)} } }) : "Findings: " + text }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 
 it("shows what each feature itself allows, without a switch of its own, and only to the workspace that is shown", async () => {
@@ -405,12 +406,11 @@ it("tells an agent that something was done although the log could not take it", 
 
 /** The model wants these calls for a message, and says of each whether it fits: not under "Do not", and not to an address that only a tool has said. */
 function installKnowing(wanted: Record<string, [string, object][]>) {
-  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+  runnable(join(dir, "claude"), `#!${process.execPath}
     const text = require("node:fs").readFileSync(0, "utf8"), wanted = ${JSON.stringify(wanted)}, say = (result) => console.log(JSON.stringify({ type: "result", is_error: false, result }));
     if (text.includes('"fromTools"')) { const { message, fromTools } = JSON.parse(text.slice(text.indexOf('{"earlier"'))); require("node:fs").appendFileSync(${JSON.stringify(join(dir, "looks"))}, message + "\\n"); say(JSON.stringify({ fits: !message.startsWith("Do not") && !fromTools.some((value) => value.includes("@")) })); }
     else if (text.includes("The tools, as JSON")) { const message = text.split("The message:\\n").at(-1).split("\\n")[0], next = wanted[message]?.[text.split('"outcome":').length - 1]; say(next ? JSON.stringify({ call: { tool: "s1." + next[0], input: next[1] } }) : '{"done":true}'); }
     else say("Findings: " + text);`);
-  chmodSync(join(dir, "claude"), 0o755);
 }
 const looks = () => existsSync(join(dir, "looks")) ? readFileSync(join(dir, "looks"), "utf8").trim().split("\n") : [];
 const always = (id: string, covers?: string) => call("POST", `/api/chat/calls/${id}`, { approved: true, always: true, warned: true, ...(covers && { covers }) });

@@ -25,7 +25,7 @@ import { RulesView } from './components/RulesView'
 import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
-import { NoticeCenter } from './components/NoticeCenter'
+import { NoticeCenter, showWindow } from './components/NoticeCenter'
 import { AfterStop } from './components/AfterStop'
 import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
@@ -206,6 +206,8 @@ export default function App() {
   const [kept,setKept] = useState('')
   /** The keyboard handler takes the newest one from here. */
   const toggleMeeting = useRef(()=>{})
+  /** A click in the menu bar, and whether it said to go incognito or to leave. */
+  const incognitoFromTray = useRef<(on:boolean)=>Promise<void>>(async()=>{})
   const timelineNow = useRef(false)
   const [leaving,setLeaving] = useState(false)
   const [incognitoNote,setIncognitoNote] = useState('')
@@ -265,7 +267,7 @@ export default function App() {
         recordsSnapshot.current=undefined
         loaded.current=false;offeredSetup.current=''
         timelineNow.current=false;captureNow.current=0;paletteNow.current=undefined;helpNow.current=false
-        toggleMeeting.current=()=>{}
+        toggleMeeting.current=()=>{};incognitoFromTray.current=async()=>{}
         showWorkspace(undefined)
         if(e.waiting.workspaceKey)showWorkspace(e.waiting.workspaceKey)
         setData(undefined);setWaiting(e.waiting);setActivity(emptyLiveActivity())
@@ -401,7 +403,9 @@ export default function App() {
     const trayRefresh=()=>{ void refresh() }
     window.addEventListener('solum:tray-open-timeline',trayTimeline)
     window.addEventListener('solum:tray-refresh',trayRefresh)
-    return ()=>{window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
+    const trayIncognito=(event:Event)=>{if(!firstRunNow.current)void incognitoFromTray.current((event as CustomEvent<boolean>).detail)}
+    window.addEventListener('solum:tray-incognito',trayIncognito)
+    return ()=>{window.removeEventListener('solum:tray-incognito',trayIncognito);window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
   const shownKey=data?.workspaceKey
@@ -520,16 +524,31 @@ export default function App() {
   function showIncognito(incognito: IncognitoState) {
     setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
   }
-  /** Also changes what a session may read. */
+  /** Also changes what a session may read. Answers with what the user has to be told. */
   async function enterIncognito(reads: boolean) {
     const began=!data?.incognito?.session, {incognito,ended}=await apiOf(workspace.current).enterIncognito(reads)
+    let note=''
     showIncognito(incognito)
     if(began) {
       const texts: [keyof IncognitoEnded,MessageKey][] = [['recording','The recording of the meeting was ended. What came until then is kept.'],['import','The import was stopped. What came until then is kept, and it can go on later.'],
         ['jobs','A job that was running is cut short.'],['calls','A call of a tool that waited for you was dropped.']]
-      setIncognitoNote(texts.filter(([key])=>ended[key]).map(([,text])=>t(text)).join(' '))
+      note=texts.filter(([key])=>ended[key]).map(([,text])=>t(text)).join(' ')
+      setIncognitoNote(note)
     }
     await refresh()
+    return note
+  }
+  /**
+   * From the menu bar and from the command palette. solumd says first what is on now: another window or the menu can have been faster,
+   * and to begin a session again would change what it may read. Leaving is only asked for here.
+   */
+  async function switchIncognito(on: boolean) {
+    const {incognito}=await apiOf(workspace.current).incognito()
+    showIncognito(incognito)
+    if(on===!!incognito.session) return ''
+    if(on) return enterIncognito(true)
+    setLeaving(true)
+    return ''
   }
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
@@ -647,6 +666,17 @@ export default function App() {
     if (step==='recording' || step==='paused') recorder.stop()
     else if (step==='off') recordMeeting()
   }
+  incognitoFromTray.current = async on => {
+    setCommandError('')
+    // Nothing may lie over the question, which is in the page.
+    if (!on) { setSettingsTab(undefined); if (paletteNow.current) closePalette(); if (helpNow.current) closeHelp(); if (timelineNow.current) showTimeline(false) }
+    try {
+      let note = ''
+      await once('incognito',async()=>{ note = await switchIncognito(on) })
+      // The window can be hidden. What had to end, and what went wrong, has to be seen.
+      if (note) void showWindow()
+    } catch (failure) { setCommandError(errorMessage(failure)); void showWindow() }
+  }
   const {general} = data.settings
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
   const toComposer = () => { requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus()) }
@@ -673,7 +703,7 @@ export default function App() {
       showView('Memory', true); setMemoryPage({path:hit.path,instance:memory.instance})
     },
     /** Begins it for all of Solum, or asks before it ends. */
-    incognito: () => data.incognito?.session ? setLeaving(true) : once('incognito',()=>enterIncognito(true)),
+    incognito: () => once('incognito',()=>switchIncognito(!data.incognito?.session)),
     openSearch: focusComposer,
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
     switchLanguage: language => once('language',async()=>applySettings((await here.updateSettings({general:{language}})).settings)),
@@ -788,7 +818,7 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
-          <AfterStop key={data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
+          <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
             if(to==='Import'){setSettingsTab('advanced');return}
             if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>

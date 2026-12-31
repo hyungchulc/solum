@@ -16,7 +16,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  // A plugin has no way to close what it keeps open, and Windows deletes no such file before the tests have ended.
+  try { rmSync(dir, { recursive: true, force: true }); } catch (error) { if (process.platform !== "win32") throw error; }
 });
 
 async function plugin(main: string, manifest: object = { id: "mine", name: "Mine", main: "index.mjs" }) {

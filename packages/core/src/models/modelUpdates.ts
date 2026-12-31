@@ -1,8 +1,9 @@
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { defaultModelOf } from "../settings/settings.js";
 import type { Effort, SolumSettings } from "../types.js";
+import { replaceFileSync } from "../replaceFile.js";
 
 /**
  * Newly released models, noticed without ever switching anything (#527, Slice 1; comparison and change reason in
@@ -1107,7 +1108,7 @@ export function writeModelUpdatesFile(path: string, store: ModelUpdatesStore): v
     writeFileSync(tmp, JSON.stringify(store) + "\n", { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, path);
+    replaceFileSync(tmp, path);
     try {
       const dir = openSync(dirname(path), "r");
       try { fsyncSync(dir); } finally { closeSync(dir); }

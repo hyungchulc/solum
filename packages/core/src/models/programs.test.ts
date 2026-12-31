@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { findCliOnPath } from "./cliPermissionProbe.js";
 import { usePrograms } from "./programChoice.js";
 import { lookAtPrograms, programProblem, recognizeProgram, shownPath } from "./programs.js";
 import { askModel, checkSignIn, detectAvailableModels, findExecutable } from "./providers.js";
+import { ending, removeProgram, runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let root: string, one: string, two: string;
 beforeEach(() => {
@@ -14,18 +15,17 @@ beforeEach(() => {
   mkdirSync(one); mkdirSync(two);
   vi.stubEnv("PATH", [one, two].join(delimiter)); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
 });
-afterEach(() => { usePrograms(undefined); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { usePrograms(undefined); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** A stand-in. It writes down each start, says `version`, and answers a message with the name of its folder. */
 function put(folder: string, command: string, version: string) {
-  const path = join(folder, command), log = join(folder, `${command}.log`);
-  writeFileSync(path, `#!${process.execPath}
+  const log = join(folder, `${command}.log`), path = runnable(join(folder, command), `#!${process.execPath}
 const args = process.argv.slice(2), fs = require("node:fs");
 fs.appendFileSync(${JSON.stringify(log)}, args[0] + "\\n");
 if (args[0] === "--version") { console.log(${JSON.stringify(version)}); process.exit(0); }
 if (args.join(" ") === "login status") process.exit(0);
 fs.readFileSync(0);
-for (const line of [{ type: "item.completed", item: { type: "agent_message", text: ${JSON.stringify(folder)} } }, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }]) console.log(JSON.stringify(line));`, { mode: 0o755 });
+for (const line of [{ type: "item.completed", item: { type: "agent_message", text: ${JSON.stringify(folder)} } }, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }]) console.log(JSON.stringify(line));`);
   return { path, starts: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
 }
 const request = { system: "Say something.", prompt: "Hello." };
@@ -50,19 +50,19 @@ describe("two programs with one name", () => {
 
   it("counts two names of one file once", async () => {
     const { path } = put(one, "claude", "2.1.400 (Claude Code)");
-    symlinkSync(path, join(two, "claude"));
+    symlinkSync(path, join(two, "claude" + ending));
     expect((await view("claude")).found.map((found) => found.path)).toEqual([path]);
     // The second name can be the one that was chosen, such as before the first one was there.
-    usePrograms({ claude: join(two, "claude") });
-    expect((await view("claude")).found).toMatchObject([{ path: join(two, "claude"), used: true }]);
+    usePrograms({ claude: join(two, "claude" + ending) });
+    expect((await view("claude")).found).toMatchObject([{ path: join(two, "claude" + ending), used: true }]);
   });
 
   it("says that a chosen one is gone, and takes no other one", async () => {
     const other = put(one, "codex", "codex-cli 0.150.0"), chosen = put(two, "codex", "codex-cli 0.163.0");
-    usePrograms({ codex: chosen.path }); rmSync(chosen.path);
+    usePrograms({ codex: chosen.path }); removeProgram(chosen.path);
     expect(await view("codex")).toMatchObject({ gone: chosen.path, found: [{ path: other.path, used: false }] });
     const before = other.starts().length;
-    await expect(askModel("codex", request)).rejects.toMatchObject({ message: expect.stringMatching(/chose for Codex is not there any more: .*two\/codex\. Solum takes no other one/), unsent: true });
+    await expect(askModel("codex", request)).rejects.toMatchObject({ message: expect.stringMatching(/chose for Codex is not there any more: .*two[\\/]codex(\.exe)?\. Solum takes no other one/i), unsent: true });
     expect(await checkSignIn("codex")).toEqual({ signedIn: null, note: "The program that you chose for this is not there any more. Choose one in Settings → Models." });
     expect((await detectAvailableModels({ includeOllama: false })).find(({ id }) => id === "codex")).toMatchObject({ available: false, note: expect.stringContaining("not there any more") });
     expect(other.starts().length).toBe(before);
@@ -99,7 +99,7 @@ describe("whose program it is", () => {
       expect((await detectOnboardingConnections({ inboxOpen: false, checkSignIn: true })).clis.find(({ id }) => id === "cursor-agent")).toMatchObject({ name, note: expect.stringContaining(note), runnable: false });
       expect(await named()).toEqual({ name, note: expect.stringContaining(note), available: false });
       expect(starts()).toEqual(["--version"]);
-      rmSync(path); rmSync(join(one, "cursor-agent.log"));
+      removeProgram(path); rmSync(join(one, "cursor-agent.log"));
     }
   });
 
@@ -119,7 +119,7 @@ describe("whose program it is", () => {
   });
 
   it("does not wait long for one that says nothing", async () => {
-    writeFileSync(join(one, "grok"), `#!${process.execPath}\nsetTimeout(() => {}, 30_000);`, { mode: 0o755 });
+    runnable(join(one, "grok"), `#!${process.execPath}\nsetTimeout(() => {}, 30_000);`);
     const began = Date.now(), [found] = (await view("grok")).found;
     expect(found).toMatchObject({ is: "unknown", version: null, used: true });
     expect(Date.now() - began).toBeGreaterThan(3_000);

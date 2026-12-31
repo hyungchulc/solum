@@ -2,7 +2,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,8 @@ import App from './App'
 import { CHAT_DRAFT_KEY } from './chatDraft'
 import { initializeI18n } from './i18n'
 import { microphone } from './microphone'
+import { runnable } from '../../../scripts/testing/stand-in.mjs'
+import { surroundings } from '../../../scripts/testing/stoppable.mjs';
 
 // The whole app against the real solumd, with a program that stands in for a model.
 // Looking through the whole app by role is slow, and each answer comes from another process.
@@ -41,7 +43,7 @@ beforeEach(async () => {
     // The decision whether to look on the web is asked with WebSearch as its only tool, and wants JSON. Nothing has to be looked up here.
     const result = process.argv.includes("WebSearch") ? JSON.stringify({ answer: "", pages: [] }) : "Heard you.";
     console.log(JSON.stringify({ type: "result", is_error: false, result }));`)
-  chmodSync(join(bin, 'claude'), 0o755)
+  runnable(join(bin, 'claude'))
   const free = createServer().listen(0, '127.0.0.1')
   await once(free, 'listening')
   const { port } = free.address() as AddressInfo
@@ -49,7 +51,7 @@ beforeEach(async () => {
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })
@@ -61,10 +63,10 @@ beforeEach(async () => {
 afterEach(async () => {
   cleanup(); showWorkspace(undefined)
   rmSync(join(bin, 'hold'), { force: true })
-  const gone = once(daemon, 'exit')
-  daemon.kill('SIGKILL'); await gone
+  if (daemon.exitCode === null && daemon.signalCode === null) { const gone = once(daemon, 'exit'); daemon.kill('SIGKILL'); await gone }
   vi.unstubAllGlobals(); vi.restoreAllMocks()
-  rmSync(dir, { recursive: true, force: true })
+  // On Windows a program that has just ended still holds its folder for a moment.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 const open = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Home', level: 1 }) }
@@ -252,6 +254,53 @@ it('is switched in Settings, which say what is kept, and asks before it ends', a
   await act(async () => { fireEvent.click(all()) })
   expect(await screen.findByText('Leave incognito and discard what is in it?')).toBeTruthy()
   expect((await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.session).toMatchObject({ reads: true })
+}, 20_000)
+
+it('is switched from the menu bar as from the palette, and leaving asks first', async () => {
+  const tray = (on: boolean) => act(async () => { window.dispatchEvent(new CustomEvent('solum:tray-incognito', { detail: on })) })
+  const session = async () => (await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.session
+  await open()
+  const { lease } = await solumd<{ lease: string }>('recording', 'POST', { title: 'Standup' })
+  expect(lease).toBeTruthy()
+  await tray(true)
+  await waitFor(() => expect(bar()?.textContent).toMatch(/^Incognito since/))
+  // What had to end is said here as well.
+  await screen.findByText(/^The recording of the meeting was ended/)
+  expect(await session()).toMatchObject({ reads: true })
+
+  // Another window has changed what it may read. A late click, or a palette that is behind, begins nothing again.
+  await solumd('incognito', 'PUT', { reads: false })
+  await tray(true)
+  expect(await session()).toMatchObject({ reads: false })
+
+  // The question is in the page, so Settings do not lie over it, and nothing is discarded without a yes.
+  fireEvent.keyDown(document.body, { key: ',', ctrlKey: true })
+  await screen.findByRole('dialog', { name: 'Settings' })
+  await tray(false)
+  expect(await screen.findByText('Leave incognito and discard what is in it?')).toBeTruthy()
+  expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+  expect(await session()).toBeTruthy()
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Discard and leave' }).disabled).toBe(false))
+  await press('Discard and leave')
+  await waitFor(() => expect(bar()).toBeNull())
+  expect(await session()).toBeUndefined()
+  // One more click on the old menu asks nothing.
+  await tray(false)
+  expect(screen.queryByText('Leave incognito and discard what is in it?')).toBeNull()
+
+  // The menu saw first that it began elsewhere, and wakes this window.
+  await solumd('incognito', 'PUT', { reads: true })
+  await act(async () => { window.dispatchEvent(new Event('solum:tray-refresh')) })
+  await waitFor(() => expect(bar()?.textContent).toMatch(/^Incognito since/), { timeout: 2000 })
+}, 30_000)
+
+it('says so when the click in the menu bar did not reach solumd', async () => {
+  await open()
+  const gone = once(daemon, 'exit')
+  daemon.kill('SIGKILL'); await gone
+  await act(async () => { window.dispatchEvent(new CustomEvent('solum:tray-incognito', { detail: true })) })
+  expect((await screen.findAllByRole('alert')).some(({ textContent }) => textContent)).toBe(true)
+  expect(bar()).toBeNull()
 }, 20_000)
 
 it('shows on every page that private mode is on, and leads to its settings', async () => {

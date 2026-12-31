@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -23,6 +23,7 @@ import { lockJob } from "./jobLock.js";
 import { hasSteps, Pipelines, pipelinesIn, restoredPipelines, type PipelineView } from "./pipeline.js";
 import { SchedulerEngine } from "./scheduler.js";
 import { defaultSteps, stepCatalog, STEPS, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const NIGHTLY = "nightly_maintenance";
 const DEFAULT: StepKind[] = ["old_captures", "old_pictures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"];
@@ -51,7 +52,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllEnvs();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const view = () => engine.pipeline(NIGHTLY)!;
@@ -70,7 +71,7 @@ function installClaude(text = "Have a good day.") {
     fs.appendFileSync(dir + "/asked", JSON.stringify({ args: process.argv.slice(2), system: fs.readFileSync(file, "utf8"), input: fs.readFileSync(0, "utf8") }) + "\\n");
     while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(text)}, usage: { input_tokens: 3, output_tokens: 4 } }));`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
 }
 const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; system: string; input: string }) : []);
 
@@ -394,7 +395,7 @@ describe("the check of the forest", () => {
     const report = (state: string) => {
       writeFileSync(join(bin, "forest"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(bin, "calls"))}, process.argv.slice(2).join(" ") + "\\n");
         console.log(JSON.stringify({ result: "x", checks: [{ name: "index", state: "ok", evidence: "Built." }, { name: "timer", state: ${JSON.stringify(state)}, evidence: "Nobody files." }] })); process.exit(${state === "problem" ? 1 : 0});`);
-      chmodSync(join(bin, "forest"), 0o755);
+      runnable(join(bin, "forest"));
     };
     report("todo");
     expect(await run()).toMatchObject({ status: "ok", metrics: { checksOk: 1, checksToDo: 1, checksFailed: 0 } });
@@ -419,7 +420,7 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
   beforeEach(async () => {
     root = join(realpathSync(dir), "forest");
     for (const [name, fixture] of [["forest", "forest.cjs"], ["claude", "model.cjs"], ["codex", "model.cjs"]] as const) {
-      writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(import.meta.dirname, "../../fixtures", fixture), "utf8")); chmodSync(join(bin, name), 0o755);
+      writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(import.meta.dirname, "../../fixtures", fixture), "utf8")); runnable(join(bin, name));
     }
     symlinkSync(python, join(bin, "python3"));
     for (const folder of [".forest/setup", "03 mtm", "04 stm", "05 daily"]) mkdirSync(join(root, folder), { recursive: true });

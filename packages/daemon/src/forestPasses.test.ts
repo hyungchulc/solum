@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const python = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "command -v python3 || true"], { encoding: "utf8" }).trim();
 let dir: string, bin: string, root: string, ctx: SolumContext, server: http.Server;
@@ -23,7 +24,7 @@ beforeEach(async () => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-pass-routes-"))); bin = join(dir, "bin"); root = join(dir, "made up");
   mkdirSync(bin);
   for (const [name, file] of [["forest", "forest.cjs"], ["claude", "model.cjs"]] as const) {
-    writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(import.meta.dirname, "../../core/fixtures", file), "utf8")); chmodSync(join(bin, name), 0o755);
+    writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(import.meta.dirname, "../../core/fixtures", file), "utf8")); runnable(join(bin, name));
   }
   if (python) symlinkSync(python, join(bin, "python3"));
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
@@ -32,7 +33,7 @@ beforeEach(async () => {
   for (const [id, name, keeper] of [["solum", "Solum", "nobody"], ["fern", "Fern", "this"]]) writeFileSync(join(root, `.forest/setup/${id}.json`), JSON.stringify({ name, answers: { main: "yes", conversations: "none", keeper } }));
   await start();
 });
-afterEach(async () => { await end(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await end(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });

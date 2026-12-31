@@ -23,7 +23,8 @@ async function nothingStored() {
   expect(readdirSync(join(root, "workspace"))).not.toContain("uploads");
 }
 
-describe("the pipe to the helper", () => {
+// Only a Mac captures, and the pipes and time limits here are those of its helper.
+describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
   it("stores the picture and the text of the window that was allowed, for the Timeline and the search", async () => {
     expect(await start()).toBe(true);
     expect([await owner!.capture(), helper.log()]).toEqual(["stored", ["start", "prepare", "pixels"]]);
