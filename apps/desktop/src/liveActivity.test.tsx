@@ -119,6 +119,14 @@ it('keeps chat out of Just finished and opens exact foreground receipt for a del
   fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(document.activeElement).toBe(row)
 })
 
+it('says that this Mac is kept awake only while it is',()=>{
+  const show=(awake?:true)=><WorkspaceApi value={{} as unknown as Api}><LiveActivity activity={{...emptyLiveActivity(),...(awake&&{awake})}} models={models}/></WorkspaceApi>
+  const {rerender}=render(show()),said='Solum keeps this Mac awake while a Task works. With the lid closed, it sleeps as always.'
+  expect(screen.queryByText(said)).toBeNull()
+  rerender(show(true));expect(screen.getByText(said).getAttribute('role')).toBe('status')
+  rerender(show());expect(screen.queryByText(said)).toBeNull()
+})
+
 it('goes back to work from before a restart, page by page, and opens exactly the row that was chosen',async()=>{
   const work=(n:number,extra={})=>({id:'job-'+n,kind:'job' as const,agent:'Solum',task:'Old job '+n,jobId:'j',jobRunId:'r'+n,status:'done' as const,startedAt:'2026-12-20T00:00:00Z',finishedAt:'2026-12-20T00:0'+n+':00.000Z',...extra})
   const finishedActivity=vi.fn(async(before?:string)=>before?{items:[work(1)]}:{items:[work(3,{partial:true}),work(2)],next:'2026-12-20T00:02:00.000Z'})
