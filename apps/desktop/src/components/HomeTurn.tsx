@@ -15,6 +15,12 @@ import {TaskReceiptList} from './TaskReceipt'
 
 const short=(text:string)=>{const line=text.trim().replace(/\s+/g,' ');return line.length>40?line.slice(0,39).trimEnd()+'…':line}
 
+/** From which paired device a message came. */
+export function AskedOn({device}:{device?:string}) {
+  const {t}=useI18n()
+  return device===undefined?null:<div className="muted mt-1">{t('Asked on {device}',{device})}</div>
+}
+
 /** The message that is answered now, with all that is known of its answer. The same in Home, Timeline and Quick Ask. */
 export function HomeTurn({active,live,several,identity,nameOf,model,steps=active.tools,deciding,decide,stopping=false,cancel,stop,visible,onOpenRecord,onOpenModelSettings,onReviewHome}:{
   active:HomeActive;live:{partial?:string;doing?:HomeLive['doing']}
@@ -33,8 +39,8 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
     :t(partial?'Answering…':'Thinking…')
   return <>
-    <div className="message-user">{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}</div>
-    {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}</div>)}
+    <div className="message-user">{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></div>
+    {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}<AskedOn device={item.device}/></div>)}
     {!!active.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={active.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}
     {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):model} busy={deciding} decide={decide}/>}
@@ -62,7 +68,7 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
   useEffect(()=>{if(editing)began.current=true;else if(began.current&&!busy){began.current=false;edit.current?.focus()}},[editing,busy])
   const save=()=>void next.save(item)
   return <div className="message-queued" role="group" aria-labelledby={words}>
-    <div id={words} className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
+    <div id={words} className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}<AskedOn device={item.device}/></div>
     {editing&&<form className="space-y-2 mt-2" onSubmit={event=>{event.preventDefault();save()}}>
       <textarea className="field" rows={3} maxLength={16000} autoFocus aria-label={t('Edit')} value={editing.text} onChange={event=>next.change(event.target.value)} onKeyDown={event=>{
         if(isImeEvent(event))return
