@@ -66,6 +66,16 @@ const open=async(props:Partial<Parameters<typeof SearchView>[0]>={})=>{
 }
 
 describe('Search',()=>{
+  it('says when new records are still missing, and searches again on request',async()=>{
+    const answer=await api.createLocalSearch('key','budget',{});vi.mocked(api.createLocalSearch).mockResolvedValueOnce({...answer,indexing:41_000})
+    await open();type('budget');fireEvent.click(button('Search'))
+    const missing=await screen.findByText(/41000 left\), so some can be missing here/)
+    fireEvent.click(within(missing).getByRole('button',{name:'Search'}))
+    await waitFor(()=>expect(screen.queryByText(/missing here/)).toBeNull())
+    expect(vi.mocked(api.createLocalSearch).mock.calls.at(-1)!.slice(0,3)).toEqual(['key','budget',{}])
+    expect(screen.getByText('…about Budget')).toBeTruthy()
+  })
+
   it('searches with the chosen filters and leaves the models alone',async()=>{
     const ask=vi.spyOn(api,'ask');await open();type(' budget ')
     fireEvent.click(screen.getByText('Record filters'));fireEvent.change(screen.getByRole('combobox',{name:'Type'}),{target:{value:'note'}})

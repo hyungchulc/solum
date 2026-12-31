@@ -6,10 +6,11 @@ import { formatDate, useI18n } from '../i18n'
 import { BookmarkButton } from './BookmarkButton'
 import { MemorySearchHits } from './MemorySearchHits'
 import { RecordForm, types } from './RecordForm'
+import { StillIndexing } from './StillIndexing'
 import { dateOf, EmptyState, errorMessage, memoryNames, recordTypes, useAction, type ViewProps } from './ui'
 
 type MemoryResult = {scope:string;instance?:string;hits:MemorySearchHit[];problem?:string;skipped?:boolean}
-type Result = {query:string; filters?:RecordSearchFilters; hits:RecordSearchHit[]; searchedAt?:string; memory?:MemoryResult; recordProblem?:string}
+type Result = {query:string; filters?:RecordSearchFilters; hits:RecordSearchHit[]; searchedAt?:string; memory?:MemoryResult; recordProblem?:string; indexing?:number}
 const none = {type:'',app:'',since:'',until:''}
 const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filters).flatMap(([key,value])=>value.trim()?[[key,value.trim()]]:[])) as RecordSearchFilters
 
@@ -79,7 +80,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
   function useSnapshot(snapshot:LocalSearchSnapshot,scope:string) {
     if (snapshot.workspaceKey!==data.workspaceKey || liveScope.current!==scope) return
     const own=snapshot.memory.instance===memory?.instance && snapshot.memory.system===data.activeMemorySystem
-    setResult({query:snapshot.query,filters:snapshot.filters,hits:snapshot.records,
+    setResult({query:snapshot.query,filters:snapshot.filters,hits:snapshot.records,indexing:snapshot.indexing,
       recordProblem:snapshot.recordProblem?t('Local search could not read some records.'):undefined,
       memory:{scope,instance:own?snapshot.memory.instance:undefined,hits:own?snapshot.memory.hits:[],skipped:!own||snapshot.memory.skipped,
         problem:snapshot.memory.problem?t('Local search could not read some memory pages.'):undefined}})
@@ -111,7 +112,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         hits:pages.status==='fulfilled' ? pages.value.filter(hit=>hit.system===data.activeMemorySystem) : [],
         problem:pages.status==='rejected'?errorMessage(pages.reason):undefined,
       }
-      setResult({query:text,filters:chosen(chosenFilters),hits:records.status==='fulfilled'?records.value.hits:[],memory:memoryResult,
+      setResult({query:text,filters:chosen(chosenFilters),hits:records.status==='fulfilled'?records.value.hits:[],indexing:records.status==='fulfilled'?records.value.indexing:undefined,memory:memoryResult,
         recordProblem:records.status==='rejected'?errorMessage(records.reason):undefined})
       if (pages.status==='rejected' && pages.reason?.status===409) void refresh()
       if (request.current===controller && !controller.signal.aborted) await loadSearches()
@@ -197,6 +198,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
       </div>
       {result.searchedAt && <p className="muted">{t('What this search found on {date}. Search again for newer records.',{date:day(result.searchedAt)})} {t('Memory pages are not kept with a search.')}</p>}
       {result.memory && <h3>{t('Records')}</h3>}
+      <StillIndexing count={result.indexing} again={()=>void find(result.query,{...none,...result.filters})}/>
       {result.recordProblem ? <p role="alert">{result.recordProblem}</p> : result.hits.length ? list(result.hits)
         : <EmptyState icon={<Search/>} title={t('No matching records')} description={t('Try other words, or fewer filters.')}/>}
       {result.hits.length>=MOST && <p className="muted">{t('Only the best {count} records are shown. More words or filters find fewer and better ones.',{count:MOST})}</p>}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RecordSearchHit } from '../api'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
+import { StillIndexing } from './StillIndexing'
 import { errorMessage } from './ui'
 
 /**
@@ -11,7 +12,7 @@ import { errorMessage } from './ui'
 export function TimelineSearch({go}:{go:(hit:RecordSearchHit)=>void}) {
   const api = useApi(), {t,locale} = useI18n()
   const [open,setOpen] = useState(false), [query,setQuery] = useState('')
-  const [found,setFound] = useState<{query:string;hits:RecordSearchHit[]}>(), [chosen,setChosen] = useState('')
+  const [found,setFound] = useState<{query:string;hits:RecordSearchHit[];indexing?:number}>(), [chosen,setChosen] = useState('')
   const [busy,setBusy] = useState(false), [failure,setFailure] = useState('')
   const request = useRef<AbortController>(undefined), field = useRef<HTMLInputElement>(null)
   useEffect(()=>()=>request.current?.abort(),[])
@@ -23,9 +24,9 @@ export function TimelineSearch({go}:{go:(hit:RecordSearchHit)=>void}) {
     const mine = request.current = new AbortController()
     setBusy(true);setFailure('')
     try {
-      const {hits} = await api.searchRecords(words,{type:'capture'},mine.signal,false)
+      const {hits,indexing} = await api.searchRecords(words,{type:'capture'},mine.signal,false)
       // One without a time has no place in the timeline.
-      if (!mine.signal.aborted) { setFound({query:words,hits:hits.filter(({at})=>Number.isFinite(Date.parse(at)))});setChosen('') }
+      if (!mine.signal.aborted) { setFound({query:words,hits:hits.filter(({at})=>Number.isFinite(Date.parse(at))),indexing});setChosen('') }
     } catch (error) { if (!mine.signal.aborted) { setFound(undefined);setFailure(errorMessage(error)) } }
     finally { if (request.current===mine) setBusy(false) }
   }
@@ -41,6 +42,7 @@ export function TimelineSearch({go}:{go:(hit:RecordSearchHit)=>void}) {
     {open && (busy||failure||found) && <div className="timeline-lookup-list">
       {busy && <p role="status">{t('Searching…')}</p>}
       {failure && <p role="alert">{failure}</p>}
+      {!busy && <StillIndexing count={found?.indexing}/>}
       {!busy && found && !found.hits.length && <p role="status">{t('No capture has “{query}”.',{query:found.query})}</p>}
       {!busy && found?.hits.map(hit=><button type="button" className="timeline-lookup-hit" key={hit.recordId} aria-pressed={chosen===hit.recordId} onClick={()=>{setChosen(hit.recordId);go(hit)}}>
         <strong>{hit.title}</strong><span className="muted">{[time.format(Date.parse(hit.at)),hit.app,hit.spoken&&t('What was said')].filter(Boolean).join(' · ')}</span><span>{hit.excerpt}</span></button>)}

@@ -15,6 +15,7 @@ import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
 import { pressed, shownKeys, type ShortcutId } from '../shortcuts'
 import { errorMessage, memoryNames, recordTypes } from './ui'
+import { StillIndexing } from './StillIndexing'
 import {
   isImeEvent, rankItems, readRecent, rememberRecent, type PaletteGroup,
 } from '../commandPalette'
@@ -91,7 +92,7 @@ const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
 const perGroup = 6
 
 /** What solumd found, and for what it was asked. */
-interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
+interface Answer { scope: string; records?: RecordSearchHit[]; indexing?: number; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
 
 /** A command together with what it would act on. */
 const targetOf = (item: Item) => item.id + ' ' + (item.target ?? '')
@@ -134,7 +135,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   // An answer counts only for the words, the workspace and the memory it was asked for. So nothing of another one stays on
   // the screen, not even until the next search.
   const scope = JSON.stringify([term, data.workspaceKey, data.workspaceDir, data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision, memoryAllowed, data.records.length, newest])
-  const { records, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
+  const { records, indexing, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
   const searching = !!term && !(answer?.scope === scope && answer.over)
   const problem = refusal || failure
 
@@ -160,7 +161,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         const part = { ...read(value), problem, over: --left === 0 }
         setAnswer(now => ({ ...(now?.scope === scope ? now : { scope }), ...part }))
       }
-      void take(() => api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [] }))
+      void take(() => api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [], indexing: value?.indexing }))
       // Never search through a custom, errored, disconnected or unbound memory adapter from the palette.
       void take(
         () => memoryAllowed ? api.search(term, controller.signal, memory!.instance) : Promise.resolve([]),
@@ -392,6 +393,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         <button className="btn" onClick={() => setAsked(undefined)}>{t('Cancel')}</button>
         <button className="btn primary" disabled={waiting} onClick={() => void execute(pending)}>{t('Switch')}</button>
       </div>}
+      {!!indexing && <div className="px-3.5 py-2"><StillIndexing count={indexing} /></div>}
       {problem && <p className="command-palette-problem" role="alert">{problem}</p>}
       <footer className="command-palette-footer">
         <span><kbd className="command-palette-key">↑</kbd><kbd className="command-palette-key">↓</kbd>{t('Move')}</span>

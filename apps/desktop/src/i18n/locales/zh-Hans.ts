@@ -4898,5 +4898,7 @@ export const zhHans: LoadedTexts = {
   "This was said then. The picture is the nearest one.": "这是当时说的话。画面是时间最接近的一张。",
   "What was found has changed since. Search again.": "找到的内容在此期间已更改。请重新搜索。",
   "Search shows everything that your words are in: up to 50 records, and pages of the active memory with the reasons why each was found. In the command palette, “Show all results” opens it with your words, and “Search records and memory” opens it with your recent searches and your bookmarks. A recent search shows what it found then, without searching again. All of it stays on this computer, and no model is asked. A capture opens in the timeline. There, “Find a moment” looks for words that were on the screen or were said. To ask a question, use Home.": "搜索会显示包含你输入的词的所有内容：最多 50 条记录，以及当前记忆中的页面和找到每一页的原因。在命令面板中，“显示所有结果”会用你输入的词打开它，“搜索记录和记忆”会打开它并显示最近的搜索和书签。点击最近的搜索会显示当时找到的结果，不会重新搜索。一切都留在这台电脑上，不会询问任何模型。截屏会在时间线中打开。时间线里的“查找某个时刻”会查找屏幕上出现过或说过的词。要提问，请使用首页。",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum 仍在处理新记录（还剩 {count} 条），因此这里可能缺少一些。请稍后再搜索。",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum 仍在读取标题。在此之前，{count} 个页面以文件名显示。",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum 没有及时回应。操作可能仍已完成，请先查看，再重试。",
 }

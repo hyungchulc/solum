@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import {
   backlinksOf, checkReaderPath, dailyFolder, dailyNotes, dropOldVectors, forgetProposalTexts, isPluginKind, layerOfPath, lineDiff, pageHash, pageIndex, resolveLinks,
-  StalePageError, suggestedPathFor, titleOf, told, type MemoryAdapter, type MemoryHub, type MemoryVersions, type OneDb,
+  StalePageError, suggestedPathFor, titleOf, told, type MemoryAdapter, type MemoryHub, type MemoryPageListing, type MemoryVersions, type OneDb,
 } from "@solum/core";
 import { refuse } from "./refuse.js";
 import { InputError, optString, reqString, type Input } from "./validate.js";
@@ -40,11 +40,13 @@ function kept(memory: MemoryAdapter): MemoryVersions {
     : refuse(403, "This memory is looked after outside Solum, so its pages can only be read here.");
 }
 
-export async function listPages(hub: MemoryHub, instance: string) {
+/** With `soon` the caller asks again as long as `reading` says that some titles are only the names of files. */
+export async function listPages(hub: MemoryHub, instance: string, soon = false) {
   const memory = shown(hub, instance);
-  const [pages, { readOnly }] = await Promise.all([memory.outlines?.(), memory.status()]);
+  const listed = async (): Promise<Partial<MemoryPageListing>> => (soon && memory.outlinesSoon ? memory.outlinesSoon() : { pages: await memory.outlines?.() });
+  const [{ pages, reading }, { readOnly }] = await Promise.all([listed(), memory.status()]);
   return {
-    instance, readOnly: !!readOnly, listed: !!pages, versions: versionsIn(memory),
+    instance, readOnly: !!readOnly, listed: !!pages, versions: versionsIn(memory), ...(reading && { reading }),
     pages: (pages ?? []).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt })).sort((a, b) => a.path.localeCompare(b.path)),
     unreadable: pages && memory.unreadable?.() || [], dailyNotes: dailyNotes(pages ?? []), dailyFolder: dailyFolder(memory.kind, pages ?? []),
   };

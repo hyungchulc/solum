@@ -555,7 +555,9 @@ export interface MemoryPageList {
   instance:string; readOnly:boolean
   /** False when the memory does not give out its list. */
   listed:boolean
-  pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  pages:(Pick<MemoryPageOutline,'path'|'title'|'layer'>&{updatedAt?:string})[]
+  /** So many pages were not read yet, and go by the name of their file. Whoever asks again gets more titles. */
+  reading?:number
   /** Pages and folders that are left out, because they cannot be read at the moment. */
   unreadable?:string[]
   dailyNotes:{date:string;path:string;title:string}[]
@@ -1170,7 +1172,7 @@ export const api = {
   createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
-    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
+    request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
   ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
     request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
@@ -1235,7 +1237,8 @@ export const api = {
   recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   /** The pages of one connection of a memory. It can start the program of a connected memory. */
-  memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  /** With `soon` it does not wait until each page of a large memory was read for its title, see `reading`. */
+  memoryPages: (instance:string,soon=false) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance,...(soon&&{soon:'true'})}),'GET',undefined,undefined,ASKED),
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
   /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),

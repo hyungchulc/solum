@@ -1,18 +1,20 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
-import { setImmediate } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages, shortWords, standingAlone } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { isIncognito } from "../incognito/session.js";
 import { SPOKEN_CAPTURE } from "../timeline/captureWindow.js";
 import { toMillis, type OneDb } from "./oneDb.js";
-import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
+import { catchUp, leftToIndex } from "./indexing.js";
+import { headingOf, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
 
-const BATCH = 500;
 const HISTORY_LIMIT = 200;
 const TITLE_WEIGHT = 3;
 /** As many of the newest matches are read and ranked when only some records may count. */
 const CANDIDATES = 1000;
+/** As long as somebody hardly notices. A few new records are indexed well within it. */
+const PATIENCE_MS = 150;
 
 const HISTORY = `
 CREATE TABLE IF NOT EXISTS saved_searches (
@@ -85,8 +87,6 @@ type Row = Record<string, unknown>;
 
 const matching = (wanted: readonly string[]) => wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
 const exactly = (words: readonly string[]) => words.flatMap(standingAlone).map((term) => `"${term}"`).join(" OR ");
-/** What the index has of a record beside its text. */
-const headingOf = (row: Row) => [row.title, row.app ?? "", ...(JSON.parse(row.tags as string) as string[])].join("\n");
 
 const toSaved = (row: Row): SavedSearch => ({
   id: row.id as string,
@@ -133,18 +133,38 @@ export class RecordSearch {
   }
 
   /** Best first. Records that were added or changed since the last search are indexed before it. */
-  async search(query: string, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number } = {}): Promise<RecordSearchHit[]> {
-    const wanted = queryTerms(query);
-    if (!wanted.length) return [];
+  async search(query: string, options: RecordSearchFilters & { limit?: number } = {}): Promise<RecordSearchHit[]> {
+    if (!queryTerms(query).length) return [];
     await this.catchUp();
+    return this.ranked(query, options, false);
+  }
 
-    const short = shortWords(query), found = this.best(matching(wanted), filters, limit);
-    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit, short));
+  /**
+   * The same for somebody who looks at the screen. After a large import it does not wait until all of it is indexed: it answers from
+   * what is, and `indexing` says how many records were left out. The index goes on meanwhile.
+   */
+  async searchSoon(query: string, { patienceMs = PATIENCE_MS, ...options }: RecordSearchFilters & { limit?: number; patienceMs?: number } = {}): Promise<{ hits: RecordSearchHit[]; indexing?: number }> {
+    if (!queryTerms(query).length) return { hits: [] };
+    const waited = new AbortController();
+    try {
+      await Promise.race([this.catchUp(), setTimeout(patienceMs, undefined, { signal: waited.signal })]);
+    } finally { waited.abort(); }
+    // Counted right before the search, with nothing in between.
+    const indexing = leftToIndex(this.db.sqlite);
+    return { hits: this.ranked(query, options, indexing > 0), ...(indexing && { indexing }) };
+  }
+
+  /** `partly` leaves out the records that have changed since they were indexed. The index still has the words that they had before. */
+  private ranked(query: string, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number }, partly: boolean): RecordSearchHit[] {
+    const short = shortWords(query), found = this.best(matching(queryTerms(query)), filters, limit, partly);
+    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit, partly, short));
   }
 
   /** With `short` only records that really have one of those words. The index cannot tell the "시" of "6시" from another one. */
-  private best(match: string, filters: RecordSearchFilters, limit: number, short?: readonly string[]) {
+  private best(match: string, filters: RecordSearchFilters, limit: number, partly: boolean, short?: readonly string[]) {
     const { clauses, params } = conditions(filters);
+    // Asked once for all of them, because a common word can be in most of what is there.
+    const changed = "f.rowid NOT IN (SELECT d.doc FROM search_pending p CROSS JOIN search_docs d ON d.record_id = p.record_id)";
     if (short) {
       clauses.push("has_word(?, r.title || char(10) || r.body || char(10) || r.tags || char(10) || COALESCE(json_extract(r.properties, '$.appName'), ''))");
       params.push(short.join(""));
@@ -157,7 +177,7 @@ export class RecordSearch {
       .prepare(
         `WITH matched AS MATERIALIZED (
            SELECT f.rowid AS doc, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score FROM search_index f
-           ${clauses.length ? recordsOf("f.rowid") : ""} WHERE ${["search_index MATCH ?", ...clauses].join(" AND ")})
+           ${clauses.length ? recordsOf("f.rowid") : ""} WHERE ${["search_index MATCH ?", ...(partly ? [changed] : []), ...clauses].join(" AND ")})
          SELECT r.id, f.score FROM matched f ${recordsOf("f.doc")}
          WHERE f.score >= COALESCE((SELECT score FROM matched ORDER BY score DESC LIMIT 1 OFFSET ?), f.score)
          ORDER BY f.score DESC, ${HAPPENED_MS} DESC, r.id LIMIT ?`,
@@ -273,28 +293,8 @@ export class RecordSearch {
     });
   }
 
-  /** Indexes what changed since the last time. It pauses between batches, so a large import does not hold up everything else. */
-  async catchUp(signal?: AbortSignal): Promise<void> {
-    const { sqlite } = this.db;
-    const batch = sqlite.prepare(
-      `SELECT p.record_id AS id, d.doc, r.title, r.body, r.tags, json_extract(r.properties, '$.appName') AS app
-       FROM search_pending p JOIN records r ON r.id = p.record_id LEFT JOIN search_docs d ON d.record_id = p.record_id LIMIT ${BATCH}`,
-    );
-    const addDoc = sqlite.prepare("INSERT INTO search_docs (record_id) VALUES (?)");
-    const drop = sqlite.prepare("DELETE FROM search_index WHERE rowid = ?");
-    const add = sqlite.prepare("INSERT INTO search_index (rowid, title, body) VALUES (?, ?, ?)");
-    const done = sqlite.prepare("DELETE FROM search_pending WHERE record_id = ?");
-    while (!signal?.aborted && sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()) {
-      await this.db.scrubbing;
-      this.db.transaction(() => {
-        for (const row of batch.all()) {
-          if (row.doc !== null) drop.run(row.doc as number);
-          const doc = row.doc ?? addDoc.run(row.id as string).lastInsertRowid;
-          add.run(doc as number, indexed(headingOf(row)), indexed(row.body as string));
-          done.run(row.id as string);
-        }
-      });
-      await setImmediate();
-    }
+  /** Indexes what changed since the last time. It pauses between small steps, so a large import does not hold up everything else. */
+  catchUp(signal?: AbortSignal): Promise<void> {
+    return catchUp(this.db, { signal });
   }
 }
