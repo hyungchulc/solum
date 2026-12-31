@@ -35,9 +35,10 @@ function fold(line: string): string {
 /**
  * Puts these lines of the task or event into the text and leaves every other one as it was written, such as alarms, zones and what only another
  * program knows. Null takes a property away. What stood beside a changed one, such as its language, was about the old text and goes with it.
+ * `more` comes in beside what is there, for a property that there can be several of.
  */
-export function edit(text: string, component: "VTODO" | "VEVENT", lines: Record<string, string | null>): string {
-  const left = new Map(Object.entries(lines)), out: string[] = [], open: string[] = [], add = () => { for (const line of left.values()) if (line !== null) out.push(fold(line)); left.clear(); };
+export function edit(text: string, component: "VTODO" | "VEVENT", lines: Record<string, string | null>, more: readonly string[] = []): string {
+  const left = new Map(Object.entries(lines)), out: string[] = [], open: string[] = [], others = [...more], add = () => { for (const line of [...left.values(), ...others.splice(0)]) if (line !== null) out.push(fold(line)); left.clear(); };
   // A line that goes on in the next ones stays together with them.
   for (const line of text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n").split(/\n(?![ \t])/)) {
     if (!line.trim()) continue;

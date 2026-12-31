@@ -154,4 +154,36 @@ describe("durable Task admission (no dispatch)",()=>{
   expect(()=>store.admit(request(),approved)).toThrow("workspace changed");
   expect(()=>store.admit(request(),authority())).toThrow("another request or workspace generation");expect(count()).toBe(1);
  });
+ it("lets a task that the user has have one run after the other, also in a workspace from before that was possible",()=>{
+  const first=store.admit(request(),authority());
+  // As it was: one run for each record, and the triggers of others that name this table.
+  db.sqlite.exec(`DROP TRIGGER task_admission_record_changed; DROP TRIGGER task_admission_record_deleted; DROP TRIGGER task_admission_target_changed;
+   CREATE TABLE before (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL UNIQUE, workspace_key TEXT NOT NULL, request_digest TEXT NOT NULL, record_id TEXT NOT NULL UNIQUE, conversation_id TEXT,
+    policy_revision TEXT NOT NULL, plan TEXT, state TEXT NOT NULL, reason TEXT, uncertain INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+   INSERT INTO before SELECT id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,reason,uncertain,created_at,updated_at FROM task_admissions;
+   DROP TABLE task_admissions; ALTER TABLE before RENAME TO task_admissions;
+   CREATE TRIGGER of_others AFTER DELETE ON records BEGIN UPDATE task_admissions SET reason=reason WHERE record_id=OLD.id; END;`);
+  store=new TaskAdmissions(db);
+  expect(store.read(first.id)).toEqual(first);
+  const names=()=>db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND sql LIKE '%task_admissions%' ORDER BY name").all().map(({name})=>name);
+  expect(names()).toEqual(["of_others","task_admission_record_changed","task_admission_record_deleted","task_admission_target_changed"]);
+  const mine=db.createRecord({type:"task",title:"Mine",body:"",status:"todo",provenance:"user_direct"}),input:TaskInputRef={kind:"record",id:mine.id,digest:digest("x")};
+  const plan={main:route(worker,input),workers:[{...route(worker,input),id:"w",role:"r",instruction:"i",dependsOn:[],deadlineMs:1000}],maxConcurrent:1,budget:{...cap},localOnly:false};
+  const own={...authority(),recipients:[{destination:worker,inputs:[input]}]},free=vi.fn(),count=()=>db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions WHERE record_id=? AND state='admitted'").get(mine.id)?.n;
+  const one=store.admitOwn(mine.id,plan,own,free);
+  expect(one).toMatchObject({recordId:mine.id,ownTask:true,state:"admitted"});expect(store.admitOwn(mine.id,plan,own,free)).toEqual(one);expect(free).toHaveBeenCalledTimes(2);
+  // Another plan, or another policy, takes the place of the one that waits.
+  const two=store.admitOwn(mine.id,{...plan,budget:{...budget,maxTokens:250,maxCostMicros:2500}},own,free);
+  expect([store.read(one.id)?.state,store.read(two.id)?.state,count()]).toEqual(["cancelled","admitted",1]);
+  // Once it has begun, the user can go on with their task. Before that every change ends it.
+  store.begin(two.id);db.updateRecord(mine.id,{status:"in_progress",body:"More"});expect(store.read(two.id)?.state).toBe("admitted");
+  const three=store.admitOwn(mine.id,plan,own,free);expect(count()).toBe(2);
+  db.updateRecord(mine.id,{properties:{taskExecutionTarget:'{"target":"local"}'}});expect(store.read(three.id)).toMatchObject({state:"held",reason:"record_changed"});
+  // Stopping it is no word about the task itself.
+  store.cancel(two.id);expect(db.getRecord(mine.id)?.status).toBe("in_progress");
+  expect(()=>store.admitOwn(mine.id,plan,own,()=>{throw new Error("busy");})).toThrow("busy");
+  new RecordTrash(db).put(mine.id,"test");
+  for(const {id} of [two,three])expect(store.read(id)).toMatchObject({state:"cancelled",reason:"record_removed",plan:null});
+  expect(store.read(first.id)?.state).toBe("admitted");
+ });
 });

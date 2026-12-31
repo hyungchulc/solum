@@ -12,7 +12,7 @@ import { RecordTrash } from "./recordTrash.js";
 export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** What only this one time was about, and what another program knows it by. The next one is not that. */
-const OWN_PROPERTIES = ["calendarTask", "calendarEvent", "meetingTodo", "taskAdmissionId", "pluginKey", "device", "demo"];
+const OWN_PROPERTIES = ["calendarTask", "calendarEvent", "meetingTodo", "meetingAt", "taskAdmissionId", "pluginKey", "device", "demo"];
 const KEPT = ["title", "body", "priority", "tags", "properties"] as const satisfies readonly (keyof RepeatKept)[];
 const isWhole = (repeat: RepeatInput | TaskRepeat): repeat is TaskRepeat => "at" in repeat && "series" in repeat;
 

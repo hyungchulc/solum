@@ -64,13 +64,15 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookP
 }
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
-export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
+export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
   /** Puts the question back into the box, and sends nothing. */
   onAskAgain?:()=>void
   /** Only for an answer that is saved. */
-  rating?:ReactNode}) {
+  rating?:ReactNode
+  /** The turn goes to no AI elsewhere. */
+  stays?:boolean}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const text=answerText(answer,t,locale)
   // An account can stand behind a model, and such a pair has no row of its own.
@@ -97,6 +99,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {text&&<Markdown text={answer.unfinished?closeMarkdown(text):text} citations={citationActions}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
+    {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}

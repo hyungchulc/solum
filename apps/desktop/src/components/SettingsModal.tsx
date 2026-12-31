@@ -212,7 +212,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
 
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
@@ -224,6 +224,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   openConnections?: () => void
   /** Runs the Setup Wizard again. */
   openSetup?: () => void
+  /** Goes to Home, where what is written next goes to this model. */
+  tryModel?: (id: string) => void
   /** Setup at the step where an AI is installed, signed in to and chosen. */
   openConnect?: () => void
   /** Records were removed. */
@@ -369,6 +371,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
+          {can.staysAwake && field('general', 'awakeForTasks', 'Keep this Mac awake while a Task works', undefined, 'Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.')}
         </Group>
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
@@ -482,7 +485,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','newModelNotices','Tell me about new models')}
         </Group>
         {settings.models.newModelNotices !== false && <ModelSuggestions key={JSON.stringify([data.workspaceKey, settings.privacy.homeLocalOnly, settings.privacy.privateMode, settings.privacy.privateLocalOnly])} pollMs={0}
-          use={{ settings: settings.models, nameOf: id => data.models.find(model => model.id === id)?.name ?? id, pick: pickModel, used: next => { settingsNow.current=next;setSettings(next); syncSettingsPresentation(next); onSettings(next) } }}/>}
+          use={{ settings: settings.models, nameOf: id => data.models.find(model => model.id === id)?.name ?? id, pick: pickModel, used: next => { settingsNow.current=next;setSettings(next); syncSettingsPresentation(next); onSettings(next) }, tryIt: tryModel }}/>}
         <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
         {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
           {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>
@@ -500,7 +503,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
-          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. Otherwise Solum tells you, and on Home your words stay in the field, so that you can send them again. Home does not wait for a connection: nothing is sent later by itself.')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
@@ -578,8 +581,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSent)}>{t('Open the list')}</button></Row>}
         </Group>
-        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools, messengers and agents get what they need as before.')}>
-          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. It does not recognize street addresses, health or money matters, or names that are not in the list.')}
+        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools get the real data, so a call that has any asks you first. Messengers and agents get what they need as before.')}>
+          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. Other names, street addresses and dates of birth it takes out where the words around them make it sure, in English, Korean and Japanese. It misses some, and does not recognize health or money matters. You can also switch it on for one message, for the conversation or for a project.')}
           {field('privacy','privateLocalOnly','Only models on this computer',undefined,'With private mode on, no other model is asked at all. What needs one, such as a search of the web, does not work then.')}
           <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
           <PrivateModeTry/>

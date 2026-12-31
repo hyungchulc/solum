@@ -13,6 +13,9 @@ import { linkTarget, safeName } from "./names.js";
 import { withoutNotionId } from "./fields.js";
 import { readNotes, sha256, type Bundle, type Difference, type ImportFormat, type ImportSource, type LeftOutFile, type ReadNote } from "./notes.js";
 import { frontText } from "./yaml.js";
+import type { Language } from "../languages.js";
+import type { Comments } from "./notionHtml.js";
+import { planViews, suggestedViews, writeViews, type PlannedView } from "./notionViews.js";
 import { tooMuch, TRANSFER_LIMITS, TransferError } from "./zip.js";
 
 export type ImportDestination = "records" | "memory";
@@ -24,6 +27,8 @@ export type ImportedField = "title" | "body" | "type" | "status" | "priority" | 
 export interface ImportOptions {
   destination: ImportDestination;
   conflicts: ConflictChoice;
+  /** For the few words that an import writes itself, such as the heading above comments. */
+  language?: Language;
 }
 
 export interface PlannedNote {
@@ -62,6 +67,10 @@ export interface ImportPreview extends ImportOptions {
   others: number;
   /** Solum only reads the memory that they would go to. */
   readOnly: boolean;
+  /** Views of the databases of Notion. A memory has none. */
+  views: PlannedView[];
+  /** How far comments were read, when they came from Notion itself. */
+  comments?: { how: "pages" | "all" | "refused"; count: number };
 }
 
 export interface ImportResult {
@@ -70,6 +79,8 @@ export interface ImportResult {
   updated: number;
   /** Memory pages that wait for the user. */
   proposed: number;
+  /** Views that were made or brought up to date. */
+  views?: number;
   failed: { source: string; reason: string | SolumText }[];
 }
 
@@ -117,7 +128,16 @@ interface Written {
   partOf: string[];
   /** Digests of the files. */
   files: string[];
+  /** The comments as they stand in the text, for a later import that does not know them, such as one by an export. */
+  comments?: Said;
 }
+
+/** The end of the text of a record: comments with links that lead to records, below a heading in the language of the first import. */
+interface Said extends Comments {
+  heading: string;
+}
+const HEADINGS: Record<Language, string> = { en: "Comments", ko: "댓글", ja: "コメント", "zh-Hans": "评论", "zh-Hant": "留言", es: "Comentarios", "pt-BR": "Comentários", fr: "Commentaires", de: "Kommentare" };
+const withComments = (body: string, said?: Said) => (said && (said.page || said.lines) ? [body, `## ${said.heading}`, said.page, said.lines].filter(Boolean).join("\n\n") : body);
 
 const isCopy = ({ title, named }: Written) => title !== named;
 
@@ -136,8 +156,8 @@ const wholesOf = (note: ReadNote, idOf: IdOf) => [...new Set(note.within.flatMap
 const isInner = ({ format }: Bundle, target: string) => format === "notion" && target.startsWith("import:");
 
 /** The text of a record, with links to the records that the linked notes have become. */
-function bodyOf(bundle: Bundle, note: ReadNote, idOf: IdOf): string {
-  return mapLinks(note.body, (link) => {
+function textFor(bundle: Bundle, note: ReadNote, text: string, idOf: IdOf): string {
+  return mapLinks(text, (link) => {
     const other = bundle.linked(note, link), id = other && idOf(other.identity), isOurs = isInner(bundle, link.target);
     if (!id && !isOurs) return undefined;
     const text = link.kind === "markdown" ? link.text : link.text || posix.basename(link.target).replace(/\.md$/i, "") + (link.heading && ` > ${link.heading}`);
@@ -145,9 +165,21 @@ function bodyOf(bundle: Bundle, note: ReadNote, idOf: IdOf): string {
   });
 }
 
-function writtenBy(note: ReadNote, named: string, body: string, partOf: string[]): Written {
+/** What the note says about comments, and for what it does not know, what the last import has written. */
+function saidOf(bundle: Bundle, note: ReadNote, idOf: IdOf, language: Language = "en", last?: Said): Said | undefined {
+  const { page, lines } = note.comments ?? {}, own = (text: string | undefined, before: string | undefined) => (text === undefined ? before : textFor(bundle, note, text, idOf));
+  const said = { heading: last?.heading ?? HEADINGS[language], page: own(page, last?.page), lines: own(lines, last?.lines) };
+  return said.page || said.lines ? said : undefined;
+}
+
+function bodyOf(bundle: Bundle, note: ReadNote, idOf: IdOf, language?: Language, last?: Said): { body: string; said?: Said } {
+  const said = saidOf(bundle, note, idOf, language, last);
+  return { body: withComments(textFor(bundle, note, note.body, idOf), said), ...(said && { said }) };
+}
+
+function writtenBy(note: ReadNote, named: string, body: string, partOf: string[], said?: Said): Written {
   const { title, type = "note", status = "inbox", priority = "medium", dueAt, startAt, endAt, repeat, tags, properties, files } = note;
-  return { title, named, body: sha256(body), type, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat }), tags, properties, partOf, files: files.map((file) => file.sha256) };
+  return { title, named, body: sha256(body), type, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat }), tags, properties, partOf, files: files.map((file) => file.sha256), ...(said && { comments: said }) };
 }
 
 /**
@@ -204,7 +236,7 @@ interface Known {
   written: string | null;
 }
 
-function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: ConflictChoice): Plan[] {
+function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], { conflicts, language }: ImportOptions): Plan[] {
   const titles = new Set<string>(), apart = new Set<string>(), ids = new Set<string>();
   for (const { id, title, type, notion } of db.sqlite.prepare("SELECT id, title, type, identity LIKE 'notion:%' AS notion FROM records LEFT JOIN imported_notes ON record_id = id").all()) {
     ids.add(id as string);
@@ -248,14 +280,14 @@ function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: Co
   return plans.map((item): Plan => {
     const { note } = item, before = again.get(note);
     if (!before) return item;
-    const partOf = wholesOf(note, idOf), body = bodyOf(bundle, note, idOf);
+    const partOf = wholesOf(note, idOf);
     // Links in the other notes lead where they did in this comparison, also when it is written.
     const original = idOf(note.identity);
     let edited: ImportedField[] | undefined;
     for (const { id, written, hash } of before) {
       // Versions of Solum before this one did not note what they wrote.
       if (!written) continue;
-      const last = JSON.parse(written) as Written;
+      const last = JSON.parse(written) as Written, { body } = bodyOf(bundle, note, idOf, language, last.comments);
       // The note is as it was. Only a page that it links to can have come since.
       if (hash === note.hash && last.body === sha256(body) && same(last.partOf, partOf)) return item;
       const found = compare(db.getRecord(id)!, note, last, body, partOf);
@@ -292,9 +324,9 @@ function pagePath(memory: MemoryAdapter, note: ReadNote): string {
 }
 
 /** The page of a memory for a note. `at` gives the page that a linked note becomes, and `names` how many pages have a name. */
-function pageText(bundle: Bundle, note: ReadNote, target: string, names: ReadonlyMap<string, number>, at: (note: ReadNote) => string | undefined): string {
+function pageText(bundle: Bundle, note: ReadNote, target: string, names: ReadonlyMap<string, number>, at: (note: ReadNote) => string | undefined, language: Language = "en"): string {
   if (note.kind === "page") return note.body;
-  const body = mapLinks(note.body, (link) => {
+  const body = mapLinks(withComments(note.body, note.comments && { ...note.comments, heading: HEADINGS[language] }), (link) => {
     const other = bundle.linked(note, link), page = other && at(other);
     if (!page) return isInner(bundle, link.target) ? link.text : undefined;
     const heading = link.heading && "#" + link.heading, sign = link.embed ? "!" : "";
@@ -310,7 +342,7 @@ function pageText(bundle: Bundle, note: ReadNote, target: string, names: Readonl
   return `${frontText(front)}\n${/^#[ \t]/.test(body) ? "" : `# ${note.title}\n\n`}${body}\n`;
 }
 
-async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[], conflicts: ConflictChoice): Promise<(Plan & { text: string })[]> {
+async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[], { conflicts, language }: ImportOptions): Promise<(Plan & { text: string })[]> {
   const there = new Map((await memory.exportEntries()).map(({ path, content }) => [lower(path), content]));
   const waiting = new Map((await memory.listProposals()).filter(({ status }) => status === "pending").map(({ path, content }) => [lower(path), content]));
   const taken = new Set([...there.keys(), ...waiting.keys()]), first = new Map<ReadNote, string>(), mine = new Set<string>();
@@ -333,7 +365,7 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     names.set(name, (names.get(name) ?? 0) + 1);
   }
   const plans = notes.map((note): Plan => {
-    const path = first.get(note)!, text = pageText(bundle, note, path, names, (other) => (other.unread ? undefined : first.get(other)));
+    const path = first.get(note)!, text = pageText(bundle, note, path, names, (other) => (other.unread ? undefined : first.get(other)), language);
     if (note.unread) return { note, action: "conflict", target: path, because: "unread" };
     // An earlier import may have made a copy beside a page that was there.
     for (let i = 1, page = path; taken.has(lower(page)); page = `${path.slice(0, -3)}-${++i}.md`) {
@@ -346,20 +378,20 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     return { note, action: "copy", target: copy, because: "page" };
   });
   const targets = new Map(plans.map(({ note, target }) => [note, target]));
-  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, names, (other) => (other.unread ? undefined : targets.get(other))) }));
+  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, names, (other) => (other.unread ? undefined : targets.get(other)), language) }));
 }
 
 /** Something is made for it. */
 const isCreated = ({ action }: Plan) => action === "create" || action === "copy";
 
-function receiptOf({ db, instance }: ImportTarget, options: ImportOptions, plans: (Plan & { text?: string })[], leftOut: LeftOutFile[]): string {
+function receiptOf({ db, instance }: ImportTarget, options: ImportOptions, plans: (Plan & { text?: string })[], leftOut: LeftOutFile[], views: PlannedView[]): string {
   return sha256(JSON.stringify([
     options.destination, options.conflicts, db.workspaceDir, options.destination === "memory" ? instance : null,
     plans.map(({ note, action, target, because, existing, fields, update, text }) => [
       note.source, note.identity, note.hash, action, target, because ?? null, existing ?? null, fields ?? null,
       update ? [update.patch, update.files.map((file) => file.sha256), update.link, update.unlink] : null, text === undefined ? null : sha256(text),
     ]),
-    leftOut.map(({ path, reason }) => [path, reason]),
+    leftOut.map(({ path, reason }) => [path, reason]), views, options.language ?? null,
   ]));
 }
 
@@ -368,13 +400,16 @@ function notesFor({ notes, pages }: Bundle, destination: ImportDestination): [Re
   return destination === "memory" && pages.length ? [pages, notes.length] : destination === "memory" ? [notes, 0] : [notes, pages.length];
 }
 
-async function plan(target: ImportTarget, bundle: Bundle, { destination, conflicts }: ImportOptions): Promise<(Plan & { text?: string })[]> {
-  const [notes] = notesFor(bundle, destination);
-  return destination === "memory" ? planPages(target.memory, bundle, notes, conflicts) : planRecords(target.db, bundle, notes, conflicts);
+async function plan(target: ImportTarget, bundle: Bundle, options: ImportOptions): Promise<(Plan & { text?: string })[]> {
+  const [notes] = notesFor(bundle, options.destination);
+  return options.destination === "memory" ? planPages(target.memory, bundle, notes, options) : planRecords(target.db, bundle, notes, options);
 }
 
+const viewsFor = (db: OneDb, bundle: Bundle, { destination, language = "en" }: ImportOptions) =>
+  (destination === "records" ? planViews(db, [...bundle.views, ...bundle.viewless.flatMap((table) => suggestedViews(table, language))]) : []);
+
 export async function previewImport(target: ImportTarget, source: ImportSource, options: ImportOptions): Promise<ImportPreview> {
-  const bundle = await readNotes(source), plans = await plan(target, bundle, options);
+  const bundle = await readNotes(source), plans = await plan(target, bundle, options), views = viewsFor(target.db, bundle, options).map(({ shown }) => shown);
   const titles = new Map(bundle.notes.map(({ identity, title }) => [identity, title]));
   const counts: ImportPreview["counts"] = { create: 0, copy: 0, update: 0, duplicate: 0, conflict: 0 };
   const notes = plans.map(({ note, action, target: goesTo, because, fields }): PlannedNote => {
@@ -384,9 +419,11 @@ export async function previewImport(target: ImportTarget, source: ImportSource, 
     const { source: from, kind, title, tags, files, missing, unclear, differences } = note;
     return { source: from, kind, title, action, target: goesTo, ...(because && { because }), ...(fields && { fields }), tags, within: note.within.flatMap((identity) => titles.get(identity) ?? []), links, files: files.length, missing, unclear, differences };
   });
+  const { destination, conflicts } = options;
   return {
-    ...options, receipt: receiptOf(target, options, plans, bundle.leftOut), format: bundle.format, counts, notes, leftOut: bundle.leftOut,
+    destination, conflicts, receipt: receiptOf(target, options, plans, bundle.leftOut, views), format: bundle.format, counts, notes, leftOut: bundle.leftOut,
     others: notesFor(bundle, options.destination)[1], readOnly: options.destination === "memory" && !!(await target.memory.status()).readOnly,
+    views, ...(bundle.comments && { comments: bundle.comments }),
   };
 }
 
@@ -401,7 +438,7 @@ const stale = () => told(StaleImportError, "These notes, or what is here already
 const ACTOR = "note-import";
 
 /** The records with their files and links, all of them or none. */
-function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check: (now: Plan[]) => void, conflicts: ConflictChoice): Pick<ImportResult, "created" | "updated"> {
+function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check: (now: Plan[]) => void, options: ImportOptions, chosen?: ReadonlySet<string>): Pick<ImportResult, "created" | "updated" | "views"> {
   // In the app, the newest is above. So the first one is written last.
   const made = plans.filter(isCreated).reverse(), changed = plans.filter(({ action }) => action === "update");
   const filesOf = (item: Plan) => item.update?.files ?? item.note.files;
@@ -409,6 +446,7 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
   const ids = new Map(made.map((item) => [item, randomUUID() as string])), idOf = idsBy(plans, (item) => ids.get(item)!);
   const exported = new Map(plans.flatMap((item) => (item.note.recordId && (ids.get(item) ?? item.existing) ? [[item.note.recordId, (ids.get(item) ?? item.existing)!] as const] : [])));
   const stored = new Map<Plan, AttachmentMeta[]>();
+  let views = 0;
   try {
     // The files are on the disk first, because the records are only there together with them.
     for (const item of [...made, ...changed]) {
@@ -418,54 +456,59 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
     }
     db.transaction(() => {
       assertNotIncognito(db);
-      check(planRecords(db, bundle, plans.map(({ note }) => note), conflicts));
+      check(planRecords(db, bundle, plans.map(({ note }) => note), options));
       const remember = db.sqlite.prepare("INSERT OR REPLACE INTO imported_notes (record_id, identity, source, hash, written) VALUES (?, ?, ?, ?, ?)");
-      const note = (id: string, { note, target }: Plan, body: string) =>
-        void remember.run(id, note.identity, note.source, note.hash, JSON.stringify(writtenBy(note, target, body, wholesOf(note, idOf))));
+      const note = (id: string, { note, target }: Plan, body: string, said?: Said) =>
+        void remember.run(id, note.identity, note.source, note.hash, JSON.stringify(writtenBy(note, target, body, wholesOf(note, idOf), said)));
       // A copy of a task that repeats here already is a series of its own. No list outside repeats what came from a file.
       const known = db.sqlite.prepare("SELECT 1 FROM records WHERE json_extract(repeats, '$.series') = ?"), series = new Map<string, string>();
       for (const { note } of made) if (note.repeat && !series.has(note.repeat.series)) series.set(note.repeat.series, known.get(note.repeat.series) ? randomUUID() : note.repeat.series);
       const repeatOf = ({ elsewhere: _, next, ...repeat }: TaskRepeat): TaskRepeat => ({ ...repeat, series: series.get(repeat.series)!, ...(next && exported.has(next) && { next: exported.get(next)! }) });
       for (const item of made) {
-        const id = ids.get(item)!, body = bodyOf(bundle, item.note, idOf), { status, priority, dueAt, startAt, endAt, repeat, tags, properties } = item.note;
+        const id = ids.get(item)!, { body, said } = bodyOf(bundle, item.note, idOf, options.language), { status, priority, dueAt, startAt, endAt, repeat, tags, properties } = item.note;
         db.createRecord({ id, type: item.note.type ?? "note", title: item.target, body, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat: repeatOf(repeat) }), tags, properties, provenance: "file" });
         for (const file of stored.get(item)!) db.listFile(file, id);
-        note(id, item, body);
+        note(id, item, body, said);
       }
       // All of them came at once. Without this, those without files would be above the others.
       const at = db.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?"), now = new Date().toISOString();
       for (const id of ids.values()) at.run(now, id);
       for (const item of changed) {
-        const id = item.existing!, partOf = wholesOf(item.note, idOf), body = bodyOf(bundle, item.note, idOf);
+        const id = item.existing!, partOf = wholesOf(item.note, idOf);
         const before = JSON.parse(db.sqlite.prepare("SELECT written FROM imported_notes WHERE record_id = ?").get(id)!.written as string) as Written;
+        const { body, said } = bodyOf(bundle, item.note, idOf, options.language, before.comments);
         const { update, fields } = compare(db.getRecord(id)!, item.note, before, body, partOf);
         if (Object.keys(update.patch).length) db.editRecord(id, update.patch, ACTOR);
         for (const file of stored.get(item)!) db.listFile(file, id);
         for (const whole of update.unlink) db.sqlite.prepare("DELETE FROM record_links WHERE part_id = ? AND whole_id = ?").run(id, whole);
         for (const whole of update.link) linkRecords(db.sqlite, id, whole);
         // A copy keeps its own name until the source has another one.
-        note(id, { ...item, target: fields.includes("title") ? item.note.title : before.named }, body);
+        note(id, { ...item, target: fields.includes("title") ? item.note.title : before.named }, body, said);
       }
       for (const item of made) {
         // What it was a part of came along, or is still here.
         for (const whole of [...item.note.partOf.map((id) => exported.get(id) ?? id), ...wholesOf(item.note, idOf)]) linkRecords(db.sqlite, ids.get(item)!, whole);
       }
+      views = writeViews(db, viewsFor(db, bundle, options), chosen);
     });
   } catch (error) {
     for (const files of stored.values()) for (const file of files) db.dropFile(file);
     throw error;
   }
-  return { created: made.length, updated: changed.length };
+  return { created: made.length, updated: changed.length, ...(views && { views }) };
 }
 
-/** Writes what the preview with this receipt showed. A record that is here changes only where the user has not changed it. */
-export async function importNotes(target: ImportTarget, source: ImportSource, options: ImportOptions, receipt: string): Promise<ImportResult> {
+/**
+ * Writes what the preview with this receipt showed. A record that is here changes only where the user has not changed it. `views` are those
+ * of the preview that the user wants, by their identity. Without it, all come but those that are only suggested or were deleted here.
+ */
+export async function importNotes(target: ImportTarget, source: ImportSource, options: ImportOptions, receipt: string, views?: string[]): Promise<ImportResult> {
   const bundle = await readNotes(source), plans = await plan(target, bundle, options);
   const check = (now: Plan[]) => {
-    if (receiptOf(target, options, now, bundle.leftOut) !== receipt) throw stale();
+    if (receiptOf(target, options, now, bundle.leftOut, viewsFor(target.db, bundle, options).map(({ shown }) => shown)) !== receipt) throw stale();
   };
   check(plans);
-  if (options.destination === "records") return { ...writeRecords(target, bundle, plans, check, options.conflicts), proposed: 0, failed: [] };
+  if (options.destination === "records") return { ...writeRecords(target, bundle, plans, check, options, views && new Set(views)), proposed: 0, failed: [] };
 
   const { memory } = target, result: ImportResult = { created: 0, updated: 0, proposed: 0, failed: [] };
   const { readOnly, currentRevision: baseRevision } = await memory.status();

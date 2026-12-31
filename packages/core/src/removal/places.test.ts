@@ -533,6 +533,8 @@ describe("what this list goes by", () => {
       "packages/core/src/onboarding/windowsPath.ts",
       // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
       "packages/core/src/processTree.ts",
+      // Runs macOS's caffeinate with fixed arguments while a Task works, tied to the number of solumd, and asks its pmset for the power. Neither writes a file (#748).
+      "packages/core/src/scheduler/keepAwake.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
@@ -554,11 +556,13 @@ describe("what this list goes by", () => {
     const cargo = read("apps/desktop/src-tauri/Cargo.toml"), native = files(join(root, "apps/desktop/src-tauri/src")), shell = native.map((path) => readFileSync(path, "utf8")).join("\n");
     expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual([
       "tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch",
-      // libc reads the effective account name only (getpwuid_r/geteuid); sha2/hmac prove a fresh, in-memory launch secret.
-      "libc", "sha2", "hmac",
+      // sha2/hmac prove a fresh, in-memory launch secret.
+      "sha2", "hmac",
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+      // Not on Windows. libc reads the effective account name only (getpwuid_r/geteuid).
+      "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
       // The window of Linux itself, which was in the lock file through tauri too. Only its requests for the microphone and the like are answered with it, in memory.
@@ -590,8 +594,8 @@ describe("what this list goes by", () => {
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
-      // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace.
-      "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
+      // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace. Windows has a trait of the same name for it.
+      "fs::OpenOptionsExt", "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
       // Only disposable fixture files: never start the synthetic executable.
@@ -652,8 +656,8 @@ describe("what this list goes by", () => {
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
-      // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs",
+      // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
+      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

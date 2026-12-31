@@ -43,6 +43,10 @@ export interface PageParts {
   /** Names of what the API does not give. */
   notGiven: string[];
   body: string;
+  /** Below the text of the page. */
+  comments?: string;
+  /** The sources of a database that has several, with how many rows each has. */
+  sources?: string[];
   properties?: [name: string, property: Json][];
 }
 
@@ -222,10 +226,23 @@ function cellHtml(property: Json, context: CellContext): string {
 
 const uuid = (id: string) => id.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
 
-export function pageHtml({ id, title, unread, icon, cover, description, notGiven: names, body, properties = [] }: PageParts, context: CellContext): string {
+export const linkHtml = (id: string, title: string) => link(notionAddress(id), title);
+
+/** One comment, and above it the text that it is about, when that is another one than before. A time without a zone would be a wrong one elsewhere. */
+export function commentHtml(comment: Json, about?: string): string {
+  const name = textIn(objectOf(comment.display_name).resolved_name) || personText(objectOf(comment.created_by)), at = textIn(comment.created_time);
+  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? `${at.slice(0, 10)} ${at.slice(11, 16)} UTC` : "", files = Array.isArray(comment.files) ? (comment.files as string[]) : [];
+  return `${about ? `<p>“${safe(about.length > 200 ? about.slice(0, 200) + "…" : about)}”</p>` : ""}<p>${[name && `<strong>${safe(name)}</strong>`, time].filter(Boolean).join(" · ")}</p>`
+    + `<blockquote><p>${richText(comment.rich_text)}</p>${files.map((href, i) => (i % 2 ? "" : `<p>${link(href, files[i + 1]!)}</p>`)).join("")}</blockquote>`;
+}
+/** `lines` are those beside a text. Without them, nobody has asked for these. */
+export const commentsHtml = (page: string, lines?: string) =>
+  `<section class="solum-comments"><div class="of-page">${page}</div>${lines === undefined ? "" : `<div class="of-lines">${lines}</div>`}</section>`;
+
+export function pageHtml({ id, title, unread, icon, cover, description, notGiven: names, body, comments = "", sources = [], properties = [] }: PageParts, context: CellContext): string {
   const rows = properties.filter(([, { type }]) => type !== "title").map(([name, property]) => `<tr class="property-row property-row-${kindOf(textIn(property.type))}"><th>${safe(name)}</th><td>${cellHtml(property, context)}</td></tr>`).join("");
   return `<html><body><article id="${uuid(id)}" class="page${unread ? " unread" : ""}"><header>${cover && `<img class="page-cover-image" src="${safe(cover)}"/>`}${icon && `<div class="page-header-icon">${safe(icon)}</div>`}<h1 class="page-title">${safe(title)}</h1>`
-    + `<div class="page-description">${description}${notGiven(names)}</div>${rows && `<table class="properties"><tbody>${rows}</tbody></table>`}</header><div class="page-body">${body}</div></article></body></html>`;
+    + `<div class="page-description">${description}${notGiven(names)}${sources.map((source) => `<div class="source-count">${safe(source)}</div>`).join("")}</div>${rows && `<table class="properties"><tbody>${rows}</tbody></table>`}</header><div class="page-body">${body}</div>${comments}</article></body></html>`;
 }
 
 export function tableHtml(id: string, columns: [name: string, type: string][], rows: { id: string; properties: Json; context: CellContext }[]): string {

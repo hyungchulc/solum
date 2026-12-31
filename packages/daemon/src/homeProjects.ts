@@ -1,4 +1,4 @@
-import { getSettings, isIncognito, isSafeMode, PROJECT_LIMITS, Projects, type OneDb, type ProjectChoices, type ProjectDecision } from "@solum/core";
+import { getSettings, isIncognito, isSafeMode, PROJECT_LIMITS, projectRules, Projects, type OneDb, type ProjectChoices, type ProjectDecision } from "@solum/core";
 
 /**
  * Which project a direct message of Home belongs to. The model that already has the message decides, and gets only the names and the
@@ -9,6 +9,7 @@ export const PROJECT_RULES = `Decide separately whether this message belongs to 
 A message belongs to a project when the user calls the work a project, or when it begins or goes on with work that will plainly last: several steps, results to come back to, more than this one conversation. A question, small talk, an idea, one bounded errand or a quoted text belongs to none, and then you say nothing of projects.
 - When it plainly goes on with one of the list: "project":{"id":"<its exact id from the list>"}. A similar name alone is not enough.
 - When it is new work that none of the list covers: "project":{"title":"<short name, in the user's language>","goal":"<one sentence about what it is for, only from the message>"}.
+- "onlyWorkers" of a project names the only programs that may work on its Tasks. Plan its Task with recipients of these programs alone.
 - When it could be one of the list and could be another one, or when it seems to belong to one that is not in the list and "more" is true: leave it out.
 Add "project" to the plan_task decision when there is one. Without a Task, reply with exactly {"tool":"keep_project","project":{…}} in place of {"done":true}.`;
 
@@ -25,7 +26,14 @@ export function projectIn(raw: unknown, offered: ProjectChoices): { rest: unknow
   return { rest, ...(title && [...title].length <= PROJECT_LIMITS.title && [...goal].length <= PROJECT_LIMITS.goal && { project: { title, goal } }) };
 }
 
-export const projectChoices = (db: OneDb, message: string): ProjectChoices => new Projects(db).choices(message);
+export const projectChoices = (db: OneDb, message: string): ProjectChoices => {
+  const { projects, more } = new Projects(db).choices(message);
+  return { more, projects: projects.map((project) => {
+    const { privateMode, programs } = projectRules(db, project.id);
+    // Of a private project only the name goes, so that a message can find it.
+    return { ...project, ...(privateMode && { goal: "" }), ...(programs && { onlyWorkers: programs }) };
+  }) };
+};
 
 /** Asked again when the turn is written, because the settings can change while the model answers. */
 export const mayKeepProjects = (db: OneDb): boolean =>

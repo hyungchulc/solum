@@ -5,9 +5,9 @@ import { GoogleError, type GoogleConnection } from "./google.js";
  * Google Tasks read-only for the Google account (#521, slice 3d of docs/research/connector-catalog.md): list the task
  * lists of the account (`tasklists.list`), list the tasks of one task list (`tasks.list`) and read one task
  * (`tasks.get`). The only scope the default consent asks for is the least-privilege `tasks.readonly`; the write scope
- * `tasks` stays listed for the consent text and is refused by the registry, the grant store and the broker in this
- * build. Two-way sync of Google Tasks with One DB records (the `google-tasks` reminders provider) stays in #144
- * (`src/reminders/reminders.ts`) and is not part of this file: here Solum only reads.
+ * `tasks` stays listed for the consent text and is refused to every agent by the grant store and the
+ * broker. Two-way sync of Google Tasks with One DB records (#144) is Solum's own, with a consent of its own, and is
+ * not part of this file (`src/calendar/googleServer.ts`): here Solum only reads.
  *
  * Everything is bounded: at most `mostList` task lists or tasks per page (default 25), task list ids and task ids
  * validated (`A-Z a-z 0-9 _ -`, at most 256) and URL-encoded, a task list or task title cut at `title` characters,
