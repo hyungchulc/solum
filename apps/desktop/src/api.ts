@@ -1,3 +1,5 @@
+import type { AgentEntryPreview, AgentEntryResult, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
+export type { AgentEntryPreview, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
 import type { DashboardSummary } from './components/DashboardSummaryCards'
 import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuthor } from '../../../packages/core/src/memory/versions'
 export type { DeletedPage, PageVersion, VersionAuthor }
@@ -82,7 +84,7 @@ import type { EventWritingChange } from '../../../packages/core/src/calendar/eve
 import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
-import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
+import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
@@ -221,9 +223,10 @@ export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { Brief, BriefItem }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
-export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
-export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:AgentMade[]}
+export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
+/** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
+export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:ExpiredAsk[]; moreExpired?:number; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -859,7 +862,7 @@ export const api = {
   agentAsks: () => request<AgentAskList>('agent-asks'),
   /** Counts only for exactly what was shown. A yes does it at once. */
   answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean}&AgentAskList>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
-  /** The user has looked at what a stop left unclear. */
+  /** The user has looked at what a stop left unclear, or lets the agent ask again for what nobody answered. */
   clearAgentAsk: (ask:string) => request<AgentAskList>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
@@ -1142,9 +1145,12 @@ export const api = {
   connectChannel:(channel:ChannelAdapterInfo['id'],login:ChannelLogin,{id:chat,people}:ChannelChat,names:string[]) =>
     // The question on the card says that answers may come from the records.
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names,records:true}),
-  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
-  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{records}),
-  disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  /** `chat` is the ID of a connected chat, not the one that the messenger has for it. */
+  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{enabled}),
+  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{records}),
+  disconnectChannel:(channel:ChannelAdapterInfo['id'],chat:string) => request<{disconnected:string}>('channels/'+channel+'/chats/'+id(chat),'DELETE'),
+  /** A no to somebody who has written in a chat where Solum does not answer. */
+  leaveOtherChat:(channel:ChannelAdapterInfo['id'],other:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/others/'+id(other),'DELETE'),
   /** Of one connection of a memory only. `author` is one of `authors` in an answer. Both days are part of it. It can start the program of a connected memory. */
   recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
@@ -1175,6 +1181,16 @@ export const api = {
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
+  localAgents:() => request<LocalAgentsState>('local-agents'),
+  addLocalAgent:(name:string) => request<{id:string;state:LocalAgentsState}>('local-agents','POST',{name},undefined,ASKED),
+  removeLocalAgent:(agent:string) => request<{state:LocalAgentsState}>('local-agents/'+id(agent),'DELETE',undefined,undefined,ASKED),
+  previewAgentEntry:(action:AgentEntryPreview['action'],cli:AgentEntryPreview['cli']) => request<{preview:AgentEntryPreview}>('local-agents/entries/preview','POST',{action,cli},undefined,ASKED),
+  /** What the user has seen, and nothing else. */
+  applyAgentEntry:({action,cli,id:agent,digest}:AgentEntryPreview) => request<{result:AgentEntryResult;state:LocalAgentsState}>('local-agents/entries/apply','POST',{action,cli,id:agent,digest},undefined,ASKED),
+  /** The folders, tags and layers that the memory has now. */
+  forestChoices:(signal?:AbortSignal) => request<unknown>('forest-grants/choices','GET',undefined,signal),
+  /** Off keeps what was chosen. On counts only for the permission as it was `seen`, by its last change. A permission that was revoked or has ended is not switched on again. */
+  switchForestAgent:(agentId:string,on:boolean,seen:string) => request<unknown>('forest-grants/'+id(agentId)+(on?'/enable':'/disable'),'POST',on?{seen}:{},undefined,ASKED),
   /** Which agent may read which pages. The card looks at every row of an answer itself before it shows one. */
   forestGrants:(signal?:AbortSignal) => request<unknown>('forest-grants','GET',undefined,signal),
   allowForestAgent:(agentId:string,wanted:object) => request<unknown>('forest-grants/'+id(agentId),'PUT',wanted,undefined,ASKED),

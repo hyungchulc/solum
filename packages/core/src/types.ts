@@ -522,6 +522,24 @@ export interface ModelProviderInfo {
   account?: AccountRow;
 }
 
+/** One chat of a messenger that the user connected. */
+export interface ConnectedChat {
+  id: string;
+  name: string;
+  people: string[];
+  /** When there are any, only messages that start with one of them are for Solum. */
+  names: string[];
+  /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+  records: boolean;
+  enabled: boolean;
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
+}
+
 export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
@@ -530,13 +548,13 @@ export interface ChannelAdapterInfo {
   available: boolean;
   configured: boolean;
   enabled: boolean;
-  /** The one chat that Solum answers in. */
-  chat?: {
-    name: string; people: string[]; names: string[];
-    /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
-    records: boolean;
-  };
-  /** Why the last check or answer failed. */
+  /** Every chat that Solum answers in, the first one first. */
+  chats?: ConnectedChat[];
+  /** The first of them. */
+  chat?: { name: string; people: string[]; names: string[]; records: boolean };
+  /** Chats where somebody wrote whom Solum does not answer, and about which the user has not decided. Without anything of what was written. */
+  others?: { id: string; chat: { id: string; name: string; people: string[] } }[];
+  /** Why the last check or answer failed, of the first chat where one did. */
   problem?: string;
   /** For the app, to show the problem in its language. */
   problemText?: SolumText;
@@ -796,6 +814,8 @@ export interface SolumSettings {
     /** Automatic post-meeting summary is off unless the local-only method was chosen. */
     meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
+    /** How long a change that an agent over MCP asks for waits for a yes: an hour, until nine in the evening, or a day. */
+    agentAskWait: "hour" | "evening" | "day";
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];

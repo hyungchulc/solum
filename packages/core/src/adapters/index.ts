@@ -1,8 +1,10 @@
 // What adapters of @solum/core offers, one folder to one file so two domains do not touch the same export list.
 export * from "./channels.js";
+export * from "./channelAttachments.js";
 export * from "./channelRuntime.js";
 export * from "./agentServices.js";
 export * from "./agentInbox.js";
+export * from "./localAgents.js";
 export * from "./funnel.js";
 export * from "./portKeeper.js";
 export * from "./deviceFiles.js";

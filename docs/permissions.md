@@ -134,7 +134,7 @@ approval and is not asked about here. What was refused before, such as any other
 refused as before, and nobody is asked.
 
 - **The agent** gets `isError: true` with `status: "waiting"`: nothing was changed, the user has been asked, and until when it
-  waits. The same call again asks nothing new and hears what became of it: `waiting`, `doing`, `refused`, `unclear` or `done`.
+  waits. The same call again asks nothing new and hears what became of it: `waiting`, `doing`, `refused`, `unclear`, `done` or `expired`.
 - **The user** sees it in Connections, in Security and as a notice: the way that the agent came, what it calls itself, and the
   whole record, the job with its name and description, or each setting with its old and new value. The answers are Allow once and Do
   not allow. The steps of a job are not listed there.
@@ -157,13 +157,25 @@ refused as before, and nobody is asked.
 - **A record that was made can be taken back.** The question is its receipt, in the history of the record. Connections and Security show
   what agents have added in the last day with Undo, and the history of the record has it after that too. See
   [security](security.md#changes-by-the-assistant-and-by-agents). A setting and a run of a job have no Undo.
-- **Limits:** a question runs out after an hour. 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
+- **When nobody answers in time**, the question has ended for good: no yes counts for it, also not from a card that is still open, and
+  setting the clock back brings nothing back. For a day it is listed under **Not answered in time**, with who asked, when, and what it was about
+  (the kind and the title of a record, the job, or the names of the settings). A title is without what looks like a key, and cut after 80
+  characters. The rest of the content is gone from then on. The day begins when Solum notices that the time is over, so what ended while it
+  was closed is still seen. The agent hears `expired` once, with the advice to ask again if it still matters or to tell the user in its own
+  chat. The same call after that is a new question, and the old one leaves the list. **Let it ask again** takes it off the list at once and
+  lets the next call be a new question without `expired` first. It allows nothing. Of one name the 5 newest are shown, 20 in all, and the
+  others are counted. The notice is one for all of them, and is new again only when another one ends.
+- **How long a question waits** is a setting under Privacy & Security (`privacy.agentAskWait`): an hour, until nine in the evening by the
+  clock that the jobs go by, or a day. With the evening it is never less than an hour, and an hour from nine to midnight. It counts for
+  questions that come after the change. Agents cannot change it, and after a restore the shorter time of both counts.
+- **Limits:** 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
   20,000 characters. An agent over the limit hears that nothing waits.
-- **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, a start of
-  solumd, which another workspace needs too, and a restore, which also ends what is unclear. Without a running solumd, `solum-mcp`
-  says that nobody can be asked, and keeps nothing.
-- **What is kept:** the content only until it is made or refused. After that the id of what was made, and of an unclear job its id. The
-  table `agent_asks` is in no export, and a restore empties it. A backup that is made while something waits has it.
+- **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, and a
+  restore, which also ends what is unclear and what is listed as not answered. A start of solumd ends nothing: what waits is there again with
+  the same content and the same time, and the yes is compared as always. Without a running solumd, `solum-mcp`
+  says that nobody can be asked, keeps nothing new, and does not use up the one `expired`.
+- **What is kept:** the content only until it is made or refused. After that the id of what was made, and of an unclear job its id. Of one that nobody
+  answered, see above. The table `agent_asks` is in no export and not synced, and a restore empties it. A backup that is made while something waits has it.
 - **In the log:** the yes or no of the user with the way in, the name and the kind of change, and each use. Never the content. A
   question that waits or runs out is not in it.
 
@@ -178,7 +190,9 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   nothing. `authorize` reads the database on every call — there is no cache — so a revoke refuses the very next read,
   and `guardedRead` checks again after a read that was already waiting and discards its result when the grant ended
   meanwhile.
-- **Scope** is `all`, a list of `folders` (relative to the Memory Forest) or a list of `tags`. A folder covers itself and
+- **Scope** is `all`, a list of `folders` (relative to the Memory Forest), of `tags` or of `layers` (`xltm`, `ltm`, `mtm`, `stm`,
+  `daily`, `wiki`). The layer of a page comes from its path in the memory that is in use (`layerOfPath`); a page without a
+  known layer is in none. A folder covers itself and
   everything under it, never a sibling with the same text prefix. Paths and tags are compared in NFC and without case,
   so Korean names written in NFD match the same name in NFC, and on macOS/Windows a different case cannot leave the
   scope. Every path is checked before a grant is considered: no traversal (`.` / `..`, also percent-encoded), no
@@ -210,13 +224,18 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   so the agent can ask once more). A revoked or expired grant cannot be switched back on (409) and needs a new explicit
   yes. Each of these changes needs the header `X-Solum-Request: 1`, and in the packaged app also the credential of the
   start and the exact workspace ([security](security.md#which-agent-may-read-the-memory)). The list marks inbox agents
-  with `viaInbox`, and reading it creates no table. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
-  content. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
+  with `viaInbox` and agents on this computer with `onThisComputer`, and reading it creates no table. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
+  content. `enable` takes `seen`, the `updatedAt` of the row that the user has looked at, and refuses (409) when it was changed
+  since. The card sends it, so that a switch never opens another scope than the one shown. `GET /api/forest-grants/choices`
+  lists the folders, tags and layers of the memory now, up to 200 each, for the form alone. A connected Agent Memory Forest
+  gives out no list, so only its layers are offered there. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
 - **MCP read path** (`packages/daemon/src/forestAccess.ts`, wired in `mcp.ts` and `mcpListen.ts`). Every request to
   `memory_read`, `memory_search`, `memory_timeline`, `resources/list`, `resources/read` and `subscriptions/listen`
   asks `openForestGate` (then `accessState`) for the agent the request names itself as: `clientInfo.name` in `_meta`
   (2026-07-28, per request), the `clientInfo` of its stdio connection, or — for the three memory tools — the `agent`
-  argument when a legacy HTTP client sends no `clientInfo`. A request with no name is refused (and nobody is asked for
+  argument when a legacy HTTP client sends no `clientInfo`. An agent on this computer that the user has let in
+  ([security](security.md#agents-on-this-computer)) is known by its key instead: its id is the one of the grant, and
+  nothing that it says about itself counts. A request with no name is refused (and nobody is asked for
   "unnamed"). The settings switches for agents (`mcpServerEnabled`, `mcpHttpEnabled`) are checked first as before.
   - **Closed by default.** With no grant, or after its grant expired, the call is refused with `-32001` and
     `requestPrompt` asks the user once (the prompt is listed by `GET /api/forest-grants`). A switched-off or revoked

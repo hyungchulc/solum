@@ -1,5 +1,5 @@
 import {
-  cleanForestPagePath, ForestReadDeniedError, isIncognito, PermissionStore,
+  cleanForestPagePath, ForestReadDeniedError, isIncognito, layerOfPath, PermissionStore,
   type ForestPage, type ForestReadGrant, type ForestReadGrants,
   type MemoryLayer, type MemorySearchHit, type MemoryTimelineEntry, type PermissionActor,
 } from "@solum/core";
@@ -11,7 +11,7 @@ import { forestGrantsOf, scopeWords } from "./forestGrants.js";
  * for the agent that the request says it is: the grant is read from the database again for every request, so a revoke,
  * a switch-off or an expiry stops the very next read. A page is then decided by `ForestReadGrants` (path, and for a
  * `tags` scope the front matter of the page); a list, a search or a timeline keeps only the pages the grant covers.
- * A `folders` scope is decided by path before a page is read, so a page outside it is not even opened.
+ * A `folders` or `layers` scope is decided by path before a page is read, so a page outside it is not even opened.
  *
  * The grant is the agent's self-declared name (clientInfo.name or the `agent` argument): a name proves nothing by
  * itself, as everywhere else. Nothing here writes page content or a page path into a log; the audit entry carries the
@@ -77,6 +77,12 @@ export function openForestGate(ctx: Pick<SolumContext, "db">, agent: ForestAgent
   return { ok: false, state: state.state, reason: `${base} ${next}`, ...(scope && { scope }) };
 }
 
+/** What the grant can decide by without opening the page: its path, and the layer that the memory in use has it in. */
+export const pageAt = ({ memoryHub }: Pick<SolumContext, "memoryHub">, path: string): ForestPage => {
+  const layer = layerOfPath(memoryHub.activeKind, path);
+  return { path, ...(layer && { layer }) };
+};
+
 /** How many pages are read at once to see the front matter tags of a `tags` scope. */
 const CONTENT_AT_ONCE = 16;
 
@@ -93,12 +99,12 @@ async function pageContentsOf(ctx: Pick<SolumContext, "memoryHub">, paths: reado
 
 /**
  * Keeps only the pages that the grant allows now (a search's hits, a timeline's entries, the resources of the list).
- * A `folders`/`all` scope is decided by path alone; a `tags` scope reads the page to see its front matter tags. `seen` keeps what was
+ * Every other scope is decided by path alone; a `tags` scope reads the page to see its front matter tags. `seen` keeps what was
  * read, for a caller that asks in steps.
  */
 export async function filterForestPages<T extends { path: string }>(ctx: Pick<SolumContext, "memoryHub">, gate: ForestGate, pages: readonly T[], seen?: Map<string, string | undefined>): Promise<T[]> {
   const { store, agent, grant } = gate;
-  if (grant.scope.kind !== "tags") return pages.filter((page) => store.authorize(agent.id, { path: page.path }).allowed);
+  if (grant.scope.kind !== "tags") return pages.filter((page) => store.authorize(agent.id, pageAt(ctx, page.path)).allowed);
   const contents = await pageContentsOf(ctx, pages.map((page) => page.path), seen);
   return pages.filter((page) => {
     const content = contents.get(page.path);
@@ -118,7 +124,7 @@ function slicePage<T extends { content: string }>(page: T, lineStart?: number, l
 }
 
 /**
- * Reads one page of Memory Forest only while the grant allows it. A `folders`/`all` scope is decided by path before
+ * Reads one page of Memory Forest only while the grant allows it. Every scope but `tags` is decided by path before
  * the page is opened, and checked again after the read (`guardedRead`). A `tags` scope reads the page to see its
  * front matter and only returns it when the tags are covered; a revoke, switch-off or expiry during the read discards it.
  */
@@ -132,10 +138,10 @@ export async function readForestPage(
   try { clean = cleanForestPagePath(path); } catch (error) { return { ok: false, reason: `Invalid memory page path: ${(error as Error).message}` }; }
   const { store, agent } = gate;
   if (gate.grant.scope.kind !== "tags") {
-    const decision = store.authorize(agent.id, { path: clean });
+    const decision = store.authorize(agent.id, pageAt(ctx, clean));
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     try {
-      const page = await store.guardedRead(agent.id, { path: clean }, () => ctx.memoryHub.read(clean, range.lineStart, range.lineEnd));
+      const page = await store.guardedRead(agent.id, pageAt(ctx, clean), () => ctx.memoryHub.read(clean, range.lineStart, range.lineEnd));
       return { ok: true, page };
     } catch (error) {
       if (error instanceof ForestReadDeniedError) return { ok: false, reason: error.message };
@@ -156,10 +162,10 @@ export async function readForestPage(
 export type ForestSearchResult = { ok: true; hits: MemorySearchHit[] } | { ok: false; reason: string };
 
 /** Said instead of an empty list, which a model would take for a fact. It tells nothing of what is there. */
-const NO_PART_SEARCH = "This memory cannot be searched with access to some folders only, so this does not mean that nothing is there. Read a page by its path, list the dated entries with memory_timeline, or ask the user for access to all pages.";
+const NO_PART_SEARCH = "This memory cannot be searched with access to some of its pages only, so this does not mean that nothing is there. Read a page by its path, list the dated entries with memory_timeline, or ask the user for access to all pages.";
 
 /**
- * Searches Memory Forest within the grant. A `folders` scope is passed to the memory as `only`, so a page outside it
+ * Searches Memory Forest within the grant. A `folders` or `layers` scope is passed to the memory as `only`, so a page outside it
  * is not read for the search. Of a `tags` scope only the front matter of a page can tell, so more hits are looked at until
  * the limit is reached or none are left: better hits outside of it hide nothing. The grant is read again after each search,
  * so a revoke, switch-off or expiry while it ran returns nothing.
@@ -171,9 +177,10 @@ export async function searchForest(
   options: { limit?: number; layer?: MemoryLayer } = {},
 ): Promise<ForestSearchResult> {
   const { store, agent, grant } = gate, hub = ctx.memoryHub, layer = options.layer !== undefined && { layer: options.layer };
-  if (grant.scope.kind === "folders" && hub.active.searchesPart === false) return { ok: false, reason: NO_PART_SEARCH };
+  const part = grant.scope.kind === "folders" || grant.scope.kind === "layers";
+  if (part && hub.active.searchesPart === false) return { ok: false, reason: NO_PART_SEARCH };
   if (grant.scope.kind !== "tags") {
-    const only = grant.scope.kind === "folders" ? (path: string) => store.authorize(agent.id, { path }).allowed : undefined;
+    const only = part ? (path: string) => store.authorize(agent.id, pageAt(ctx, path)).allowed : undefined;
     const hits = await hub.search(query, { ...(options.limit !== undefined && { limit: options.limit }), ...layer, ...(only !== undefined && { only }) });
     const closed = forestClosedReason(store, agent);
     return closed ? { ok: false, reason: closed } : { ok: true, hits: await filterForestPages(ctx, gate, hits) };
@@ -226,7 +233,7 @@ export async function timelineForest(
 }
 
 /** What the permission log says of a decision: only these words, never a page path or its content. */
-export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "no inbox token" | "permission changed";
+export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "no inbox token" | "no key" | "permission changed";
 
 /** Where the request came in: over MCP, or through the agent inbox (the remote path, under the inbox token). */
 export type ForestReadWay = "mcp_http" | "mcp_stdio" | "inbox";
@@ -236,7 +243,7 @@ export type ForestProposeCheck = { ok: true; path: string } | { ok: false; reaso
 /**
  * Whether the grant lets the agent propose a change to this page right now (#524). Fail-closed: the path is cleaned
  * first (and the cleaned path is the one to write), the grant is read from the database again and must be active and
- * in `propose` mode, and the page must lie inside its scope. A `folders` or `all` scope is decided by path alone; a
+ * in `propose` mode, and the page must lie inside its scope. Every other scope is decided by path alone; a
  * `tags` scope is decided by the front matter tags of the page as it would be after the change (the page now with an
  * append applied, or the content given for a replace or a new page), so the page is read only for that.
  */
@@ -253,7 +260,7 @@ export async function checkForestPropose(
   const state = store.accessState(agent.id);
   if (!state.active) return { ok: false, reason: closedReason(agent, state.state), outcome: state.state === "missing" ? "no grant" : state.state };
   if (state.grant.mode !== "propose") return { ok: false, reason: `Agent ${agent.id} may only read Memory Forest pages, not propose changes.`, outcome: "read-only grant" };
-  let page: ForestPage = { path: clean };
+  let page = pageAt(ctx, clean);
   if (state.grant.scope.kind === "tags") {
     let before: string | undefined;
     if (mode === "append") {
