@@ -225,8 +225,9 @@ export class TaskLifecycle {
     let reserved=nonnegative(start.reserved_cost)&&start.reserved_cost>0&&tokens.length>0&&
       tokens.every(row=>isAccountProgram(withoutAccount(String(row.model)))&&nonnegative(row.reserved_tokens)&&row.reserved_tokens>0);
     // What stays on this computer costs nothing and uses up no limit, so nothing was reserved for it.
-    if(start.reserved_cost===0&&!tokens.length)
-      reserved=typeof admission?.plan==="string"?(JSON.parse(admission.plan) as TaskPlan).localOnly===true:admission?.state==="cancelled";
+    if(start.reserved_cost===0&&!tokens.length){
+      try{reserved=typeof admission?.plan==="string"?(JSON.parse(admission.plan) as TaskPlan).localOnly===true:admission?.state==="cancelled";}catch{reserved=false;}
+    }
     else if(reserved&&typeof admission?.plan==="string"){
       try{
         const plan=JSON.parse(admission.plan) as TaskPlan;allowed(plan,admission.own_task===1);
