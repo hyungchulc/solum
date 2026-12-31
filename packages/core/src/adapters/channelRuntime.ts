@@ -108,6 +108,8 @@ const MOST_OTHERS = 5, MOST_NOES = 200;
 const LOOK_MS = 60_000;
 /** For how long a code counts that somebody has sent to a messenger which hands it over only once. */
 const CODE_MS = 15 * 60_000, MOST_CODES = 20;
+/** How long the answer of a job waits for a messenger that cannot be reached. The network needs a moment after the computer has woken up. */
+const JOB_WAITS_MS = [2_000, 5_000, 10_000, 20_000, 40_000, 60_000];
 const REST_MS = 5_000, LONGEST_REST_MS = 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
@@ -675,13 +677,13 @@ export class ChannelRuntime {
       talk.freed(this.now());
     }
     while (waiting.length && this.haltedAt(connection) === undefined) {
-      const [{ thread }] = waiting as [ChannelMessage];
-      // Whatever is written in one thread is one turn, and what comes in meanwhile joins it.
+      const [{ thread, sender }] = waiting as [ChannelMessage], same = (message: ChannelMessage) => message.thread === thread && normal(message.sender) === normal(sender);
+      // Whatever one person writes in one thread is one turn, and what comes in meanwhile joins it. In a group, everybody gets an answer of their own.
       const turn: ChannelMessage[] = [];
       const take = () => {
         let room = MOST_TURN_CHARS - turn.reduce((sum, { text }) => sum + text.length, 0), took = 0;
         waiting = waiting.filter((message) => {
-          if (message.thread !== thread || turn.length >= MOST_LINES || turn.length && message.text.length > room) return true;
+          if (!same(message) || turn.length >= MOST_LINES || turn.length && message.text.length > room) return true;
           turn.push(message);
           took++;
           room -= message.text.length;
@@ -693,7 +695,7 @@ export class ChannelRuntime {
       try {
         const more = async () => {
           try {
-            if (!await look() || !waiting.some((message) => message.thread === thread)) return false;
+            if (!await look() || !waiting.some(same)) return false;
             await settle();
           } catch (error) {
             signal.throwIfAborted();
@@ -702,7 +704,7 @@ export class ChannelRuntime {
           }
           return take();
         };
-        if (await this.reply(id, connection, connector, talk, turn, more, patient, signal) === "watching") return;
+        if (await this.reply(id, connection, connector, talk, turn, more, waiting.filter(({ thread: other }) => other === thread), patient, signal) === "watching") return;
       } catch (error) {
         // Nothing was sent yet, so the next check tries again.
         if (!(error instanceof ChannelError) || signal.aborted || this.state(id, turn.at(-1)!) === "received") throw error;
@@ -806,10 +808,10 @@ export class ChannelRuntime {
   }
 
   /**
-   * One answer to all of `turn`. `more` adds what was written since and says whether there was something. Watching means that nothing was
-   * done, because it is not clear yet whether a person writes there.
+   * One answer to all of `turn`. `more` adds what was written since and says whether there was something. `others` are what
+   * other people of a group wait with in the same thread. Watching means that nothing was done, because it is not clear yet whether a person writes there.
    */
-  private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, talk: ChannelTalk, turn: ChannelMessage[], more: () => Promise<boolean>, patient: boolean, signal: AbortSignal): Promise<"watching" | void> {
+  private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, talk: ChannelTalk, turn: ChannelMessage[], more: () => Promise<boolean>, others: ChannelMessage[], patient: boolean, signal: AbortSignal): Promise<"watching" | void> {
     const { sqlite } = this.db, set = sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?");
     // The last one stands for the turn, so that it counts once.
     const mark = (state: "sending" | "answered" | "failed" | "unsure" | "noted") => this.db.transaction(() => {
@@ -828,10 +830,12 @@ export class ChannelRuntime {
     const from = [connection.since, arrived - ANSWERS_MS].map((at) => new Date(at).toISOString()).concat(over ?? []).sort().at(-1)!;
     const { count } = sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE connection = ? AND state IN ('answered', 'failed', 'unsure', 'sending') AND received_at >= ?").get(connection.id, from) as { count: number };
     if (signs >= PROGRAM_TURNS || count >= MOST_ANSWERS) {
-      if (signs < PROGRAM_TURNS && talk.ownPace(turn, talk.lastWords(turn), this.now())) {
+      // In a group, anybody who goes on while Solum says nothing shows that people write there.
+      const written = [...turn, ...others];
+      if (signs < PROGRAM_TURNS && talk.ownPace(written, talk.lastWords(turn), this.now())) {
         sqlite.prepare("INSERT INTO channel_messages (channel, message_id, received_at, state, connection) VALUES (?, ?, ?, 'over', ?)").run(id, `pace:${randomUUID()}`, new Date(arrived).toISOString(), connection.id);
         talk.freed(this.now());
-      } else if (patient && signs < PROGRAM_TURNS && this.now() - newest() < WATCH_MS) return "watching";
+      } else if (patient && signs < PROGRAM_TURNS && this.now() - Math.max(...written.map(({ sentAt }) => sentAt)) < WATCH_MS) return "watching";
       else return this.pause(id, connection, connector, talk, turn, signal);
     }
 
@@ -899,7 +903,16 @@ export class ChannelRuntime {
     let state: "failed" | "sending" | "unsure" = "failed";
     may();
     try {
-      await this.requireSamePeople(connection, connector, () => {}, signal);
+      for (const waits = [...JOB_WAITS_MS]; ;) {
+        try { await this.requireSamePeople(connection, connector, () => {}, signal); break; } catch (error) {
+          // Nothing has gone out yet, so it can be tried again. What the messenger has refused stays so.
+          const ms = error instanceof ChannelError && !error.refused && !signal.aborted ? waits.shift() : undefined;
+          if (ms === undefined) throw error;
+          await this.wait(ms, signal);
+          may();
+          if (!this.isCurrent(id, connection)) break;
+        }
+      }
       may();
       if (!this.isCurrent(id, connection)) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
       const sent = await this.deliver(id, connection, connector, reply, undefined, (now) => { state = now; }, () => { state = "failed"; }, signal, may);
