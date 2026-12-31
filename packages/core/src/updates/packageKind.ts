@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LINUX_PACKAGES, type LinuxPackage } from "./updateCheck.js";
 
@@ -11,12 +11,11 @@ export const PACKAGE_KIND_FILE = "package-kind";
  * from the source, or with anything else in it, nobody knows, and then nothing may be guessed.
  */
 export function installedPackage(folder: string): LinuxPackage | undefined {
-  let file: number;
-  try { file = openSync(join(folder, PACKAGE_KIND_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); } catch { return undefined; }
+  const path = join(folder, PACKAGE_KIND_FILE);
   try {
-    const info = fstatSync(file);
+    const info = lstatSync(path);
     if (!info.isFile() || info.size > 16) return undefined;
-    const text = readFileSync(file, "utf8");
+    const text = readFileSync(path, "utf8");
     return LINUX_PACKAGES.find((kind) => text === `${kind}\n`);
-  } catch { return undefined; } finally { closeSync(file); }
+  } catch { return undefined; }
 }

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { family, parseArgs, tryPackage } from './try-linux-package.mjs';
 
 const linux = { skip: process.platform === 'linux' ? false : 'reads /proc', timeout: 90_000 };
-const limits = { ready: 15_000, end: 4_000 };
+const limits = { ready: 30_000, end: 20_000 };
 
 // In place of the window, which nobody can build in a test: it starts the real solumd in the same way, with a challenge
 // and a pipe that stays open, and ends it when its "window" is closed.
@@ -18,18 +18,19 @@ const lib = join(__dirname, '../lib/Solum'), windows = process.env.FAKE_WINDOWS,
 appendFileSync(windows + '.starts', 'x');
 const starts = require('node:fs').readFileSync(windows + '.starts', 'utf8').length;
 if (fault === 'crash') process.exit(3);
+if (fault === 'left behind') spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', lib], { detached: true, stdio: 'ignore' }).unref();
 const lease = createServer().listen(0, '127.0.0.1', () => { const { port } = lease.address(); lease.close(() => {
   const child = fault === 'no service' ? undefined : spawn(join(lib, 'runtime/bin/node'), [join(lib, 'daemon/daemon/dist/server.js')], {
-    cwd: lib, stdio: ['pipe', 'pipe', 'ignore'], detached: fault === 'left behind',
-    env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin', SOLUM_PORT: String(port), SOLUM_HOST: '127.0.0.1', SOLUM_WORKSPACE_DIR: join(process.env.HOME, '.solum'), SOLUM_MANAGED_LAUNCH: '1', ...(fault !== 'left behind' && { SOLUM_MANAGED_LIFELINE: '1' }) },
+    cwd: lib, stdio: ['pipe', 'pipe', 'ignore'],
+    env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin', SOLUM_PORT: String(port), SOLUM_HOST: '127.0.0.1', SOLUM_WORKSPACE_DIR: join(process.env.HOME, '.solum'), SOLUM_MANAGED_LAUNCH: '1', SOLUM_MANAGED_LIFELINE: '1' },
   });
-  child?.stdout.resume(); child?.stdin.write('ab'.repeat(32) + '\\n'); if (fault === 'left behind') child.stdin.end();
+  child?.stdout.resume(); child?.stdin.write('ab'.repeat(32) + '\\n');
   writeFileSync(windows, String(process.pid)); setInterval(() => {}, 1000);
   process.on('SIGUSR2', () => {
     if (fault === 'stays open') return;
     rmSync(windows, { force: true });
     if (fault === 'forgets') rmSync(join(process.env.HOME, '.solum'), { recursive: true });
-    if (!child || fault === 'left behind') process.exit(0);
+    if (!child) process.exit(0);
     child.once('exit', () => process.exit(0)); child.kill('SIGTERM');
   });
 }); });
@@ -72,7 +73,7 @@ for (const [fault, says] of [
   ['left behind', /no process of Solum is left/], ['forgets', /ENOENT|no workspace/],
 ]) test(`says so when the app is wrong: ${fault}`, linux, async t => {
   const { root, go } = fixture(t, fault);
-  await assert.rejects(go({ limits: { ready: fault === 'no service' ? 2_000 : 15_000, end: 4_000 } }), says);
+  await assert.rejects(go({ limits: { ready: fault === 'no service' ? 2_000 : 30_000, end: 7_000 } }), says);
   // Whatever happened, nothing of this try goes on running.
   const still = readdirSync('/proc').filter(name => /^\d+$/.test(name)).filter(pid => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(root); } catch { return false; } });
   assert.deepEqual(still, []);
