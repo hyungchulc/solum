@@ -30,7 +30,7 @@ function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   const refuse = async (): Promise<never> => { throw unreachable(dir); };
   const changed: Partial<MemoryAdapter> = {
     proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse, previewImport: refuse,
-    upsertImportedCapture: refuse,
+    upsertImportedCapture: refuse, versions: undefined, forgetOld: refuse,
     status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
   };
   return new Proxy(adapter, {
