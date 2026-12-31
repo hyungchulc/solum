@@ -7,6 +7,7 @@ import { hasExcludedWords } from "../captions/withheld.js";
 import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { canUseTools, detectAvailableModels, ModelError } from "../models/providers.js";
+import { APPLE_MODEL } from "../models/modelsHere.js";
 import { runRouted } from "../models/routing.js";
 import { hiddenPart, SentLog } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
@@ -125,6 +126,7 @@ export class ForestPasses {
       const why: SolumText | undefined = process.platform === "win32" ? { key: "The lock of a forest needs macOS or Linux." }
         : canUseTools(id) ? undefined
         : id === "ollama" || id.startsWith("ollama/") ? { key: "Ollama only answers. It has no program that works with tools step by step." }
+        : id === APPLE_MODEL ? { key: "Apple Intelligence only answers. It has no program that works with tools step by step." }
         : { key: "Nobody has checked yet that this program can be kept to the tools of Solum and to nothing else." };
       return { id, name, available, ...(why && { why }) };
     });

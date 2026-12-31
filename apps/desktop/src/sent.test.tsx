@@ -48,6 +48,14 @@ it('says how long it was asked to think and which yes allowed it, once each', as
   expect(old).not.toMatch(/Thinking|Allowed by/)
 })
 
+it('names the model of a Mac when it could not be started, and says that an answer of it stayed here', async () => {
+  vi.mocked(api.sent).mockResolvedValue(page([entry('2', { name: 'apple-intelligence', place: { at: 'here' }, status: 'unsent' }), entry('1', { name: 'apple-intelligence', place: { at: 'here' } })]))
+  render(<SentView models={[...models, { id: 'apple-intelligence', name: 'Apple Intelligence', kind: 'local', available: true, note: '' }]} privacy={DEFAULT_SOLUM_SETTINGS.privacy} openSettings={openSettings}/>)
+  await waitFor(() => expect(items()).toHaveLength(2))
+  expect(items()[0]!.textContent).toContain('Nothing was sent, because Apple Intelligence could not be started or reached')
+  expect(items()[1]!.textContent).toMatch(/Stayed on this computer/)
+})
+
 it('claims that something has left only when there was an answer',async () => {
   vi.mocked(api.sent).mockResolvedValue(page([entry('3', { status: 'unsent', hasText: true }), entry('2', { status: 'error', hasText: true }), entry('1', { status: 'stopped', place: { at: 'host', name: 'studio.local' } })]))
   view({ keepSentText: true }); await waitFor(() => expect(items()).toHaveLength(3))

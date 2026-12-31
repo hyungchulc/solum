@@ -17,7 +17,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -1599,7 +1599,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
-  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!needsNoAccount(chosen)&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
     ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
@@ -1631,7 +1631,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Where a model elsewhere can judge the message, that one decides about a note. Otherwise only a request in plain form is one.
   const own=directReply&&conversationId&&!ctx.recoveryOnly?noteAsked(message):undefined;
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
-  const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||chosen.startsWith("ollama/")?ownNote(LOCAL_MODEL):undefined;
+  const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
@@ -2389,7 +2389,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   });
   if (conversation && !take && !canonicalToken) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
-  if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
+  if (!onDevice && modelUsed !== LOCAL_MODEL && !needsNoAccount(modelUsed)) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
   // The number of the answer just written, for a rating of it. Nothing else can have come into the chat in between.

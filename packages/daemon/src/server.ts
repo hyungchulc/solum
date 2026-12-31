@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync, useAppleModel } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -122,6 +122,8 @@ try {
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
+  // The same program also asks Apple's model.
+  useAppleModel(speechHelper);
   // Expand known version-manager folders only for authenticated managed launch.
   // The app gives a short PATH, without what a version manager such as nvm adds in a terminal. Models, tools and `forest` are searched there.
   if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());

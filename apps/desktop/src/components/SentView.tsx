@@ -3,6 +3,7 @@ import type { Bootstrap, SentEntry, SentFilter } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { useApi } from '../workspace'
 import { saveFile } from '../desktopFiles'
 import { HiddenKinds } from './PrivateModeTry'
@@ -52,7 +53,7 @@ function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap[
     <div className="routing-feed-header"><span className="usage-provenance">{t(USES[entry.usedFor])}</span><strong className="break-all">{countedName(models, entry.name, t)}</strong>
       <StatusPill tone={OUTCOMES[entry.status].tone}>{t(OUTCOMES[entry.status].label)}</StatusPill>
       <time dateTime={entry.at}>{dateOf(entry.at).toLocaleString(intlLocale(locale))}</time></div>
-    <p><strong>{entry.status === 'unsent' ? t('Nothing was sent, because {name} could not be started or reached', { name: 'name' in place ? place.name : 'Ollama' })
+    <p><strong>{entry.status === 'unsent' ? t('Nothing was sent, because {name} could not be started or reached', { name: 'name' in place ? place.name : entry.name === APPLE_MODEL ? countedName(models, entry.name, t) : 'Ollama' })
       : t((entry.status === 'ok' ? placeKey : unsureKey)[place.at], { name: 'name' in place ? place.name : '' })}</strong></p>
     {/* Names are what the user has called things, so they stand apart from the words of the app. */}
     <ul className="sent-parts">{parts.map(({ kind, count, names, kinds }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}{kinds && <>: <HiddenKinds kinds={kinds}/></>}</li>)}</ul>

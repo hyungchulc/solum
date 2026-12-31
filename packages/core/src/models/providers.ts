@@ -23,6 +23,8 @@ import {cachedGrok,grokIdentity,probeGrok,type GrokIdentity} from "./grokCompati
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
 import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
+import { APPLE_NAME, appleModels, runApple } from "./appleModel.js";
+import { APPLE_MODEL } from "./modelsHere.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -978,7 +980,7 @@ export const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
-  runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  modelId === APPLE_MODEL || runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /**
  * Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. What keeps a history is the program, so it
@@ -1031,10 +1033,11 @@ export async function askModel(
     modelId=exact.provider;
   }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const runner = runnerOf(modelId), cli = runner?.cli;
-  if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  const apple = modelId === APPLE_MODEL;
+  if (!cli && !apple && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");
-  const name = cli?.name ?? "Ollama";
+  const name = cli?.name ?? (apple ? APPLE_NAME : "Ollama");
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = AbortSignal.any([timeout, ...(signal ? [signal] : []), ...(start ? [start.signal] : [])]);
   let refused: { error: unknown } | undefined, out = false;
@@ -1046,6 +1049,7 @@ export async function askModel(
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     const answer = runner
       ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, account, live)
+      : apple ? await runApple(request, combined, check, live)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly, live);
     // Who has stopped it gets no answer any more, also not one that was complete by then.
     if (signal?.aborted || start?.signal.aborted) throw Object.assign(new Error("It was stopped."), { usage: answer.usage, limits: answer.limits });
@@ -1073,7 +1077,7 @@ export async function askModel(
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
     if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);
-    return cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
+    return cli || apple ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
   }
 }
 
@@ -1084,6 +1088,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   const cli = runnerOf(modelId)?.cli, api = apiChoice(modelId);
   if (api) return { at: "provider", name: API_VENDORS[api.vendor].name };
   if (cli) return { at: "provider", name: accountPlace(account, cli.name) };
+  if (modelId === APPLE_MODEL) return { at: "here" };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
     const url = ollamaUrl("/api/tags");
@@ -1285,6 +1290,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
       note: "Offline workspace tools; no language model." },
     ...(await Promise.all(clis)),
     ...(await openCodeModels()),
-    ...(includeOllama ? await ollamaModels() : []),
+    // Apple's last, because it is the smallest.
+    ...(includeOllama ? [...await ollamaModels(), ...await appleModels()] : []),
   ];
 }

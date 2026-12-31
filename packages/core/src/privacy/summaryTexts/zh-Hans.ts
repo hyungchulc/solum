@@ -47,6 +47,7 @@ export const zhHans: SummaryTexts = {
   "leaves.provider.grok": provider("Grok 以命令的方式运行"),
   "leaves.provider.agy": provider("Gemini 以 agy 命令的方式运行"),
   "leaves.ollama.local": "Ollama 在这台电脑上运行模型。发给它们的请求留在这里。",
+  "leaves.apple": "Apple 智能在这台 Mac 上回答。发给它的请求留在这里。",
   "leaves.ollama.other": "Ollama 设置为在另一台电脑上运行，所以你发给它的内容会离开这台电脑。",
   "leaves.ollama.cloud": "Ollama 正在 Ollama 的服务器上运行模型，所以你发给它们的内容会离开这台电脑。",
   "leaves.mcp-server.on": "Solum 自己的 MCP 服务器已开启：这台电脑上能连到它的智能体程序可以向 Solum 索取记录和记忆，并请求执行关卡允许的操作。它们得到的内容之后可能离开这台电脑。",

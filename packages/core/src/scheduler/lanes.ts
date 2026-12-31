@@ -2,6 +2,7 @@ import { totalmem } from "node:os";
 import type { OneDb } from "../db/oneDb.js";
 import type { LiveWait } from "../activity/liveActivity.js";
 import { planQueue, type QueueTaskState } from "./queuePlan.js";
+import { needsNoAccount } from "../models/modelsHere.js";
 import { STEPS, type PipelineStep, type StepKind } from "./steps.js";
 import type { StepState } from "./pipeline.js";
 
@@ -48,7 +49,7 @@ export const programsAtOnce = (memory = totalmem()): number => (memory < 12 * GI
 const NIGHT_PROGRAMS = 2;
 
 const asksModel = (kind: string) => Object.hasOwn(STEPS, kind) && STEPS[kind as StepKind].model !== "none";
-const isLocal = ({ prompt }: PipelineStep) => !!prompt && (prompt.onDevice || prompt.modelId === "ollama" || prompt.modelId.startsWith("ollama/"));
+const isLocal = ({ prompt }: PipelineStep) => !!prompt && (prompt.onDevice || needsNoAccount(prompt.modelId));
 const has = ({ sqlite }: OneDb, table: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
 
 /** Steps of jobs that have a model at work now, in this process or another. */

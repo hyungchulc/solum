@@ -47,6 +47,7 @@ export const es: SummaryTexts = {
   "leaves.provider.grok": provider("Grok se ejecuta como un comando"),
   "leaves.provider.agy": provider("Gemini se ejecuta como el comando agy"),
   "leaves.ollama.local": "Ollama ejecuta modelos en este equipo. Lo que les pides se queda aquí.",
+  "leaves.apple": "Apple Intelligence responde en este Mac. Lo que le pides se queda aquí.",
   "leaves.ollama.other": "Ollama está configurado para ejecutarse en otro equipo, así que lo que le envías sale de este equipo.",
   "leaves.ollama.cloud": "Ollama ejecuta modelos en los servidores de Ollama, así que lo que les envías sale de este equipo.",
   "leaves.mcp-server.on": "El servidor MCP propio de Solum está activado: los programas de agentes que puedan llegar a él en este equipo pueden pedir a Solum registros, memoria y las acciones que permite el control de ejecución. Lo que reciben puede salir después de este equipo.",

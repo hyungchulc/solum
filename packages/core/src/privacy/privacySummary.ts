@@ -141,6 +141,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "Ollama는 이 컴퓨터에서 모델을 실행합니다. 그 모델로 보내는 요청은 이 컴퓨터에 머뭅니다.",
     ja: "Ollama はこのコンピューターでモデルを動かします。そこへのリクエストはここに留まります。",
   },
+  "leaves.apple": {
+    en: "Apple Intelligence answers on this Mac. Requests to it stay here.",
+    ko: "Apple Intelligence는 이 Mac에서 답합니다. 거기로 보내는 요청은 이 Mac에 머뭅니다.",
+    ja: "Apple Intelligence はこの Mac の中で答えます。そこへのリクエストはここに留まります。",
+  },
   "leaves.ollama.other": {
     en: "Ollama is set to run on another computer, so what you send to it leaves this computer.",
     ko: "Ollama가 다른 컴퓨터에서 실행되도록 설정되어 있어, 보내는 내용이 이 컴퓨터를 나갑니다.",
@@ -386,6 +391,8 @@ export interface PrivacySummaryInput {
   models: {
     providers: readonly { id: string; available: boolean; usedLast30Days: number }[];
     ollama: "absent" | "this-computer" | "another-computer" | "ollama-cloud";
+    /** The model of macOS can answer here. */
+    apple?: boolean;
   };
   /** MCP tool servers that the user added and switched on, which Solum may call. Solum's own MCP server, which agents ask, is `settings.connections.mcpServerEnabled`. */
   mcp: {
@@ -471,6 +478,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   if (ollama === "this-computer") add({ id: "can-leave.ollama", group: "can-leave", tag: "local", key: "leaves.ollama.local", screen: "models" });
   else if (ollama === "another-computer") add({ id: "can-leave.ollama", group: "can-leave", tag: "leaves", key: "leaves.ollama.other", screen: "models" });
   else if (ollama === "ollama-cloud") add({ id: "can-leave.ollama", group: "can-leave", tag: "leaves", key: "leaves.ollama.cloud", screen: "models" });
+  if (input.models.apple === true) add({ id: "can-leave.apple", group: "can-leave", tag: "local", key: "leaves.apple", screen: "models" });
   // Two separate switches: Solum's own MCP server, which agents ask (connections.mcpServerEnabled), and the MCP tool
   // servers the user added, which Solum may call (the mcp_servers table, with no settings path).
   const mcpServerOn = settings.connections.mcpServerEnabled === true;

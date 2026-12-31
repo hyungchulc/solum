@@ -52,4 +52,6 @@ export * from "./chatMemory.js";
 export * from "./chatRecords.js";
 export * from "./homeContinuity.js";
 export * from "./modelWindow.js";
+export * from "./modelsHere.js";
+export * from "./appleModel.js";
 export * from "./questionDates.js";
