@@ -137,6 +137,38 @@ it("proposes the job that the user asks for, saves it only with a yes to exactly
   expect(await runs(id)).toHaveLength(2);
 });
 
+it("proposes a job that waits for something and ends by itself, runs it once for that, also over a restart, and leaves the chat to the user", async () => {
+  put("plan", { tool: "plan_job", title: "회의 정리", prompt: "회의에서 할 일을 정리한다.", event: "event-ended", about: "주간", everyMinutes: 30, reads: [], result: ["note", "chat"], until: "2027-01-31", runs: 5, stopWhen: "프로젝트가 끝나면" });
+  const proposal = proposed(await say("주간 회의가 끝날 때마다 할 일을 정리해서 텔레그램으로 보내줘. 프로젝트가 끝나면 그만."));
+  expect(proposal).toEqual({ id: expect.any(String), pickChat: true, job: {
+    name: "회의 정리", prompt: "회의에서 할 일을 정리한다.", modelId: "claude", onDevice: false, schedule: "@event-ended", timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: false },
+    event: { about: "주간", everyMinutes: 30 }, stop: { until: "2027-01-31", runs: 5, when: "프로젝트가 끝나면" },
+  } });
+  const only = (result: string[]) => put("plan", { tool: "plan_job", title: "x", prompt: "x", event: "task-due", reads: [], result });
+  only(["chat"]);
+  expect(proposed(await say("Tell me on Telegram when a task is due"))).toMatchObject({ pickChat: true, job: { schedule: "@task-due", event: { about: "", everyMinutes: 15 }, result: { note: false, notice: false } } });
+  // Not in this program, which has no Tasks.
+  only(["task"]);
+  expect(proposed(await say("Put down a Task when a task is due"))).toBeUndefined();
+  put("plan", { tool: "plan_job", title: "x", prompt: "x", event: "mail-arrived", reads: [], result: ["note"] });
+  expect(proposed(await say("When a mail comes, tell me"))).toBeUndefined();
+
+  const { data: { preview } } = await call("POST", "/api/scheduler/own/preview", { job: proposal.job });
+  const { data: { job: { id } } } = await call("POST", "/api/scheduler/own", { job: proposal.job, yes: preview.yes, proposalId: proposal.id });
+  for (const title of ["주간 회의", "치과"]) await call("POST", "/api/records", { type: "event", title, startAt: "2026-12-30T11:00:00+09:00", endAt: "2026-12-30T12:00:00+09:00" });
+  await end("SIGKILL");
+  clock("2026-12-30T12:10:00");
+  await start();
+  await vi.waitFor(async () => expect(await runs(id)).toHaveLength(1), { timeout: 15_000, interval: 100 });
+  expect((await runs(id))[0]).toMatchObject({ status: "ok", summary: expect.stringMatching(/^Started by 주간 회의\.\n/) });
+  await end("SIGKILL");
+  clock("2026-12-30T13:00:00");
+  await start();
+  await new Promise((done) => setTimeout(done, 500));
+  expect(await runs(id)).toHaveLength(1);
+  expect((await call("GET", "/api/scheduler/own")).data.jobs).toMatchObject([{ id, answers: 1 }]);
+});
+
 it("proposes nothing for an ordinary message, a reply that does not fit, or while proposals are off", async () => {
   expect(proposed(await say("ORDINARY question"))).toBeUndefined();
   for (const plan of [

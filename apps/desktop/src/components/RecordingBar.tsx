@@ -2,7 +2,8 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { Pause, Play, Square } from 'lucide-react'
 import { clockOf } from '../../../../packages/core/src/meetings/transcript'
 import { useI18n } from '../i18n'
-import { recorder, RecorderProblem } from '../recorder'
+import { useComputer } from '../computer'
+import { problemOn, recorder, RecorderProblem } from '../recorder'
 import { errorMessage } from './ui'
 
 export const useRecorder = () => useSyncExternalStore(recorder.watch, recorder.get)
@@ -36,9 +37,9 @@ export function RecordingBar() {
 
 /** Why there is no recording, or none any more. It stays until it is closed, because nobody may have looked when it happened. */
 export function RecordingProblem() {
-  const { t } = useI18n()
+  const { t } = useI18n(), { system } = useComputer()
   const { step, problem, lostMs, gapMs } = useRecorder()
-  const words = [problem && (problem instanceof RecorderProblem ? t(problem.key) : errorMessage(problem)), problem && lostMs && t('The last {time} may be missing.', { time: clockOf(lostMs) }),
+  const words = [problem && (problem instanceof RecorderProblem ? t(problemOn(system, problem.key)) : errorMessage(problem)), problem && lostMs && t('The last {time} may be missing.', { time: clockOf(lostMs) }),
     step === 'off' && gapMs && t('The microphone gave nothing for {time}, such as while the computer slept. That time is not in the recording.', { time: clockOf(gapMs) })].filter(Boolean)
   if (!words.length) return null
   return <div className="refresh-error" role="alert"><span>{words.join(' ')}</span>

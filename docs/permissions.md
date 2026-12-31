@@ -223,7 +223,9 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   nothing. `authorize` reads the database on every call — there is no cache — so a revoke refuses the very next read,
   and `guardedRead` checks again after a read that was already waiting and discards its result when the grant ended
   meanwhile.
-- **Scope** is `all`, a list of `folders` (relative to the Memory Forest) or a list of `tags`. A folder covers itself and
+- **Scope** is `all`, a list of `folders` (relative to the Memory Forest), of `tags` or of `layers` (`xltm`, `ltm`, `mtm`, `stm`,
+  `daily`, `wiki`). The layer of a page comes from its path in the memory that is in use (`layerOfPath`); a page without a
+  known layer is in none. A folder covers itself and
   everything under it, never a sibling with the same text prefix. Paths and tags are compared in NFC and without case,
   so Korean names written in NFD match the same name in NFC, and on macOS/Windows a different case cannot leave the
   scope. Every path is checked before a grant is considered: no traversal (`.` / `..`, also percent-encoded), no
@@ -255,13 +257,18 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   so the agent can ask once more). A revoked or expired grant cannot be switched back on (409) and needs a new explicit
   yes. Each of these changes needs the header `X-Solum-Request: 1`, and in the packaged app also the credential of the
   start and the exact workspace ([security](security.md#which-agent-may-read-the-memory)). The list marks inbox agents
-  with `viaInbox`, and reading it creates no table. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
-  content. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
+  with `viaInbox` and agents on this computer with `onThisComputer`, and reading it creates no table. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
+  content. `enable` takes `seen`, the `updatedAt` of the row that the user has looked at, and refuses (409) when it was changed
+  since. The card sends it, so that a switch never opens another scope than the one shown. `GET /api/forest-grants/choices`
+  lists the folders, tags and layers of the memory now, up to 200 each, for the form alone. A connected Agent Memory Forest
+  gives out no list, so only its layers are offered there. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
 - **MCP read path** (`packages/daemon/src/forestAccess.ts`, wired in `mcp.ts` and `mcpListen.ts`). Every request to
   `memory_read`, `memory_search`, `memory_timeline`, `resources/list`, `resources/read` and `subscriptions/listen`
   asks `openForestGate` (then `accessState`) for the agent the request names itself as: `clientInfo.name` in `_meta`
   (2026-07-28, per request), the `clientInfo` of its stdio connection, or — for the three memory tools — the `agent`
-  argument when a legacy HTTP client sends no `clientInfo`. A request with no name is refused (and nobody is asked for
+  argument when a legacy HTTP client sends no `clientInfo`. An agent on this computer that the user has let in
+  ([security](security.md#agents-on-this-computer)) is known by its key instead: its id is the one of the grant, and
+  nothing that it says about itself counts. A request with no name is refused (and nobody is asked for
   "unnamed"). The settings switches for agents (`mcpServerEnabled`, `mcpHttpEnabled`) are checked first as before.
   - **Closed by default.** With no grant, or after its grant expired, the call is refused with `-32001` and
     `requestPrompt` asks the user once (the prompt is listed by `GET /api/forest-grants`). A switched-off or revoked

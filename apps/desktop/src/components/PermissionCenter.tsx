@@ -11,6 +11,7 @@ import { AGENT_WAYS, agentWords } from './AgentAsks'
 import { RIGHTS } from './PairedDevices'
 import { orderedName } from '../modelChoice'
 import { useComputer } from '../computer'
+import { usesManagedDaemon } from '../daemonConnection'
 import { Disclosure, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 
 /** Of this window and this computer. solumd knows nothing of them, so they are switched off here. */
@@ -23,7 +24,7 @@ const TITLES: Partial<Record<Kind, MessageKey>> = {
   capture: 'Capture of the screen', backup: 'Scheduled backups', sync: 'Sync between your devices', notices: 'System notifications', speech: 'Speech recognition',
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
-  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']], ['Programs that answer in the chat', ['cli']],
+  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'local-agent', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']], ['Programs that answer in the chat', ['cli']],
   ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
@@ -41,12 +42,12 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   'app-plugin': 'What it is doing is stopped. What it has stored stays until you remove it in Connections.',
   forest: 'It gets no more chats. What it has stays there.', cli: 'It is in Manual again, so it can only write answers. What is running with it is stopped.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
   'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.',
-  rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
+  rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'local-agent': 'It is refused from its next request on, and its permission for the memory ends. Its settings still name Solum until you take that out in Connections.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
   devices: 'No device comes in any more. Those that are paired stay so, and get in again only when you let devices in again.', device: 'It is cut off at once. To come in again, it has to be paired anew.',
 }
 
 /** Where one would not expect what follows from a single press. */
-const TOLD: readonly Kind[] = ['cli', 'folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'inbox-agent', 'devices', 'device']
+const TOLD: readonly Kind[] = ['cli', 'folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'local-agent', 'inbox-agent', 'devices', 'device']
 /** A refusal allows nothing, so it is not in what is taken back at once. */
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
@@ -66,7 +67,8 @@ function useTexts(data: ViewProps['data']) {
         ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
       case 'agents': return [t('An agent that is connected over MCP can read records, the timeline, meetings, usage and settings. Memory pages need your yes for each agent, under “Memory Forest access”.')]
       case 'agents-write': return [t('Such an agent can also ask to add a record, run a job of Solum or change how Solum looks. Each change waits for your yes.')]
-      case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
+      case 'agents-http': return [t(usesManagedDaemon() ? 'In this app, no other program gets anything at this address. Agents on this computer come in by the program that you add in Connections, each with its own key.' : 'Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
+      case 'local-agent': return [t(item.level === 'off' ? 'Access for agents is off. Its key counts again when that is on.' : 'An agent on this computer with a key of its own. It can read what is listed for agents over MCP. Memory pages it gets only after your yes under “Memory Forest access”.')]
       case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
       case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. Memory pages it gets only after your yes under “Memory Forest access”.')]
       case 'devices': return [t('Devices that you have paired can come in on a port of their own. There is only what they are allowed.')]
