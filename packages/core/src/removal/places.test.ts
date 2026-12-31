@@ -628,7 +628,10 @@ describe("what this list goes by", () => {
       // An update of the app on a Mac: `.Solum-new` and `.Solum-before` beside the app, which findPlaces lists, and `updates/install.json` in the workspace. It reads the head of the database, and the list of the new app.
       "fs,", "fs::{DirBuilderExt, OpenOptionsExt}", "fs::read_to_string", "fs::symlink_metadata", "fs::DirBuilder", "fs::read_dir", "fs::OpenOptions", "fs::symlink_metadata", "fs::remove_dir_all", "fs::remove_file", "fs::rename", "fs::OpenOptions", "fs::OpenOptions", "fs::rename", "fs::remove_file", "fs::File",
       // Test fixtures, an app and a workspace of their own in the temporary folder.
-      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all", "fs::write", "fs::read_dir", "fs::write", "fs::create_dir_all", "fs::write", "fs::write", "fs::write", "fs::write", "fs::symlink", "fs::symlink", "fs::rename", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all", "fs::write",
+      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all", "fs::write", "fs::read_dir", "fs::write", "fs::create_dir_all", "fs::write", "fs::write", "fs::write", "fs::write", "fs::symlink", "fs::symlink", "fs::rename", "fs::remove_dir_all", "fs::create_dir_all",
+      // What another program could do to the new app while it waits.
+      "fs::read_to_string", "fs::write", "fs::write", "fs::rename", "fs::symlink", "fs::remove_dir_all", "fs::read",
+      "fs::write", "fs::remove_dir_all", "fs::write",
     ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
