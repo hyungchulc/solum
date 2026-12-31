@@ -220,6 +220,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleLocation.connection",
   // That Solum may record the screen: a yes for this workspace on this disk.
   "capture.consent",
+  // A yes to anonymous telemetry counts only in the workspace where it was given (#170); an export leaves it behind.
+  "telemetry.consent",
   // Where Home may look among what is connected on this computer: the same.
   "homeLooks.allowed",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.

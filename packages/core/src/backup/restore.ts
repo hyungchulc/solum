@@ -40,6 +40,8 @@ import { restoreRights, rightsIn } from "../team/restore.js";
 import { APPLE_CONTACTS_KEY } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY } from "../connectors/appleMail.js";
 import { CAPTURE_CONSENT_KEY } from "../capture/captureConsent.js";
+import { TELEMETRY_CONSENT_KEY } from "../telemetry/consent.js";
+import { purgeTelemetryFiles } from "../telemetry/store.js";
 import { APPLE_LOCATION_KEY } from "../connectors/appleLocation.js";
 import { HOME_LOOKS_KEY } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
@@ -629,7 +631,9 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // Nothing of Apple Notes is read again before the user has connected it and chosen folders, nobody is looked up in Apple Contacts
     // and no mail in Apple Mail, no model can ask where the user is, Home looks in nothing that is connected, and the screen is not recorded.
-    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY, HOME_LOOKS_KEY, CAPTURE_CONSENT_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY, HOME_LOOKS_KEY, CAPTURE_CONSENT_KEY, TELEMETRY_CONSENT_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    // The telemetry install ID, local crash summaries and send history are of the workspace before the restore.
+    purgeTelemetryFiles(workspaceDir);
     // Automatic meeting completion needs a fresh local opt-in after every restore.
     // Explicit Off is essential now that a new workspace defaults to local completion.
     sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")

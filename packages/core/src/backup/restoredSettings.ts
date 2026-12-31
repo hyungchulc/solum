@@ -211,6 +211,9 @@ export const RESTORED: {
     "appleLocation.connection": "narrower",
     // And for recording the screen.
     "capture.consent": "narrower",
+    // A yes to anonymous telemetry counts only in the workspace where it was given (#170). Restore deletes it and the
+    // telemetry files under the workspace with it.
+    "telemetry.consent": "narrower",
     // And for where Home may look among what is connected here.
     "homeLooks.allowed": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.

@@ -144,6 +144,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
 | GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
+| GET | `/api/telemetry` | — | read | — | #170 | Telemetry preview, local only (nothing is sent in this build): the consent gate, the exact allowlisted field list (`schema`), the next payload while opted in (else `null`), the last payload and send history. Creates no file |
+| PUT | `/api/telemetry/consent` | yes | write | — | #170 | Saves or revokes the explicit local telemetry consent `{ share, crash, termsVersion }` (`telemetry.consent` + `privacy.telemetryShare`); revoking deletes the install ID, crash summaries and send history. Nothing is sent |
+| POST | `/api/telemetry/install-id/reset` | yes | write | — | #170 | Replaces the random install ID while consent is on; does nothing while it is off. Nothing is sent |
 | GET | `/api/settings` | — | read | — | — | `{ settings }` |
 | PATCH | `/api/settings` | — | write | — | — | Changes settings (typed patch) |
 | POST | `/api/settings/reset` | — | write | — | — | Restores default settings |
@@ -172,6 +175,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/recovery/stop` | — | write | — | — | The app shows the last stop (`as: "told"`), or the user has closed it (`as: "closed"`) |
 | POST | `/api/recovery/errors` | yes | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); no workspace needed, and not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
+
+The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TELEMETRY_ROUTES` spread in `app.ts` rather than literal `route(...)` lines, so the grep count above does not include them. They are local preview and local consent only: this build has no telemetry sender (transport is #134, server #172).
 
 ### 3.2 Records, capture, search & timeline (69)
 
