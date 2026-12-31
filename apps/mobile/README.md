@@ -26,7 +26,7 @@ It speaks the languages of Solum and takes the one of the phone.
 ## What stays on the phone
 
 - The **token** is where the system keeps passwords, for this one phone only. It is in no backup and does not come along to a new phone, so that two phones are never one device.
-- The **notes, photos, questions and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. The notes, photos and questions stay until they are on the computer or you delete them.
+- The **notes, photos, questions, changes and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. So do the **records** that you have opened, and what is half written about one. The notes, photos, questions and changes of records stay until they are on the computer or you delete them.
 - After a move to a new phone, or after pairing anew, a note that was sent without an answer may be on the computer already. The app says so and asks.
 - Nothing goes to Expo or to Solum's makers. No text, title or token is written to a log, and a test checks it.
 
