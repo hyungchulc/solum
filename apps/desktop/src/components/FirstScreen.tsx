@@ -1,24 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
-import { CalendarDays } from 'lucide-react'
-import { DASHBOARD_CARD_DEFAULT_SPANS, withWidgetCards, type DashboardCard, type DashboardCardKind } from '../../../../packages/core/src/settings/dashboardLayout'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { CalendarDays, MoreHorizontal, Plus, Undo2, X } from 'lucide-react'
+import { DASHBOARD_CARD_DEFAULT_SPANS, moveDashboardCard, orderedDashboardCards, setDashboardCardHidden, setDashboardCardSpan, withWidgetCards, type DashboardCard, type DashboardCardKind, type DashboardLayout, type DashboardWidth } from '../../../../packages/core/src/settings/dashboardLayout'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
-import type { Bootstrap, Notice, OneDbRecord } from '../api'
-import { useFirstScreenLayout } from '../firstScreenLayout'
+import type { Bootstrap, Notice, OneDbRecord, SavedWidget } from '../api'
+import { isFirstArrangement, useFirstScreenLayout } from '../firstScreenLayout'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
 import { useWidgets } from '../widgets'
 import { useApi } from '../workspace'
-import { CompactUsage } from './CompactUsage'
 import { DashboardPicker } from './Dashboard'
-import { FirstScreenEditor } from './FirstScreenEditor'
+import { FirstScreenUsage } from './FirstScreenUsage'
 import { LiveActivity, type LiveActivityData } from './LiveActivity'
 import { MorningBrief } from './MorningBrief'
 import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
-import { dateOf, shortDate, StatusDot } from './ui'
+import { dateOf, errorMessage, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
+import { AddWidget, WidgetForm } from './WidgetForms'
 
 const names = {
   'live-activity': 'What Solum is doing', 'today-calendar': 'Today', 'onedb-board': 'Tasks', notifications: 'Notices', notes: 'Latest notes', connections: 'Connections', usage: 'Usage', widget: 'Widget',
@@ -30,6 +29,9 @@ type Place = NoticePage | 'One DB' | 'Connections'
 const LOOK_MS = 60_000
 const SHOWN = 8, NOTES = 4
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
+/** The gap between cards, and the width of a narrow window where the grid has two columns (as in index.css). */
+const GAP = 14
+const NARROW_QUERY = '(max-width: 1100px)'
 
 /** The time, with every second that somebody can see it. */
 function useNow(visible: boolean) {
@@ -43,8 +45,24 @@ function useNow(visible: boolean) {
   return now
 }
 
+/** Whether the window is at the narrow two-column width. */
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW_QUERY).matches)
+  useEffect(() => {
+    const media = window.matchMedia?.(NARROW_QUERY)
+    if (!media) return
+    const look = () => setNarrow(media.matches)
+    look(); media.addEventListener?.('change', look)
+    return () => media.removeEventListener?.('change', look)
+  }, [])
+  return narrow
+}
+
 interface Entry { id: string; at?: number; end?: number; title: string; record?: OneDbRecord }
-/** What today has: events, what is due, and jobs that will run. Without a time first, then by it. */
+/**
+ * What today has: events, what is due, and the jobs of the person that will run. Jobs of Solum itself stay in the
+ * Scheduler, and are here only when one needs something (its last run failed). Without a time first, then by it.
+ */
 export function todayOf(data: Pick<Bootstrap, 'records' | 'jobs' | 'nextRuns'>, now: number, nameOf: (job: Bootstrap['jobs'][number]) => string): Entry[] {
   const day = new Date(now), entries: Entry[] = []
   for (const record of data.records) {
@@ -56,6 +74,8 @@ export function todayOf(data: Pick<Bootstrap, 'records' | 'jobs' | 'nextRuns'>, 
     entries.push({ id: record.id, title: record.title, record, ...(value.length > 10 && sameDay(start, day) && { at: start.getTime() }), ...(end && record.endAt!.length > 10 && { end: end.getTime() }) })
   }
   for (const job of data.jobs) {
+    // The person's own jobs, and any job that failed and needs something.
+    if (!(job.type === 'own' || job.type === 'custom' || job.lastStatus === 'error')) continue
     const next = job.enabled && data.nextRuns[job.id] ? Date.parse(data.nextRuns[job.id]) : NaN
     if (Number.isFinite(next) && sameDay(new Date(next), day)) entries.push({ id: 'job:' + job.id, title: nameOf(job), at: next })
   }
@@ -115,28 +135,122 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
     {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="min-w-0" dir="auto">{words(notice).title}</span></button></li>)}</ul>
 }
 
+/** One card on the first screen: its heading moves it, its menu offers every change, and its corner changes how many columns it spans. */
+function FirstScreenCard({ card, name, place, count, span, narrow, rows, editable, dragging, onDragStart, onMenu, menuOpen, onMenuClose, onMove, onShrink, onGrow, onResizeStart, onHide, widget, onEditWidget, onRemoveWidget, widgetForm, running, icon, children }: {
+  card: DashboardCard; name: string; place: number; count: number; span: number; narrow: boolean; rows?: number; editable: boolean; dragging: boolean
+  onDragStart: (event: ReactPointerEvent<HTMLElement>) => void
+  onMenu: () => void; menuOpen: boolean; onMenuClose: () => void
+  onMove: (direction: -1 | 1) => void; onShrink: () => void; onGrow: () => void
+  onResizeStart: (event: ReactPointerEvent<HTMLElement>) => void; onHide: () => void
+  widget?: SavedWidget; onEditWidget?: () => void; onRemoveWidget?: () => void; widgetForm?: ReactNode
+  running?: boolean; icon?: ReactNode; children: ReactNode
+}) {
+  const { t } = useI18n()
+  const describedBy = useId(), menuRef = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null)
+  // From the menu button to the first item, and back on Escape.
+  useEffect(() => {
+    if (!menuOpen) return
+    menuRef.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+  }, [menuOpen])
+  const closeWithFocus = () => { onMenuClose(); button.current?.focus() }
+  // A press anywhere else closes the menu.
+  useEffect(() => {
+    if (!menuOpen) return
+    const outside = (event: PointerEvent) => { if (!(event.target as Element | null)?.closest?.('.first-card-menu, .first-card-menu-button')) onMenuClose() }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [menuOpen, onMenuClose])
+  return <section data-card-id={card.id} className="card first-card" data-kind={card.kind} data-dragging={dragging || undefined} data-running={running || undefined}
+    style={{ gridColumn: `span ${span}`, ...(rows ? { gridRowEnd: `span ${rows}` } : {}) }} aria-label={name} aria-describedby={describedBy}>
+    <span id={describedBy} className="sr-only">{t('Card {name}, {place} of {count}', { name, place, count })}</span>
+    <h3 onPointerDown={editable ? onDragStart : undefined}>
+      {icon}<span className="first-card-name" dir="auto">{name}</span>
+      {editable && <button ref={button} type="button" className="icon first-card-menu-button" aria-label={t('Card options for {name}', { name })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => menuOpen ? closeWithFocus() : onMenu()}><MoreHorizontal/></button>}
+    </h3>
+    {menuOpen && <div ref={menuRef} role="menu" aria-label={t('Card options for {name}', { name })} className="first-card-menu"
+      onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeWithFocus() } }}>
+      <button type="button" role="menuitem" disabled={place === 1} aria-label={t('Move {item} up', { item: name })} onClick={() => { onMove(-1); closeWithFocus() }}>{t('Move up')}</button>
+      <button type="button" role="menuitem" disabled={place === count} aria-label={t('Move {item} down', { item: name })} onClick={() => { onMove(1); closeWithFocus() }}>{t('Move down')}</button>
+      {!narrow && <>
+        <button type="button" role="menuitem" disabled={span <= 1} onClick={() => { onShrink(); closeWithFocus() }}>{t('Smaller')}</button>
+        <button type="button" role="menuitem" disabled={span >= 4} onClick={() => { onGrow(); closeWithFocus() }}>{t('Larger')}</button>
+      </>}
+      <button type="button" role="menuitem" aria-label={t('Hide {item} on the first screen', { item: name })} onClick={onHide}>{t('Hide')}</button>
+      {widget && <>
+        <button type="button" role="menuitem" aria-label={t('Edit {item}', { item: name })} onClick={() => { onMenuClose(); onEditWidget?.() }}>{t('Edit')}</button>
+        <button type="button" role="menuitem" aria-label={t('Remove {item}', { item: name })} onClick={() => { onMenuClose(); onRemoveWidget?.() }}>{t('Remove')}</button>
+      </>}
+    </div>}
+    {widgetForm}
+    {children}
+    {editable && !narrow && <button type="button" className="icon first-card-resize" aria-label={t('Resize {item}', { item: name })} title={t('Resize {item}', { item: name })}
+      onPointerDown={onResizeStart} onKeyDown={event => {
+        if (event.key === 'ArrowLeft') { event.preventDefault(); onShrink() }
+        else if (event.key === 'ArrowRight') { event.preventDefault(); onGrow() }
+      }}><span aria-hidden="true"/></button>}
+  </section>
+}
+
+/** Where the pointer puts the card that is being moved among the cards on the screen. */
+export function droppedOrder(ids: readonly string[], id: string, x: number, y: number, boxes: readonly { id: string; left: number; top: number; right: number; bottom: number }[]): string[] | undefined {
+  if (ids.length < 2 || !ids.includes(id)) return undefined
+  let nearest: { id: string; distance: number; after: boolean } | undefined
+  for (const box of boxes) {
+    if (box.id === id) continue
+    const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2
+    const distance = Math.hypot(x - cx, y - cy)
+    const inside = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+    const after = inside ? y >= cy || (box.bottom - box.top < 40 && x >= cx) : y > cy || (y === cy && x > cx)
+    if (!nearest || distance < nearest.distance) nearest = { id: box.id, distance, after }
+  }
+  if (!nearest) return undefined
+  const rest = ids.filter(one => one !== id)
+  const at = rest.indexOf(nearest.id) + (nearest.after ? 1 : 0)
+  const next = [...rest.slice(0, at), id, ...rest.slice(at)]
+  return next.every((one, index) => one === ids[index]) ? undefined : next
+}
+
 /**
  * The first screen: what goes on now, what today has, and what waits. It only shows and leads on. Everything on it comes from what the
  * app has already, and it goes on by itself: the time each second, what runs with each look at it, and the rest within a minute.
+ * Cards are moved where they are, by their heading or their menu, resized at their corner, hidden and brought back from "Add a card".
  */
 export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, writeNote, askInChat, chat }: {
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
   open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
-  /** Opens the quick note. */
-  writeNote?: () => void
+  /** Opens the quick note. */ writeNote?: () => void
   /** Opens the chat beside this screen: with a question in its field, or for a change of this widget. */
   askInChat?: (what: { question: string } | { change: { id: string; title: string } }) => void
-  /** The button for the chat. */
-  chat: ReactNode
+  /** The button for the chat. */ chat: ReactNode
 }) {
-  const { t } = useI18n(), stored = useFirstScreenLayout()
+  const { t } = useI18n(), stored = useFirstScreenLayout(), api = useApi()
   // Whether a widget is there is known here, and where it stands and whether it is hidden in the layout.
   const { widgets, failed, look } = useWidgets(data, stored.layout?.cards.flatMap(card => card.hidden && card.widgetId ? [card.widgetId] : [])), widgetOf = (card: DashboardCard) => widgets?.find(({ id }) => id === card.widgetId)
-  const layout = useMemo(() => stored.layout && widgets ? withWidgetCards(stored.layout, widgets.map(({ id }) => id)) : stored.layout, [stored.layout, widgets]), arrangement = { ...stored, layout }
-  const shown = layout?.cards.filter(card => !card.hidden) ?? [], empty = !!layout && !shown.length
+  const layout = useMemo(() => stored.layout && widgets ? withWidgetCards(stored.layout, widgets.map(({ id }) => id)) : stored.layout, [stored.layout, widgets])
+  const narrow = useNarrow(), width: DashboardWidth = narrow ? 'narrow' : 'wide'
+  const [dragOrder, setDragOrder] = useState<string[] | undefined>(undefined), [draggingId, setDraggingId] = useState<string>()
+  const [spanPreview, setSpanPreview] = useState<{ id: string; span: number }>()
+  const [menu, setMenu] = useState<string>()
+  const [adding, setAdding] = useState(false), [changing, setChanging] = useState<string>()
+  const [confirm, setConfirm] = useState(false), [said, setSaid] = useState('')
+  const [last, setLast] = useState<{ said: string; undo?: () => Promise<unknown> }>()
+  const [working, setWorking] = useState(false), [problem, setProblem] = useState('')
+  const grid = useRef<HTMLDivElement>(null), addCard = useRef<HTMLButtonElement>(null), undoes = useRef<HTMLButtonElement>(null), focusUndo = useRef(false)
+  const [rows, setRows] = useState<Record<string, number>>({})
+  const base = layout ? orderedDashboardCards(layout, width) : []
+  const shown = useMemo(() => {
+    const visible = base.filter(card => !card.hidden)
+    if (!dragOrder) return visible
+    const byId = new Map(visible.map(card => [card.id, card]))
+    const ordered = dragOrder.flatMap(id => byId.get(id) ?? [])
+    return ordered.length === visible.length ? ordered : visible
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, width, dragOrder])
+  const hidden = base.filter(card => card.hidden)
+  const empty = !!layout && !shown.length
   const now = useNow(shown.some(({ kind }) => kind === 'today-calendar'))
-  const [arranging, setArranging] = useState(false), arrange = useRef<HTMLButtonElement>(null)
   const nameOf = (card: DashboardCard) => card.label ?? widgetOf(card)?.widget.title ?? t(names[card.kind])
+  const spanOf = (card: DashboardCard) => card.span ?? (card.kind === 'widget' ? WIDTHS[widgetOf(card)?.widget.size ?? 'medium'] : DASHBOARD_CARD_DEFAULT_SPANS[card.kind])
   // In incognito, the chat keeps nothing, so a widget is changed by hand there.
   const inChat = data.incognito?.session ? undefined : askInChat
   const latest = useRef(refresh); latest.current = refresh
@@ -148,6 +262,24 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void latest.current() }, LOOK_MS)
     return () => clearInterval(timer)
   }, [empty])
+  // A card's height spans that many one-pixel rows, so cards fill the columns from above (masonry in the grid).
+  const orderKey = shown.map(card => card.id).join(',')
+  useLayoutEffect(() => {
+    const element = grid.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const next: Record<string, number> = {}
+      for (const card of element.querySelectorAll<HTMLElement>('[data-card-id]')) {
+        const height = card.offsetHeight
+        if (height > 0 && card.dataset.cardId) next[card.dataset.cardId] = Math.max(1, Math.ceil(height + GAP))
+      }
+      setRows(old => JSON.stringify(old) === JSON.stringify(next) ? old : next)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    for (const card of element.querySelectorAll('[data-card-id]')) observer.observe(card)
+    return () => observer.disconnect()
+  }, [orderKey, layout, narrow, spanPreview])
   const notes = useMemo(() => data.records.filter(record => record.type === 'note' && record.status !== 'archived').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, NOTES), [data.records])
   const answering = data.models.filter(model => model.available && model.id !== 'solum-local' && model.kind !== 'builtin')
   const body = useCallback((card: DashboardCard): ReactNode => {
@@ -157,21 +289,199 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       case 'notifications': return <Notices data={data} open={open} go={go}/>
       case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="min-w-0" dir="auto">{note.title}</span></button></li>)}</ul> : <p className="muted">{t('No notes yet.')}</p>
       case 'connections': return <><p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p><button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></>
-      case 'usage': return <CompactUsage data={data} live={quotas} current={false} open={() => go('Usage')}/>
+      case 'usage': return <FirstScreenUsage data={data} live={quotas} open={() => go('Usage')}/>
       default: return null
     }
   }, [activity, answering, data, go, notes, open, openModelSettings, quotas, t])
-  // Its button is at the end, and what it opens is at the top, where it stays while the cards below it change.
-  const done = () => { flushSync(() => setArranging(false)); arrange.current?.focus({ preventScroll: true }) }
+  const busy = stored.status !== 'ready', editing = !!layout && (stored.status === 'ready' || stored.status === 'saving')
+  /** Saves one change and keeps the way back to what was there before it. */
+  const apply = async (next: DashboardLayout, word: string, before: DashboardLayout = layout!) => {
+    if (!layout) return false
+    setSaid(''); setProblem('')
+    const saved = await stored.save(next)
+    if (saved) { setLast({ said: word, undo: () => stored.save(before) }); setSaid(word); return true }
+    return false
+  }
+  const takeBack = async () => {
+    if (!last?.undo || working) return
+    setWorking(true); setProblem('')
+    try { if (await last.undo()) { await look(); setLast(undefined); setSaid(t('That is taken back.')) } }
+    catch (failure) { setProblem(errorMessage(failure)) }
+    finally { setWorking(false) }
+  }
+  useEffect(() => {
+    if (last?.undo && focusUndo.current) { focusUndo.current = false; undoes.current?.focus() }
+  }, [last])
+  const moveBy = (id: string, direction: -1 | 1) => {
+    if (!layout || busy) return
+    const all = orderedDashboardCards(layout, width), visible = all.filter(card => !card.hidden).map(card => card.id)
+    const from = visible.indexOf(id), to = from + direction
+    if (from < 0 || to < 0 || to >= visible.length) return
+    const at = all.findIndex(card => card.id === visible[to])
+    const card = all.find(one => one.id === id)!
+    void apply(moveDashboardCard(layout, id, at, width), t('{item} is now at place {place} of {count}.', { item: nameOf(card), place: to + 1, count: visible.length }))
+  }
+  const spanBy = (id: string, direction: -1 | 1) => {
+    if (!layout || busy || narrow) return
+    const card = layout.cards.find(one => one.id === id); if (!card) return
+    const span = Math.min(4, Math.max(1, spanOf(card) + direction))
+    if (span === spanOf(card)) return
+    void apply(setDashboardCardSpan(layout, id, span), t('{item} is now {columns} columns wide.', { item: nameOf(card), columns: span }))
+  }
+  const hideCard = (id: string) => {
+    if (!layout || busy) return
+    const card = layout.cards.find(one => one.id === id); if (!card) return
+    setMenu(undefined)
+    void apply(setDashboardCardHidden(layout, id, true), t('{item} is hidden.', { item: nameOf(card) })).then(saved => {
+      if (saved) requestAnimationFrame(() => (addCard.current ?? document.querySelector<HTMLElement>('.first-footer .btn'))?.focus())
+    })
+  }
+  const showCard = (id: string) => {
+    if (!layout || busy) return
+    const card = layout.cards.find(one => one.id === id); if (!card) return
+    void apply(setDashboardCardHidden(layout, id, false), t('{item} is shown again.', { item: nameOf(card) })).then(saved => {
+      if (saved) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card-id="${id.replace(/["\\]/g, '\\$&')}"] .first-card-menu-button`)?.focus())
+    })
+  }
+  /** Drags a card by its heading: the others make room as it moves, Esc puts it back, and nothing is saved until it is let go. */
+  function dragStart(event: ReactPointerEvent<HTMLElement>, id: string) {
+    if (!layout || busy || event.button) return
+    const from = event.target as HTMLElement
+    if (from.closest('button, a, input, select, textarea, [role="menu"]')) return
+    // A finger scrolls the page; only a mouse or trackpad moves a card.
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') return
+    const startX = event.clientX, startY = event.clientY, original = shown.map(card => card.id)
+    const stop = new AbortController(), { signal } = stop
+    let moved = false, current: string[] | undefined
+    const boxes = () => [...grid.current?.querySelectorAll<HTMLElement>('[data-card-id]') ?? []].map(element => {
+      const box = element.getBoundingClientRect()
+      return { id: element.dataset.cardId!, left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+    }).filter(box => box.right > box.left || box.bottom > box.top)
+    const release = () => { stop.abort(); setDragOrder(undefined); setDraggingId(undefined) }
+    window.addEventListener('pointermove', move => {
+      if (move.pointerId !== event.pointerId) return
+      if (!move.buttons) { release(); return }
+      if (!moved && Math.hypot(move.clientX - startX, move.clientY - startY) < 5) return
+      if (!moved) { moved = true; setDraggingId(id); setMenu(undefined) }
+      move.preventDefault()
+      const next = droppedOrder(current ?? original, id, move.clientX, move.clientY, boxes())
+      if (next) { current = next; setDragOrder(next) }
+    }, { signal })
+    window.addEventListener('pointerup', up => {
+      if (up.pointerId !== event.pointerId) return
+      const order = current
+      release()
+      if (!moved || !order) return
+      const visible = order.filter(one => one !== id)
+      const pos = order.indexOf(id)
+      const all = orderedDashboardCards(layout, width)
+      const nextId = visible[pos], prevId = visible[pos - 1]
+      const at = nextId ? all.findIndex(card => card.id === nextId) : all.findIndex(card => card.id === prevId) + 1
+      const card = all.find(one => one.id === id)
+      if (!card || at < 0) return
+      void apply(moveDashboardCard(layout, id, at, width), t('{item} is now at place {place} of {count}.', { item: nameOf(card), place: pos + 1, count: order.length }))
+    }, { signal })
+    window.addEventListener('pointercancel', gone => { if (gone.pointerId === event.pointerId) release() }, { signal })
+    window.addEventListener('blur', release, { signal })
+    // First of all, because Escape would also close something around it.
+    window.addEventListener('keydown', key => {
+      if (key.key !== 'Escape' || !moved) return
+      key.preventDefault(); key.stopImmediatePropagation(); release()
+    }, { signal, capture: true })
+  }
+  /** The corner of a card: drag it sideways to change how many of the four columns the card spans. */
+  function resizeStart(event: ReactPointerEvent<HTMLElement>, id: string, startSpan: number) {
+    if (!layout || busy || narrow || event.button) return
+    event.preventDefault(); event.stopPropagation()
+    const startX = event.clientX, gridWidth = grid.current?.clientWidth ?? 0, column = gridWidth > 0 ? (gridWidth - GAP * 3) / 4 : 100
+    const stop = new AbortController(), { signal } = stop
+    let final = startSpan
+    const release = () => { stop.abort(); setSpanPreview(undefined) }
+    window.addEventListener('pointermove', move => {
+      if (move.pointerId !== event.pointerId) return
+      if (!move.buttons) { release(); return }
+      const span = Math.min(4, Math.max(1, startSpan + Math.round((move.clientX - startX) / (column + GAP))))
+      if (span !== final) { final = span; setSpanPreview({ id, span }) }
+    }, { signal })
+    window.addEventListener('pointerup', up => {
+      if (up.pointerId !== event.pointerId) return
+      release()
+      if (final === startSpan) return
+      const card = layout.cards.find(one => one.id === id)
+      if (card) void apply(setDashboardCardSpan(layout, id, final), t('{item} is now {columns} columns wide.', { item: nameOf(card), columns: final }))
+    }, { signal })
+    window.addEventListener('pointercancel', gone => { if (gone.pointerId === event.pointerId) release() }, { signal })
+    window.addEventListener('keydown', key => { if (key.key === 'Escape') { key.preventDefault(); key.stopImmediatePropagation(); release() } }, { signal, capture: true })
+  }
+  const reset = () => {
+    if (!layout || busy) return
+    setConfirm(false); setSaid(''); setProblem('')
+    void stored.reset().then(saved => { if (saved) { setLast(undefined); setSaid(t('The first screen is as it was at first.')) } })
+  }
+  /** Changes one of the person's own widgets, and keeps the way back. */
+  const changeWidget = async (key: string, what: () => Promise<{ said: string; undo?: () => Promise<unknown> }>) => {
+    if (working) return false
+    setWorking(true); setProblem(''); setSaid('')
+    try {
+      const done = await what()
+      await look()
+      if (key === 'remove') focusUndo.current = true
+      setLast(done); setSaid(done.said); setChanging(undefined)
+      return true
+    } catch (failure) { setProblem(errorMessage(failure)); return false }
+    finally { setWorking(false) }
+  }
+  const removeWidget = (made: SavedWidget) => changeWidget('remove', async () => {
+    const { id, updatedAt, widget: { title } } = made, gone = await api.removeWidget(id, updatedAt)
+    return { said: t('“{name}” is removed.', { name: title }), undo: () => api.addWidget(gone) }
+  })
   return <div className="first-screen">
-    {arranging && <FirstScreenEditor arrangement={arrangement} nameOf={nameOf} done={done} widgets={{ all: widgets ?? [], look, ask: inChat }}/>}
-    {empty && <p className="muted">{t('Every part is hidden. Under “Arrange the first screen”, the eye shows one again.')}</p>}
-    <div className="first-grid"><MorningBrief data={data} open={open} go={go}/>{shown.map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
-      style={{ gridColumn: `span ${card.span ?? (card.kind === 'widget' ? WIDTHS[widgetOf(card)?.widget.size ?? 'medium'] : DASHBOARD_CARD_DEFAULT_SPANS[card.kind])}` }} aria-label={nameOf(card)}>
-      <h3>{card.kind === 'today-calendar' && <CalendarDays aria-hidden="true"/>}<span dir="auto">{nameOf(card)}</span></h3>
-      {card.kind === 'widget' ? <WidgetCard made={widgetOf(card)} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
-    </section>)}</div>
-    {layout && !arranging && <div className="flex justify-end mt-4"><button ref={arrange} type="button" className="btn" onClick={() => setArranging(true)}>{t('Arrange the first screen')}</button></div>}
+    {!empty && <div className="first-brief"><MorningBrief data={data} open={open} go={go}/></div>}
+    {empty && <p className="muted">{t('Every part is hidden. Choose “Add a card” to show one again.')}</p>}
+    <div ref={grid} className="first-grid" data-masonry={Object.keys(rows).length ? true : undefined}>
+      {shown.map((card, index) => {
+        const name = nameOf(card), span = spanPreview?.id === card.id ? spanPreview.span : spanOf(card), own = card.kind === 'widget' ? widgetOf(card) : undefined
+        return <FirstScreenCard key={card.id} card={card} name={name} place={index + 1} count={shown.length} span={span} narrow={narrow} rows={rows[card.id]}
+          editable={editing} dragging={draggingId === card.id} onDragStart={event => dragStart(event, card.id)}
+          onMenu={() => setMenu(card.id)} menuOpen={menu === card.id} onMenuClose={() => setMenu(undefined)}
+          onMove={direction => moveBy(card.id, direction)} onShrink={() => spanBy(card.id, -1)} onGrow={() => spanBy(card.id, 1)}
+          onResizeStart={event => resizeStart(event, card.id, span)} onHide={() => hideCard(card.id)}
+          widget={own} onEditWidget={own ? () => setChanging(changing === own.id ? undefined : own.id) : undefined} onRemoveWidget={own ? () => void removeWidget(own) : undefined}
+          widgetForm={own && changing === own.id ? <WidgetForm key={own.id + own.updatedAt} made={own} busy={working} close={() => setChanging(undefined)} ask={inChat && (() => inChat({ change: { id: own.id, title: own.widget.title } }))}
+            save={widget => changeWidget('change', async () => { const now = await api.changeWidget(own.id, { widget, seen: own.updatedAt, agreed: true }); return { said: t('“{name}” is changed.', { name: widget.title }), undo: () => api.changeWidget(own.id, { widget: own.widget, seen: now.updatedAt, agreed: true }) } })}/> : undefined}
+          running={card.kind === 'live-activity' && activity.running > 0} icon={card.kind === 'today-calendar' ? <CalendarDays aria-hidden="true"/> : undefined}>
+          {card.kind === 'widget' ? <WidgetCard made={own} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
+        </FirstScreenCard>
+      })}
+    </div>
+    {problem && <p role="alert">{problem}</p>}
+    {layout && !editing && stored.status === 'loading' && <p role="status" className="sr-only">{t('Loading…')}</p>}
+    {layout && <div className="first-footer">
+      {editing && <button ref={addCard} type="button" className="btn" aria-haspopup="dialog" aria-expanded={adding} onClick={() => { setAdding(value => !value); setChanging(undefined) }}><Plus aria-hidden="true"/>{t('Add a card')}</button>}
+      {editing && <button type="button" className="btn" disabled={confirm || isFirstArrangement(layout)} onClick={() => setConfirm(true)}>{t('Reset')}</button>}
+    </div>}
+    {confirm && <div role="group" aria-label={t('Reset')} className="card first-confirm" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setConfirm(false) } }}>
+      <p>{t('Show every part again, in the order that Solum came with?')}</p>
+      <div className="flex flex-wrap gap-2"><button type="button" className="btn primary" disabled={busy} onClick={reset}>{t('Reset')}</button><button type="button" className="btn" onClick={() => setConfirm(false)}>{t('Cancel')}</button></div>
+    </div>}
+    {adding && editing && <section className="card first-add-panel" aria-label={t('Add a card')}>
+      <div className="first-add-heading"><h3>{t('Add a card')}</h3><button type="button" className="icon" aria-label={t('Close')} title={t('Close')} onClick={() => setAdding(false)}><X/></button></div>
+      <h4>{t('Hidden cards')}</h4>
+      {hidden.length ? <ul className="first-add-list">{hidden.map(card => {
+        const name = nameOf(card)
+        return <li key={card.id}><span className="min-w-0" dir="auto">{name}</span>
+          <button type="button" className="btn" aria-label={t('Show {item} on the first screen', { item: name })} onClick={() => showCard(card.id)}>{t('Show')}</button>
+        </li>
+      })}</ul> : <p className="muted">{t('Every card is on the screen.')}</p>}
+      <AddWidget busy={working} ask={inChat && (() => inChat({ question: t('Make me a widget that shows') + ' ' }))}
+        add={widget => changeWidget('add', async () => { const { id, updatedAt } = await api.addWidget({ widget }); return { said: t('“{name}” is on the first screen.', { name: widget.title }), undo: () => api.removeWidget(id, updatedAt) } })}/>
+    </section>}
+    {stored.status === 'unverified' && <div className="space-y-2"><p role="alert" className="muted">{t('The arrangement could not be read or saved. Refresh before changing it.')}</p>
+      <button type="button" className="btn" onClick={() => void stored.reload()}>{t('Refresh')}</button></div>}
+    {(last || said) && <div className="first-status"><span role="status" className="muted">{said || last?.said}</span>
+      {last?.undo && <button ref={undoes} type="button" className="btn" disabled={working || busy} onClick={() => void takeBack()}><Undo2 aria-hidden="true"/>{t('Undo')}</button>}</div>}
     {chat}
   </div>
 }
+
+export type { SavedWidget }
