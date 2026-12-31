@@ -25,7 +25,9 @@ afterEach(async () => { await service?.close(); await speech?.close(); db.close(
 
 const folder = () => join(db.workspaceDir, SPEECH_MODELS_FOLDER);
 const put = (bytes = content, name = MODEL.file) => { mkdirSync(folder(), { recursive: true }); writeFileSync(join(folder(), name), bytes); };
-const make = (tools: Partial<LocalSpeechTools> = {}) => speech = new LocalSpeech(db, { places: [whisper.program], models: [MODEL], fetch: () => { throw new Error("No network."); }, ...tools });
+/** The temporary folder counts as that of the user, because on Windows a program is used only in there. */
+const WHERE = () => ({ platform: process.platform, home: dir, env: process.env });
+const make = (tools: Partial<LocalSpeechTools> = {}) => speech = new LocalSpeech(db, { places: [whisper.program], where: WHERE(), models: [MODEL], fetch: () => { throw new Error("No network."); }, ...tools });
 /** As the button of the window: a yes to what it shows. */
 const yes = async () => { const { program, path, digest } = await speech.setup(); if (program !== "used") await speech.use(path!, digest!); };
 /** With the program and the model there, and a yes to the program. */
@@ -333,7 +335,7 @@ describe("the routes", () => {
       expect(await (await api("speech/setup")).json()).toEqual({ setup: null });
       expect((await api("speech/models", "POST", { model: "tiny", bytes: 1 })).status).toBe(403);
       const fetched = vi.fn(async () => new Response(new Uint8Array(content)));
-      context.localSpeech = new LocalSpeech(context.db, { places: [whisper.program], models: [MODEL], fetch: fetched as never });
+      context.localSpeech = new LocalSpeech(context.db, { places: [whisper.program], where: WHERE(), models: [MODEL], fetch: fetched as never });
       context.nativeSpeech = new NativeSpeechService(context.db, new DaemonSpeechOwner(context.db, context.localSpeech, () => true));
       for (const headers of [{}, { "X-Solum-Request": "1" }, { "X-Solum-Workspace": context.workspaceKey }] as Record<string, string>[]) {
         expect((await api("speech/setup", "GET", undefined, headers)).status).toBe(403);
