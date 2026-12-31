@@ -11,7 +11,7 @@ The direct request's text is stored once as the Task body; the ledger stores a s
 ## Lifecycle
 
 - `admitted`: immutable plan and visible Task. Future execution must claim and reserve atomically from a fresh queue snapshot, recheck current policy and actual destination immediately before every call, and record pending-before-launch/receipt. Nothing in this store grants execution authority.
-- `held`: stale policy, changed Task body/title/type/status, copied/restored workspace, or uncertain receipt. No method can return it to admitted. A fresh separately authorized request must use a new ID. A generic Task properties edit cannot replace the plan. Policy is checked again on an identical replay; narrowed grants or changed revision hold the existing plan, not replace it. A future dispatcher must also check current policy without requiring a replay.
+- `held`: stale policy, changed Task body/title/type/status (while the run has not begun and is not over), copied/restored workspace, or uncertain receipt. No method can return it to admitted. A fresh separately authorized request must use a new ID. A generic Task properties edit cannot replace the plan. Policy is checked again on an identical replay; narrowed grants or changed revision hold the existing plan, not replace it. A future dispatcher must also check current policy without requiring a replay.
 - `cancelled`: terminal, preserving an uncertainty marker if present. The Task projection can be archived, but editing or restoring it does not resume work. Deleting/trashing the Task cancels its admission and clears plan payload, retaining only the minimal admission identity/digest/state tombstone to prevent replay. A restored Task gets no plan back. Copy/restore generation mismatch holds old admissions on store read/admit; the later dispatcher must settle this condition before considering any claim.
 
 The store has no automatic retry, scheduling, external cancellation guarantee or worker result aggregator. A future dispatch layer must reuse `planQueue` (#268), the durable Home policy/verified local destination (#351/#353), exact recipient and action permissions, and the existing per-attempt sent/usage receipt semantics. It must reserve aggregate capacities/budgets before launching independent workers, hold uncertain delivery, and expose run/worker state to Task and the #342 Live Activity projection. No general MCP or generic record-edit route may create execution authority.
@@ -199,6 +199,47 @@ Not there: workers of other providers, or on this computer in a plan of the chat
 of another one, a yes for more than one Task, and a request that is made up for after a
 restart. The tests use stand-in programs and no real account.
 
+### What becomes of the Task that Home made
+
+A Task that Home made out of a request in the chat is the record with `properties.taskAdmissionId` (an admission that
+is not `own_task`). Once the answer with its results is in that chat, its record is decided once
+(`HomeTaskClosures`, `packages/core/src/scheduler/homeTaskClose.ts`), in the same transaction that writes the answer
+turn and `answer_state`:
+
+- **Every worker returned a result:** the record is set to `done` through `ChangeReceipts`. Its history keeps the
+  change ("Changed · Your assistant, as you asked in the chat", status before: To do), and **Undo** takes it back.
+- **A worker did not return a result (failed, unclear, cancelled, did not run):** the record stays open and
+  `properties.taskMissing` names each missing part as `role (model): outcome`. A late receipt afterwards does not
+  decide again; the person closes the task.
+- **Stopped by the person:** as before, the admission is cancelled and the record is archived.
+- **The record is already done or archived, or the answer is no longer in the chat (the chat was cleared):** nothing
+  is changed.
+
+The decision is kept in `home_task_closures`, one row per run (`done`, `partial` or `left`). So an undo or a task
+that the person opens again stays open: Solum does not close it a second time. A task that the user wrote themselves
+(`own_task`) is never closed by a run.
+
+The closing changes the record only, never the run, and it waits while the run has not ended yet (the start is
+still `running`: a start that a restart cut off is marked `uncertain` right after the first try and the next one
+decides). A change of the record does not hold a run that is over: the trigger `task_admission_record_changed`
+holds an admitted run only while `begun = 0` and its start has not finished or become `uncertain` (the trigger is
+written again where its wording is older; a workspace without `task_api_starts` keeps the trigger without that
+check). So the Task keeps its admission after closing, and the receipt reads "Task execution finished", while an
+edit of the record during a run still holds the run with `record_changed`.
+
+While a turn of Home is being answered, the decision waits for that turn to end (the active turn is the row of
+`home_conversation`): that answer may have read the Task record, and a change now would make it refuse its answer as
+stale. `TaskAnswers` tries again every 250 ms until no turn of Home is active.
+
+The ones from before the update are decided the same way, once: at the start of solumd (and after an incognito
+session) `TaskAnswers.settle` looks for runs whose `answer_state` is `model` or `plain`, whose chat still holds the
+turn with the answer (`taskAnswer.runId`), and that have no row in `home_task_closures` yet. A run whose answer
+never reached the chat stays open. A run that Solum stopped after its workers had ended is told in the chat after
+the restart (see [After a stop of Solum](#after-a-stop-of-solum)) and is decided then: done when every worker had
+returned its result, open with what is missing otherwise. A record whose history shows that its status was changed
+(the person marked it done by hand and opened it again) is not closed by this later decision: it is left as it is
+(`left`).
+
 ### The start of a task that the user has
 
 **Start** in a One DB task (`packages/daemon/src/recordStart.ts`) leads from the choice who does it to one of the ways above. It is for
@@ -222,7 +263,8 @@ the managed app only, like every route of a Task.
 A task can have several runs, one after the other (`own_task`), and one plan that waits. A second window gets the same plan, and another
 model takes its place. Any change of the title, text, type, status or choice before the start makes it stale, as does a setting that counts.
 From the start on (`begun`) the user can go on writing in their task: the worker has what was approved. While a run or an agent is at work,
-or its end is unclear and not looked at, there is no new plan. The status of the task is never changed, also not when a run is cancelled.
+or its end is unclear and not looked at, there is no new plan. The status of a task that the user has is never
+changed, also not when a run is cancelled.
 
 An agent's task finds its record by `inbox_tasks.post_key` (`record:<record>:<the one before>`), which also makes a double press one task.
 When the record goes to the trash, what the agent has not finished is cancelled. What it answers is shown beside the record and never

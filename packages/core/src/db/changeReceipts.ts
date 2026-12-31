@@ -62,9 +62,21 @@ export class ChangeReceipts {
 
   /** Changes a record. Undefined when it is so already, and then nothing is written. `scope` is whom a change of a task that repeats is for, as in `OneDb.updateRecord`. */
   edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope?: RepeatScope): string | undefined {
+    return this.change(recordId, patch, actor, from, scope, false);
+  }
+
+  /**
+   * Changes a record as Solum's own upkeep, which may also set or remove the keys that Solum keeps for itself
+   * (`OWN_PROPERTIES`, see `ownPropertiesOf`). Only for what Solum writes itself, never for a save from outside. Undo takes it back.
+   */
+  editOwn(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope?: RepeatScope): string | undefined {
+    return this.change(recordId, patch, actor, from, scope, true);
+  }
+
+  private change(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope: RepeatScope | undefined, own: boolean): string | undefined {
     return this.db.transaction(() => {
       const last = this.last(recordId)?.id ?? 0;
-      this.db.editRecord(recordId, patch, actor, scope);
+      this.db.editRecord(recordId, patch, actor, scope, own);
       const row = this.last(recordId);
       return row && Number(row.id) > Number(last) ? this.write(recordId, randomUUID(), from, Object.keys(JSON.parse(row.before as string) as Row)) : undefined;
     });

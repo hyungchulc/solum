@@ -305,6 +305,43 @@ describe('the record form',()=>{
     expect(await move(meeting,'Time (optional)','')).toEqual({startAt:'2026-12-29',endAt:null})
     expect(await move({type:'event',startAt:'2026-12-29',endAt:'2026-12-31'},'Time (optional)','09:30')).toEqual({startAt:at(29,9)})
   })
+  it('gives an event an end that goes along with its start, over midnight too, and refuses one before it',async()=>{
+    const create=vi.spyOn(api,'create').mockResolvedValue({record:other}), update=vi.spyOn(api,'update').mockResolvedValue({record:other}), at=(day:number,hour:number,minute=0)=>new Date(2026,11,day,hour,minute).toISOString()
+    const set=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}}), ends=()=>['Ends on','Ends at'].map(label=>(screen.getByLabelText(label) as HTMLInputElement).value)
+    form(); expect(screen.queryByLabelText('Ends on')).toBeNull(); set('Title','Lunch'); set('Type','event'); set('Event date','2026-12-29'); expect(ends()).toEqual(['',''])
+    // Typed, 14:00 is 01:00 first. The end stays an hour after it.
+    set('Time (optional)','01:00'); set('Time (optional)','14:00'); expect(ends()).toEqual(['2026-12-29','15:00'])
+    // Half typed, the end was in the night.
+    set('Ends at','01:30'); expect(ends()).toEqual(['2026-12-30','01:30']); set('Ends at','16:30'); expect(ends()).toEqual(['2026-12-29','16:30'])
+    // The time is typed anew: the length is kept.
+    set('Time (optional)',''); expect(ends()).toEqual(['','']); set('Time (optional)','23:00'); expect(ends()).toEqual(['2026-12-30','01:30'])
+    set('Ends on','2026-12-28'); save('Create record'); expect(screen.getByRole('alert').textContent).toBe('The end is before the start.'); expect(create).not.toHaveBeenCalled()
+    set('Ends on','2026-12-30'); save('Create record'); await waitFor(()=>expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'event',startAt:at(29,23),endAt:at(30,1,30)})))
+    const saved=async(item:Partial<OneDbRecord>,...steps:[string,string][])=>{
+      cleanup();update.mockClear();close.mockClear();form(record('a',item));for(const [label,value] of steps) set(label,value);save();await waitFor(()=>expect(close).toHaveBeenCalledOnce());return update.mock.lastCall?.[1]
+    }
+    const call={type:'event' as const,startAt:at(29,9),endAt:at(29,10)}
+    expect(await saved(call,['Ends at','11:15'])).toEqual({endAt:at(29,11,15)})
+    expect(await saved(call,['Ends on',''])).toEqual({endAt:null})
+    expect(await saved(call,['Ends at',''])).toEqual({endAt:null})
+    expect(await saved(call,['Ends at','11:00'],['Event date','2026-12-31'])).toEqual({startAt:at(31,9),endAt:at(31,11)})
+    expect(await saved({type:'event',startAt:'2026-12-29'},['Ends on','2026-12-31'])).toEqual({endAt:'2026-12-31'})
+    expect(await saved({type:'event',startAt:'2026-12-29'},['Time (optional)','09:00'])).toEqual({startAt:at(29,9),endAt:at(29,10)})
+    // One that has no end gets none by being moved, and a task that becomes an event gets one.
+    expect(await saved({type:'event',startAt:at(29,9)},['Event date','2026-12-30'])).toEqual({startAt:at(30,9)})
+    expect(await saved({dueAt:at(29,9)},['Type','event'])).toEqual({type:'event',dueAt:null,startAt:at(29,9),endAt:at(29,10)})
+    // A year is typed digit by digit, and each digit is a date of its own.
+    const year=(label:string,day:string)=>['0002','0020','0202','2027'].map(typed=>[label,`${typed}-${day}`] as [string,string]), days={type:'event' as const,startAt:'2026-12-29',endAt:'2026-12-31'}
+    expect(await saved(days,...year('Event date','12-29'))).toEqual({startAt:'2027-12-29',endAt:'2027-12-31'})
+    expect(await saved(days,...year('Ends on','12-31'))).toEqual({endAt:'2027-12-31'})
+    expect(await saved(call,...year('Event date','12-29'))).toEqual({startAt:new Date(2027,11,29,9).toISOString(),endAt:new Date(2027,11,29,10).toISOString()})
+    expect(await saved(call,...year('Ends on','12-29'))).toEqual({endAt:new Date(2027,11,29,10).toISOString()})
+    // What the field shows is the year that was typed so far. An empty one would take the rest of the digits from the user.
+    cleanup(); form(record('a',days)); for(const [label,value] of [...year('Ends on','12-31'),...year('Event date','12-29')]) {set(label,value);expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(value)}
+    expect(ends()[0]).toBe('2028-12-30')
+    // An end that came wrong from elsewhere does not keep the user from changing the title.
+    expect(await saved({...call,endAt:at(28,9)},['Title','New'])).toEqual({title:'New'})
+  })
   it('does not let the details of a capture be changed, and makes a new record with notes and properties',async()=>{
     form(record('c',{type:'capture',properties:{appName:'Safari'}})); expect(screen.getByText('Safari')).toBeTruthy()
     expect([screen.queryByLabelText('appName'),screen.queryByLabelText('Name of a new property')]).toEqual([null,null]); cleanup()

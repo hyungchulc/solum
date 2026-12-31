@@ -290,6 +290,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "task_admissions",
   // Live claims, reservations and receipts belong to a generation-bound execution ledger, not a portable grant.
   "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy",
+  // What Solum decided about the Task record of a Task that Home made (done, or what is missing), by its run id: bookkeeping of
+  // this workspace, made again from the chat and the run receipts, and never a portable grant.
+  "home_task_closures",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
   // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).

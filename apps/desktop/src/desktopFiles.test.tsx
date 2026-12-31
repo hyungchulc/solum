@@ -41,6 +41,23 @@ it('keeps save bound to the exact workspace and sends only the dedicated native 
   await expect(saveFile(bound,'solum-sent.csv',new Blob(['old']),true)).rejects.toBeInstanceOf(WorkspaceGone)
   expect(invoke.mock.calls.length).toBe(prior)
 })
+it('saves what solumd holds by its id alone, however large it is, and only for a click in this workspace',async()=>{
+  await ready()
+  const bound=apiOf('fixture'),held={id:'12345678-1234-4234-8234-123456789abc',bytes:150*1024*1024}
+  expect(await saveFile(bound,'solum-notes-2030-01-01.zip',held,false)).toBeUndefined()
+  expect(invoke.mock.calls).toEqual([['managed_daemon_status']])
+  invoke.mockResolvedValueOnce('solum-notes-2030-01-01 2.zip')
+  expect(await saveFile(bound,'solum-notes-2030-01-01.zip',held,true)).toBe('solum-notes-2030-01-01 2.zip')
+  expect(invoke).toHaveBeenLastCalledWith('desktop_save_held',{workspace:'fixture',name:'solum-notes-2030-01-01.zip',download:held.id,language:expect.any(String)})
+  invoke.mockResolvedValueOnce(null);expect(await saveFile(bound,'solum-notes-2030-01-01.zip',held,true)).toBeUndefined()
+  // Every file that can be large is asked for in this way, and only by the packaged app.
+  const answer=(download?:object)=>({status:200,contentType:'application/json',body:JSON.stringify({download})})
+  invoke.mockResolvedValue(answer(held))
+  expect([(await bound.exportSent('json',{})).download,(await bound.exportRated([])).download,(await bound.exportNotes('w',{records:true,memory:false})).download]).toEqual([held,held,held])
+  const asked=invoke.mock.calls.filter(([name])=>name==='managed_daemon_request').map(([,{request}])=>request.path+' '+(request.body??''))
+  expect(asked[0]).toContain('hold=1');expect(asked.slice(1).every(text=>text.includes('"hold":true'))).toBe(true)
+  showWorkspace('other');await expect(saveFile(bound,'solum-notes-2030-01-01.zip',held,true)).rejects.toBeInstanceOf(WorkspaceGone)
+})
 it('does not reuse older Blob encoding across a workspace switch and bounds content before native IPC',async()=>{
   await ready()
   const bound=apiOf('fixture')
@@ -56,7 +73,7 @@ it('does not reuse older Blob encoding across a workspace switch and bounds cont
 })
 it('retains normal browser download behavior',async()=>{
   const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
-  const api={saveDesktopFile:vi.fn()}
+  const api={saveDesktopFile:vi.fn(),saveHeldFile:vi.fn()}
   expect(await saveFile(api,'solum-sent.csv',new Blob(['fixture']),false)).toBe('solum-sent.csv')
   expect(click).toHaveBeenCalledOnce();expect(api.saveDesktopFile).not.toHaveBeenCalled()
 })
