@@ -306,7 +306,7 @@ SwiftPM scratch tree is not bundled. Even `--skip-build` builds this helper.
 It is inert: staging does not invoke it, ask for speech/microphone permission
 or transcribe anything. It also asks Apple's on-device model, which is only built in
 with the SDK of macOS 26 or newer (Xcode 26): with an older one the app says that it was
-built without it. See [the native helper contract](../native/macos-speech/README.md).
+built without it. It reads single frames of the movies of Reprise, too. See [the native helper contract](../native/macos-speech/README.md).
 
 The staged runtime, daemon and speech resource trees are compared byte-for-byte with
 the regular canonical files in the resulting `.app` and with those in the

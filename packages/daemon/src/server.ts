@@ -13,6 +13,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { movieFrameReader } from "./movieFrames.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
@@ -147,6 +148,7 @@ try {
     server.off("request", starting);
     if(managed&&!ctx.recoveryOnly){
       const owner=ctx;
+      if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
       owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.

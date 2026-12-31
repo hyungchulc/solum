@@ -151,6 +151,27 @@ timestamped segments, multi-language long-recording chunking, or Reprise's
 macOS 26 SpeechAnalyzer path. Those and actual native acquisition remain
 separate #13/#14 gates; no claim of complete meeting parity.
 
+## Frames of a movie
+
+The same executable also reads single frames, so that the app has one program to
+build, sign and check instead of two. It does so only with exactly one argument,
+`movie-frames`, and shares nothing else with speech (`Sources/SolumMovieFrames`).
+Reprise keeps its old screens in movies with one frame per second, and `solumd`
+(`movieFrames.ts`) asks for the ones that an import had to leave there (#131).
+
+The request on stdin is one JSON tuple of at most 64 KiB, with at most 500 offsets
+in seconds:
+
+```json
+[1,"movieFrames","/absolute/owned.mp4",[0,1,2]]
+```
+
+The answer has one part for each offset, in their order: the length as four bytes,
+the lowest first, and a JPEG of that length. A frame that is not there, or not
+within half a second of its offset, has the length 0. What is no request gets no
+answer and exit code 1. The caller owns the movie, a private copy without
+encryption, and removes it once the program has ended.
+
 ## Apple's model
 
 The same executable also asks the on-device model of Apple Intelligence, so that

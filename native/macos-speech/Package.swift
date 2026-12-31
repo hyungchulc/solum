@@ -11,8 +11,10 @@ let package = Package(
     targets: [
         .target(name: "SolumLocalSpeech"),
         .target(name: "SolumAppleModel"),
-        .executableTarget(name: "SolumSpeechFileCommand", dependencies: ["SolumLocalSpeech", "SolumAppleModel"]),
+        .target(name: "SolumMovieFrames"),
+        .executableTarget(name: "SolumSpeechFileCommand", dependencies: ["SolumLocalSpeech", "SolumAppleModel", "SolumMovieFrames"]),
         .testTarget(name: "SolumLocalSpeechTests", dependencies: ["SolumLocalSpeech"]),
-        .testTarget(name: "SolumAppleModelTests", dependencies: ["SolumAppleModel"])
+        .testTarget(name: "SolumAppleModelTests", dependencies: ["SolumAppleModel"]),
+        .testTarget(name: "SolumMovieFramesTests", dependencies: ["SolumMovieFrames"])
     ]
 )
