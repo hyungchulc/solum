@@ -1,4 +1,4 @@
-import { buildQuickCaptureRecord, ChangeReceipts, HOME_CHANGE_TEXTS, repeatFor, type CreateRecordInput, type OneDb, type OneDbRecord, type RecordStatus, type ToolStep, type UpdateRecordInput } from "@solum/core";
+import { buildQuickCaptureRecord, ChangeReceipts, HOME_CHANGE_TEXTS, nightEnd, repeatFor, type CreateRecordInput, type OneDb, type OneDbRecord, type RecordStatus, type ToolStep, type UpdateRecordInput, usualEnd } from "@solum/core";
 import { refuse } from "./refuse.js";
 import { optRepeat, RECORD_STATUSES } from "./validate.js";
 
@@ -64,7 +64,7 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
   const unclear: Refused = { refused: "unclear" };
   if (!call || typeof call !== "object" || Array.isArray(call)) return unclear;
   const { tool, title: given, when, until, status, repeat: again, ...more } = call, title = typeof given === "string" ? wordsFrom(message, given) : undefined;
-  const from = moment(when), to = moment(until);
+  const from = moment(when), to = nightEnd(from, moment(until));
   if (Object.keys(more).length || !title || /[\r\n]/.test(title) || (when !== undefined && !from) || (until !== undefined && (!to || !from || isDay(from) !== isDay(to) || to < from))) return unclear;
   if (tool === "create_task" || tool === "create_event") {
     const draft = status === undefined ? buildQuickCaptureRecord({ text: title, type: "task" }) : null;
@@ -72,7 +72,7 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
     // Checked as the record itself would be, so what Solum cannot repeat, or has no first day, is asked again and never made as something else.
     let repeat: CreateRecordInput["repeat"];
     try { repeat = optRepeat(call, "repeat"); if (repeat) repeatFor("", from, repeat); } catch { return unclear; }
-    return { made: "create", record: tool === "create_task" ? { ...draft, type: "task", ...(from && { dueAt: from }), ...(repeat && { repeat }) } : { ...draft, type: "event", startAt: from, ...(to && { endAt: to }) } };
+    return { made: "create", record: tool === "create_task" ? { ...draft, type: "task", ...(from && { dueAt: from }), ...(repeat && { repeat }) } : { ...draft, type: "event", startAt: from, ...((to ?? usualEnd(from)) && { endAt: to ?? usualEnd(from) }) } };
   }
   if (tool !== "change_record" || again !== undefined || (status === undefined && !from) || (status !== undefined && !RECORD_STATUSES.includes(status as RecordStatus))) return unclear;
   const fits = named(db, title);
@@ -81,7 +81,7 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
     const { id, type, startAt, endAt } = record, patch: UpdateRecordInput = { ...(status !== undefined && { status: status as RecordStatus }) };
     if (from && type !== "event") patch.dueAt = from;
     if (from && type === "event") {
-      const end = to ?? (endAt && startAt ? moved(startAt, from, endAt) : undefined);
+      const end = to ?? (endAt && startAt ? moved(startAt, from, endAt) : !startAt || isDay(startAt) ? usualEnd(from) : undefined);
       // An end that would be wrong or be lost is not the user's wish.
       if (endAt && !end) return undefined;
       Object.assign(patch, { startAt: from, ...(end && { endAt: end }) });

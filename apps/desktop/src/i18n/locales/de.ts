@@ -4867,4 +4867,7 @@ export const de: LoadedTexts = {
   "It goes without a question in every message, whatever it is given and whoever gets it, when it fits what you have just written.": "Läuft bei jeder Nachricht ohne Rückfrage, egal was es bekommt und an wen es geht, wenn es zu dem passt, was du gerade geschrieben hast.",
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "Läuft bei jeder Nachricht ohne Rückfrage, aber an niemanden außer {to}, wenn es zu dem passt, was du gerade geschrieben hast. Bei allen anderen fragt es wieder.",
   "Whether a call fits the message": "Ob ein Aufruf zur Nachricht passt",
+  "Ends on": "Endet am",
+  "Ends at": "Endet um",
+  "The end is before the start.": "Das Ende liegt vor dem Beginn.",
 }

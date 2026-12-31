@@ -4867,4 +4867,7 @@ export const fr: LoadedTexts = {
   "It goes without a question in every message, whatever it is given and whoever gets it, when it fits what you have just written.": "Passe sans demander pour chaque message, quels que soient les données et le destinataire, si cela correspond à ce que vous venez d’écrire.",
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "Passe sans demander pour chaque message, mais seulement à {to}, si cela correspond à ce que vous venez d’écrire. Pour toute autre personne, votre accord est à nouveau demandé.",
   "Whether a call fits the message": "Vérifier si un appel correspond au message",
+  "Ends on": "Se termine le",
+  "Ends at": "Se termine à",
+  "The end is before the start.": "La fin est avant le début.",
 }

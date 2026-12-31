@@ -4867,4 +4867,7 @@ export const ptBR: LoadedTexts = {
   "It goes without a question in every message, whatever it is given and whoever gets it, when it fits what you have just written.": "Roda sem perguntar em cada mensagem, seja qual for o conteúdo e quem receber, quando combina com o que você acabou de escrever.",
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "Roda sem perguntar em cada mensagem, mas para ninguém além de {to}, quando combina com o que você acabou de escrever. Para qualquer outra pessoa, pergunta de novo.",
   "Whether a call fits the message": "Verificar se uma chamada combina com a mensagem",
+  "Ends on": "Termina em",
+  "Ends at": "Termina às",
+  "The end is before the start.": "O fim é anterior ao início.",
 }

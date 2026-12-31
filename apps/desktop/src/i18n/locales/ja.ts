@@ -6714,4 +6714,7 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
+  "Ends on": "終わる日",
+  "Ends at": "終わる時刻",
+  "The end is before the start.": "終わりが始まりより前になっています。",
 } satisfies Record<MessageKey, string>

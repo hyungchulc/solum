@@ -4867,4 +4867,7 @@ export const zhHans: LoadedTexts = {
   "It goes without a question in every message, whatever it is given and whoever gets it, when it fits what you have just written.": "只要符合你刚写的内容，它在每条消息中都会直接运行，不再询问，无论输入什么、谁会收到。",
   "It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.": "只要符合你刚写的内容，仅发给 {to} 的调用在每条消息中都会直接运行，不再询问。发给其他人时会再次询问。",
   "Whether a call fits the message": "检查调用是否符合消息",
+  "Ends on": "结束日期",
+  "Ends at": "结束时间",
+  "The end is before the start.": "结束早于开始。",
 }

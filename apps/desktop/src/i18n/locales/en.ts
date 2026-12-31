@@ -6712,5 +6712,8 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
+  "Ends on": "Ends on",
+  "Ends at": "Ends at",
+  "The end is before the start.": "The end is before the start.",
 } as const
 export type MessageKey = keyof typeof en
