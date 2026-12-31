@@ -199,6 +199,37 @@ Not there: workers of other providers, or on this computer in a plan of the chat
 of another one, a yes for more than one Task, and a request that is made up for after a
 restart. The tests use stand-in programs and no real account.
 
+### What becomes of the Task that Home made
+
+A Task that Home made out of a request in the chat is the record with `properties.taskAdmissionId` (an admission that
+is not `own_task`). Once the answer with its results is in that chat, its record is decided once
+(`HomeTaskClosures`, `packages/core/src/scheduler/homeTaskClose.ts`), in the same transaction that writes the answer
+turn and `answer_state`:
+
+- **Every worker returned a result:** the record is set to `done` through `ChangeReceipts`. Its history keeps the
+  change ("Changed · Your assistant, as you asked in the chat", status before: To do), and **Undo** takes it back.
+- **A worker did not return a result (failed, unclear, cancelled, did not run):** the record stays open and
+  `properties.taskMissing` names each missing part as `role (model): outcome`. A late receipt afterwards does not
+  decide again; the person closes the task.
+- **Stopped by the person:** as before, the admission is cancelled and the record is archived.
+- **The record is already done or archived, or the answer is no longer in the chat (the chat was cleared):** nothing
+  is changed.
+
+The decision is kept in `home_task_closures`, one row per run (`done`, `partial` or `left`). So an undo or a task
+that the person opens again stays open: Solum does not close it a second time. A task that the user wrote themselves
+(`own_task`) is never closed by a run.
+
+While a turn of Home is being answered, the decision waits for that turn to end (the active turn is the row of
+`home_conversation`): that answer may have read the Task record, and a change now would make it refuse its answer as
+stale. `TaskAnswers` tries again every 250 ms until no turn of Home is active.
+
+The ones from before the update are decided the same way, once: at the start of solumd (and after an incognito
+session) `TaskAnswers.settle` looks for runs whose `answer_state` is `model` or `plain`, whose chat still holds the
+turn with the answer (`taskAnswer.runId`), and that have no row in `home_task_closures` yet. A run whose answer
+never reached the chat stays open. A run that Solum stopped after its workers had ended is told in the chat after
+the restart (see [After a stop of Solum](#after-a-stop-of-solum)) and is decided then: done when every worker had
+returned its result, open with what is missing otherwise.
+
 ### The start of a task that the user has
 
 **Start** in a One DB task (`packages/daemon/src/recordStart.ts`) leads from the choice who does it to one of the ways above. It is for
@@ -222,7 +253,8 @@ the managed app only, like every route of a Task.
 A task can have several runs, one after the other (`own_task`), and one plan that waits. A second window gets the same plan, and another
 model takes its place. Any change of the title, text, type, status or choice before the start makes it stale, as does a setting that counts.
 From the start on (`begun`) the user can go on writing in their task: the worker has what was approved. While a run or an agent is at work,
-or its end is unclear and not looked at, there is no new plan. The status of the task is never changed, also not when a run is cancelled.
+or its end is unclear and not looked at, there is no new plan. The status of a task that the user has is never
+changed, also not when a run is cancelled.
 
 An agent's task finds its record by `inbox_tasks.post_key` (`record:<record>:<the one before>`), which also makes a double press one task.
 When the record goes to the trash, what the agent has not finished is cancelled. What it answers is shown beside the record and never

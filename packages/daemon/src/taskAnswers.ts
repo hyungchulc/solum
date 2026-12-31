@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  Conversations, TaskWorkerNotSent, appLanguage, askTaskAnswer, forTask, isPrivateTask, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
+  Conversations, HomeTaskClosures, TaskWorkerNotSent, appLanguage, askTaskAnswer, forTask, isPrivateTask, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
   type AssistantReply, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskOutcome, type OneDb,
 } from "@solum/core";
 import { countTurnOfSolum } from "./homeConversation.js";
@@ -19,6 +19,8 @@ export interface TaskAnswerHost {
 const PLAIN_CHARS = 2_000;
 /** No run can take that long, so its owner is gone, whoever has its process number now. */
 const LONGEST_MS = 12 * 3_600_000;
+/** How often the Task records whose decision waited for a turn of Home are looked at again. */
+const RETRY_MS = 250;
 const owners = new Set<string>();
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
@@ -32,8 +34,11 @@ function alive(pid: number): boolean {
 export class TaskAnswers {
   private readonly owner = `${process.pid}:${randomUUID()}`;
   private readonly open = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private readonly closures: HomeTaskClosures;
+  private retry?: NodeJS.Timeout;
   constructor(private readonly db: OneDb, private readonly admissions: TaskAdmissions, private readonly dispatch: TaskDispatch, private readonly host: TaskAnswerHost) {
     owners.add(this.owner);
+    this.closures = new HomeTaskClosures(db);
   }
 
   /** In the transaction that starts the run. Without a digest the user approved the workers only. */
@@ -45,9 +50,21 @@ export class TaskAnswers {
   asking(runId: string): boolean { return this.open.has(runId) && this.row(runId)?.answer_state === "sending"; }
   stop(runId: string): void { this.open.get(runId)?.controller.abort(); }
   async close(): Promise<void> {
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = undefined;
     for (const { controller } of this.open.values()) controller.abort();
     await Promise.allSettled([...this.open.values()].map(({ done }) => done));
     owners.delete(this.owner);
+  }
+
+  /** The Task record of a run whose answer is in the chat waits for a turn of Home that is being answered (see `HomeTaskClosures`). */
+  private retryLater(): void {
+    if (this.retry || this.host.closing()) return;
+    this.retry = setTimeout(() => {
+      this.retry = undefined;
+      try { this.closures.settle(); } catch (error) { console.error(`The results of a Task: ${(error as Error).message}`); }
+      if (this.closures.pending().length) this.retryLater();
+    }, RETRY_MS).unref();
   }
 
   /** The workers are done. The caller does not wait. */
@@ -68,6 +85,10 @@ export class TaskAnswers {
       if (mine ? this.host.running(runId) || this.open.has(runId) : !this.gone(String(answer_owner), String(started_at))) continue;
       this.write(runId, { why: answer_state === "sending" ? "no_answer" : "interrupted" });
     }
+    // Those from before the record was closed: the answer of a Task that Home made is in the chat, so its Task is
+    // closed (or says what is missing) once. After this the decision is kept, also across a restart.
+    this.closures.settle();
+    if (this.closures.pending().length) this.retryLater();
   }
   private gone(owner: string, startedAt: string): boolean {
     const pid = Number(owner.split(":")[0]);
@@ -123,7 +144,7 @@ export class TaskAnswers {
       const reply = "reply" in said ? said : undefined;
       // One worker leaves nothing to put together, so that nobody did needs no reason.
       const why = "why" in said && !(said.why === "not_approved" && run?.plan?.workers.length === 1) ? said.why : undefined;
-      let state: TaskAnswerState = "none";
+      let state: TaskAnswerState = "none", answerTurn: number | undefined;
       if (run?.plan && record?.type === "task" && run.conversationId && conversations.get(run.conversationId)) {
         const snapshot = new Map(this.dispatch.snapshot(runId).workers.map((worker) => [worker.workerId, worker]));
         const parts = run.plan.workers.map((worker, index) => {
@@ -143,11 +164,17 @@ export class TaskAnswers {
           }, () => true);
           countTurnOfSolum(this.db, run.conversationId);
           state = reply ? "model" : "plain";
+          answerTurn = conversations.lastTurn(run.conversationId);
         }
       }
       const usage = reply?.usage;
       this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = ?, answer_why = ?, answer_tokens = ?, answer_cost_micros = ? WHERE run_id = ?")
         .run(state, why ?? null, usage ? usage.inputTokens + usage.outputTokens : null, usage?.costUsd === undefined ? null : Math.ceil(usage.costUsd * 1_000_000), runId);
+      // In this transaction the answer is in the chat, so the Task that Home made is closed now (or names what is
+      // missing). Accounted for in the history of the record with a change receipt that can be undone.
+      if (state === "model" || state === "plain") {
+        if (!this.closures.answered(runId, answerTurn)) this.retryLater();
+      }
     });
   }
 }

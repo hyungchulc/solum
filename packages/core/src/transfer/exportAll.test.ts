@@ -43,6 +43,7 @@ import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { TaskDispatch } from "../scheduler/taskDispatch.js";
 import { installTaskLifecycleSchema } from "../scheduler/taskLifecycleSchema.js";
 import { TaskAdmissions } from "../scheduler/taskAdmission.js";
+import { HomeTaskClosures } from "../scheduler/homeTaskClose.js";
 import { TaskRoutingStore } from "../db/taskRoutingStore.js";
 import { WorkspaceLayoutStore } from "../settings/layoutStore.js";
 import { Extensions } from "../extensions/extensions.js";
@@ -102,7 +103,7 @@ async function everything() {
   const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new LocalAgents(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
+  new AgentInbox(db); new LocalAgents(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new HomeTaskClosures(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: async () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   const chats=new Conversations(db); installHomeConversationSchema(db); installHomeContinuitySchema(db);

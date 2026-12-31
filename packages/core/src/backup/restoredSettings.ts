@@ -310,6 +310,9 @@ export const RESTORED: {
     model_api_keys: "narrower",
     // No start, token, reservation or attempt of the backup comes back, so that no Task runs again or waits for a run that is over.
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
+    // What Solum decided about the Task record of a Task that Home made comes back with that record. It grants nothing, and with no
+    // start of the backup it decides nothing again.
+    home_task_closures: "back",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
     // What device sync knows of versions comes back. The workspace is another one after a restore, so it runs nothing before a new yes.
