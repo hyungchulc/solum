@@ -1,0 +1,12 @@
+# A workspace of its own, so that the desktop app and solumd install nothing of this.
+packages: []
+minimumReleaseAge: 1440
+# React Native and Metro look for packages the way npm lays them out.
+nodeLinker: hoisted
+# The title of a page that is shared, which expo-sharing leaves out on both systems.
+patchedDependencies:
+  expo-sharing: patches/expo-sharing.patch
+allowBuilds:
+  esbuild: true
+onlyBuiltDependencies:
+  - esbuild

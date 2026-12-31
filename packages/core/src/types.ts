@@ -43,7 +43,8 @@ export type ProtectedActionType =
   | "create_record"
   | "change_record"
   | "run_job"
-  | "team_search_preview";
+  | "team_search_preview"
+  | "team_search_member";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
