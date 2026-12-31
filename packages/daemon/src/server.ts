@@ -2,8 +2,8 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler } from "@solum/core";
-import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
+import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { keepErrors } from "./errorLog.js";
@@ -11,6 +11,7 @@ import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLau
 import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
+import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
@@ -77,6 +78,7 @@ function shutdown() {
   stopDiskSpace();
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
+  ctx?.keepAwake?.stop();
   const installerStopped = stopAiInstaller();
   // First, because the others wait for what they are at, and that can be a question of the keychain that nobody answers.
   const passwordsStopped = ctx && !ctx.recoveryOnly ? passwordGate(ctx.db.workspaceDir).stop() : Promise.resolve();
@@ -113,7 +115,7 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
-  managed = await readManagedLaunch(appGone);
+  managed = await readManagedLaunch(appGone, shutdown);
   const progress = managed && managedProgress(managed.digest);
   const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
   delete process.env.SOLUM_CANCEL_RESTORE;
@@ -180,8 +182,11 @@ try {
         stopCalendars=startCalendars(live.calendars);
         stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
+        live.keepAwake=new KeepAwake(()=>getSettings(live.db).general.awakeForTasks&&live.taskLifecycle?.works()===true).start();
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
-        // Device sync remains disabled in the grouped product; no background timer is installed.
+        resumeHome(live);
+        // It does something only in a workspace whose user has said yes to a folder. While this build does not offer sync, there is no timer.
+        if(DEVICE_SYNC)stopSync=startSync(live.sync);
         // The inbox opens again only as the user has opened it by a press, and with it the address of Tailscale Funnel that they said yes to.
         // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.
         const inboxStarted=live.inboxServer.start().catch((error:Error)=>console.error(error));

@@ -89,6 +89,15 @@ function momentOf([whole, day, am, pm, hour, minute, AM, PM, zone, more]: RegExp
 
 export type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "repeat" | "tags" | "properties">;
 
+const plainName = (key: string) => lower(key.normalize("NFC")).replace(/[\s_-]+/g, "_");
+/** The field that a column of a table is about by its name. Whether a value goes there is for `fieldsOf` to say. */
+export function columnField(key: string): "status" | "tags" | "priority" | "type" | "due" | "date" | "start" | "end" | undefined {
+  const plain = plainName(key), name = Object.hasOwn(COLUMNS, plain) ? COLUMNS[plain]! : plain;
+  if (DUE.test(name)) return "due";
+  if (/^(?:start|end)_(?:date|at)$/.test(name)) return name.startsWith("start") ? "start" : "end";
+  return name === "tag" ? "tags" : /^(?:status|tags|priority|type|date|start|end)$/.test(name) ? (name as "status") : undefined;
+}
+
 /**
  * What has a field of its own goes there. Everything else, also a status that Solum does not know, becomes a property, and so does
  * a second value for a field that has one: a table can have a column "Date" beside one "Due".
@@ -96,7 +105,7 @@ export type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "
 export function fieldsOf(values: Iterable<[string, unknown]>, isRow = false, types = TYPES): Fields {
   const all = [...values], fields: Fields = { tags: [], properties: {} }, rest: [string, unknown][] = [];
   const nameOf = (key: string) => {
-    const plain = lower(key.normalize("NFC")).replace(/[\s_-]+/g, "_");
+    const plain = plainName(key);
     return (isRow && Object.hasOwn(COLUMNS, plain) && COLUMNS[plain]) || plain;
   };
   // A "Date" is when something is due only where nothing else says that.

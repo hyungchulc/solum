@@ -40,7 +40,7 @@ function tools({ db }: SolumContext): Found[] {
       toolsOff: server.tools.length - allowed.length, ...(server.secrets.length && { secrets: server.secrets }), ...(!server.check.ok && { away: true }), tracked: true,
     }, ...allowed.map((tool): Found => ({
       id: toolPermission(server.id, tool.name), kind: "mcp-tool", name: `${server.name}: ${tool.name}`, level: tool.mode, server: server.id, tool: tool.name, digest: tool.digest,
-      ...(tool.description && { description: tool.description }), readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), ...(tool.targets?.length && { exact: tool.targets.length }), tracked: true,
+      ...(tool.description && { description: tool.description }), readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), ...(tool.reach ? { reach: tool.reach } : tool.targets?.length && { exact: tool.targets.length }), tracked: true,
     }))];
   });
 }

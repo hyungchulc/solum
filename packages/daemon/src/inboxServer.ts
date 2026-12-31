@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
-import { AgentInbox, BRIDGE_PORT, CONNECTION_BROKER_LIMITS, CONNECTOR_CAPABILITIES, INBOX_LIMITS, InboxRefusal, isTailscaleHost, PortKeeper, publicAddress, reasonOf, textOf, told, type InboxDoor, type InboxRoute, type KeptPort, type SolumText } from "@solum/core";
+import { AGENT_FILE_LIMITS, AgentInbox, BRIDGE_PORT, CONNECTION_BROKER_LIMITS, CONNECTOR_CAPABILITIES, INBOX_LIMITS, InboxRefusal, isTailscaleHost, PortKeeper, publicAddress, reasonOf, textOf, told, type GivenFile, type InboxDoor, type InboxRoute, type KeptPort, type SolumText } from "@solum/core";
 import { answerRpc, discover, EXECUTION_DENIED, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, MEMORY_SEARCH_TEXT, MEMORY_TIMELINE_TEXT, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
 import { TIMELINE_KEEP } from "./forestAccess.js";
 import { ForestReadRefused, type InboxForestTools } from "./forestInbox.js";
@@ -12,6 +12,8 @@ import { asObject, InputError, MEMORY_LAYERS, optString, optStrings, reqEnum, re
 export const INBOX_SERVER_LIMITS = {
   /** An answer of the longest kind, with every character written as an escape. */
   body: INBOX_LIMITS.answer * 6 + 8_192,
+  /** The same with files, which are a third longer in Base64. Only for who has a good token, and where files can come. */
+  withFiles: INBOX_LIMITS.answer * 6 + 8_192 + Math.ceil(AGENT_FILE_LIMITS.all / 3) * 4 + AGENT_FILE_LIMITS.files * 2_048,
   connections: 64, headersMs: 5_000, requestMs: 15_000, connectionMs: 30_000,
   /** In each minute. The first is for all wrong tokens together, the second for one agent. */
   wrong: 30, requests: 120,
@@ -31,10 +33,20 @@ export interface InboxConnectionTools {
   call(agent: string, args: Input, current?:()=>boolean): unknown | Promise<unknown>;
 }
 
-interface Action { route: [method: "GET" | "POST", path: string]; tool: string; description: string; properties: Record<string, object>; required?: string[]; reads?: true; run(inbox: AgentInbox, agent: string, args: Input, current?:()=>boolean): unknown | Promise<unknown> }
+interface Action { route: [method: "GET" | "POST", path: string]; tool: string; description: string; properties: Record<string, object>; required?: string[]; reads?: true; takesFiles?: true; run(inbox: AgentInbox, agent: string, args: Input, current?:()=>boolean): unknown | Promise<unknown> }
 const text = (description: string, maxLength: number) => ({ type: "string", description, maxLength });
 const key = text("A new value for each new request. The same value again repeats a request whose answer did not arrive, and changes nothing.", INBOX_LIMITS.key);
 const claim = text("The claim from inbox_claim.", 64);
+
+function filesIn(args: Input): GivenFile[] | undefined {
+  if (args.files === undefined || args.files === null) return undefined;
+  if (!Array.isArray(args.files)) throw new InputError("files must be a list.");
+  return args.files.map((file: unknown) => {
+    const { name, contentBase64 } = asObject(file, "Each of files");
+    if (typeof name !== "string" || typeof contentBase64 !== "string") throw new InputError("Each file needs name and contentBase64.");
+    return { name, contentBase64 };
+  });
+}
 
 /** All that can be done from outside, the same over plain HTTP and over MCP. */
 const ACTIONS: Action[] = [
@@ -53,9 +65,12 @@ const ACTIONS: Action[] = [
     run: (inbox, agent, args) => inbox.progress(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), key: optString(args, "key") }),
   },
   {
-    route: ["POST", "/v1/inbox/reply"], tool: "inbox_reply", properties: { claim, text: text("Your answer, or why it did not work.", INBOX_LIMITS.answer), status: { type: "string", enum: ["done", "failed"] } }, required: ["claim", "text", "status"],
-    description: "Finish the task with your answer. Only once for each claim. If no answer arrives, send exactly the same again.",
-    run: (inbox, agent, args) => inbox.reply(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), status: reqEnum(args, "status", ["done", "failed"] as const) }),
+    route: ["POST", "/v1/inbox/reply"], tool: "inbox_reply", properties: { claim, text: text("Your answer, or why it did not work.", INBOX_LIMITS.answer), status: { type: "string", enum: ["done", "failed"] }, files: {
+      type: "array", maxItems: AGENT_FILE_LIMITS.files, description: `Optional results: pictures, sounds, PDF, ZIP or text in UTF-8, each at most ${AGENT_FILE_LIMITS.each} bytes and together ${AGENT_FILE_LIMITS.all}. When one is refused, nothing of the answer is taken: send it again without that file. Solum may change a name.`,
+      items: { type: "object", properties: { name: text("Its name with the ending, such as report.pdf.", AGENT_FILE_LIMITS.name), contentBase64: { type: "string", description: "The content in Base64, without line breaks." } }, required: ["name", "contentBase64"] },
+    } }, required: ["claim", "text", "status"], takesFiles: true,
+    description: "Finish the task with your answer, and with files when the task asks for them. Only once for each claim. If no answer arrives, send exactly the same again.",
+    run: (inbox, agent, args) => inbox.reply(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), status: reqEnum(args, "status", ["done", "failed"] as const), files: filesIn(args) }),
   },
   {
     route: ["GET", "/v1/inbox/result"], tool: "inbox_result", reads: true, properties: { task: text("The id of a task that you had.", 64) }, required: ["task"],
@@ -168,12 +183,15 @@ function forestActions(tools: () => InboxForestTools): Action[] {
 }
 
 export class Refused extends Error {
-  constructor(readonly status: number, message: string, readonly headers: http.OutgoingHttpHeaders = {}) { super(message); }
+  constructor(readonly status: number, message: string, readonly headers: http.OutgoingHttpHeaders = {}, readonly code?: string) { super(message); }
 }
 /** The same for no token, a wrong one, one that is revoked, and a path that does not exist, so that a stranger learns nothing from it. */
 const unknown = () => new Refused(401, "This needs a good token.", { "WWW-Authenticate": "Bearer" });
+/** Only for who has the very token that was good until then, so it tells a stranger nothing. */
+const ended = () => new Refused(401, "This token has come to its end. Stop, and tell the user to make a new token for you in Solum.", { "WWW-Authenticate": 'Bearer error="invalid_token", error_description="The token has expired"' }, "token_expired");
 /** The inbox is not open for agents at this moment. */
 const closed = () => new Refused(503, "The inbox is closed.");
+const tooMany = () => new Refused(429, "Too many requests. Wait a minute.", { "Retry-After": "60" });
 
 /** Counts in windows of a minute. */
 export class Brake {
@@ -673,7 +691,7 @@ export class InboxServer {
       ({ status, body } = await this.answer(req, server));
     } catch (error) {
       if (!isOld && this.server !== server) { req.socket.destroy(); return; }
-      if (error instanceof Refused) { status = error.status; body = { error: error.message }; headers = error.headers; }
+      if (error instanceof Refused) { status = error.status; body = { error: error.message, ...(error.code && { code: error.code }) }; headers = error.headers; }
       else if (error instanceof ForestReadRefused) { status = 403; body = { error: error.message, code: "forbidden" }; }
       else if (error instanceof InboxRefusal) { status = STATUS[error.code]; body = { error: error.message, code: error.code }; }
       else if (error instanceof InputError) { status = 400; body = { error: error.message, code: "invalid" }; }
@@ -689,18 +707,17 @@ export class InboxServer {
   private async answer(req: http.IncomingMessage, server: http.Server): Promise<{ status: number; body?: unknown }> {
     // Agents are no browsers. So no page in one can try tokens here, wherever it comes from.
     if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) throw new Refused(403, "This address is not for browsers.");
-    const token = /^Bearer +([\w-]{20,200})$/i.exec(req.headers.authorization ?? "")?.[1], agent = token && this.inbox.whose(token);
+    const token = /^Bearer +([\w-]{20,200})$/i.exec(req.headers.authorization ?? "")?.[1], standing = token ? this.inbox.standing(token) : null, agent = standing && !standing.expired && standing.id;
     if (!agent) {
       // Its answer is the same as for a stranger. That it came is all that counts.
       if (token && this.isCheck(req, token)) throw unknown();
+      if (standing) throw this.isTooMuch(standing.id) ? tooMany() : ended();
       this.refused++;
       if (this.strangers.hit()) throw new Refused(429, "Too many requests without a good token.", { "Retry-After": "60" });
       throw unknown();
     }
     this.connections.set(req.socket, { known: true, server });
-    let brake = this.agents.get(agent);
-    if (!brake) this.agents.set(agent, brake = new Brake(INBOX_SERVER_LIMITS.requests));
-    if (brake.hit()) throw new Refused(429, "Too many requests. Wait a minute.", { "Retry-After": "60" });
+    if (this.isTooMuch(agent)) throw tooMany();
 
     // At the door: only what the user opened, at this port and address, in this workspace, for the latest intent. A request that comes in
     // during a change, or after the yes was taken back or superseded, gets nothing.
@@ -713,7 +730,7 @@ export class InboxServer {
     const method = mcp ? "POST" : found!.route[0];
     if (req.method !== method) throw new Refused(405, `Use ${method}.`, { Allow: method });
 
-    const raw = method === "POST" ? await readBody(req) : "";
+    const raw = method === "POST" ? await readBody(req, mcp || found!.takesFiles ? INBOX_SERVER_LIMITS.withFiles : INBOX_SERVER_LIMITS.body) : "";
     // The user can have closed the inbox, moved it, or taken the yes back meanwhile. After this line, nothing waits before the inbox has done it.
     if (this.server !== server || intent !== this.generation || !this.activated(server) || this.activation !== yes) throw closed();
     if (this.inbox.whose(token!) !== agent) throw unknown();
@@ -730,6 +747,12 @@ export class InboxServer {
       try { args = asObject(raw.trim() ? JSON.parse(raw) : {}, "The body"); } catch (error) { throw error instanceof InputError ? error : new InputError("The body is not valid JSON."); }
     }
     return { status: 200, body: await found!.run(this.inbox, agent, args, current) };
+  }
+
+  private isTooMuch(agent: string): boolean {
+    let brake = this.agents.get(agent);
+    if (!brake) this.agents.set(agent, brake = new Brake(INBOX_SERVER_LIMITS.requests));
+    return brake.hit();
   }
 
   private isCheck({ method, url }: http.IncomingMessage, token: string): boolean {
@@ -769,15 +792,15 @@ export class InboxServer {
   }
 }
 
-export async function readBody(req: http.IncomingMessage): Promise<string> {
+export async function readBody(req: http.IncomingMessage, most: number = INBOX_SERVER_LIMITS.body): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  const tooLong = () => new Refused(413, `A request can have at most ${INBOX_SERVER_LIMITS.body} bytes.`);
-  if (Number(req.headers["content-length"]) > INBOX_SERVER_LIMITS.body) throw tooLong();
+  const tooLong = () => new Refused(413, `A request can have at most ${most} bytes.`);
+  if (Number(req.headers["content-length"]) > most) throw tooLong();
   return new Promise((resolve, reject) => {
     const add = (chunk: Buffer) => {
       size += chunk.length;
-      if (size <= INBOX_SERVER_LIMITS.body) { chunks.push(chunk); return; }
+      if (size <= most) { chunks.push(chunk); return; }
       req.off("data", add);
       reject(tooLong());
     };

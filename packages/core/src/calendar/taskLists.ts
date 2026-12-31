@@ -2,12 +2,13 @@ import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import type { RecordTrash } from "../db/recordTrash.js";
 import { isIncognito } from "../incognito/session.js";
 import { planReminderSync, type ReminderDraft, type ReminderFields, type ReminderItem, type ReminderLink, type ReminderTask } from "../reminders/reminders.js";
+import { applyView } from "../db/recordViews.js";
+import { SavedViews } from "../db/savedViews.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { told } from "../texts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
-import type { CalDav } from "./caldav.js";
 import { deadline, nextMoment, notTaken, pathFor, tooMany } from "./icsText.js";
-import { digest, type CalendarError, type FoundCalendar } from "./provider.js";
+import { digest, type CalendarError, type CalendarServer, type FoundCalendar } from "./provider.js";
 import { atOfDue, ownRule, type TaskRepeat } from "./repeat.js";
 import { CalDavTasks, cleanNotes, cleanTitle, readTask, type TaskFile } from "./tasks.js";
 
@@ -54,6 +55,13 @@ CREATE TABLE IF NOT EXISTS calendar_tasks (
   PRIMARY KEY (list_id, uid)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_calendar_tasks_record ON calendar_tasks(record_id);
+-- New tasks of a project or a saved view go to this list, from this time on, whichever list takes the others. One list for each of them.
+CREATE TABLE IF NOT EXISTS calendar_task_places (
+  -- "project:" with the id of its record, or "view:" with the id of the view.
+  place TEXT PRIMARY KEY,
+  list_id TEXT NOT NULL REFERENCES calendar_task_lists(id) ON DELETE CASCADE,
+  since TEXT NOT NULL
+) WITHOUT ROWID;
 `;
 
 /** What was done for longer is not taken in. */
@@ -74,8 +82,12 @@ export interface TaskListInfo {
   missing: number;
   /** Tasks that the user has deleted here and that are still there. */
   asks: { id: string; title: string }[];
+  /** The projects and saved views whose new tasks go there. */
+  places: TaskPlace[];
 }
-export type TaskListChange = { chosen: boolean } | { writes: boolean } | { takesNew: boolean } | { missing: "trash" | "keep" } | { task: string; there: "delete" | "keep" };
+/** `project:` with the id of its record, or `view:` with the id of a saved view. */
+export interface TaskPlace { place: string; kind: "project" | "view"; name: string }
+export type TaskListChange = { place: string; on: boolean } | { chosen: boolean } | { writes: boolean } | { takesNew: boolean } | { missing: "trash" | "keep" } | { task: string; there: "delete" | "keep" };
 
 type Row = Record<string, string | number | null>;
 type Seen = Partial<Record<typeof FIELDS[number], string>>;
@@ -112,8 +124,24 @@ export class TaskLists {
       LEFT JOIN calendar_tasks t ON t.list_id = l.id AND t.gone = 0 LEFT JOIN records r ON r.id = t.record_id WHERE l.account_id = ? GROUP BY l.id ORDER BY l.name COLLATE NOCASE, l.id`).all(account) as Row[]).map((list) => ({
       id: list.id as string, name: list.name as string, chosen: !!list.chosen, ...(list.synced_at && { syncedAt: list.synced_at as string }), writes: !!list.writes, readonly: !!list.readonly, takesNew: list.new_since !== null,
       tasks: list.tasks as number, unread: list.unread as number, onlyRead: list.only_read as number, withheld: list.withheld as number, refused: list.refused as number, missing: list.missing as number,
-      asks: list.chosen && list.writes && !list.readonly ? this.asks(list.id as string) : [],
+      asks: list.chosen && list.writes && !list.readonly ? this.asks(list.id as string) : [], places: this.placesOf(list.id as string),
     }));
+  }
+
+  /** Projects that are not over and saved views, for the user to choose from. */
+  allPlaces(): TaskPlace[] {
+    return [...(this.db.sqlite.prepare("SELECT id, title FROM records WHERE type = 'project' AND status NOT IN ('done', 'archived') AND json_extract(properties, '$.demo') IS NULL ORDER BY title COLLATE NOCASE, id").all() as Row[]).map(({ id, title }) => ({ place: `project:${id as string}`, kind: "project" as const, name: title as string })),
+      ...new SavedViews(this.db).list().map(({ id, name }) => ({ place: `view:${id}`, kind: "view" as const, name }))];
+  }
+  private nameOf(place: string): TaskPlace | undefined {
+    const [kind, id] = [place.slice(0, place.indexOf(":")), place.slice(place.indexOf(":") + 1)];
+    if (kind === "view") { const view = new SavedViews(this.db).list().find((one) => one.id === id); return view && { place, kind, name: view.name }; }
+    const project = kind === "project" ? this.db.sqlite.prepare("SELECT title FROM records WHERE id = ? AND type = 'project'").get(id) as Row | undefined : undefined;
+    return project && { place, kind: "project", name: project.title as string };
+  }
+  /** One that was deleted is not there. When its record comes back from the trash, it is again. */
+  private placesOf(list: string): TaskPlace[] {
+    return (this.db.sqlite.prepare("SELECT place FROM calendar_task_places WHERE list_id = ? ORDER BY since, place").all(list) as Row[]).flatMap(({ place }) => this.nameOf(place as string) ?? []);
   }
 
   /** Deleted here, there still, and nothing said yet. One that is not even in the trash any more is not asked about, because nobody could see which one it is. */
@@ -160,7 +188,7 @@ export class TaskLists {
       // Whoever does not read a list any more has not said that it may be written to when it is read again.
       if ("chosen" in change) {
         if (change.chosen) set("chosen = 1");
-        else { this.release("l.id = ?", id); set("chosen = 0, writes = 0, new_since = NULL, missing = 0, missing_go = NULL"); }
+        else { this.release("l.id = ?", id); set("chosen = 0, writes = 0, new_since = NULL, missing = 0, missing_go = NULL"); this.forget(id); }
         return true;
       }
       if ("missing" in change) { if (Number(list.missing)) set("missing_go = ?", change.missing); return true; }
@@ -170,9 +198,17 @@ export class TaskLists {
         sqlite.prepare("UPDATE calendar_tasks SET wish = ? WHERE list_id = ? AND record_id = ?").run(change.there, id, change.task);
         return true;
       }
-      const on = "writes" in change ? change.writes : change.takesNew;
+      const on = "place" in change ? change.on : "writes" in change ? change.writes : change.takesNew;
       if (on && (!list.chosen || list.readonly || (!("writes" in change) && !list.writes))) throw told(TypeError, "Solum cannot write to this list. Either it is not chosen, or the server only lets you read it.");
-      if ("writes" in change) { if (on) set("writes = 1"); else set("writes = 0, new_since = NULL"); return true; }
+      if ("writes" in change) { if (on) set("writes = 1"); else { set("writes = 0, new_since = NULL"); this.forget(id); } return true; }
+      if ("place" in change) {
+        if (on && !this.nameOf(change.place)) throw told(Error, "Stale choice: this calendar was changed elsewhere. Look at it again.");
+        // What was made in it before and waits for no list stays where it is.
+        if (on) sqlite.prepare("INSERT INTO calendar_task_places (place, list_id, since) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET list_id = excluded.list_id, since = excluded.since").run(change.place, id, this.options.now().toISOString());
+        else sqlite.prepare("DELETE FROM calendar_task_places WHERE place = ? AND list_id = ?").run(change.place, id);
+        set("chosen = 1");
+        return true;
+      }
       // What waits for another list of the same account goes to this one now. In another account, only what is made from now on.
       const since = sqlite.prepare("SELECT new_since FROM calendar_task_lists WHERE account_id = ? AND new_since IS NOT NULL").get(account)?.new_since as string | undefined;
       if (on) sqlite.exec("UPDATE calendar_task_lists SET new_since = NULL");
@@ -185,7 +221,7 @@ export class TaskLists {
    * One pass over a list: everything that is there is compared with everything that is here. First come the changes in One DB, in steps of their
    * own, and then what goes to the server, one task at a time. `check` throws when the user has switched something off meanwhile.
    */
-  async sync(server: CalDav, id: string, host: string, check: () => void, signal: AbortSignal): Promise<void> {
+  async sync(server: CalendarServer, id: string, host: string, check: () => void, signal: AbortSignal): Promise<void> {
     const { sqlite } = this.db, here = this.options.zone(), row = () => sqlite.prepare("SELECT * FROM calendar_task_lists WHERE id = ?").get(id) as Row | undefined;
     // Nothing of a list comes in or goes out while Solum is incognito. The next pass catches up.
     if (isIncognito(this.db)) return;
@@ -231,10 +267,38 @@ export class TaskLists {
       AND (t.wish = 'delete' OR (r.type = 'task' AND r.updated_at IS NOT t.record_at) OR (t.sent = 1 AND t.held = 0)) LIMIT 1`).get(list.id!) || this.fresh(list, 1).length > 0;
   }
 
-  /** Tasks that were made here after the user has said that new ones go to this list. Not what came from elsewhere, or is in a list. The next one of a series that Solum put there goes there too, whoever wrote its words last. */
+  /** Nothing new goes to a list that Solum does not write to any more. */
+  private forget(list: string) { this.db.sqlite.prepare("DELETE FROM calendar_task_places WHERE list_id = ?").run(list); }
+
+  /**
+   * Tasks that were made here after the user has said that new ones go to this list: all of them, or those of a project or a view. Not what came from elsewhere, or is in a list.
+   * The next one of a series that Solum put there goes there too, whoever wrote its words last.
+   */
   private fresh(list: Row, most: number): string[] {
-    return list.new_since === null ? [] : (this.db.sqlite.prepare(`SELECT id FROM records WHERE type = 'task' AND status <> 'archived' AND (provenance <> 'web' OR json_extract(repeats, '$.series') IN (SELECT json_extract(r.repeats, '$.series') FROM calendar_tasks t JOIN records r ON r.id = t.record_id WHERE t.list_id = ? AND t.uid = r.id)) AND created_at >= ? AND json_extract(properties, '$.demo') IS NULL
-      AND id NOT IN (SELECT record_id FROM calendar_tasks) ORDER BY created_at, id LIMIT ?`).all(list.id!, list.new_since!, most) as Row[]).map(({ id }) => id as string);
+    const { sqlite } = this.db, id = list.id as string, places = sqlite.prepare("SELECT * FROM calendar_task_places ORDER BY since, place").all() as Row[], since = [list.new_since, ...places.filter((one) => one.list_id === id).map((one) => one.since)].filter((one) => one !== null).sort()[0];
+    if (since === undefined) return [];
+    const found = sqlite.prepare(`SELECT id FROM records WHERE type = 'task' AND status <> 'archived' AND (provenance <> 'web' OR json_extract(repeats, '$.series') IN (SELECT json_extract(r.repeats, '$.series') FROM calendar_tasks t JOIN records r ON r.id = t.record_id WHERE t.list_id = ? AND t.uid = r.id)) AND created_at >= ? AND json_extract(properties, '$.demo') IS NULL
+      AND id NOT IN (SELECT record_id FROM calendar_tasks) ORDER BY created_at, id`).all(id, since!) as Row[], views = places.length ? new SavedViews(this.db).list() : [], mine: string[] = [];
+    for (const { id: record } of found) {
+      if (mine.length >= most) break;
+      if (this.targetOf(record as string, places, views) === id) mine.push(record as string);
+    }
+    return mine;
+  }
+  /** Asked once more right before it goes, because the user can have chosen otherwise meanwhile. */
+  private takes(list: Row, record: string): boolean {
+    return this.targetOf(record, this.db.sqlite.prepare("SELECT * FROM calendar_task_places ORDER BY since, place").all() as Row[], new SavedViews(this.db).list()) === list.id;
+  }
+  /** The one list that a new task goes to: where the one before it in its series is, then the one of its project, then the one of a view that it is in, and then the one that takes all the others. */
+  private targetOf(id: string, places: readonly Row[], views: ReturnType<SavedViews["list"]>): string | undefined {
+    const { sqlite } = this.db, record = this.db.getRecord(id);
+    if (!record) return undefined;
+    const main = sqlite.prepare("SELECT id FROM calendar_task_lists WHERE new_since IS NOT NULL AND new_since <= ?").get(record.createdAt)?.id as string | undefined, takes = (list: unknown) => list === main || places.some((one) => one.list_id === list);
+    const series = record.repeat && sqlite.prepare("SELECT t.list_id FROM calendar_tasks t JOIN records r ON r.id = t.record_id WHERE t.uid = r.id AND json_extract(r.repeats, '$.series') = ? ORDER BY r.created_at DESC LIMIT 1").get(record.repeat.series)?.list_id as string | undefined;
+    if (series && takes(series)) return series;
+    const now = this.options.now(), due = places.filter((one) => String(one.since) <= record.createdAt);
+    const own = due.find(({ place }) => record.partOf?.some((whole) => place === `project:${whole}`)) ?? due.find(({ place }) => { const view = views.find((one) => place === `view:${one.id}`); return !!view && applyView([record], view.view, now).length > 0; });
+    return own ? own.list_id as string : main;
   }
 
   private links(list: string) { return this.db.sqlite.prepare("SELECT * FROM calendar_tasks WHERE list_id = ?").all(list) as Row[]; }
@@ -327,7 +391,7 @@ export class TaskLists {
       if (action.kind === "import-local") { const { externalId: uid } = action; steps.push(() => { this.take(id, name, uid, remotes.get(uid)!); return undefined; }); continue; }
       if (action.kind === "delete-remote") { steps.push((may) => this.deleted(links.get(action.externalId)!, tasks.files.get(action.externalId)!, remotes.get(action.externalId)!.held, may)); continue; }
       const both = pairs.get(action.taskId!)!, uid = "externalId" in action ? action.externalId! : action.kind === "create-remote" ? action.clientToken : "";
-      if (action.kind === "noop" && both.link && !both.link.wish && !both.link.sent && both.link.etag === (both.file?.etag ?? null) && both.link.record_at === both.record.updatedAt && Number(both.link.held) === both.held && this.repeatFrom(both.record, both.file) === undefined) continue;
+      if (action.kind === "noop" && both.link && !both.link.wish && !both.link.sent && both.link.etag === (both.file?.etag ?? null) && both.link.record_at === both.record.updatedAt && Number(both.link.held) === both.held && this.repeatFrom(both.record, both.file) === undefined && !newAlarms(both.record, both.file)) continue;
       steps.push((may) => this.settle(id, uid, both, may));
     }
     return { steps };
@@ -360,7 +424,7 @@ export class TaskLists {
     const link = file.todo.url, url = link && /^https?:\/\//i.test(link) && URL.canParse(link) ? link : undefined;
     const repeat = this.repeatFrom({}, file, fields), record = this.db.createRecord({
       ...(repeat && { repeat }), type: "task", provenance: "web", title: fields.title, body: fields.notes ?? "", status: statusOf(file), priority: fields.priority === "none" ? "medium" : fields.priority, ...(fields.dueAt && { dueAt: fields.dueAt }),
-      properties: { calendar: name, calendarTask: uid, ...(url && { link: url }) },
+      properties: { calendar: name, calendarTask: uid, ...(url && { link: url }), ...(file.alarms && { alarms: file.alarms }) },
     });
     this.note(list, uid, { href: file.href, etag: file.etag, record: record.id, seen: digests(fields), at: record.updatedAt, held });
   }
@@ -384,7 +448,7 @@ export class TaskLists {
     const { next, lost } = merge(local, remote, seen, mine && Date.parse(record.updatedAt) > Date.parse(changedAt)), repeat = this.repeatFrom(record, file, remote);
     // Done here, and the list has gone on to the next date. So this is the next one, and not the one that was done.
     if (file.todo.recurrence && !remote.completed && digests(remote).dueAt !== seen.dueAt) next.completed = false;
-    const brought = this.bring(record, local, next, file), changed = repeat === undefined ? brought : this.db.updateRecord(record.id, { repeat }, this.options.actor)!, open = differ(next, remote);
+    const brought = this.bring(record, local, next, file), properties = newAlarms(brought, file), changed = repeat === undefined && !properties ? brought : this.db.updateRecord(record.id, { ...(repeat !== undefined && { repeat }), ...(properties && { properties }) }, this.options.actor)!, open = differ(next, remote);
     // The server has refused exactly this already.
     const refused = mine && open.length > 0 && Number(link?.held) === 3 && link!.etag === file.etag && link!.record_at === record.updatedAt;
     this.note(list, uid, { href: file.href, etag: file.etag, record: record.id, seen: digests(remote), at: open.length && !refused ? null : changed.updatedAt, held: refused ? 3 : held });
@@ -415,7 +479,7 @@ export class TaskLists {
       if (this.db.getRecord(mine)?.updatedAt !== errand.at) return "skip";
       // A new one goes to one list only, and only while this is the list for new ones. Noted before it goes out, so one whose answer is lost is known when it is seen there.
       const known = sqlite.prepare("SELECT list_id, uid FROM calendar_tasks WHERE record_id = ?").all(mine) as Row[];
-      if (!errand.revision && (known.length ? !known.every((one) => one.list_id === list && one.uid === uid) : row.new_since === null)) return "skip";
+      if (!errand.revision && (known.length ? !known.every((one) => one.list_id === list && one.uid === uid) : !this.takes(row, mine))) return "skip";
       if (!errand.revision) this.note(list, uid, { href: pathFor(place, uid), record: mine, seen: digests(errand.next), at: errand.at, held: 0, sent: true });
       return "go";
     });
@@ -455,6 +519,13 @@ export class TaskLists {
     });
     return true;
   }
+}
+
+/** The properties of a task whose alarms are others in the list. They are only shown here, so the list always counts. */
+function newAlarms({ properties }: OneDbRecord, file: TaskFile | undefined): Record<string, unknown> | undefined {
+  if (!file || (properties.alarms ?? undefined) === file.alarms) return undefined;
+  const { alarms: _, ...others } = properties;
+  return { ...others, ...(file.alarms && { alarms: file.alarms }) };
 }
 
 const statusOf = ({ completed, cancelled, started }: TaskFile): OneDbRecord["status"] => (cancelled ? "archived" : completed ? "done" : started ? "in_progress" : "todo");

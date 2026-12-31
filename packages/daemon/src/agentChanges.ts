@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, repeatFor, settingPaths, told,
-  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk,
+  AGENT_ASK_LIMITS, AgentAsks, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, PermissionStore, putSettings, recoveryStatus, repeatFor, settingPaths, told,
+  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
 } from "@solum/core";
 import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
@@ -41,6 +41,27 @@ interface Change {
 }
 const settingAt = (settings: object, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], settings);
 
+/** What an agent wants of an event. A field that is null goes away. */
+export interface EventWish { id: string; title?: string; startAt?: string; endAt?: string | null; location?: string | null; body?: string | null; scope?: RowScope }
+/** The event as it is, what would change, and where that goes. Throws for one that no agent may change. */
+function eventChange({ db }: Pick<SolumContext, "db">, { id, scope, ...wish }: EventWish) {
+  const record = db.getRecord(id), place = eventPlace(db, id);
+  if (!record || record.type !== "event") throw new Error("There is no event with this id in One DB.");
+  // A server can send a mail to all guests about each change, and that is for the user to decide in the event itself.
+  if (place?.guests) throw new Error(place.guests < 0 ? "Solum has not read this calendar again yet, so it is not known whether this event has guests. Ask again later." : "This event has guests, who may get a message about a change. Only the user can change it, in Solum.");
+  if (place?.asks && !scope) throw new Error('This event repeats in its calendar. Give scope: "one" for only this one, "following" for this one and all that follow, or "all".');
+  const startAt = wish.startAt ?? record.startAt, moves = wish.startAt !== undefined && wish.startAt !== record.startAt, same = (a?: string, b?: string) => (a?.length === 10) === (b?.length === 10);
+  // It takes as long as before when only its start is given.
+  const later = moves && record.endAt && same(record.startAt, wish.startAt) ? new Date(Date.parse(record.endAt) + Date.parse(wish.startAt!) - Date.parse(record.startAt!)).toISOString().slice(0, wish.startAt!.length === 10 ? 10 : undefined) : moves ? null : record.endAt ?? null;
+  const endAt = wish.endAt === undefined ? later : wish.endAt;
+  if (!startAt || (endAt !== null && (!same(startAt, endAt) || Date.parse(endAt) < Date.parse(startAt)))) throw new Error("The end has to be after the start, and both have to be days or both have a time.");
+  const now = { title: record.title, startAt: record.startAt ?? null, endAt: record.endAt ?? null, location: typeof record.properties.location === "string" ? record.properties.location : null, body: record.body || null };
+  const next = { title: wish.title ?? now.title, startAt, endAt, location: wish.location === undefined ? now.location : wish.location || null, body: wish.body === undefined ? now.body : wish.body || null };
+  const changes = (Object.keys(now) as (keyof typeof now)[]).filter((field) => now[field] !== next[field]).map((field) => ({ field, from: now[field], to: next[field] })), { location: _, ...others } = record.properties;
+  const patch: UpdateRecordInput = Object.fromEntries(changes.map(({ field, to }) => (field === "location" ? ["properties", { ...others, ...(to && { location: to }) }] : [field, field === "body" ? to ?? "" : to])));
+  return { record, place, patch, changes, ...(place?.asks && { scope: scope! }) };
+}
+
 const CHANGES: Record<string, Change> = {
   db_create_record: {
     action: "create_record", keepMs: DAY, target: () => "create_record",
@@ -56,6 +77,24 @@ const CHANGES: Record<string, Change> = {
     idOf: ({ record }: { record: OneDbRecord }) => record.id,
     // The user can have written something into it since.
     again: ({ db }, id) => { const record = db.getRecord(id!); return { record: (record && new AgentView(db).record(record)) ?? null }; },
+  },
+  db_change_event: {
+    action: "change_record", keepMs: DAY, target: () => "change_record",
+    shown: (ctx, wish: EventWish) => {
+      const { record: { id, title, startAt }, place, changes, scope } = eventChange(ctx, wish);
+      return changes.length ? { kind: "event", event: { id, title, ...(startAt && { startAt }), ...(place && { calendar: place.calendar }) }, sends: !!place?.writes, ...(scope && { scope }), changes } : undefined;
+    },
+    // The same way as the user's own change in the app: with a receipt in the history, and into the calendar where the user lets Solum write there.
+    make: (ctx, wish: EventWish, { way, agent }) => {
+      const { record: { id }, patch, scope } = eventChange(ctx, wish), from = { by: "agent" as const, way, ...(agent && { name: agent }) };
+      if (!scope) { const receipt = new ChangeReceipts(ctx.db).edit(id, patch, way, from); return { record: ctx.db.getRecord(id), receipt }; }
+      const account = ctx.calendars.accountOfEvent(id), made = ctx.calendars.changeEvent(id, { op: "edit", scope, patch }, way, from);
+      // Once this is written down. How it went at the calendar is in the event.
+      if (account) setImmediate(() => void ctx.calendars.heard(account).catch((error: Error) => console.error(`A calendar could not be written to: ${error.message}`)));
+      return { record: ctx.db.getRecord(id), receipt: made?.receipt };
+    },
+    idOf: ({ record, receipt = "" }: { record: OneDbRecord; receipt?: string }) => `${record.id} ${receipt}`,
+    again: ({ db }, id, { id: own }: EventWish) => ({ record: db.getRecord(id?.split(" ")[0] ?? own) }),
   },
   scheduler_run: {
     action: "run_job", keepMs: HOUR, target: ({ jobId }: { jobId: string }) => `run_job:${jobId}`,
@@ -135,14 +174,15 @@ function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, known, in
   return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), job: { id: jobId, type, name } };
 }
 
-function expiredAsk({ scheduler }: SolumContext, { id, at, way, agent, known, input, told: heard }: AgentAskRow): ExpiredAsk {
+function expiredAsk({ db, scheduler }: SolumContext, { id, at, way, agent, known, input, told: heard }: AgentAskRow): ExpiredAsk {
   const brief = input as AskBrief, job = brief.kind === "job" ? scheduler.jobNow(brief.jobId)?.job : undefined;
   return {
     id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(heard && { told: true }),
     // The job can be gone by now.
-    change: brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief,
+    change: brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief.kind === "event" ? { kind: "event", ...expiredTitle(db.getRecord(brief.recordId)) } : brief,
   };
 }
+const expiredTitle = (record: OneDbRecord | null) => (record ? { title: record.title } : {});
 
 /** The newest ones, and how many there are besides. A name costs nothing, so there is an end for all of them together too. */
 function expiredAsks(ctx: SolumContext, rows: AgentAskRow[]): { expired?: ExpiredAsk[]; moreExpired?: number } {
@@ -154,15 +194,15 @@ function expiredAsks(ctx: SolumContext, rows: AgentAskRow[]): { expired?: Expire
   return { ...(shown.length && { expired: shown.map((row) => expiredAsk(ctx, row)) }), ...(more && { moreExpired: more }) };
 }
 
-/** A record that an agent added after a yes. `receiptId` is what Undo goes by. */
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
+/** A record that an agent added after a yes, or an event that it changed. `receiptId` is what Undo goes by. */
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string; changed?: true }
 /** Of the last day, newest first. What came of an older one is in the history of its record. */
 function madeByAgents({ db }: SolumContext): AgentMade[] {
-  const receipts = new ChangeReceipts(db);
-  return new AgentAsks(db).done("db_create_record").flatMap(({ id: receiptId, result: recordId, until, way, agent, known }) => {
-    const title = recordId && receipts.look(recordId, receiptId).title;
-    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }), ...(known && { known }) }] : [];
+  const receipts = new ChangeReceipts(db), asks = new AgentAsks(db), of = (tool: string, idsOf: (row: AgentAskRow) => (string | undefined)[], changed?: true) => asks.done(tool).flatMap((row) => {
+    const [recordId, receiptId] = idsOf(row), { until, way, agent, known } = row, title = recordId && receiptId && receipts.look(recordId, receiptId).title;
+    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(changed && { changed }) }] : [];
   });
+  return [...of("db_create_record", ({ id, result }) => [result, id]), ...of("db_change_event", ({ result }) => result?.split(" ") ?? [], true)].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 export function listAsks(ctx: SolumContext): { asks: AgentAsk[]; unclear: UnclearAsk[]; expired?: ExpiredAsk[]; moreExpired?: number; made?: AgentMade[] } {

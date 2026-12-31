@@ -41,11 +41,31 @@ The card of each agent, also of Pickle and Muse, says how far it has got. That c
 - A new token begins again at the top. Deleting a task takes nothing away.
 - When it has come before, but not for more than 15 minutes, the card says so, and where to look.
 - None of these says that the agent is connected at this moment, or who is behind the token.
-- A token has no end date. It ends when you make a new one, revoke it, remove the agent or restore a backup. Tasks that a revoke has cancelled stay cancelled, and one that the agent had already is not given out again by itself.
+- A token ends when you make a new one, revoke it, remove the agent or restore a backup, and by itself when you have given it an end, see below. Tasks that a revoke has cancelled stay cancelled, and one that the agent had already is not given out again by itself.
 
 **Send the test task** leaves an ordinary task with a fixed text that you see beside the button: the agent is to answer with one word and do nothing else. It goes only when you press, stands in the list under Usage like any other, and only one is open at a time. When an answer comes, both ways work.
 
 **What it says about itself.** An agent can send `hello`: a sentence on what it is, and a list of what it can do. That is optional, and agents from before it was there go on as they are. The card shows it as the words of the agent. Nobody checks it, it opens nothing, and it is gone with the token.
+
+**An end for the token.** When you make a token, you choose how long it is good: without an end (as before), 30 days, 90 days or a year. The card shows the day, and warns from a week before. After that the agent gets nothing and is told so with an answer of its own (401 with `"code": "token_expired"`); a stranger or an older token still hears only that a good token is needed. Open tasks stay. One press on **Make a new token** makes one that is good for as long as the last one, and you put it into the agent again. Tokens from before this choice have no end.
+
+**Icon.** A press on the icon in the card changes it: one of Solum's own, or a picture. Solum makes the picture 64 × 64 on this computer and keeps only that. It is never loaded from an address, and no agent gets it.
+
+**Files as results.** With its answer, an agent can hand in up to 5 files: pictures (PNG, JPEG, GIF, WebP, HEIC), sounds (WAV, MP3, Ogg, FLAC, M4A), PDF, ZIP with Office files, and text in UTF-8. Each has at most 1 MB and all together 2 MB. This is the whole request, with a small table as `table.csv`:
+
+```sh
+curl -sS "$ADDRESS/v1/inbox/reply" -H "Authorization: Bearer $SOLUM_INBOX_TOKEN" -H "Content-Type: application/json" \
+  -d '{"claim": "<claim of the task>", "status": "done", "text": "The table is in the file.",
+       "files": [{"name": "table.csv", "contentBase64": "ZGF5LGNvc3QKTW9uLDEyCg=="}]}'
+```
+
+Over MCP it is the argument `files` of `inbox_reply`.
+
+- Solum tells what a file is from its content and not from its name. Programs and everything else that it does not know are refused, and then nothing of the answer is taken, so the agent can send it again without that file.
+- A name loses folders and hidden characters. A text whose ending could start or draw something, such as `.sh`, `.command`, `.html` or `.svg`, gets `.txt` behind it, and a file whose ending does not fit its content gets the right one.
+- The files stay in the database of Solum with the task. Nothing opens, shows or searches them, they are in no folder, and no model gets them.
+- **Save into One DB** makes a record with the file attached, marked as made by this agent. Only that press does it, and only within Solum. From then on it is an attachment like any other, so look before you open it: Solum has not checked it for anything harmful.
+- Deleting the task or removing the agent deletes them. What you have saved stays. They are in backups, and in "Export everything" as data in `inbox-files`, not as files. Sync does not send them.
 
 **Your own note.** In the card you can write down what you want to give this agent. It stands beside the field for a new task. It is only for you: no agent gets it, and Solum does not compare tasks with it.
 
@@ -123,7 +143,7 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `GET /v1/inbox/count` | | `{"count": 1}`: how many tasks wait |
 | `POST /v1/inbox/claim` | `{"key"?}` | `{"task": {"id", "claim", "attempt", "leaseUntil", "notice", "text"}}`, or `{"task": null}` |
 | `POST /v1/inbox/progress` | `{"claim", "text", "key"?}` | `{"leaseUntil", "replayed"}` |
-| `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed"}` | `{"task", "state", "replayed"}` |
+| `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed", "files"?}`, `files` is a list of `{"name", "contentBase64"}` | `{"task", "state", "replayed"}` |
 | `GET /v1/inbox/result?task=<id>` | | `{"task", "state", "reason"?, "attempts", "answer"?}`, without the text of the task |
 | `POST /v1/inbox/hello` | `{"about", "can"?}`, `can` is a list of short texts | `{"noted": true}`. Optional, see [An agent of your own](#an-agent-of-your-own). The next one takes its place |
 | `POST /v1/memory/search` | `{"query", "limit"?, "layer"?}` | `{"hits"}`: Memory Forest pages the agent of the token may read, and only those. A connected Agent Memory Forest cannot be searched with some folders only: that is refused with words that say so |
@@ -150,12 +170,12 @@ content or the token.
 
 - **Claim:** the key stands for the claim that is made. The same key again gives the same task again, 5 times at most. When nothing waits, no claim is made and nothing is given out, so the key is still free, and the same request takes a task that comes later. So an agent that always asks with one key gets its first task and is then told to use a new one.
 - **Progress:** the same note with the same key answers `"replayed": true` and adds no note and no time. Another note with that key gets 409.
-- **Reply:** needs no key, because a claim has only one. The same reply again answers `"replayed": true`, and another one gets 409.
+- **Reply:** needs no key, because a claim has only one. The same reply again, with the same files, answers `"replayed": true`, and another one gets 409.
 
 | Status | When |
 | --- | --- |
 | 400 | The body is no JSON or no UTF-8, or something is missing in it |
-| 401 | No token, a wrong one, a revoked one. The same answer for every path |
+| 401 | No token, a wrong one, a revoked one. The same answer for every path. For a token that has come to its end, `"code": "token_expired"` as well |
 | 403 | The request comes from a browser (`Origin` or `Sec-Fetch-Site`), you have switched off the MCP server in the settings (which shuts out every agent), or a Memory Forest read or proposal was refused (no grant, switched off, revoked, expired, outside the scope, invalid path, or a read-only grant for a proposal) |
 | 404 | With a good token: no such path, claim, task or memory page for this agent |
 | 409 | `claim_over`: stop, the task is not yours any more. `conflict`: this claim has another answer, or this key another note |
@@ -171,8 +191,9 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 | --- | --- |
 | Task, note, answer | 8,000, 2,000 and 20,000 characters |
 | Hello: `about`, entries of `can`, each entry | 300 characters, 12, 80 characters |
+| Files of one answer | 5, each 1 MB, together 2 MB |
 | Agents, open tasks of one agent, notes of one task | 20, 20, 100 |
-| Body, headers | 128 KB, 16 KB |
+| Body, headers | 128 KB, and about 2.9 MB for an answer and over MCP; 16 KB |
 | Time for the headers, the request, a connection | 5, 15 and 30 seconds. One request for each connection |
 | Connections | 64. When all are taken, the oldest has to go, those without a good token first |
 | Requests in a minute | 120 for each agent. 30 without a good token for everybody together, then they get 429. A good token is not held up by that |
@@ -189,7 +210,7 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 - **After a restore** the inbox is closed, nothing opens by itself, no token from the backup is good, and tasks that were open in it are cancelled, because they can have been done since.
 - Others have found that calls of a Muse connector show no approval card. So the text tells Muse to ask you in the chat before it pays, sends or deletes anything. Solum cannot make sure that an agent does.
 
-Not there yet: files along with a task, and a notice in the bell when an answer comes.
+Not there yet: files that you give along with a task, and a notice in the bell when an answer comes.
 
 ## Sources (read 2026-12-29)
 

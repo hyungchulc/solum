@@ -211,6 +211,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "음성 입력: 소리를 Apple이나 Google 같은 제조사에 보낼 수 있는 음성 인식도 쓰도록 허용했습니다. Solum은 그 소리를 저장하지 않습니다.",
     ja: "音声入力: 音声をAppleやGoogleなどの提供元に送ることがある音声認識の使用を許可しています。Solum はその音声を保存しません。",
   },
+  "leaves.sync": {
+    en: "Sync between your devices is on. What you said yes to goes encrypted into the folder that you chose, by itself every few minutes, and your sync service or network brings it to your other devices.",
+    ko: "내 기기 간 동기화가 켜져 있습니다. 동의한 종류의 내용이 몇 분마다 자동으로 암호화되어 직접 고른 폴더에 들어가고, 동기화 서비스나 네트워크가 다른 기기로 가져갑니다.",
+    ja: "デバイス間の同期がオンです。同意した種類の内容は、数分ごとに自動で暗号化されて選んだフォルダーに入り、同期サービスやネットワークがほかのデバイスに届けます。",
+  },
   "leaves.quick-write": {
     en: "Quick write is on. When you ask it for a text, the model that you use gets your request and what is selected, and with “Use the open window and my memory” also those. Dictation alone goes to no model.",
     ko: "빠른 작성이 켜져 있습니다. 글을 부탁하면 사용하는 모델이 부탁한 말과 선택한 글을 받고, “열린 창과 내 메모리 쓰기”를 켜 두면 그것도 받습니다. 받아쓰기만 할 때는 어떤 모델에도 보내지 않습니다.",
@@ -389,6 +394,8 @@ export interface PrivacySummaryInput {
   /** The inbox for cloud agents (open or not), when the caller has checked it. Missing or not a boolean is unknown. */
   inbox?: { open: boolean };
   messengers: readonly { id: string; enabled: boolean }[];
+  /** Sync between the user's own devices, while there is a yes to it. */
+  sync?: { on: boolean };
 }
 
 const PROVIDER_KEYS: Record<string, PrivacyTextKey> = { claude: "leaves.provider.claude", codex: "leaves.provider.codex", grok: "leaves.provider.grok", agy: "leaves.provider.agy",
@@ -498,6 +505,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   }
   // Only while it is allowed. Whether the recognition here needs it is known in the app and not in solumd.
   if (settings.general.voiceElsewhere === true) add({ id: "can-leave.voice", group: "can-leave", tag: "leaves", key: "leaves.voice", setting: "general.voiceElsewhere" });
+  if (input.sync?.on === true) add({ id: "can-leave.sync", group: "can-leave", tag: "leaves", key: "leaves.sync", screen: "storage" });
   if (settings.general.quickWrite === true) add({ id: "can-leave.quick-write", group: "can-leave", tag: "optional", key: "leaves.quick-write", setting: "general.quickWrite" });
   add({ id: "can-leave.web-search", group: "can-leave", tag: "optional", key: "leaves.web-search", screen: "models" });
   const strict = settings.privacy.gateStrictness === "strict";

@@ -18,7 +18,7 @@ The store has no automatic retry, scheduling, external cancellation guarantee or
 
 ## Adapter-injected dispatcher (second slice)
 
-`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, not a workspace-global or provider-wide hard quota; a future shared scheduler must add those reservations. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
+`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, and `taskRoom` (`lanes.ts`) takes off the models that the nightly run has at work, so that both together stay within what the memory of the computer allows. One worker may always run. It is not a provider-wide hard quota. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
 
 A **trusted** adapter receives only the one canonical worker plan, with abort signal and `check(actualDestination)`. The adapter must call this exactly once immediately before the actual request bytes, after positive local verification where required, and obey the result. The gate transaction checks current workspace generation, immutable Task digest, direct-user policy revision, exact current recipient/input authorization, lease, claim ownership and budget; it commits `sending` before a call can go out. The gate is not a sandbox for arbitrary adapters. Real adapters must also validate actual payload digests/data classes, use #351/#353's final Home/local checks and existing SentLog/UsageLog for provider receipts, and independently authorize any external action. No actual provider adapter is wired here.
 
@@ -355,8 +355,10 @@ for workers, because it would count sleep; the dispatcher stops the program.
   in the receipt, and the app says from when to when the computer was asleep, that no
   answer came after that, and that Solum does not ask again by itself.
 
-Not there: keeping the Mac awake while a Task runs, which needs native code, and a button
-that starts one part again.
+A Mac can be kept from falling asleep by itself while a Task works, as a setting that is
+off at first (docs/decisions.md, #748). A closed lid still puts it to sleep.
+
+Not there: a button that starts one part again.
 
 ### Which settings make a waiting Task stale
 

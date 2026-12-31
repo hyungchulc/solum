@@ -461,6 +461,27 @@ const TOOLS: Record<string, Tool> = {
       return { ...answer, ...view.said };
     },
   },
+  db_change_event: {
+    writes: true,
+    description: "Move or change an event in One DB. It waits for the user's yes in Solum, who sees what it is now and what it would be. Where the user lets Solum write to the calendar of the event, the change goes there too. An event with guests cannot be changed like this.",
+    properties: {
+      id: text("Record id of the event, such as from db_query"),
+      title: text("New title"),
+      startAt: text("New start: a date (YYYY-MM-DD) for whole days, or an ISO date and time with its zone. Without endAt it takes as long as before"),
+      endAt: text("New end, in the same form as the start. For whole days, the last day. Empty for none"),
+      location: text("New place. Empty for none"),
+      body: text("New notes, in place of the old ones. Empty for none"),
+      scope: { ...oneOf(["one", "following", "all"]), description: "For an event that repeats in a calendar that Solum writes to: only this one, this one and all that follow, or all of them" },
+      agent: AGENT,
+    },
+    required: ["id"],
+    run: async (args, ctx, actor, caller) => {
+      const id = reqString(args, "id"), when = (key: string) => { const value = optDate(args, key)?.trim(); return value && (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : new Date(value).toISOString()); }, emptied = (key: string) => (args[key] === "" ? null : optString(args, key)), scope = optEnum(args, "scope", ["one", "following", "all"] as const);
+      assertStandard(ctx, "change_record", actor, id, "db_change_event");
+      if (args.title !== undefined && !optString(args, "title")?.trim()) throw new InputError("title must not be empty.");
+      return changeFor(ctx, "db_change_event", { id, title: optString(args, "title"), startAt: when("startAt"), endAt: args.endAt === "" ? null : when("endAt"), location: emptied("location"), body: emptied("body"), scope }, actor, caller.name ?? optLabel(args, "agent"));
+    },
+  },
   scheduler_run: {
     writes: true,
     description: "Run a Solum-owned job now. It waits for the user's yes in Solum.",
