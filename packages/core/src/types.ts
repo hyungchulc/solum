@@ -41,6 +41,7 @@ export type ProtectedActionType =
   | "agent_service_call"
   | "settings_change"
   | "create_record"
+  | "change_record"
   | "run_job"
   | "team_search_preview";
 
@@ -143,6 +144,53 @@ export interface DashboardWidgetSpec {
     limit?: number;
   };
   metric?: "count" | "overdue" | "completed_pct";
+}
+
+/** Which records a part of a widget is about. Each list says "any of these", and one that is left out leaves nothing out. */
+export interface WidgetQuery extends Pick<DashboardWidgetSpec["query"], "limit"> {
+  types?: RecordType[];
+  statuses?: RecordStatus[];
+  priorities?: OneDbRecord["priority"][];
+  tags?: string[];
+  /** Each of them is in the title. */
+  words?: string;
+  when?: WidgetWhen;
+  sort?: "due" | "start" | "done" | "created" | "changed" | "title" | "priority";
+}
+/** Days of the calendar of this computer, counted from the day on which the widget is looked at. A week begins on Monday. */
+export interface WidgetWhen {
+  /** "due" is the day that something is for: its due date, or when it begins if it has none. */
+  by: "due" | "start" | "done" | "created" | "changed";
+  in: "overdue" | "today" | "tomorrow" | "this_week" | "this_month" | "next_days" | "last_days";
+  /** Of next_days and last_days, today included. */
+  days?: number;
+}
+export type WidgetButton = { do: "check_off" | "write_note"; label?: string } | { do: "ask_home"; question: string; label?: string };
+
+/**
+ * One part of a widget of the user's own: a `DashboardWidgetSpec` that knows more kinds and can say more in its query. What it may have
+ * is in widgets/description.ts, and docs/widgets.md describes it. It never has code, HTML or an address of the web.
+ */
+export interface WidgetPart extends Partial<Pick<DashboardWidgetSpec, "title">> {
+  kind: "kpi" | "record_list" | "check_list" | "progress" | "chart" | "clock" | "countdown" | "text" | "buttons";
+  query?: WidgetQuery;
+  tone?: "neutral" | "info" | "success" | "warning" | "destructive";
+  /** Of a chart. */
+  style?: "bar" | "line";
+  /** Of a countdown: a day, or a local time with hour and minute. */
+  to?: string;
+  /** Of a clock: a name such as "Asia/Tokyo". Without it, the time of this computer. */
+  zone?: string;
+  /** The user's own words. */
+  text?: string;
+  buttons?: WidgetButton[];
+}
+
+export interface WidgetSpec {
+  version: 1;
+  title: string;
+  size: "small" | "medium" | "large";
+  parts: WidgetPart[];
 }
 
 export interface LiveDashboardSpec {
@@ -645,6 +693,8 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
+    awakeForTasks: boolean;
     /** Tell when a task is due and before an event begins. */
     dueReminders: boolean;
     /** The hour at which a task or an event of a whole day is told. */

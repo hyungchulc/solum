@@ -2,10 +2,11 @@ import { join } from "node:path";
 import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
-import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
+import { workspaceKey } from "./db/workspaceKey.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
@@ -14,6 +15,9 @@ import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
+import { homePolicy } from "./models/homePolicy.js";
+import { isSafeMode } from "./recovery/recovery.js";
+import { taskPolicyRevision } from "./scheduler/taskLifecycleSchema.js";
 import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
@@ -38,7 +42,8 @@ export type Notice = {
 } & (
   /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
   | { kind: "brief"; day: string; count: number }
-  | {kind:"meeting_summary"; recordId:string; title:string}
+  /** `todos` and `questions` are how many of them nobody has dealt with yet, when there are any. */
+  | ({ kind: "meeting_summary" } & Pick<MeetingNotice, "recordId" | "title" | "todos" | "questions">)
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
   /**
@@ -49,12 +54,14 @@ export type Notice = {
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; run: string; job: JobName; noteId?: string; /** It put down this Task, which waits for the user. */ taskId?: string; /** The model has said that the condition of the user is true, so it was the last run. */ ended?: true }
+  | { kind: "job_done"; run: string; job: JobName; noteId?: string; /** It put down this Task, which waits for the user. */ taskId?: string; /** It still waits for a yes, so it has no notice of its own. */ waits?: true; /** The model has said that the condition of the user is true, so it was the last run. */ ended?: true }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
+  /** A Task that Solum has proposed. Nothing of it begins before the user has seen what goes to whom and says yes. */
+  | { kind: "task_waiting"; recordId: string; title: string }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true; /** Of this computer, with its key. */ onThisComputer?: true }
   /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
   | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
@@ -102,11 +109,13 @@ export class Notices {
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
+    const meetings=new MeetingCompletion(this.db).notices(now).map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
     const { notices: jobs, held } = this.jobs(now, told);
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const waiting = this.proposedTasks();
+    for (const job of jobs) if (job.kind === "job_done" && waiting.some(({ recordId }) => recordId === job.taskId)) job.waits = true;
+    const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
@@ -217,6 +226,18 @@ export class Notices {
     if (!row) return [];
     const { day, told } = JSON.parse(row.metrics as string) as { day: string; told: number };
     return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
+  }
+
+  /** Those that could begin with a yes. One that a change of the settings holds needs a new proposal, so nothing waits for the user there. */
+  private proposedTasks(): Extract<Fresh, { kind: "task_waiting" }>[] {
+    const { sqlite } = this.db;
+    if (!["task_api_policy", "task_admissions"].every((name) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name))) return [];
+    // As the start of one asks: nothing begins in safe mode, and only what stays on this computer while nothing may leave it.
+    if (isSafeMode(this.db.workspaceDir)) return [];
+    return sqlite.prepare(
+      `SELECT a.id, a.created_at, r.id AS record_id, r.title FROM task_admissions a JOIN records r ON r.id = a.record_id AND r.type = 'task'
+       WHERE a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND a.policy_revision = ? AND (? = 0 OR json_extract(a.plan, '$.localOnly') = 1) AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
+    ).all(workspaceKey(this.db), taskPolicyRevision(this.db), Number(homePolicy(this.db).localOnly)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */

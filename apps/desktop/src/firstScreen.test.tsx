@@ -8,6 +8,8 @@ import { todayOf } from './components/FirstScreen'
 import { MorningBrief } from './components/MorningBrief'
 import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
+import { createDefaultDashboardLayout } from '../../../packages/core/src/settings/dashboardLayout'
+import { bills, mockWidgets } from './widgetTestFixture'
 
 const at = (hours: number, minutes = 0, day = 0) => new Date(2026, 11, 30 + day, hours, minutes)
 const record = (id: string, extra: Partial<OneDbRecord> = {}) => ({
@@ -192,5 +194,28 @@ describe('the first screen', () => {
     fireEvent.click(await card('Notices').findByRole('button', { name: 'A task is due' }))
     expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
     expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Buy bread')
+  })
+
+  it('takes a change of a widget into the chat, sends it with the message, and only with that one', async () => {
+    const made = { id: 'w-1', widget: bills(), createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }
+    mockWidgets([made]); vi.mocked(api.dashboardLayout).mockResolvedValue({ layout: createDefaultDashboardLayout() })
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Arrange the first screen' })); fireEvent.click(await screen.findByRole('button', { name: 'Edit Bills' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    expect(screen.getByText('Changes “Bills”')).toBeTruthy()
+    fireEvent.change(field(), { target: { value: 'smaller' } }); fireEvent.keyDown(field(), { key: 'Enter' })
+    await waitFor(() => expect(home.ask).toHaveBeenCalledOnce())
+    expect(home.ask.mock.calls[0]![0]).toMatchObject({ message: 'smaller', widget: 'w-1' }); expect(screen.queryByText('Changes “Bills”')).toBeNull()
+    await screen.findByText('Answer')
+    fireEvent.change(field(), { target: { value: 'Thanks' } }); fireEvent.keyDown(field(), { key: 'Enter' })
+    await waitFor(() => expect(home.ask).toHaveBeenCalledTimes(2)); expect(home.ask.mock.calls[1]![0]).not.toHaveProperty('widget')
+  })
+
+  it('puts the question of a widget behind what is in the field, and sends nothing', async () => {
+    mockWidgets([{ id: 'w-1', widget: { version: 1, title: 'Ask', size: 'small', parts: [{ kind: 'buttons', buttons: [{ do: 'ask_home', question: 'What is next?' }] }] }, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }])
+    await open()
+    fireEvent.click(launcher()!); fireEvent.change(field(), { target: { value: 'Half a thought' } }); fireEvent.keyDown(field(), { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: 'What is next?' }))
+    await waitFor(() => expect(field().value).toBe('Half a thought\n\nWhat is next?')); expect(home.ask).not.toHaveBeenCalled()
   })
 })
