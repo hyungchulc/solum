@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { Notices } from "../notices.js";
+import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import type { OwnJobChat } from "./ownJobs.js";
 import type { OwnJobReach } from "./ownRun.js";
@@ -19,7 +20,7 @@ const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "as
 const answers = (text: string) => writeFileSync(join(bin, "answer"), text);
 const wish = (more: object = {}) => ({
   name: "Watch", prompt: "Tell me when my appointments change.", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "Asia/Seoul",
-  reads: { records: true, memory: false }, result: { note: true, notice: true }, ...more,
+  reads: { records: true, memory: false }, result: { note: true, notice: true }, watch: true, ...more,
 });
 const make = (more: object = {}) => engine.createOwnJob(wish(more), engine.previewOwnJob(wish(more)).yes).id;
 const day = async (date: string) => { at(date + "T08:00:10"); return (await engine.runDue(hub))[0]!; };
@@ -74,7 +75,8 @@ describe("nothing new", () => {
     expect(second).toMatchObject({ jobId: id, status: "ok", summary: "Nothing new", metrics: { nothingNew: 1, answerCharacters: "Dentist is at 15:00.".length } });
     expect(second.metrics.noteId).toBeUndefined();
     expect(notes()).toHaveLength(1);
-    expect(await doneNotices(id)).toEqual([]);
+    // The notice of what was told before is still there: a silent run takes nothing away.
+    expect(await doneNotices(id)).toMatchObject([{ run: first.id, noteId: first.metrics.noteId }]);
     // The text it would have sent is kept with the run, without the last line.
     expect(engine.runDetail(id, second.id)!.steps[0]).toMatchObject({ state: "ok", log: "Dentist is at 15:00." });
     // The next run gets what reached the user before, as already told.
@@ -156,7 +158,8 @@ describe("nothing new", () => {
   it("keeps excluded words and secrets of what was told out of the run, as of all else that it reads", async () => {
     const id = make();
     answers("The code is 12345.\nNEW: yes");
-    expect((await day("2026-12-31")).metrics.noteId).toBeTypeOf("string");
+    const first = await day("2026-12-31");
+    expect(first.metrics.noteId).toBeTypeOf("string");
     updateSettings(db, { privacy: { excludeNotificationKeywords: ["12345"] } });
     answers("Nothing new.\nNEW: no");
     const second = await day("2027-01-01");
@@ -164,7 +167,96 @@ describe("nothing new", () => {
     expect(asked()[1]).not.toContain("12345");
     expect(second.summary).toBe("Nothing new");
     expect(second.metrics).toMatchObject({ nothingNew: 1, keptBack: 1 });
-    expect(await doneNotices(id)).toEqual([]);
+    expect(await doneNotices(id)).toMatchObject([{ run: first.id, noteId: first.metrics.noteId }]);
+  });
+
+  it("asks a job that is not a watch for no line, and tells what it answers each time", async () => {
+    const id = make({ watch: false });
+    answers("Take your pills.\nNEW: no");
+    const run = await day("2026-12-31");
+    expect(run.status).toBe("ok");
+    expect(run.metrics.nothingNew).toBeUndefined();
+    expect(run.metrics.noteId).toBeTypeOf("string");
+    expect(notes()).toMatchObject([{ body: "Take your pills.\nNEW: no" }]);
+    expect(await doneNotices(id)).toMatchObject([{ run: run.id }]);
+    expect(asked()[0]).not.toContain("NEW: yes");
+    expect(asked()[0]).not.toContain("already told");
+  });
+
+  it("keeps the notice of what was told when a silent run comes after it", async () => {
+    const id = make();
+    answers("The dentist moved to 15:00.\nNEW: yes");
+    const told = await day("2026-12-31");
+    expect(await doneNotices(id)).toMatchObject([{ run: told.id, noteId: told.metrics.noteId }]);
+    answers("Nothing changed.\nNEW: no");
+    const silent = await day("2027-01-01");
+    expect(silent.metrics.nothingNew).toBe(1);
+    // Still the notice of the run that told it.
+    expect(await doneNotices(id)).toMatchObject([{ run: told.id, noteId: told.metrics.noteId }]);
+  });
+
+  it("reads the last lines as whole lines only, with blank lines, CRLF and a last line break", async () => {
+    const id = make();
+    // A word that only ends in one of the flags is not a line of Solum.
+    answers("Your plan:\n- Auto-renew: no");
+    const first = await day("2026-12-31");
+    expect(first.metrics.nothingNew).toBeUndefined();
+    expect(notes()).toMatchObject([{ body: "Your plan:\n- Auto-renew: no" }]);
+    answers("The mail says NEW: no");
+    const second = await day("2027-01-01");
+    expect(second.metrics.nothingNew).toBeUndefined();
+    expect(notes().map(({ body }) => body)).toContain("The mail says NEW: no");
+    expect(await doneNotices(id)).toMatchObject([{ run: second.id }]);
+    // A last line break after the line, and the same flag once: the second is part of the answer.
+    answers("Dentist is at 15:00.\nNEW: yes\nNEW: no\n");
+    const third = await day("2027-01-02");
+    expect(third).toMatchObject({ summary: "Nothing new", metrics: { nothingNew: 1 } });
+    expect(engine.runDetail(id, third.id)!.steps[0]).toMatchObject({ log: "Dentist is at 15:00.\nNEW: yes" });
+  });
+
+  it("gives back an earlier answer only since the job was last changed", async () => {
+    const id = make();
+    answers("Dentist is at 15:00.\nNEW: yes");
+    await day("2026-12-31");
+    answers("Dentist is at 15:00.\nNEW: no");
+    await day("2027-01-01");
+    expect(asked()[1]).toContain("What you have already told the user");
+    // The user changes the job, here its words: what ran before is not given back.
+    const changed = wish({ prompt: "Tell me when my dentist appointment changes." });
+    await engine.changeOwnJob(id, 1, changed, engine.previewOwnJob(changed).yes);
+    answers("Dentist is at 15:00.\nNEW: yes");
+    await day("2027-01-02");
+    expect(asked()[2]).not.toContain("What you have already told the user");
+    expect(asked()[2]).not.toContain("Dentist is at 15:00.");
+  });
+
+  it("does not give back an answer whose note is gone, or whose record is gone, and names what it is about", async () => {
+    const id = make();
+    const hall = db.createRecord({ type: "note", title: "Old Landmark", body: "The hall is booked.", provenance: "user_direct" });
+    answers("The hall is booked.\nNEW: yes");
+    const first = await day("2026-12-31");
+    expect(asked()[0]).toContain("Old Landmark");
+    // The next run no longer reads the note, and is told what was told about it; what it is about is named among what was sent.
+    answers("Still booked.\nNEW: no");
+    await day("2027-01-01");
+    expect(asked()[1]).toContain(`"text":"The hall is booked."`);
+    expect(new SentLog(db).list().entries[0]!.parts).toContainEqual({ kind: "records", names: ["Old Landmark"] });
+    // The record it was about is gone: nothing of that answer is given back.
+    db.deleteRecord(hall.id);
+    answers("Nothing to say.\nNEW: yes");
+    await day("2027-01-02");
+    expect(asked()[2]).not.toContain("What you have already told the user");
+    expect(asked()[2]).not.toContain("The hall is booked.");
+    // An answer whose note is gone is not given back either.
+    engine.deleteOwnJob(id, 1);
+    const other = make({ prompt: "Tell me when my other appointment changes." });
+    answers("Dentist is at 15:00.\nNEW: yes");
+    const told = await day("2027-01-03");
+    expect(told.metrics.noteId).toBeTypeOf("string");
+    db.deleteRecord(told.metrics.noteId as string);
+    answers("Dentist is at 15:00.\nNEW: yes");
+    await day("2027-01-04");
+    expect(asked().at(-1)).not.toContain("What you have already told the user");
   });
 });
 
@@ -186,5 +278,21 @@ describe("a job with a condition and a last line for each", () => {
     expect(notes()).toHaveLength(1);
     expect(await doneNotices(other)).toMatchObject([{ run: end.id, ended: true }]);
     expect(await engine.getJob(other)).toMatchObject({ enabled: false });
+  });
+
+  it("does not take a word that ends like END as its line, and reads both lines with a blank line or CRLF between them", async () => {
+    const id = make({ stop: { when: "The parcel is here." } });
+    answers("You attend: yes\nNEW: yes");
+    const first = await day("2026-12-31");
+    expect(first.status).toBe("ok");
+    expect(await engine.getJob(id)).toMatchObject({ enabled: true });
+    expect(notes()).toMatchObject([{ body: "You attend: yes" }]);
+
+    answers("The parcel is here.\r\n\r\nEND: yes\r\n\r\nNEW: yes\r\n");
+    const last = await day("2027-01-01");
+    expect(last.summary).toContain("That was the last run: the model says");
+    expect(notes().map(({ body }) => body)).toContain("The parcel is here.");
+    expect(await engine.getJob(id)).toMatchObject({ enabled: false });
+    expect(await doneNotices(id)).toMatchObject([{ run: last.id, ended: true }]);
   });
 });

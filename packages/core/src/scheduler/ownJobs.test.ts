@@ -147,13 +147,10 @@ describe("a run", () => {
     expect((await new Notices(db, hub).list()).notices).toMatchObject([{ kind: "job_done", job: { id }, noteId: note.id }]);
     expect(engine.runDetail(id, run!.id)!.steps).toMatchObject([{ state: "ok", log: "THE ANSWER", prompt: { prompt: "Sort my plans for today." } }]);
 
-    // Its own note is not read again as a record, and it is not taken for a fact. What it told the user is given back as already told. The next day it runs again.
+    // Its own note is not read again as a record, and it is not taken for a fact. A report is not a watch, so nothing is given back as already told. The next day it runs again.
     at("2026-12-31T23:00:20Z");
     expect(await engine.runDue(hub)).toMatchObject([{ status: "ok" }]);
-    const tomorrow = asked()[1]!;
-    expect(tomorrow).toContain('What you have already told the user');
-    expect(tomorrow).toContain('"toldAt":"2026-12-31 08:00","text":"THE ANSWER"');
-    expect(tomorrow.split("THE ANSWER")).toHaveLength(2);
+    expect(asked()[1]).not.toContain("THE ANSWER");
   });
 
   it("reads the memory only when it may, and nothing at all when it may not", async () => {
