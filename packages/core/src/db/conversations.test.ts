@@ -26,6 +26,22 @@ const turn = (message: string, extra: Partial<NewTurn> = {}): NewTurn =>
   ({ message, reply: `Re: ${message}`, modelUsed: "claude", onDevice: false, context: [], files: [], ...extra });
 
 describe("Conversations", () => {
+  it("gives the end of a chat that has gone on for long, and more before it when that is asked for", () => {
+    let id: string | undefined;
+    for (let i = 1; i <= 10; i++) id = chats.add(id, turn(`Q${i}`, { onDevice: i === 2 }))!.id;
+    const said = (part: Parameters<Conversations["end"]>[1]) => { const { turns, earlier } = chats.end(id!, part); return [turns.map(({ message }) => message).join(" "), earlier.count, earlier.here]; };
+    expect(said({ last: 3 })).toEqual(["Q8 Q9 Q10", 7, true]);
+    const from = chats.end(id!, { last: 3 }).turns[0]!.id!;
+    chats.add(id, turn("Q11"));
+    expect(said({ last: 3, from })).toEqual(["Q8 Q9 Q10 Q11", 7, true]);
+    expect(said({ last: 3, from, more: 5 })).toEqual(["Q3 Q4 Q5 Q6 Q7 Q8 Q9 Q10 Q11", 2, true]);
+    expect(said({ last: 3, from, more: 50 })).toEqual([Array.from({ length: 11 }, (_, i) => `Q${i + 1}`).join(" "), 0, false]);
+    expect(said({ last: 0 })).toEqual(["", 11, true]);
+    // The turn is of another chat or gone, so it is the end again and never all.
+    expect(said({ last: 2, from: 9_999, more: 5 })).toEqual(["Q10 Q11", 9, true]);
+    expect(chats.end(chats.add(undefined, turn("Other"))!.id, { last: 3 })).toMatchObject({ turns: [{ message: "Other" }], earlier: { count: 0, here: false } });
+  });
+
   it("keeps turns, the last choice of model, and a title", () => {
     const first = chats.add(undefined, turn("Plan the launch\nwith details", { modelId: "claude", context: ["note"], routing: { task: "chat", reason: "First", skipped: [] } }))!;
     expect(first).toMatchObject({ title: "Plan the launch", modelId: "claude", onDevice: false, pinned: false });

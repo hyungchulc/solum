@@ -114,7 +114,7 @@ import type { ToolCall, ToolStep, ToolYes } from '../../../packages/core/src/mod
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
-import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { ChatPart, Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
@@ -852,7 +852,8 @@ export const api = {
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
-  homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
+  /** Without a part, all of it, which can be years. */
+  homeConversation: (part?:ChatPart,signal?:AbortSignal) => request<HomeConversationState>('home/conversation'+(part?'?'+new URLSearchParams(Object.entries(part).flatMap(([name,value]):[string,string][]=>value===undefined?[]:[[name,String(value)]])):''),'GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
   askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),

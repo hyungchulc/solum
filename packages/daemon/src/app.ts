@@ -3773,7 +3773,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/widgets", listWidgets), route("POST", "/api/widgets/look", lookAtWidget), route("POST", "/api/widgets", addWidget), route("POST", "/api/widgets/check", checkOffInWidget),
   route("PUT", "/api/widgets/:id", changeWidget), route("DELETE", "/api/widgets/:id", removeWidget),
   route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
-  route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
+  route("GET", "/api/home/conversation", startsPrograms(call=>{
+    const last=optCount(call.query,"last");
+    return canonicalOwner(call).state(last===undefined?undefined:{last,from:optCount(call.query,"from"),more:optCount(call.query,"more")});
+  })),
   route("PUT", "/api/home/private-mode", decidesAccess(homePrivateMode)),
   route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
   route("POST", "/api/home/ask", startsPrograms(homeAsk)),
