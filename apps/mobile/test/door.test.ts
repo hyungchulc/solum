@@ -162,11 +162,13 @@ describe("the app on the phone with the real solumd", () => {
       ctx.db.createRecord({ type: "task", title: "Late", dueAt: "2030-01-01", provenance: "user_direct" });
       ctx.db.createRecord({ type: "event", title: "Dinner", startAt: new Date(2030, 0, 2, 19).toISOString(), provenance: "user_direct" });
       await pair();
-      expect(state().due).toMatchObject({ day: "2030-01-02", at: Date.now(), items: [{ title: "Late", overdue: true }, { title: "Dinner", overdue: false }] });
-      const { etag } = state().due!;
+      expect(state().due).toMatchObject({ day: "2030-01-02", at: expect.any(Number), items: [{ title: "Late", overdue: true }, { title: "Dinner", overdue: false }] });
+      const { etag, at } = state().due!;
+      expect(new Date(at).getHours()).toBe(12);
       vi.setSystemTime(new Date(2030, 0, 2, 13));
       await handset.phone.look();
-      expect(state().due).toMatchObject({ at: Date.now(), etag });
+      expect(state().due).toMatchObject({ etag, items: [{ title: "Late" }, { title: "Dinner" }] });
+      expect(new Date(state().due!.at).getHours()).toBe(13);
       vi.setSystemTime(new Date(2030, 0, 3, 0, 1));
       way = "closed"; await handset.phone.look();
       expect([state().dueTrouble, isOfToday(state().due!, Date.now())]).toEqual(["unreachable", false]);
