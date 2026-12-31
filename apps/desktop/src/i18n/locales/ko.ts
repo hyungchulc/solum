@@ -3015,7 +3015,7 @@ export const ko = {
   "Only the newest ones are shown. Search finds the others.": "최근 것만 보입니다. 나머지는 검색으로 찾을 수 있습니다.",
   "Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.": "{app}에서 가져온 채팅입니다. 여기서 이어 가면 이 채팅의 끝부분이 선택한 모델로 함께 갑니다. 도구와 웹 검색에는 보내지 않습니다.",
   "What the tool {tool} should get has words that you have excluded, so it was not used.": "{tool} 도구에 보낼 내용에 제외한 단어가 있어서 사용하지 않았습니다.",
-  "Another job works on the same things now. Try again when it is over.": "같은 것을 다루는 다른 작업이 실행 중입니다. 끝난 뒤에 다시 시도하십시오.",
+  "Another job works on the same things now. Try again when it is over.": "같은 것을 다루는 다른 작업이 실행 중입니다. 끝난 뒤에 다시 시도하세요.",
   "A job is taking very long": "작업 하나가 너무 오래 걸리고 있습니다",
   "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "“{job}” 작업이 같은 일에 한 시간 넘게 걸리고 있어 멈춰 있을 수 있습니다. 다른 작업은 계속 진행됩니다. 실시간 활동에서 중지할 수 있습니다.",
   "This has words that you have excluded, so no model got it.": "제외한 단어가 있어서 이 내용은 모델에 보내지 않았습니다.",
