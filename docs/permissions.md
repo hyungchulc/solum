@@ -459,7 +459,10 @@ and are served at `/api/layouts/sidebar` and `/api/layouts/dashboard` (`packages
 routes in `app.ts`): `GET` returns the stored layout restored safely with `usedDefault`, `repaired`, `ignored` and
 `updatedAt`; `PUT` validates it strictly and refuses with 400 a wrong shape or version or a layout that removes a
 protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card — hiding either is kept
-and accepted; `DELETE` removes the stored row so the default applies again. Slice 3 adds:
+and accepted; `DELETE` removes the stored row so the default applies again. The desktop app arranges the sidebar in
+Settings → Appearance and the dashboard under **Arrange the first screen**, both with `PUT`. It never removes a
+dashboard card, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
+(`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). Slice 3 adds:
 
 - `GET /api/layouts/presets` (`packages/core/src/settings/layoutPresets.ts`): read-only. Every built-in preset of
   both kinds — `default`, `minimal` (sidebar: only Home, Connections and Security; dashboard: the live-activity card
