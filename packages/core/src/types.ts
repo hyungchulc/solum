@@ -724,6 +724,8 @@ export interface SolumSettings {
     noticePopups: boolean;
     /** The icon of the app shows how many of them nobody has seen yet, or a dot where the system takes no number. */
     noticeBadge: boolean;
+    /** Solum may add one short line of its own at the end of an answer when the moment is there, the way a person would (#952). On from the start. */
+    personalTouches: boolean;
     /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
     awakeForTasks: boolean;
     /** Look once a day whether there is a newer version. Off, Solum asks only when the user presses the button. */

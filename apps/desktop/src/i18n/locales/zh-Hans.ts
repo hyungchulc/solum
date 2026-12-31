@@ -6956,4 +6956,7 @@ export const zhHans: LoadedTexts = {
   "What the agent says about it": "智能体给出的理由",
   "Allow": "允许",
   "Allow: {what}": "允许：{what}",
+  "Personal touches": "人情味",
+  "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "当某个时刻确实需要时，Solum 可以在回答末尾加上一句自己的短话。大多数时候它什么也不说。绝不会出现在写给别人的文字、文件、通知或快速回答中。",
+  "Personal touches are off. You can turn them on again in Settings → General.": "已关闭人情味。你可以在“设置 → 通用”中重新开启。",
 }

@@ -6924,4 +6924,7 @@ export const sv: LoadedTexts = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "Den hämtade uppdateringen är inte den som utannonserades, så Solum raderade den. Försök igen.",
   "This update is not there any more. Check for updates again.": "Den här uppdateringen finns inte längre. Sök efter uppdateringar igen.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "Den här arbetsytan användes senast med en nyare version av Solum. Installera den versionen igen för att öppna den.",
+  "Personal touches": "Personliga ord",
+  "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "Solum kan lägga till en kort rad av sig själv i slutet av ett svar när ett ögonblick verkligen kallar på det. För det mesta säger det ingenting. Det gör det aldrig i text som skrivs för någon annan, i en fil, i en avisering eller i ett snabbt svar.",
+  "Personal touches are off. You can turn them on again in Settings → General.": "Personliga ord är avstängt. Du kan slå på det igen under Inställningar → Allmänt.",
 }

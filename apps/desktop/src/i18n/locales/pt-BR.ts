@@ -6955,4 +6955,7 @@ export const ptBR: LoadedTexts = {
   "What the agent says about it": "O que o agente diz",
   "Allow": "Permitir",
   "Allow: {what}": "Permitir: {what}",
+  "Personal touches": "Toques pessoais",
+  "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "O Solum pode acrescentar uma linha curta própria no fim de uma resposta quando um momento realmente pede. Na maioria das vezes não diz nada. Nunca em um texto escrito para outra pessoa, em um arquivo, em uma notificação ou em uma resposta rápida.",
+  "Personal touches are off. You can turn them on again in Settings → General.": "Os toques pessoais estão desativados. Você pode ativá-los novamente em Configurações → Geral.",
 }

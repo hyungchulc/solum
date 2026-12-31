@@ -6955,4 +6955,7 @@ export const fr: LoadedTexts = {
   "What the agent says about it": "Ce que dit l’agent",
   "Allow": "Autoriser",
   "Allow: {what}": "Autoriser : {what}",
+  "Personal touches": "Touches personnelles",
+  "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "Solum peut ajouter une courte ligne de son cru à la fin d’une réponse quand un moment l’appelle vraiment. La plupart du temps, il ne dit rien. Jamais dans un texte écrit pour quelqu’un d’autre, dans un fichier, dans une notification ou dans une réponse rapide.",
+  "Personal touches are off. You can turn them on again in Settings → General.": "Les touches personnelles sont désactivées. Vous pouvez les réactiver dans Réglages → Général.",
 }

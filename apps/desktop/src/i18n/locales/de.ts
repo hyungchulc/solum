@@ -6955,4 +6955,7 @@ export const de: LoadedTexts = {
   "What the agent says about it": "Was der Agent dazu sagt",
   "Allow": "Erlauben",
   "Allow: {what}": "Erlauben: {what}",
+  "Personal touches": "Persönliche Worte",
+  "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "Solum kann am Ende einer Antwort eine kurze eigene Zeile hinzufügen, wenn ein Augenblick wirklich danach ruft. Meistens sagt es nichts. In einem Text für jemand anderen, in einer Datei, in einer Benachrichtigung oder in einer schnellen Antwort tut es das nie.",
+  "Personal touches are off. You can turn them on again in Settings → General.": "Persönliche Worte sind aus. Du kannst sie unter Einstellungen → Allgemein wieder einschalten.",
 }
