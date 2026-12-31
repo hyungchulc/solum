@@ -4,7 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkMcpServer } from "./mcpClient.js";
 import { MCP_CLIENT_MODERN_VERSION, McpRefused, openMcp } from "./mcpSession.js";
 
@@ -657,8 +657,9 @@ describe("a program over stdio", () => {
       }`);
     const session = await openMcp({ command }, AbortSignal.timeout(10_000));
     expect(session.protocolVersion).toBe("2024-11-05");
-    // The program adds a line to its log only after it has read it, which can be after the handshake has answered here.
-    for (let tries = 0; tries < 200 && methods().length < 3; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    // The program adds a line to its log only after it has read it, which can be after the handshake has answered here. The last one takes
+    // the first question back, and on Windows the program lives on for a moment after `close`: it would be the first line of the next log.
+    await vi.waitFor(() => expect(methods()).toContain("notifications/cancelled"), { timeout: 5000, interval: 10 });
     session.close();
     expect(methods().slice(0, 3)).toEqual(["server/discover", "initialize", "notifications/initialized"]);
     rmSync(join(dir, "log"));

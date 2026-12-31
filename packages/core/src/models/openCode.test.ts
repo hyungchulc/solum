@@ -175,10 +175,10 @@ const slowToStop = (then: string) => `
   fs.writeFileSync(${JSON.stringify(join(dir, "helper"))}, String(helper.pid));
   setInterval(() => {}, 1000);`;
 
-/** Windows ends a program at once, without asking it, and leaves what that has started (#758). */
+/** Windows ends a program at once, without asking it, and does not find what one has left that ended by itself. */
 const onlyGroups = it.skipIf(process.platform === "win32");
 
-onlyGroups("waits for one that was stopped, so that nothing of it is left on the disk or at work", async () => {
+it("waits for one that was stopped, so that nothing of it is left on the disk or at work", async () => {
   // One stops its helper, one leaves it behind, and one does not end at all.
   for (const then of ["helper.kill('SIGKILL'); process.exit(0);", "helper.unref(); process.exit(0);", ""]) {
     install("opencode", slowToStop(then));
