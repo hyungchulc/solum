@@ -1,8 +1,9 @@
 import {
-  cleanForestPagePath, ForestReadDeniedError, isIncognito, layerOfPath, PermissionStore,
+  cleanForestPagePath, ForestReadDeniedError, isIncognito, KEPT_BACK, layerOfPath, PermissionStore,
   type ForestPage, type ForestReadGrant, type ForestReadGrants,
   type MemoryLayer, type MemorySearchHit, type MemoryTimelineEntry, type PermissionActor,
 } from "@solum/core";
+import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
 import { forestGrantsOf, scopeWords } from "./forestGrants.js";
 
@@ -113,14 +114,17 @@ export async function filterForestPages<T extends { path: string }>(ctx: Pick<So
 }
 
 export type ForestPageRead =
-  | { ok: true; page: { path: string; content: string; totalLines: number; revision: string } }
+  | { ok: true; page: { path: string; content: string; totalLines: number; revision: string; keptBack?: true } }
   | { ok: false; reason: string };
 
-function slicePage<T extends { content: string }>(page: T, lineStart?: number, lineEnd?: number): T {
-  if (lineStart === undefined && lineEnd === undefined) return page;
+/** A part of a page, without what the user keeps from agents. That needs the whole page, because the word can stand above the part. */
+function slicePage<T extends { path: string; content: string }>({ db }: Pick<SolumContext, "db">, page: T, lineStart?: number, lineEnd?: number): T & { keptBack?: true } {
+  const view = new AgentView(db);
+  if (view.has(page.path)) return { ...page, content: KEPT_BACK, ...view.said };
+  if (lineStart === undefined && lineEnd === undefined) return { ...page, content: view.text(page.content), ...view.said };
   const lines = page.content.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
-  return { ...page, content: lines.slice(Math.max(0, (lineStart ?? 1) - 1), Math.max(0, lineEnd ?? lines.length)).join("\n") };
+  return { ...page, content: view.text(lines.join("\n"), { from: Math.max(0, (lineStart ?? 1) - 1), until: Math.max(0, lineEnd ?? lines.length) }), ...view.said };
 }
 
 /**
@@ -129,7 +133,7 @@ function slicePage<T extends { content: string }>(page: T, lineStart?: number, l
  * front matter and only returns it when the tags are covered; a revoke, switch-off or expiry during the read discards it.
  */
 export async function readForestPage(
-  ctx: Pick<SolumContext, "memoryHub">,
+  ctx: Pick<SolumContext, "db" | "memoryHub">,
   gate: ForestGate,
   path: string,
   range: { lineStart?: number; lineEnd?: number } = {},
@@ -141,8 +145,8 @@ export async function readForestPage(
     const decision = store.authorize(agent.id, pageAt(ctx, clean));
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     try {
-      const page = await store.guardedRead(agent.id, pageAt(ctx, clean), () => ctx.memoryHub.read(clean, range.lineStart, range.lineEnd));
-      return { ok: true, page };
+      const page = await store.guardedRead(agent.id, pageAt(ctx, clean), () => ctx.memoryHub.read(clean));
+      return { ok: true, page: slicePage(ctx, page, range.lineStart, range.lineEnd) };
     } catch (error) {
       if (error instanceof ForestReadDeniedError) return { ok: false, reason: error.message };
       throw error;
@@ -156,8 +160,33 @@ export async function readForestPage(
   // A revoke, switch-off or expiry while the page was being read discards it.
   const after = store.authorize(agent.id, { path: clean, content: full.content });
   if (!after.allowed) return { ok: false, reason: after.reason };
-  return { ok: true, page: slicePage(full, range.lineStart, range.lineEnd) };
+  return { ok: true, page: slicePage(ctx, full, range.lineStart, range.lineEnd) };
 }
+
+/**
+ * What an agent may have of hits or entries, by the pages they are on as these are now. `lineOf` says where one begins, or nothing
+ * where the memory gives no line: then it stays here when its text is on a line that does.
+ */
+async function withoutKeptBack<T extends { path: string; title: string; excerpt: string }>(ctx: Pick<SolumContext, "db" | "memoryHub">, view: AgentView, items: readonly T[], pages: Map<string, string | undefined>, lineOf: (item: T) => number | undefined): Promise<T[]> {
+  await pageContentsOf(ctx, items.map(({ path }) => path), pages);
+  const held = new Map<string, { lines: Set<number>; texts: string[] }>();
+  const heldOn = (path: string) => {
+    let found = held.get(path);
+    if (!found) {
+      const content = pages.get(path) ?? "", lines = view.held(content), all = content.split(/\r?\n/);
+      held.set(path, found = { lines, texts: [...lines].map((line) => bare(all[line]!)).filter(Boolean) });
+    }
+    return found;
+  };
+  return items.filter((item) => {
+    if (view.has(item.path, item.title, item.excerpt)) return false;
+    const { lines, texts } = heldOn(item.path), line = lineOf(item), said = item.excerpt.split("\n").map(bare).filter(Boolean);
+    // An excerpt can be cut in the middle of a line. A very short one would stand in many others.
+    return !(line === undefined ? said.some((part) => texts.some((text) => text === part || part.length > 3 && text.includes(part))) : item.excerpt.split("\n").some((_, index) => lines.has(line + index)));
+  });
+}
+/** What is the same of a line and of an excerpt from it. */
+const bare = (text: string) => text.normalize("NFC").replace(/^[\s>*+-]+/, "").replace(/\s+/g, " ").trim();
 
 export type ForestSearchResult = { ok: true; hits: MemorySearchHit[] } | { ok: false; reason: string };
 
@@ -169,9 +198,12 @@ const NO_PART_SEARCH = "This memory cannot be searched with access to some of it
  * is not read for the search. Of a `tags` scope only the front matter of a page can tell, so more hits are looked at until
  * the limit is reached or none are left: better hits outside of it hide nothing. The grant is read again after each search,
  * so a revoke, switch-off or expiry while it ran returns nothing.
+ *
+ * What the user keeps from agents is not among the hits, and nothing says so: the agent has chosen the words, so it would learn from
+ * that whether they are there. Such a hit takes no place of another one.
  */
 export async function searchForest(
-  ctx: Pick<SolumContext, "memoryHub">,
+  ctx: Pick<SolumContext, "db" | "memoryHub">,
   gate: ForestGate,
   query: string,
   options: { limit?: number; layer?: MemoryLayer } = {},
@@ -179,25 +211,26 @@ export async function searchForest(
   const { store, agent, grant } = gate, hub = ctx.memoryHub, layer = options.layer !== undefined && { layer: options.layer };
   const part = grant.scope.kind === "folders" || grant.scope.kind === "layers";
   if (part && hub.active.searchesPart === false) return { ok: false, reason: NO_PART_SEARCH };
-  if (grant.scope.kind !== "tags") {
-    const only = part ? (path: string) => store.authorize(agent.id, pageAt(ctx, path)).allowed : undefined;
-    const hits = await hub.search(query, { ...(options.limit !== undefined && { limit: options.limit }), ...layer, ...(only !== undefined && { only }) });
-    const closed = forestClosedReason(store, agent);
-    return closed ? { ok: false, reason: closed } : { ok: true, hits: await filterForestPages(ctx, gate, hits) };
-  }
-  const wanted = options.limit ?? hub.retrieval?.(hub.activeKind).limit ?? 20, seen = new Map<string, string | undefined>();
-  for (let ask = wanted * 4, before = -1; ; ask *= 4) {
-    const hits = wanted ? await hub.search(query, { limit: ask, ...layer }) : [];
+  const only = part && { only: (path: string) => store.authorize(agent.id, pageAt(ctx, path)).allowed }, tags = grant.scope.kind === "tags";
+  const wanted = options.limit ?? hub.retrieval?.(hub.activeKind).limit ?? 20, seen = new Map<string, string | undefined>(), view = new AgentView(ctx.db);
+  for (let ask = tags ? wanted * 4 : wanted, before = -1; ; ask *= 4) {
+    const hits = wanted ? await hub.search(query, { limit: ask, ...layer, ...only }) : [];
     const closed = forestClosedReason(store, agent);
     if (closed) return { ok: false, reason: closed };
-    const kept = await filterForestPages(ctx, gate, hits, seen);
+    const kept = (await withoutKeptBack(ctx, view, await filterForestPages(ctx, gate, hits, seen), seen, ({ line }) => line - 1)).map((hit) => {
+      const also = hit.also?.filter(({ line, excerpt }) => !view.has(excerpt) && !view.held(seen.get(hit.path) ?? "").has(line - 1));
+      return also && also.length < hit.also!.length ? { ...hit, also } : hit;
+    });
+    // The grant can have ended while the pages were read.
+    const later = forestClosedReason(store, agent);
+    if (later) return { ok: false, reason: later };
     // A connected forest can give fewer than it was asked for and still have more, so only a list that has stopped growing is the end.
     if (kept.length >= wanted || hits.length < ask && hits.length === before) return { ok: true, hits: kept.slice(0, wanted) };
     before = hits.length;
   }
 }
 
-export type ForestTimelineResult = { ok: true; entries: MemoryTimelineEntry[]; note?: string } | { ok: false; reason: string };
+export type ForestTimelineResult = { ok: true; entries: MemoryTimelineEntry[]; note?: string; keptBack?: true } | { ok: false; reason: string };
 
 export const TIMELINE_KEEP = ["newest", "oldest"] as const;
 const AT_ONCE = 64;
@@ -207,7 +240,7 @@ const AT_ONCE = 64;
  * oldest when it asks for them, and `note` says that there are others. The grant is read again after the wait.
  */
 export async function timelineForest(
-  ctx: Pick<SolumContext, "memoryHub">,
+  ctx: Pick<SolumContext, "db" | "memoryHub">,
   gate: ForestGate,
   { limit, keep = "newest", ...options }: { since?: string; until?: string; subject?: string; limit?: number; keep?: typeof TIMELINE_KEEP[number]; signal?: AbortSignal } = {},
 ): Promise<ForestTimelineResult> {
@@ -219,21 +252,25 @@ export async function timelineForest(
   if (closed) return { ok: false, reason: closed };
   // Stable, so that the entries of one day stay as the memory has them.
   const found = all.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  if (limit === undefined) return { ok: true, entries: await filterForestPages(ctx, gate, found) };
-  const seen = new Map<string, string | undefined>(), entries: MemoryTimelineEntry[] = [];
+  // A subject is words of the agent, as in a search, so then nothing says that something stays here.
+  const seen = new Map<string, string | undefined>(), entries: MemoryTimelineEntry[] = [], view = new AgentView(ctx.db), said = () => options.subject === undefined ? view.said : {};
+  // To read a page of a connected forest starts its program, and there can be very many entries. There only the entries themselves are looked at.
+  const pages = (await ctx.memoryHub.status()).readOnly ? new Map(found.map(({ path }) => [path, undefined])) : seen;
+  const allowed = async (part: MemoryTimelineEntry[]) => withoutKeptBack(ctx, view, await filterForestPages(ctx, gate, part, seen), pages, () => undefined);
+  if (limit === undefined) return { ok: true, entries: await allowed(found), ...said() };
   for (let at = 0; at < found.length && entries.length <= limit; at += AT_ONCE) {
-    const part = keep === "oldest" ? found.slice(at, at + AT_ONCE) : found.slice(Math.max(0, found.length - at - AT_ONCE), found.length - at), kept = await filterForestPages(ctx, gate, part, seen);
+    const part = keep === "oldest" ? found.slice(at, at + AT_ONCE) : found.slice(Math.max(0, found.length - at - AT_ONCE), found.length - at), kept = await allowed(part);
     if (keep === "oldest") entries.push(...kept);
     else entries.unshift(...kept);
   }
   const more = entries.length > limit, some = incomplete ? "The memory took too long to give all of them, so some can be missing." : "";
   const others = keep === "oldest" ? `These are the oldest entries, ${limit} at most. There are newer ones: ask with a later since, or without keep for the newest.` : `These are the newest entries, ${limit} at most. There are older ones: ask with an earlier until, or with keep "oldest".`;
   const note = [more ? others : "", some].filter(Boolean).join(" ");
-  return { ok: true, entries: keep === "oldest" ? entries.slice(0, limit) : entries.slice(Math.max(0, entries.length - limit)), ...(note && { note }) };
+  return { ok: true, entries: keep === "oldest" ? entries.slice(0, limit) : entries.slice(Math.max(0, entries.length - limit)), ...(note && { note }), ...said() };
 }
 
 /** What the permission log says of a decision: only these words, never a page path or its content. */
-export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "no inbox token" | "no key" | "permission changed";
+export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "no inbox token" | "no key" | "permission changed" | "kept back";
 
 /** Where the request came in: over MCP, or through the agent inbox (the remote path, under the inbox token). */
 export type ForestReadWay = "mcp_http" | "mcp_stdio" | "inbox";
@@ -248,7 +285,7 @@ export type ForestProposeCheck = { ok: true; path: string } | { ok: false; reaso
  * append applied, or the content given for a replace or a new page), so the page is read only for that.
  */
 export async function checkForestPropose(
-  ctx: Pick<SolumContext, "memoryHub">,
+  ctx: Pick<SolumContext, "db" | "memoryHub">,
   gate: ForestGate,
   path: string,
   content: string,
@@ -261,6 +298,13 @@ export async function checkForestPropose(
   if (!state.active) return { ok: false, reason: closedReason(agent, state.state), outcome: state.state === "missing" ? "no grant" : state.state };
   if (state.grant.mode !== "propose") return { ok: false, reason: `Agent ${agent.id} may only read Memory Forest pages, not propose changes.`, outcome: "read-only grant" };
   let page = pageAt(ctx, clean);
+  if (content.includes(KEPT_BACK)) return { ok: false, reason: `Leave out the line “${KEPT_BACK}”. It is no part of the page.`, outcome: "kept back" };
+  // The agent does not know the lines that are kept from it, so they would be gone. Looked at only for a page that it may read.
+  if (mode === "replace" && store.authorize(agent.id, page).allowed) {
+    const old = await ctx.memoryHub.read(clean).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+    const view = new AgentView(ctx.db);
+    if (old && (view.has(clean) || view.held(old.content).size)) return { ok: false, reason: "The user keeps a part of this page from agents, so an agent cannot replace all of it. Append to it instead.", outcome: "kept back" };
+  }
   if (state.grant.scope.kind === "tags") {
     let before: string | undefined;
     if (mode === "append") {

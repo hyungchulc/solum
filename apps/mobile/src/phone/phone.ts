@@ -194,6 +194,10 @@ export class Phone {
     return key;
   }
 
+  /** What is half written. It is on the disk like all else, and a computer never sees it. */
+  draft(name: string): string { return this.world.keep.get<string>(`draft.${name}`) ?? ""; }
+  keepDraft(name: string, text: string): void { this.world.keep.set(`draft.${name}`, text || undefined); }
+
   /** False when it is on its way already. */
   rewrite(key: string, written: string): boolean {
     const text = plain(written);

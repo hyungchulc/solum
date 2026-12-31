@@ -7,7 +7,7 @@ import { blocksOf, piecesOf } from "../phone/words";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Field, Row, useColors, Words } from "../ui";
-import { Missing, TROUBLE } from "./Notes";
+import { Missing, TROUBLE, useDraft } from "./Notes";
 
 const { chat } = phone;
 const WHY: Record<Exclude<ChatTrouble, "ended" | "not_allowed" | "who">, MessageKey> = {
@@ -23,7 +23,7 @@ const mono = Platform.OS === "ios" ? "Menlo" : "monospace";
 
 /** The one chat of Home. It looks for something new as long as it is on the screen. */
 export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) {
-  const { t } = texts, state = useSyncExternalStore(chat.subscribe, () => chat.state), [text, setText] = useState(""), page = useRef<ComponentRef<typeof ScrollView>>(null), end = useRef(true);
+  const { t } = texts, state = useSyncExternalStore(chat.subscribe, () => chat.state), [text, setText] = useDraft("question", ""), page = useRef<ComponentRef<typeof ScrollView>>(null), end = useRef(true);
   const may = computer.may.includes("chat"), { who, turns, now, next, mine, asks, trouble, waits, questions } = state;
   useEffect(() => {
     if (!may) return;
