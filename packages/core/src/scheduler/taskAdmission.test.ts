@@ -178,7 +178,7 @@ describe("durable Task admission (no dispatch)",()=>{
   // Once it has begun, the user can go on with their task. Before that every change ends it.
   store.begin(two.id);db.updateRecord(mine.id,{status:"in_progress",body:"More"});expect(store.read(two.id)?.state).toBe("admitted");
   const three=store.admitOwn(mine.id,plan,own,free);expect(count()).toBe(2);
-  db.updateRecord(mine.id,{properties:{taskExecutionTarget:'{"target":"local"}'}});expect(store.read(three.id)).toMatchObject({state:"held",reason:"record_changed"});
+  db.updateOwnRecord(mine.id,{properties:{taskExecutionTarget:'{"target":"local"}'}});expect(store.read(three.id)).toMatchObject({state:"held",reason:"record_changed"});
   // Stopping it is no word about the task itself.
   store.cancel(two.id);expect(db.getRecord(mine.id)?.status).toBe("in_progress");
   expect(()=>store.admitOwn(mine.id,plan,own,()=>{throw new Error("busy");})).toThrow("busy");

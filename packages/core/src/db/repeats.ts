@@ -4,6 +4,7 @@ import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { linkRecords } from "./recordLinks.js";
+import { ownPropertiesOf } from "./ownProperties.js";
 import { RecordTrash } from "./recordTrash.js";
 
 // A task that repeats is one record for each time. Only one of them is open: when it is done or skipped, the next one is made in the same
@@ -11,8 +12,7 @@ import { RecordTrash } from "./recordTrash.js";
 
 export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** What only this one time was about, and what another program knows it by. The next one is not that. */
-const OWN_PROPERTIES = ["calendarTask", "calendarEvent", "meetingTodo", "meetingAt", "taskAdmissionId", "pluginKey", "device", "demo"];
+/** What only this one time was about, and what another program knows it by (see `OWN_PROPERTIES`): the next one is not that. */
 const KEPT = ["title", "body", "priority", "tags", "properties"] as const satisfies readonly (keyof RepeatKept)[];
 const isWhole = (repeat: RepeatInput | TaskRepeat): repeat is TaskRepeat => "at" in repeat && "series" in repeat;
 
@@ -65,10 +65,11 @@ function makeNext(db: OneDb, record: OneDbRecord, repeat: TaskRepeat, now: Date,
   if (db.getRecord(id)) return id;
   const thrown = inTrash(db, id);
   if (thrown !== undefined) { new RecordTrash(db).restore(thrown, actor); return id; }
-  const { title, body, priority, tags, properties } = { ...record, ...repeat.keep };
+  const merged = { ...record, ...repeat.keep }, { title, body, priority, tags, properties } = merged, own = ownPropertiesOf(merged);
   db.createRecord({
     id, type: "task", status: "todo", provenance: record.provenance, title, body: unticked(body), priority, tags, dueAt: dueOfAt(next.at, zone),
-    properties: Object.fromEntries(Object.entries(properties).filter(([name]) => !OWN_PROPERTIES.includes(name))),
+    // Whom a task runs with is chosen for the task itself; everything else that Solum keeps for itself on this record stays with it, and what the person has is theirs on the next one too.
+    properties: Object.fromEntries(Object.entries(properties).filter(([name]) => !(own as readonly string[]).includes(name) || name === "taskExecutionTarget")),
     repeat: { rule: next.rule, at: next.at, ...(repeat.fromDone && { fromDone: true }), series: repeat.series },
   });
   for (const whole of record.partOf ?? []) linkRecords(db.sqlite, id, whole);

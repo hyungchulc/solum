@@ -505,7 +505,8 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
         const { body, said } = bodyOf(bundle, item.note, idOf, options.language, before.comments);
         const record = db.getRecord(id)!, { update, fields } = compare(record, item.note, before, body, partOf);
         if (item.note.repeat && update.patch.repeat) update.patch.repeat = repeatOf(item.note.repeat, record.repeat?.series ?? item.note.repeat.series);
-        if (Object.keys(update.patch).length) db.editRecord(id, update.patch, ACTOR);
+        // The importer is Solum's own upkeep: what it wrote into the properties itself (such as the id of an Apple Note) may change with the next import.
+        if (Object.keys(update.patch).length) db.editOwnRecord(id, update.patch, ACTOR);
         for (const file of stored.get(item)!) db.listFile(file, id);
         for (const whole of update.unlink) db.sqlite.prepare("DELETE FROM record_links WHERE part_id = ? AND whole_id = ?").run(id, whole);
         for (const whole of update.link) linkRecords(db.sqlite, id, whole);
