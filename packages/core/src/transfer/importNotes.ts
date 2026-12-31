@@ -448,8 +448,8 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
         for (const file of stored.get(item)!) db.listFile(file, id);
         note(id, item, body);
       }
-      // All of them came at once. Without this, those without files would be above the others.
-      const at = db.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?"), now = new Date().toISOString();
+      // All of them came at once. Without this, those without files would be above the others. Both times, because nobody has touched them yet.
+      const at = db.sqlite.prepare("UPDATE records SET created_at = ?1, updated_at = ?1 WHERE id = ?2"), now = new Date().toISOString();
       for (const id of ids.values()) at.run(now, id);
       for (const item of changed) {
         const id = item.existing!, partOf = wholesOf(item.note, idOf), body = bodyOf(bundle, item.note, idOf);
