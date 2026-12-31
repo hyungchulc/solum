@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,LOCAL_MODEL,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
+import { AnswerFeedbackStore,DeviceQuestions,LOCAL_MODEL,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
@@ -13,6 +13,8 @@ const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active
 /** What a turn without an answer leaves: the text that was there, and what ended it. */
 interface Left {partial:string;end:Unfinished}
 type Addition={id:string;message:string};
+/** What the running turn answers, each by the number that it had while it waited. */
+const idsOf=(row:Row)=>[String(row.active_id),...additionsOf(row).map(({id})=>id)];
 const additionsOf=(row:Row)=>JSON.parse(typeof row.active_additions==="string"?row.active_additions:"[]") as Addition[];
 /** The running message with all that was added to it, as it goes to a model and into the conversation. */
 const saidIn=(row:Row)=>[String(row.active_message??""),...additionsOf(row).map(({message})=>message)].join("\n\n");
@@ -24,8 +26,10 @@ export class HomeConversationStore {
  private readonly conversations:Conversations;
  private readonly ratings:AnswerFeedbackStore;
  readonly next:NextMessages;
+ /** Which messages came from a paired device. */
+ private readonly questions:DeviceQuestions;
  constructor(private readonly db:OneDb,readonly workspaceKey:string){
-  this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);this.next=new NextMessages(db);
+  this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);this.next=new NextMessages(db);this.questions=new DeviceQuestions(db);
   this.db.transaction(()=>{
    const row=this.row();
    // Adopt at most one former ordinary conversation, never import/copy or silently delete old chats.
@@ -38,7 +42,7 @@ export class HomeConversationStore {
    // A live PID's claim in the same generation is not stolen (even another local context).
    if(activeBusy(row)&&(row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
     const turns=this.turnCount(row.conversation_id as string|null);
-    if(turns>Number(row.active_turn_count??0)) db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
+    if(turns>Number(row.active_turn_count??0)) this.answered(row);
     else{
      this.interrupt(row,{partial:String(row.active_partial??""),end:row.active_phase==="cancelling"?"stopped":"interrupted"});
      // What waits for a connection was written after it, unless it needed none.
@@ -65,18 +69,24 @@ export class HomeConversationStore {
   const raw=this.rawDraft(row),byId=new Map((raw.attachmentIds.length?this.db.listAttachments():[]).map(item=>[item.id,item]));
   return {...raw,attachments:raw.attachmentIds.map(id=>byId.get(id)).filter((item):item is AttachmentMeta=>!!item)};
  }
- private turns(conversationId:string):HomeConversationState["turns"]{
+ /** Its turn is in the conversation. What Solum has added by itself meanwhile has no message. */
+ private answered(row:Row):void {
+  if(this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))this.questions.became(idsOf(row),this.db.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id=? AND message<>''").get(row.conversation_id as string|null)?.id as number|undefined);
+  this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
+ }
+ private turns(conversationId:string,devices:Map<number,string>):HomeConversationState["turns"]{
   const rated=new Map(this.ratings.list({conversationId}).map(({turnId,id,rating,reason})=>[turnId,{id,rating,...(reason&&{reason})}]));
-  return this.conversations.turns(conversationId).map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!})}));
+  return this.conversations.turns(conversationId).map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!}),...(devices.has(turn.id!)&&{device:devices.get(turn.id!)!})}));
  }
  state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[],live?:TurnLive):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
+  const from=this.questions.from(),device=(id:string)=>from.ids.has(id)?{device:from.ids.get(id)!}:{};
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
-   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...(additionsOf(row).length&&{additions:additionsOf(row)}),
-   ...(live?.turn===row.active_id?live.state():row.active_phase==="interrupted"&&typeof row.active_partial==="string"&&{partial:row.active_partial})}:undefined;
+   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...device(row.active_id),...(additionsOf(row).length&&{additions:additionsOf(row).map(item=>({...item,...device(item.id)}))}),
+   ...(live?.turn===row.active_id?live.state():row.active_phase==="interrupted"&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(row.active_phase==="interrupted"&&row.active_end==="stopped"&&{end:"stopped" as const})}:undefined;
   const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
-  const next=this.next.list().map(shownNext);
-  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
+  const next=this.next.list().map(item=>({...shownNext(item),...device(item.id)}));
+  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id,from.turns):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort},privateMode?:boolean):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
@@ -203,12 +213,13 @@ export class HomeConversationStore {
   // Without a word of an answer, and with its words back in the draft, nothing is lost.
   if(!reply&&row.active_restored===1)return;
   const names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]),model=typeof row.active_model==="string"?row.active_model:undefined;
-  this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
+  const kept=this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
    files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
+  if(kept)this.questions.became(idsOf(row),this.conversations.lastTurn(conversationId));
  }
  private interrupt(row:Row,{partial,end}:Left):void {
-  // Restore only the draft this claim cleared. Never overwrite edits from another window.
-  const restores=row.revision===row.active_clear_revision&&row.draft==="";
+  // Restore only the draft this claim cleared. Never overwrite edits from another window. What came from a phone was never in the draft here.
+  const restores=row.revision===row.active_clear_revision&&row.draft===""&&!this.questions.get(String(row.active_id));
   // An answer that was thrown away takes with it what was written down of it.
   if(row.active_partial&&!partial)this.db.markScrubNeeded();
   if(restores){
@@ -223,8 +234,7 @@ export class HomeConversationStore {
    if(isIncognito(this.db))return;
    const row=this.row();if(row.active_id!==id)return;
    // If persistence completed just before disconnect/crash, do not restore the already-answered message.
-   if(success||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))
-    this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
+   if(success||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))this.answered(row);
    else this.interrupt(row,left);
   });
  }

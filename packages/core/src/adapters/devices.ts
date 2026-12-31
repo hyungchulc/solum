@@ -9,6 +9,7 @@ import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus } from "../types.js";
 import { DEVICE_FILE_LIMITS, deviceNoteId, DeviceFiles, type DeviceFileState, type NewDeviceFile } from "./deviceFiles.js";
+import { DeviceQuestions } from "./deviceQuestions.js";
 
 /**
  * The user's own phones and other devices, and how one is let in:
@@ -54,13 +55,25 @@ export const DEVICE_LIMITS = {
   days: 14, ahead: 500,
   /** How many requests of one device are known again. */
   requests: 1_000,
+  /** Of a question, in characters, and how many of one device can wait at a time. */
+  question: 20_000, open: 5,
+  /** In 24 hours, of all devices together: what it is until the user changes it, and the most. */
+  questions: 50, mostQuestions: 1_000,
 } as const;
 
 /** All that a device can be allowed. Nothing else has a route on its port. */
-export const DEVICE_RIGHTS = ["note", "today", "done", "ahead", "files"] as const;
+export const DEVICE_RIGHTS = ["note", "today", "done", "ahead", "files", "chat"] as const;
 export type DeviceRight = typeof DEVICE_RIGHTS[number];
 
-export interface DeviceDoor { enabled: boolean; port: number; /** The https address that leads to the port, such as from Tailscale Serve. */ address: string }
+export interface DeviceDoor {
+  enabled: boolean; port: number;
+  /** The https address that leads to the port, such as from Tailscale Serve. */
+  address: string;
+  /** How many questions all devices together can ask in 24 hours. */
+  questions: number;
+  /** Whether this computer is kept from falling asleep while devices are let in. */
+  awake: boolean;
+}
 export interface Device {
   id: string; name: string; may: DeviceRight[];
   /** Of each right that it has. */
@@ -105,6 +118,8 @@ export class Devices {
   private readonly asked = new Map<string, WaitingDevice & { hash: Buffer; from: number }>();
   /** What devices send with a note. */
   readonly files: DeviceFiles;
+  /** What devices ask in the Home chat. */
+  readonly questions: DeviceQuestions;
   /** One for each device, by its id. */
   private readonly wished = new Map<string, { id: string; more: DeviceRight[]; from: number }>();
   /** Since when the user is not asked, by the device and the right. */
@@ -115,16 +130,17 @@ export class Devices {
     // Since when it has each right, as JSON, and null for one that it only has asked for. A device of before has none, and has had all since it was paired.
     addColumn(db, "devices", "rights", "TEXT");
     this.files = new DeviceFiles(db, now, (device) => this.used(device));
+    this.questions = new DeviceQuestions(db, now);
   }
 
   // The user, in the app
 
-  door(): DeviceDoor { return { enabled: false, port: DEVICES_PORT, address: "", ...this.db.getSetting<Partial<DeviceDoor>>(DOOR_KEY) }; }
+  door(): DeviceDoor { return { enabled: false, port: DEVICES_PORT, address: "", questions: DEVICE_LIMITS.questions, awake: false, ...this.db.getSetting<Partial<DeviceDoor>>(DOOR_KEY) }; }
 
-  /** Whatever changes, a code of before is worth nothing, and who waits has to ask again. */
+  /** When the way in changes, a code of before is worth nothing, and who waits has to ask again. */
   setDoor(change: Partial<DeviceDoor>): void {
     const door = { ...this.door(), ...change };
-    this.forget();
+    if ("enabled" in change || "port" in change || "address" in change) this.forget();
     this.db.setSetting(DOOR_KEY, door);
   }
 
@@ -167,7 +183,7 @@ export class Devices {
   /** Its token is worth nothing from this moment on. */
   end(id: string): boolean {
     this.wished.delete(id);
-    const ended = this.db.sqlite.prepare("DELETE FROM devices WHERE id = ?").run(id).changes > 0;
+    const ended = this.db.transaction(() => { this.questions.hold(id); return this.db.sqlite.prepare("DELETE FROM devices WHERE id = ?").run(id).changes > 0; });
     this.files.sweep();
     return ended;
   }
@@ -218,6 +234,7 @@ export class Devices {
       const since = Object.fromEntries([...device.may, ...device.mayNot, ...changed].map((right) => [right, !may.includes(right) ? null : changed.includes(right) ? at : Date.parse(device.since[right]!)]));
       this.db.sqlite.prepare("UPDATE devices SET may = ?, rights = ? WHERE id = ?").run(JSON.stringify(may), JSON.stringify(since), id);
       for (const right of changed) log.noteDeviceRight(on, { id, name: device.name }, right);
+      if (!on && changed.includes("chat")) this.questions.hold(id);
       // What the switch has answered is no question any more, and what was taken away is not asked for at once again.
       const wish = this.wished.get(id);
       if (wish && on) {
@@ -280,7 +297,10 @@ export class Devices {
     return found;
   }
 
-  seen(id: string): void { this.db.sqlite.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(this.now(), id); }
+  /** `every` is for a device that asks again and again, so that not each time is written down. */
+  seen(id: string, every = 0): void {
+    this.db.sqlite.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR abs(?1 - last_seen_at) >= ?3)").run(this.now(), id, every);
+  }
 
   /**
    * A note, as from the quick note of the app. `key` stands for this one note: the same request again, such as from a queue that has
@@ -299,6 +319,14 @@ export class Devices {
       this.used({ id: device, name });
     });
     return { saved: id };
+  }
+
+  /** The words of a question, as they go into the chat. */
+  readQuestion({ text, key }: { text: string; key: string }): string {
+    checkKey(key);
+    const words = text.replaceAll("\0", "").trim();
+    if (!words || words.length > DEVICE_LIMITS.question) throw new TypeError(`text must have 1 to ${DEVICE_LIMITS.question} characters.`);
+    return words;
   }
 
   /** The beginning of a file, see `DeviceFiles`. Its note is like the one of `writeNote`, and the same one when key and text are the same. */
@@ -386,7 +414,8 @@ export class Devices {
     return was === "inbox" || was === "in_progress" ? was : "todo";
   }
 
-  private used({ id, name }: Pick<Device, "id" | "name">) { new PermissionStore(this.db).noteFeature("used", { id: devicePermission(id), name }, "device"); }
+  /** For the log. */
+  used({ id, name }: Pick<Device, "id" | "name">) { new PermissionStore(this.db).noteFeature("used", { id: devicePermission(id), name }, "device"); }
 
   private roomFor() {
     if (this.list().length >= DEVICE_LIMITS.devices) throw told(TypeError, "These are {count} devices already. End one first.", { count: DEVICE_LIMITS.devices });
