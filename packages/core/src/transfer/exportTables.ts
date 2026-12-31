@@ -225,6 +225,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleLocation.connection",
   // That Solum may record the screen: a yes for this workspace on this disk.
   "capture.consent",
+  // Which whisper.cpp may turn recordings into text: a yes for this very file on this disk.
+  "speech.program",
   // That Solum may notice calls, record some by itself and hear the call app: the same.
   "meetings.watch",
   // A yes to anonymous telemetry counts only in the workspace where it was given (#170); an export leaves it behind.

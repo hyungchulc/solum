@@ -24,7 +24,7 @@ const TITLES: Partial<Record<Kind, MessageKey>> = {
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
   ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'local-agent', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'devices-home', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']], ['Programs that answer in the chat', ['cli']],
-  ['Models', ['models']], ['This computer', ['capture', 'meetings', 'speech', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
+  ['Models', ['models']], ['This computer', ['capture', 'meetings', 'speech', 'speech-program', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
   all: 'It gets every chat, but those kept to this computer, and Solum reads the forest as its agent.', asked: 'It gets the chats that you have marked, and Solum reads the forest as its agent.', none: 'It gets no chats. Solum reads the forest as its agent.',
@@ -40,14 +40,14 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   'app-plugin': 'What it is doing is stopped. What it has stored stays until you remove it in Connections.',
   forest: 'It gets no more chats. What it has stays there.', cli: 'It is in Manual again, so it can only write answers. What is running with it is stopped.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
-  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', capture: 'Nothing more is recorded. What is there stays until you delete it.', meetings: 'A recording that is being made of a call by itself ends. One that you have begun goes on.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.',
+  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', capture: 'Nothing more is recorded. What is there stays until you delete it.', meetings: 'A recording that is being made of a call by itself ends. One that you have begun goes on.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.', 'speech-program': 'What it is doing is stopped. Recordings become no text here until you say yes to a program again.',
   rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'local-agent': 'It is refused from its next request on, and its permission for the memory ends. Its settings still name Solum until you take that out in Connections.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
   'devices-home': 'Nobody comes in from that network any more. An address that you lead here yourself goes on.',
   devices: 'No device comes in any more. Those that are paired stay so, and get in again only when you let devices in again.', device: 'It is cut off at once. To come in again, it has to be paired anew.',
 }
 
 /** Where one would not expect what follows from a single press. */
-const TOLD: readonly Kind[] = ['cli', 'folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'local-agent', 'inbox-agent', 'devices', 'devices-home', 'device']
+const TOLD: readonly Kind[] = ['cli', 'speech-program', 'folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'local-agent', 'inbox-agent', 'devices', 'devices-home', 'device']
 /** A refusal allows nothing, so it is not in what is taken back at once. */
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
@@ -82,6 +82,7 @@ function useTexts(data: ViewProps['data']) {
       case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
       case 'capture': return [t('Solum keeps pictures and text of the window in front, unless you pause it.')]
+      case 'speech-program': return [t('Solum starts this program with all your rights to turn recordings into text, as long as it is the same file.')]
       case 'meetings': return item.id !== 'meetings:notice' ? [t('A meeting that you record has the sound of the call app too.')]
         : [t('Solum looks whether a call app uses the microphone, and offers to record.'), ...(item.name ? [t('It records calls of these without asking: {apps}', { apps: item.name })] : [])]
       case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]
