@@ -172,3 +172,15 @@ it('lead to the card of what a connected service gave, with a link only to Googl
   fireEvent.click(button('[C2]'))
   expect(within(document.activeElement as HTMLElement).queryByRole('link')).toBeNull()
 })
+
+it('name the plugin that gave something, with a link that says where it leads, and tell apart which one was not reached', () => {
+  const at = '2026-12-20T09:00:00.000Z', step = { server: 'Plugin: Library', tool: 'search_connected', input: {}, text: '' } as const
+  render(<ChatAnswer modelName={id => id} answer={{ ...turn, recordContext: undefined, memoryContext: undefined, context: [], reply: 'It says so [C1].', tools: [
+    { ...step, outcome: 'answered', looked: [{ place: 'plugin', name: 'Library', found: 2 }], sources: [{ label: '[C1]', place: 'plugin', plugin: 'Library', title: 'Dune', at, link: 'https://api.example.org/7', cited: true }, { label: '[C2]', place: 'plugin', plugin: 'Library', title: 'Emma', link: 'javascript:alert(1)' }] },
+    { ...step, outcome: 'unused', looked: [{ place: 'plugin', name: 'Shop', found: null }] },
+  ] }}/>)
+  const row = (label: string) => document.querySelector(`[data-chat-citation="${label}"]`)!
+  expect(row('[C1]').textContent).toContain('Plugin: Library'); expect(row('[C1]').querySelector('a')!.textContent).toBe('api.example.org'); expect(row('[C1]').querySelector('a')!.href).toBe('https://api.example.org/7')
+  expect(row('[C2]').querySelector('a')).toBeNull()
+  expect(document.body.textContent).toContain('Could not look here, so something may be there all the same: Plugin: Shop')
+})

@@ -1,5 +1,6 @@
 // Stage only the production JavaScript and package metadata for a later native bundle.
 // This does not download Node, start a daemon, sign a bundle, or modify an existing directory.
+import { realpathSync } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,8 +64,23 @@ async function packagePlan(name, destination) {
   return { root, destination, paths, manifest };
 }
 
+/** The plugins that come with Solum, from the examples. The same names as in packages/core/src/includedPlugins.ts, which finds them there. */
+export const PLUGINS = ['app-plugin-connector','app-plugin-importer','app-plugin-exporter','memory-plugin-markdown'];
+async function pluginFiles(dir, prefix = '') {
+  const files = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(prefix, entry.name);
+    if (entry.name.startsWith('.')) continue;
+    if (entry.isDirectory()) files.push(...await pluginFiles(join(dir, entry.name), path));
+    else if (entry.isFile()) files.push(path);
+    else throw Error('Unexpected file in a plugin: '+path);
+  }
+  return files.sort();
+}
+
 async function stage(output) {
   const plans=await Promise.all([packagePlan('core',join('node_modules','@solum','core')),packagePlan('daemon','daemon')]);
+  const plugins=await Promise.all(PLUGINS.map(async name=>({name,files:await pluginFiles(join(repo,'examples',name))})));
   await regular(join(repo,'LICENSE'));
   // Exclusive creation: never clear/reuse an existing output, even an empty one.
   try { await mkdir(output,{mode:0o700}); }
@@ -81,6 +97,11 @@ async function stage(output) {
         await copyFile(join(plan.root,'dist',path),destination);
       }
     }
+    for (const {name,files} of plugins) for (const path of files) {
+      const destination=join(output,'node_modules','@solum','core','plugins',name,path);
+      await mkdir(dirname(destination),{recursive:true});
+      await copyFile(join(repo,'examples',name,path),destination);
+    }
   } catch (error) {
     // Only the directory created by this invocation is ours to remove.
     await rm(output,{recursive:true,force:true});
@@ -88,7 +109,8 @@ async function stage(output) {
   }
 }
 
-try {
+// Not when a test only reads the list. The path that was given can lead over a link.
+if (process.argv[1] && realpathSync(process.argv[1])===fileURLToPath(import.meta.url)) try {
   if (process.argv.length!==3) throw Error('Usage: node scripts/stage-daemon.mjs <new-output-directory>');
   const output=resolve(process.argv[2]);
   await stage(output);

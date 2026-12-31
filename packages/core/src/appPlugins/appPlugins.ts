@@ -11,6 +11,8 @@ import { isSafeMode } from "../recovery/recovery.js";
 import { PermissionStore } from "../security/permissions.js";
 import type { SchedulerEngine } from "../scheduler/scheduler.js";
 import { evaluateExecutionGate } from "../security/provenanceGate.js";
+import { appPluginDir, appPluginSource, includedAppPlugins } from "../includedPlugins.js";
+import { includedIn } from "../pluginSource.js";
 import { textOf, told } from "../texts.js";
 import type { ProtectedActionType, SchedulerJob } from "../types.js";
 import { findGaps as tryOut, type FindGaps } from "./enforcement.js";
@@ -50,6 +52,8 @@ CREATE TABLE IF NOT EXISTS app_plugin_storage (
 
 export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "description" | "contributes"> & {
   dir: string;
+  /** It came with Solum, and is updated with it. */
+  included?: true;
   enabled: boolean;
   /** Its files are not those that the user has said yes to, so it needs another look before it can be on. */
   unread: boolean;
@@ -82,6 +86,9 @@ export interface PluginImportPreview {
 type ImportState = "new" | "known" | "trash";
 
 export type PluginConnectorHits = ReturnType<typeof checkFound> & { /** Found, and not shown because of what the user excludes. */ keptBack: number };
+
+/** One that comes with Solum and is not added. Its folder goes to `preview` like any other. */
+export type AppPluginOffer = Pick<CheckedManifest, "id" | "name" | "description"> & { dir: string };
 
 export type AppPluginPreview = CheckedManifest & {
   dir: string;
@@ -157,6 +164,12 @@ export class AppPlugins {
     return this.known();
   }
 
+  /** What comes with Solum and can be added. Not one whose id is taken, such as by a changed copy of the user: that one stays. */
+  async offers(): Promise<AppPluginOffer[]> {
+    const all = await Promise.all(includedAppPlugins().map((dir) => readPlugin(dir).catch((error: Error) => { console.error(`A plugin that comes with Solum cannot be read: ${error.message}`); return undefined; })));
+    return all.flatMap((copy) => (copy && !this.row(copy.manifest.id) ? [{ id: copy.manifest.id, name: copy.manifest.name, description: copy.manifest.description, dir: copy.dir }] : []));
+  }
+
   get(id: string): AppPluginInfo | null {
     const row = this.row(id);
     return row ? this.info(row) : null;
@@ -187,7 +200,7 @@ export class AppPlugins {
       this.db.sqlite.prepare(
         `INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled, terms) VALUES (?, ?, ?, ?, ?, 1, ?)
          ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, manifest = excluded.manifest, granted = excluded.granted, enabled = 1, note = NULL, terms = excluded.terms`,
-      ).run(id, dir, digest, JSON.stringify(copy.manifest), JSON.stringify(granted), JSON.stringify({ workspace: workspaceKey(this.db), gaps: seen.gaps } satisfies Terms));
+      ).run(id, appPluginSource(dir), digest, JSON.stringify(copy.manifest), JSON.stringify(granted), JSON.stringify({ workspace: workspaceKey(this.db), gaps: seen.gaps } satisfies Terms));
       // The yes for Home was for what the plugin could do and ask then. It lasts through new files only when those want no more.
       if (!known || known.terms?.workspace !== workspaceKey(this.db) || seen.gaps.some((gap) => !known.terms!.gaps.includes(gap)) || wantsMore(copy.manifest, known.manifest)) forgetHomeLooks(this.db, `plugin/${id}`);
       // At the times that the yes has shown. A job that the user has switched off in the scheduler stays off.
@@ -443,10 +456,10 @@ export class AppPlugins {
     });
   }
 
-  private info({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note, terms, imported }: Row): AppPluginInfo {
+  private info({ id, dir, included, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note, terms, imported }: Row): AppPluginInfo {
     const looks = contributes.connectors.length ? homeLooks(this.db) : undefined, jobs = contributes.jobs.length ? this.scheduler?.pluginJobs(id) ?? [] : [];
     return {
-      id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), gaps: terms?.gaps ?? BEFORE,
+      id, name, version, description, contributes, dir, ...(included && { included }), enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), gaps: terms?.gaps ?? BEFORE,
       jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary }) => ({
         id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary }),
       }))),
@@ -477,11 +490,24 @@ export class AppPlugins {
     if (row.terms && row.terms.workspace !== workspaceKey(this.db)) why ??= told(StaleAppPluginError, "This plugin was switched on in another workspace, so it is off here. Look at it again before you switch it on.");
     else if (gaps.some((gap) => !(row.terms?.gaps ?? BEFORE).includes(gap))) why ??= told(StaleAppPluginError, "The Node.js of Solum keeps plugins from less than when you said yes, so this plugin is off. Look at it again before you switch it on.");
     if (!why && copy!.digest === row.digest) return copy!;
+    // Who trusts Solum with a new version trusts what comes in it, but not with more than the yes was for.
+    if (!why && row.included && !wantsMore(copy!.manifest, row.manifest)) return this.renew(row, copy!);
     why ??= told(StaleAppPluginError, "The files of this plugin have changed, so it is off. Look at it again before you switch it on.");
     // Not when the user has said yes to other files meanwhile.
     const { changes } = this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(why)), id, row.digest));
     if (changes) this.stop(id, job);
     throw why;
+  }
+
+  /** A plugin that came with Solum has the files of the Solum that runs now. The yes goes on, because they ask for no more than before. */
+  private renew({ id, digest, granted }: Row, copy: PluginCopy): PluginCopy {
+    const { manifest } = copy;
+    const { changes } = this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET digest = ?, manifest = ?, granted = ? WHERE id = ? AND digest = ?")
+      .run(copy.digest, JSON.stringify(manifest), JSON.stringify(granted.filter((name) => manifest.permissions.includes(name))), id, digest));
+    if (!changes) throw unread();
+    const action = "settings_change", target = `update the app plugin ${id} with Solum`, actor = "solum_daemon";
+    this.db.recordAudit({ ...evaluateExecutionGate({ action, target, actor, provenance: "approved_plan", approvalId: `app-plugin ${id} ${digest}`, approvedAction: action, approvedTarget: target }), actor });
+    return copy;
   }
 
   private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T, { job, needs, asks, most, signal }: Purpose = {}): Promise<T> {
@@ -696,7 +722,7 @@ async function read(dir: string): Promise<PluginCopy> {
   }
 }
 
-interface Row { id: string; dir: string; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote; terms?: Terms; imported?: LastImport }
+interface Row { id: string; dir: string; included?: true; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote; terms?: Terms; imported?: LastImport }
 
 /** The yes counts in this workspace since its last restore, and while nothing more is open than the user was told. */
 interface Terms { workspace: string; gaps: PluginGap[] }
@@ -715,7 +741,7 @@ const wantsMore = (next: CheckedManifest, before: CheckedManifest) => {
 const mayRunJobs = (row: Row | undefined) => !!row?.enabled && row.granted.includes("jobs.run");
 
 const toRow = (row: Record<string, unknown>): Row => ({
-  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: withAll(JSON.parse(row.manifest as string) as CheckedManifest),
+  id: row.id as string, dir: appPluginDir(row.dir as string), ...(includedIn(row.dir as string) && { included: true as const }), digest: row.digest as string | null, manifest: withAll(JSON.parse(row.manifest as string) as CheckedManifest),
   granted: JSON.parse(row.granted as string) as PluginPermission[], enabled: row.enabled === 1 && row.digest !== null, ...(row.note !== null && { note: JSON.parse(row.note as string) as AppPluginNote }),
   ...(row.terms !== null && { terms: JSON.parse(row.terms as string) as Terms }), ...(row.imported !== null && { imported: JSON.parse(row.imported as string) as LastImport }),
 });

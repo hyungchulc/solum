@@ -28,6 +28,7 @@ The staged tree contains:
 - `daemon/dist/mcpStdio.js` and `daemon/dist/solum.js`, the other CLI entries;
 - `daemon/package.json` with `solumInstalled`, by which `solum-mcp` knows that it lets in only agents with a key;
 - `node_modules/@solum/core/dist/` and minimal runtime package metadata;
+- `node_modules/@solum/core/plugins/`, the [plugins that come with Solum](plugins.md#what-comes-with-solum), as they are in `examples/`;
 - `LICENSE`.
 
 The automated smoke test moves the output to a new folder, launches it with an

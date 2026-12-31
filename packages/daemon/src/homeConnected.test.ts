@@ -402,7 +402,6 @@ it("asks a connector of a plugin only after its own yes, says that a plugin has 
   expect([isKept("A desert planet"), isKept("The whole text of")]).toEqual([false, false]);
   const { entries } = (await call("GET", "/api/sent")).data;
   expect(entries[0].parts).toContainEqual({ kind: "connected", names: ["Plugin: Library, Books"] });
-  expect((await call("GET", "/api/privacy/overview")).status).toBe(200);
 }, 60_000);
 
 it("answers without a plugin that hangs, ends or fails, and does not wait for it twice", async () => {

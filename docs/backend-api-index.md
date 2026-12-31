@@ -360,7 +360,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/memory/read` | yes | read | — | — | Reads a memory page |
 | GET | `/api/memory/timeline` | yes | read | — | — | Memory timeline |
 | GET | `/api/memory/recent` | yes | read | — | — | Recent memory changes |
-| GET | `/api/memory/plugins` | — | read | — | — | Lists memory plugins |
+| GET | `/api/memory/plugins` | — | read | — | — | Lists memory plugins, and in `included` those that come with Solum |
 | POST | `/api/memory/plugins` | yes | write | — | — | Adds a memory plugin (loads its code) |
 | DELETE | `/api/memory/plugins/:id` | — | write | — | — | Removes a memory plugin |
 | POST | `/api/memory/switch` | — | write | — | — | Switches the active memory kind |
@@ -487,14 +487,14 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (30)
+### 3.10 App plugins, devices & agent inbox (31)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
+| GET | `/api/app-plugins` | — | read | — | — | Lists app plugins, and in `included` those that come with Solum and are not added |
 | POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder, with what Node.js does not keep it from (`gaps`) and the `look` that a yes needs |
 | POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin: `dir`, `digest` and `look` of the preview, once. Needs the current `X-Solum-Workspace` |
 | PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs. Allowing more needs the current `X-Solum-Workspace` |
@@ -507,6 +507,7 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/app-plugins/:id/exporters/:exporter` | yes | read | — | #194 | Gives the records in `ids` to an exporter, without what is excluded, and answers with its file |
 | POST | `/api/app-plugins/:id/connectors/:connector/search` | yes | read | — | #194 | Asks a connector. The words leave this computer |
 | POST | `/api/app-plugins/:id/connectors/:connector/read` | yes | read | — | #194 | The text of one that was found |
+| PUT | `/api/app-plugins/:id/connectors/:connector/home` | yes | write | — | #194 | Lets Home ask a connector (`on`), or takes that back. Allowing it needs the current `X-Solum-Workspace` |
 | GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |

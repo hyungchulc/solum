@@ -248,7 +248,7 @@ function pluginSources({ appPlugins }: SolumContext, looks: ReadonlySet<HomeLook
         const found = await appPlugins.searchConnector(id, connector, { query, ...(since && { since }), ...(until && { until }) }, signal);
         if (!found) throw gone();
         return { more: found.more, keptBack: found.keptBack, items: found.items.map(({ id: item, title, about, at, link, text }) => ({
-          key: item, title: unlabelled(title), about: [...about, ...(at ? [at] : [])], at: isoOf(at), link, text: unlabelled(text),
+          key: item, title: unlabelled(title), about: [...about.map(unlabelled), ...(at ? [at] : [])], at: isoOf(at), link, text: unlabelled(text),
           read: async (signal) => {
             try {
               const read = await appPlugins.readConnector(id, connector, item, signal);

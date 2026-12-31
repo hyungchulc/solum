@@ -113,6 +113,28 @@ describe("crash recovery endpoints", () => {
     expect((await ctx.memoryHub.status()).unavailableDir).toBeUndefined();
   });
 
+  it("uses the notes folder of the user with the plugin that comes with Solum, and names that folder and never its own", async () => {
+    const notes = path.join(workspaceDir, "..", "My notes"), source = `solum:memory-plugin-markdown#${notes}`;
+    const { data: { included } } = await call("GET", "/api/memory/plugins");
+    expect(included).toEqual([{ source: "solum:memory-plugin-markdown", id: "markdown-folder", name: "Markdown folder" }]);
+    // A folder that is not there is a typing mistake, and nothing is made.
+    expect((await call("POST", "/api/memory/plugins/look", { dirPath: source })).status).toBe(400);
+    expect(await call("POST", "/api/memory/plugins", { dirPath: "solum:memory-plugin-markdown" })).toMatchObject({ status: 400, data: { text: { key: "Choose the folder with your notes first. It must be an absolute path." } } });
+    await mkdir(notes, { recursive: true });
+    await writeFile(path.join(notes, "trip.md"), "# Trip\n\nTo Jeju.\n");
+    const { plugin } = (await call("POST", "/api/memory/plugins/look", { dirPath: source })).data;
+    expect(await call("POST", "/api/memory/plugins", { dirPath: source, digest: "other" })).toMatchObject({ status: 409 });
+    expect(await call("POST", "/api/memory/plugins", { dirPath: source, digest: plugin.digest })).toMatchObject({ status: 200, data: { kind: "custom:markdown-folder", status: { fileCount: 1 } } });
+    expect((await call("POST", "/api/memory/switch", { kind: "custom:markdown-folder" })).status).toBe(200);
+    expect((await ctx.memoryHub.getAdapter("custom:markdown-folder").read("trip.md")).content).toContain("To Jeju.");
+    const { permissions } = (await call("GET", "/api/permissions")).data;
+    expect(permissions.find((one: { kind: string }) => one.kind === "plugin")).toMatchObject({ name: "markdown-folder", place: notes });
+    expect((await call("POST", "/api/memory/plugins", { dirPath: source, reload: "custom:markdown-folder" })).status).toBe(200);
+    await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect((await ctx.memoryHub.status()).fileCount).toBe(0);
+    await call("PUT", "/api/recovery/safe-mode", { on: false });
+  });
+
   it("asks for a restart even when a plugin's code began running and loading it then failed", async () => {
     const folder = path.join(workspaceDir, "half-loaded-plugin");
     await mkdir(folder, { recursive: true });
