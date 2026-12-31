@@ -46,7 +46,7 @@ import { mayKeepProjects } from "./homeProjects.js";
 import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
-import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
+import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
@@ -59,7 +59,7 @@ import { chooseProgram, programs } from "./programRoutes.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
-import { answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, writtenFor } from "./offline.js";
+import { afterWaiting, answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, waitsFor, writtenFor, type WrittenFor } from "./offline.js";
 import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -109,7 +109,7 @@ import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate, type HomeAttempt } from "./homeConversation.js";
-import { addsToWhich, choicesOf, NEXT_HELD, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
+import { addsToWhich, choicesOf, NEXT_HELD, NextMessages, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
@@ -141,6 +141,8 @@ export interface SolumContext {
   notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
+  /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
+  keepAwake?: KeepAwake;
   /** Where this Solum has something, on this computer. */
   places(): Promise<PlaceList>;
   /** What Solum has put into the settings of other programs. */
@@ -687,6 +689,8 @@ interface RouteCall {
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
   home: HomePolicy;
+  /** The message has waited for a connection. This is asked right before a request of it goes out. */
+  resend?: { message: string; written: WrittenFor; check: QueueCheck };
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -1737,7 +1741,9 @@ async function chat(call: RouteCall) {
       const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
       ctx.live.update(id, { status: "waiting", task: waiting.tool });
       ctx.liveCalls.set(waiting.id, id);
-    } else end(kind === "queued" ? "waiting" : "done");
+    // On Home the message itself says that it waits, and each try would be one more here.
+    } else if (kind === "queued" && call.canonicalToken) ctx.live.drop(id);
+    else end(kind === "queued" ? "waiting" : "done");
     return result;
   } catch (error) {
     end("failed");
@@ -1745,7 +1751,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, resend }: RouteCall) {
   const conversationId = optString(body, "conversationId");
   // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
   if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
@@ -1765,11 +1771,12 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
     attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
   requireHomePolicy(ctx.db,home);
-  const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
+  const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
   if (behind) return behind;
   try {
-    return await answerNow(ctx, question, tools, body, signal);
+    return await answerNow(ctx, question, tools, body, signal, resend?.check);
   } catch (error) {
+    if (canonicalToken && error instanceof ModelError && homeConversation(ctx).attempt?.again) delete error.unsent;
     return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
   }
 }
@@ -1782,9 +1789,16 @@ function canonicalOwner(call:RouteCall) {
     throw new HttpError(409,"Solum is incognito, so the shared conversation waits until you leave that. Nothing was saved.");
   if(!existingHomeConversation(call.ctx)&&call.ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before opening the shared conversation.");
-  const {ctx}=call,owner=homeConversation(ctx);
-  owner.free??=()=>sendNext(ctx);
+  return openHome(call.ctx);
+}
+function openHome(ctx:SolumContext) {
+  const owner=homeConversation(ctx);
+  if(!owner.free){owner.free=()=>sendNext(ctx);sendNext(ctx);}
   return owner;
+}
+/** After a start. What waits for a connection goes out also when nobody opens a window. */
+export function resumeHome(ctx:SolumContext):void {
+  if(!ctx.recoveryOnly&&!isIncognito(ctx.db)&&new NextMessages(ctx.db).offline().length)openHome(ctx);
 }
 function homeRevision(body:Input):number {
   const revision=optCount(body,"expectedRevision");
@@ -1855,8 +1869,12 @@ function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
       throw new HttpError(409,"The shared turn was cancelled.");
     }
     owner.store.waiting(id,waiting.id);attempt.waiting=waiting;attempt.tools=(result as {tools?:ToolStep[]}).tools;
+  }else if(chatReplyKind(result)==="queued"){
+    if(owner.wait(attempt,(result as {queued:WrittenFor}).queued))return new Accepted({next:{id}});
+    owner.end(attempt,false);
+    throw new HttpError(409,"The shared turn was cancelled.");
   }else{
-    owner.end(attempt,chatReplyKind(result)==="done");
+    owner.end(attempt,true);
   }
   return result;
 }
@@ -1885,6 +1903,7 @@ async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:str
         return finishHomeAttempt(ctx,attempt.id,result);
       }catch(error){
         if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempt!==attempt||isIncognito(ctx.db))throw error;
+        attempt.again=true;
       }
     }
   }catch(error){
@@ -1893,11 +1912,17 @@ async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:str
     throw error;
   }
 }
+/** How often Solum looks whether it is time for another try. That look asks nobody anything. */
+const LOOK_MS=5_000;
 /** Lets the first message that waits go, when nothing else is answered. It was sent already, so nobody has to press anything. */
 function sendNext(ctx:SolumContext):void {
   const owner=existingHomeConversation(ctx);
-  if(!owner||owner.attempt||owner.going||owner.store.busy||ctx.closing?.signal.aborted||isIncognito(ctx.db))return;
-  const next=owner.store.next.first();
+  if(!owner||ctx.closing?.signal.aborted)return;
+  const {next:rows}=owner.store;
+  if(!owner.look&&rows.offline().length)owner.look=setTimeout(()=>{owner.look=undefined;sendNext(ctx);},LOOK_MS).unref();
+  if(owner.attempt||owner.going||owner.store.busy||isIncognito(ctx.db))return;
+  owner.settle();
+  const next=rows.first(rows.first()?.state==="offline"&&ctx.chatQueue.due());
   if(!next)return;
   // A chat of the older route would end first.
   if(ctx.live.current().some(item=>item.kind==="chat")){setTimeout(()=>sendNext(ctx),500).unref();return;}
@@ -1905,15 +1930,20 @@ function sendNext(ctx:SolumContext):void {
   void ctx.db.writing(()=>goOut(ctx,next)).catch((error:unknown)=>console.error("A message that waited could not be answered:",error)).finally(()=>sendNext(ctx));
 }
 async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
+  const again=next.state==="offline"&&next.waits!=="here"?next.waits:undefined;
   const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
   let attempt:HomeAttempt,conversationId:string;
+  const same=()=>{if(whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.model,undefined,"stopped");};
+  const resend=again&&{message:next.message,written:again,check:((texts,to)=>{same();ctx.chatQueue.requireAllowed({...again,...next,chosen:chosenNow(ctx.db,next.modelId)},texts,to);}) satisfies QueueCheck};
   try {
     await ctx.followSettings();
     await mayAskHome(ctx,home,{...next,files:[]});
+    if(again)await ctx.chatQueue.requireReach({...again,chosen:chosenNow(ctx.db,next.modelId),message:next.message});
     const files=new Set(ctx.db.listAttachments().map(({id})=>id));
     // Nothing waits from here to the claim.
     if(policyNow(ctx.db)!==next.policy)throw told(ModelError,NEXT_HELD.privacy);
-    if(whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.model);
+    same();
+    resend?.check([next.message],again!.reach.to[0]!);
     if(next.files.some(({id})=>!files.has(id)))throw told(ModelError,NEXT_HELD.file);
     const claimed=owner.store.claimNext(next);
     // It was changed or taken back while it was looked at.
@@ -1922,11 +1952,11 @@ async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
     attempt=owner.begin(next.id,choicesOf(next),next);conversationId=claimed.conversationId;
   }catch(error){
     // Nothing of it has gone out.
-    if(!isIncognito(ctx.db)&&owner.store.next.get(next.id)?.revision===next.revision){owner.store.next.hold(next.id,reasonOf(error as Error));owner.store.next.holdAll(NEXT_HELD.before);}
+    if(!isIncognito(ctx.db)&&owner.store.next.get(next.id)?.revision===next.revision){owner.store.next.hold(next.id,reasonOf(error as Error));owner.holdBehind(next);}
     return;
   }finally{owner.going=false;}
   // Why there is no answer stands at the message.
-  await runHomeTurn({ctx,params:[],query:{},body,signal:attempt.controller.signal,asked:true,taskAuthorized:next.authorized,workspaceSeen:ctx.workspaceKey,waiting:ctx.chatQueue.consent(),home},attempt,conversationId).catch(()=>{});
+  await runHomeTurn({ctx,params:[],query:{},body,signal:attempt.controller.signal,asked:true,taskAuthorized:next.authorized,workspaceSeen:ctx.workspaceKey,waiting:next.waits&&next.waits!=="here"?next.waits.consent:"",home,resend},attempt,conversationId).catch(()=>{});
 }
 /** Asks the model whether a message that waits belongs to one before it. Until it says so, and when it cannot be asked, it is a message of its own. */
 async function judgeNext(ctx:SolumContext,id:string):Promise<void> {
@@ -1955,10 +1985,15 @@ function nextOwner(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
   return canonicalOwner(call);
 }
-function changeNext(call:RouteCall) {
-  const owner=nextOwner(call),id=call.params[0]!,message=reqString(call.body,"message");
+/** How this message may wait for a connection. `consent` is what the user had said about that when they sent it. */
+const waitsAs=({ctx}:RouteCall,{message,modelId,onDevice,help}:Pick<NextRow,"message"|"modelId"|"onDevice"|"help">,consent:string)=>waitsFor(ctx,{message,chosen:chosenNow(ctx.db,modelId),onDevice},help.tools,consent);
+async function changeNext(call:RouteCall) {
+  const owner=nextOwner(call),id=call.params[0]!,message=reqString(call.body,"message"),row=owner.store.next.get(id);
   if(message.length>200_000)throw new HttpError(400,"The home draft is too large or invalid.");
-  owner.store.next.change(id,message,homeRevision(call.body));
+  // Who gets it with Auto can depend on the words.
+  const waits=row&&await waitsAs(call,{...row,message},row.waits&&row.waits!=="here"?row.waits.consent:"");
+  assertNotIncognito(call.ctx.db);
+  owner.store.next.change(id,message,homeRevision(call.body),waits);
   owner.forget(id);judge(call.ctx,id);
   return {next:shownNext(owner.store.next.get(id)!)};
 }
@@ -1968,9 +2003,14 @@ function takeBackNext(call:RouteCall) {
   return shownNext(taken);
 }
 /** The user has looked at why it was held, and lets it go as everything is set now. */
-function releaseNext(call:RouteCall) {
-  const owner=nextOwner(call),{ctx}=call,id=call.params[0]!;
-  owner.store.next.release(id,whoNow(ctx,owner.store.next.get(id)?.modelId),!!call.taskAuthorized);
+async function releaseNext(call:RouteCall) {
+  const owner=nextOwner(call),{ctx}=call,id=call.params[0]!,row=owner.store.next.get(id);
+  const waits=row&&await waitsAs(call,row,call.waiting);
+  assertNotIncognito(ctx.db);
+  owner.settle();
+  owner.store.next.release(id,{chosen:whoNow(ctx,row?.modelId),authorized:!!call.taskAuthorized,waits});
+  // Whoever presses it wants to know now, and not with the next try.
+  ctx.chatQueue.hint();
   sendNext(ctx);
   return {next:{id}};
 }
@@ -1988,16 +2028,22 @@ async function homeAsk(call:RouteCall) {
     if(!base)throw refuse(409,"This widget is not there any more.");
     if(base.onDevice&&!base.saved&&!onDevice)throw refuse(409,"This widget comes from a message that stays on this computer. Keep this one here too, or change the widget by hand.");
   }
+  const waits=await waitsAs(call,{message,modelId,onDevice,help},call.waiting);
+  requireHomePolicy(ctx.db,call.home);assertNotIncognito(ctx.db);
+  owner.settle();
   // It waits for its turn while something else is answered, and behind what was sent before it.
   if(owner.attempt||owner.going||owner.store.next.first()){
-    const id=owner.store.enqueue({message,onDevice,modelId,effort,files:attached.map(({id,name})=>({id,name})),help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized},homeRevision(body));
+    const id=owner.store.enqueue({message,onDevice,modelId,effort,files:attached.map(({id,name})=>({id,name})),help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized,waits},homeRevision(body));
+    // The user is there, so it is worth another try.
+    if(owner.store.next.get(id)?.state==="offline")ctx.chatQueue.hint();
     judge(ctx,id);sendNext(ctx);
     return new Accepted({next:{id}});
   }
   if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
-  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosen,effort,!!help.privateMode);
-  return runHomeTurn(call,owner.begin(claimed.id,choicesOf({onDevice,modelId,effort,help})),claimed.conversationId);
+  const after=owner.store.next.last(),claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosen,effort,!!help.privateMode);
+  const sent={id:claimed.id,message,onDevice,modelId,effort,files:[],help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized,waits,policy:policyNow(ctx.db),revision:0,createdAt:new Date().toISOString()};
+  return runHomeTurn(call,Object.assign(owner.begin(claimed.id,choicesOf({onDevice,modelId,effort,help})),{sent,after}),claimed.conversationId);
 }
 async function homeDecide(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
@@ -2051,11 +2097,14 @@ const chatPartsOf = (ctx: SolumContext) => ({
 });
 export type ChatParts = ReturnType<typeof chatPartsOf>;
 
-async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
+async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal, check?: QueueCheck) {
   if (question.home) requireHomePolicy(ctx.db,question.home);
   // A change of a widget needs no tool of the user, so none is asked.
   if (!tools || question.widgetId !== undefined || !question.canonicalToken && isDashboardRequest(question.message))
-    return mayAskWhere(ctx, question, [], signal, async (askWhere, signal) => finishChat(ctx, question, await answerQuestion(ctx, { ...question, askWhere, direct: true }, signal)));
+    return mayAskWhere(ctx, question, [], signal, async (askWhere, signal) => {
+      const answer = await answerQuestion(ctx, { ...question, askWhere, direct: !check }, signal, check);
+      return finishChat(ctx, question, check ? afterWaiting(answer) : answer);
+    });
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId), question.home ? () => requireHomePolicy(ctx.db,question.home!) : undefined);
   const finish: WaitingChat["finish"] = (signal) => mayAskWhere(ctx, question, run.steps, signal, async (askWhere, signal) => {
@@ -2291,7 +2340,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   });
   if (conversation && !take && !canonicalToken) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
-  if (!canonicalToken && !onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
+  if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
   // The number of the answer just written, for a rating of it. Nothing else can have come into the chat in between.
@@ -2403,6 +2452,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
   await ctx.followSettings();
+  void ctx.keepAwake?.look();
   return { settings };
 }
 
@@ -2417,6 +2467,7 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
   await ctx.followSettings();
+  void ctx.keepAwake?.look();
   return { settings };
 }
 
@@ -3705,7 +3756,7 @@ const ROUTES: Route[] = [
   // The user has switched the chat to this computer.
   route("POST", "/api/conversations/:id/hold", ({ ctx, params }) => { ctx.chatQueue.chatChanged(params[0]!); return { queue: ctx.chatQueue.of(params[0]!) }; }),
   // The window sees a connection again. That is a hint and no proof.
-  route("POST", "/api/online", ({ ctx }) => { ctx.chatQueue.hint(); ctx.channels.hint(); return {}; }),
+  route("POST", "/api/online", ({ ctx }) => { ctx.chatQueue.hint(); ctx.channels.hint(); existingHomeConversation(ctx)?.free?.(); return {}; }),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")), shared: sharedHomeId(ctx.db) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const held = ctx.incognito.get(params[0]!);

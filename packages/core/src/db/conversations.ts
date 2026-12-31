@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS chat_queue (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_queue ON chat_queue(conversation_id, id);
--- Messages that were sent on Home while an answer was being made, in their order. See NextMessages in the daemon.
+-- Messages that were sent on Home while an answer was being made or without a connection, in their order. See NextMessages in the daemon.
 CREATE TABLE IF NOT EXISTS home_next (
   number INTEGER PRIMARY KEY AUTOINCREMENT,
   -- Of the turn too that it becomes.
@@ -76,8 +76,11 @@ CREATE TABLE IF NOT EXISTS home_next (
   authorized INTEGER NOT NULL,
   -- The message to which it is an addition, as the model says.
   adds_to TEXT,
-  -- "waiting" or "held". Nothing takes a held one up again but the user.
+  -- "waiting", "offline" while its service cannot be reached, or "held". Nothing takes a held one up again but the user.
   state TEXT NOT NULL,
+  -- What the user had said about waiting for a connection when it was sent, and who it was written for: {consent, reach}. "here" when
+  -- it needs no connection. Empty when it may not wait for one.
+  waits TEXT,
   reason TEXT,
   revision INTEGER NOT NULL,
   created_at TEXT NOT NULL
@@ -162,6 +165,7 @@ export class Conversations {
     db.sqlite.exec("CREATE TRIGGER IF NOT EXISTS forget_chat_note_origin AFTER DELETE ON conversation_turns BEGIN DELETE FROM chat_note_origins WHERE turn_id=OLD.id; END");
     addColumn(db, "conversations", "forest", "INTEGER NOT NULL DEFAULT 0");
     addColumn(db, "conversation_turns", "rules", "TEXT");
+    addColumn(db, "home_next", "waits", "TEXT");
     addColumn(db, "conversation_turns", "web", "TEXT");
     addColumn(db, "conversation_turns", "tools", "TEXT");
     addColumn(db, "conversation_turns", "memory_context", "TEXT");
