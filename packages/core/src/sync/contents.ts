@@ -46,6 +46,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
 /** Tables that stay on the device, whatever is in them. */
 export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
+  // The widgets of the user's own are in "dashboards".
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
   "brief_items",
@@ -322,7 +323,7 @@ const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string 
 
 /**
  * The tool steps of a turn as they go to another device. A saved note, a change of a record, a Task plan and its results carry receipts of this computer — the record id,
- * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job waits for a yes on this computer. They stay here. What comes in
+ * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job or widget waits for a yes on this computer. They stay here. What comes in
  * goes through this as well, so a file from another device cannot put a receipt here either.
  */
 function sharedTools(tools: SQLInputValue | undefined): string | null {
@@ -331,7 +332,7 @@ function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (!Array.isArray(steps)) return null;
   return JSON.stringify(steps.map((step) => {
     if (!step || typeof step !== "object") return step;
-    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
+    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, widgetProposal: _widgetProposal, ...rest } = step as Record<string, unknown>;
     return rest;
   }));
 }

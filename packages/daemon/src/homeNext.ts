@@ -3,7 +3,7 @@ import { hasLearnOnceLeft, homePolicy, LOCAL_MODEL, privateMode, runRouted, type
 import { refuse } from "./refuse.js";
 
 /** What the user has let the answer to this one message do, as the app sends it. */
-export interface NextHelp { web?: string; tools?: string; toolsGrant?: string }
+export interface NextHelp { web?: string; tools?: string; toolsGrant?: string; /** The widget that it changes. */ widget?: string }
 /** A message with all of its own choices, as it was sent. */
 export interface NewNext {
   message: string; onDevice: boolean; modelId?: string; effort?: Effort; files: { id: string; name: string }[]; help: NextHelp;
@@ -29,7 +29,7 @@ export const NEXT_HELD = {
 /** What the user has said about where a message may go, as it is now. Also a change there and back is another one, and so is a restore. */
 export const policyNow = (db: OneDb): string => { const { on, localOnly } = privateMode(db); return JSON.stringify([homePolicy(db), on, localOnly]); };
 /** Only messages with the same choices ever share a request. So nothing that stays here gets into one that goes to a service. */
-export const choicesOf = ({ onDevice, modelId, effort, help: { web, tools, toolsGrant } }: Pick<NextRow, "onDevice" | "modelId" | "effort" | "help">) => JSON.stringify([onDevice, modelId, effort, web, tools, toolsGrant]);
+export const choicesOf = ({ onDevice, modelId, effort, help: { web, tools, toolsGrant, widget } }: Pick<NextRow, "onDevice" | "modelId" | "effort" | "help">) => JSON.stringify([onDevice, modelId, effort, web, tools, toolsGrant, widget]);
 
 /**
  * The messages that were sent on Home while an answer was being made, each a row of its own. A row leaves the table in the same step in

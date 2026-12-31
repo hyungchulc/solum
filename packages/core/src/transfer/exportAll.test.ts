@@ -60,6 +60,7 @@ import { exportAll, planExport, type ExportOptions, type ExportSummary } from ".
 import { AgentAsks } from "../security/agentAsks.js";
 import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
+import { MadeWidgets } from "../widgets/store.js";
 
 let base: string, workspace: string, folder: string, db: OneDb, hub: MemoryHub;
 beforeEach(async () => {
@@ -110,6 +111,11 @@ async function everything() {
   };
 }
 const turn = (message: string, reply: string, more = {}) => ({ message, reply, modelUsed: "claude", onDevice: false, context: [], files: [], ...more });
+
+it("has the widgets of the user's own with their wish, version and size", async () => {
+  new MadeWidgets(db).add({ wish: "how long to the holidays", widget: { version: 1, title: "Holidays", size: "small", parts: [{ kind: "countdown", to: "2030-07-01" }] } });
+  expect(json(await run(), "data/dashboards.json")).toMatchObject([{ title: "Holidays", prompt: "how long to the holidays", version: 1, size: "small", widgets: [{ kind: "countdown", to: "2030-07-01" }] }]);
+});
 
 describe("what somebody has decided about", () => {
   it("is every table and every column of the database", async () => {

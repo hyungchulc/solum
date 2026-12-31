@@ -12,6 +12,7 @@ import type { TaskOutcome } from "../scheduler/taskResults.js";
 import type { OwnJobSettings } from "../scheduler/ownJobs.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
+import type { WidgetSpec } from "../types.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
 import { ModelError, type CallOptions } from "./providers.js";
@@ -73,6 +74,11 @@ export interface ToolStep {
   taskAnswer?: TaskAnswerReceipt;
   /** A job at set times that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
   jobProposal?: {id:string;job:OwnJobSettings};
+  /**
+   * A widget that the user asked for. It is nothing but this text until they say yes to it, and is saved under `id` then. With `of`, it is
+   * another version of the saved one with that id, and `before` is what that was when the model was asked.
+   */
+  widgetProposal?: {id:string;widget:WidgetSpec;wish:string;of?:{id:string;before:WidgetSpec;wish?:string}};
   /** The note that a message of the user asked for. It was saved together with this turn. */
   savedNote?: {recordId:string;title:string;receiptId:string};
   /** A task or an event that a message of the user asked to add or to change. Its receipt is in the history of the record. */
