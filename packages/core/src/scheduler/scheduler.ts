@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pluginJobId } from "../appPlugins/jobs.js";
 import { StoppedBackupError } from "../backup/errors.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
+import { ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
@@ -15,7 +16,7 @@ import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDet
 import { MAX_OWN_JOBS, newOwnId, nextTimes, OwnJobs, readOwnJob, stepOf, yesTo, type OwnJob, type OwnJobPreview } from "./ownJobs.js";
 import { runOwnJob } from "./ownRun.js";
 import type { AskLikeHome } from "../models/answerEvalCases.js";
-import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
+import { isOutdated, STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
 import { isPausedForSpace } from "../db/diskSpace.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
@@ -761,7 +762,7 @@ export class SchedulerEngine {
       const own = this.own.get(jobId);
       if (own) return { job, own, begun: this.pipelines.begin(jobId, startedAt, [stepOf(own)]), runId: "" };
       if (isOfPlugin(job) && isSafeMode(this.db.workspaceDir)) throw told(Error, "Plugins do not run in safe mode.");
-      if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt), runId: "" };
+      if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt, undefined, new ForestAgent(this.db).info()?.dir === hub.rootDir), runId: "" };
       // Every run is written down when it begins. One that is cut off is known at the next start then.
       return { job, begun: undefined, runId: this.pipelines.begin(jobId, startedAt, []).runId };
     });
@@ -864,8 +865,14 @@ export class SchedulerEngine {
     if (NEEDS_ROOM.has(kind) && isPausedForSpace(this.db)) return { state: "skipped", summary: NO_ROOM };
     const unlock = job ? lockJob(this.db, job) : () => {};
     if (!unlock) return { state: "skipped", summary: ALREADY };
+    const work = () => this.work(kind, { ...call, prompt, pass, signal });
     try {
-      return await this.work(kind, { ...call, prompt, pass, signal });
+      return await work().catch(async (error: unknown) => {
+        if (signal.aborted || !isOutdated(textOf(error))) throw error;
+        // It reads all of it anew, once. When that is outdated too, somebody is at work there, and the user hears of it.
+        const end = await work();
+        return { ...end, summary: [end.summary, "What it had read was changed before it went out, so it was read again." satisfies RunText].filter(Boolean).join("\n") };
+      });
     } catch (error) {
       const known = textOf(error);
       if (signal.aborted && isStop(error, signal)) return signal.reason === "user" || signal.reason === "incognito" ? { state: "stopped" } : { state: "interrupted" };
@@ -880,31 +887,45 @@ export class SchedulerEngine {
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
-    const ends: (StepEnd & { step: PipelineStep })[] = [];
-    let failed = false;
+    // By the place in the list. What is off is not in it.
+    const done: (StepEnd & { step: PipelineStep })[] = [], working = new Map<number, Promise<void>>();
+    const finish = (position: number, end: StepEnd) => {
+      this.pipelines.end(runId, position, end);
+      done[position] = { ...end, step: steps[position]! };
+    };
+    const begin = async (position: number) => {
+      const step = steps[position]!;
+      this.pipelines.start(runId, position);
+      const said: StepCall["done"] = ({ problem: _, ...result }, goesOn) => this.pipelines.end(runId, position, { ...result, state: goesOn ? "running" : "ok" });
+      const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
+      finish(position, await this.runStep(step, { ...call, run: { runId, position }, done: said, isOn }, stop.signal));
+    };
     try {
-      for (const [position, step] of steps.entries()) {
-        if (!step.enabled) continue;
+      while (true) {
         // Another program on this workspace can have run the job.
         if (!stop.signal.aborted && isIncognito(this.db)) stop.abort("incognito");
-        let end: StepEnd;
-        if (failed) end = { state: "not_run", summary: "Not run, because a step before it failed." satisfies RunText };
-        else if (stop.signal.aborted) end = { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText };
-        else {
-          this.pipelines.start(runId, position);
-          const done: StepCall["done"] = ({ problem: _, ...result }, goesOn) => this.pipelines.end(runId, position, { ...result, state: goesOn ? "running" : "ok" });
-          const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
-          end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
-          failed = end.state === "error" && step.onFailure === "stop";
+        if (!stop.signal.aborted) {
+          let plan = this.pipelines.plan(runId);
+          // What needs one of these does not begin either.
+          for (; plan.held.length; plan = this.pipelines.plan(runId)) for (const position of plan.held) finish(position, { state: "not_run", summary: "Not run, because a step before it failed." satisfies RunText });
+          // Two that begin together must not both see the same free place, so each one is written down before the next look.
+          for (const position of plan.ready) working.set(position, begin(position).finally(() => working.delete(position)));
         }
-        this.pipelines.end(runId, position, end);
-        ends.push({ ...end, step });
+        if (!working.size) break;
+        await Promise.race(working.values());
       }
+    } catch (error) {
+      // One that could not be written down. Nothing goes on that nobody keeps account of.
+      stop.abort("halt");
+      await Promise.allSettled(working.values());
+      throw error;
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
     }
-    const cut = !failed && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
+    for (const [position, { enabled }] of steps.entries()) if (enabled && !done[position]) finish(position, { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText });
+    const ends = done.filter(Boolean);
+    const cut = stop.signal.aborted && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
     const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
     const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === NO_ROOM || summary === ALREADY).map(({ summary }) => summary);
     const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
@@ -965,7 +986,7 @@ export class SchedulerEngine {
     return row && { id: runId, startedAt: row.started_at as string, run: toRun(row), steps: this.pipelines.stepsOf(runId) };
   }
 
-  /** Ends a run after the step that is at work, or in the middle of it when a model is asked. */
+  /** Ends a run after the steps that are at work, or in the middle of one that asks a model. */
   stopRun(jobId: string): void {
     const stop = this.running.get(jobId);
     if (stop) return stop.abort("user");

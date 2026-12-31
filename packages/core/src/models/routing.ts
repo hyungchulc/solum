@@ -49,7 +49,7 @@ export interface Routing {
   why?: SolumText[];
   mode?: ModelRoutingMode;
   /** Models that were passed over or could not answer, in the order considered. */
-  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit }[];
+  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit; /** It was asked and failed. Without it, it was passed over. */ asked?: true }[];
 }
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
@@ -501,8 +501,8 @@ export async function runRouted(
   const reasons: SolumText[] = [];
   // The message may go out again only when none of those that were asked can have it.
   let offline = false, unsent = true;
-  const skip = (model: string, reason: string | SolumText, limit?: HitLimit) => {
-    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
+  const skip = (model: string, reason: string | SolumText, limit?: HitLimit, asked?: true) => {
+    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }), ...(asked && { asked }) });
     reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
   };
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
@@ -540,7 +540,7 @@ export async function runRouted(
       if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";
       unsent &&= error.unsent === true;
-      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);
+      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined, true);
     }
   }
   throw reasons.length ? Object.assign(told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })

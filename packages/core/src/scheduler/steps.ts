@@ -15,7 +15,7 @@ import { trustedWrite, WELCOME_NOTE } from "../memory/memoryForest.js";
 import { runEvalCases, type AskLikeHome } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
-import { classifyTask, roleOf, runRouted } from "../models/routing.js";
+import { classifyTask, roleOf, runRouted, type Routing } from "../models/routing.js";
 import { accountLabel } from "../models/aiAccounts.js";
 import { homePolicy } from "../models/homePolicy.js";
 import type { SentPart, SentUse } from "../models/sentLog.js";
@@ -394,6 +394,10 @@ async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
 interface CollectedNotes {
   /** The connection of the memory that they are from. */
   instance: string;
+  /** Where that memory stood when they were read. */
+  revision: string;
+  /** Repeated lines were left out. */
+  once?: true;
   lines: { text: string; path: string }[];
 }
 
@@ -405,10 +409,10 @@ const welcome = new Set(WELCOME_NOTE.split("\n").map((line) => line.trim()));
 
 async function collectNotes({ hub, work }: StepCall): Promise<StepResult> {
   // Before the first wait, so that a switch meanwhile is seen as one.
-  const instance = hub.instance();
+  const instance = hub.instance(), revision = await standOf(hub);
   const notes = (await hub.exportEntries()).filter(({ layer, path }) => layer === "daily" && !isCapture(path)).sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
   const found = notes.flatMap(({ path, content }) => content.split(/\r?\n/).map((raw) => raw.trim()).filter((raw) => !welcome.has(raw)).map((raw) => ({ path, text: raw.replace(/^[-*+]\s+/, "") })).filter(({ text }) => text && !/^#\s/.test(text)));
-  work.collect_notes = { instance, lines: found };
+  work.collect_notes = { instance, revision, lines: found };
   return {
     summary: found.length ? `Read ${found.length} lines in ${notes.length} daily notes.` : NO_NOTES,
     metrics: { notesRead: notes.length, linesRead: found.length },
@@ -423,6 +427,7 @@ function leaveOutRepeats(notes: CollectedNotes): StepResult {
   for (const line of notes.lines) if (!once.has(saying(line.text))) once.set(saying(line.text), line);
   const repeated = notes.lines.length - once.size;
   notes.lines = [...once.values()];
+  notes.once = true;
   return { summary: `Left out ${repeated} repeated lines.`, metrics: { duplicatesRemoved: repeated } };
 }
 
@@ -433,7 +438,29 @@ const highlight = ({ text, path }: CollectedNotes["lines"][number]) => `- ${text
 /** What a line of a page says, without its bullet and the page that it came from. */
 const plainLine = (raw: string) => saying(raw.trim().replace(/^[-*+]\s+/, "").replace(SOURCE, "").slice(0, MOST_LINE));
 
+const standOf = async (hub: MemoryHub) => (await hub.status()).currentRevision;
+const READ_AGAIN: typeof RUN_TEXTS[number] = "The memory had changed since the notes were read, so they were read again.";
+
+/** What it goes by can be another one by now: the notes have changed, or another memory is in use. Then they are read again, once for each run. */
 async function proposeHighlights(call: StepCall, again = true): Promise<StepResult> {
+  const { hub, work } = call, notes = work.collect_notes!;
+  const anew = async () => {
+    const { once } = notes;
+    await collectNotes(call);
+    if (once) leaveOutRepeats(work.collect_notes!);
+    const result = await proposeHighlights(call, false);
+    return { ...result, summary: lines(result.summary, READ_AGAIN) };
+  };
+  if (again && (hub.instance() !== notes.instance || await standOf(hub) !== notes.revision)) return anew();
+  try {
+    return await proposeOnce(call, again);
+  } catch (error) {
+    if (again && hub.instance() !== notes.instance) return anew();
+    throw error;
+  }
+}
+
+async function proposeOnce(call: StepCall, again: boolean): Promise<StepResult> {
   const { db, hub, work } = call, { instance, lines: found } = work.collect_notes!, { sqlite } = db;
   const same = () => {
     if (hub.instance() !== instance) throw told(Error, "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.");
@@ -460,7 +487,7 @@ async function proposeHighlights(call: StepCall, again = true): Promise<StepResu
   });
   // Somebody can have decided about an earlier one or written another page at that very moment. Then it is worked out anew, once.
   const proposal = await write().catch((error: unknown) => { if (again) return undefined; throw error; });
-  if (!proposal) return proposeHighlights(call, false);
+  if (!proposal) return proposeOnce(call, false);
   // A stop right before this changes nothing: what waits is read from the proposal, too.
   db.transaction(() => { for (const line of all) sqlite.prepare("INSERT OR IGNORE INTO highlight_lines (memory, line) VALUES (?, ?)").run(kind, keyOf(line)); });
   return {
@@ -503,7 +530,8 @@ function retrievalSummary({ asked, leftOut, problem }: RetrievalRun, within: (pl
 }
 
 /** Solum Local writes these answers. It shows whether what is stored is found and quoted, and sends nothing. */
-async function groundedAnswers(hub: MemoryHub, signal?: AbortSignal): Promise<StepResult> {
+async function groundedAnswers(hub: MemoryHub, signal?: AbortSignal, again = true): Promise<StepResult> {
+  const instance = hub.instance(), revision = await standOf(hub);
   const pages = [];
   for (const path of await pathsOf(hub.active)) {
     const page = await readPageOf(hub.active, path);
@@ -521,6 +549,8 @@ async function groundedAnswers(hub: MemoryHub, signal?: AbortSignal): Promise<St
     const evidence = hits.find(hit => hit.path === page.path)?.excerpt;
     if (evidence && page.content.includes(evidence) && reply.includes(evidence)) grounded++;
   }
+  // A page that was changed between the look for it and the answer would count as a wrong answer. It asks nobody, so it is measured anew, once.
+  if (again && (hub.instance() !== instance || await standOf(hub) !== revision)) return groundedAnswers(hub, signal, false);
   const rejected = untrusted.filter(tag => !trustedWrite(tag)).length;
   if (rejected !== untrusted.length) throw new Error("Untrusted provenance authorized a memory write");
   return {
@@ -550,6 +580,17 @@ async function checkForest(db: OneDb): Promise<StepResult | null> {
     log: checks.map(({ name, state, evidence }) => `${name}: ${state}\n${evidence}`).join("\n\n"),
     ...(failed && { problem: { key: "The forest has found {count} problems. The log of this step has them.", params: { count: failed } } }),
   };
+}
+
+const OUTDATED: SolumText["key"] = "What the job had read was changed or deleted before it went out, so nothing was sent.";
+/**
+ * Whether a job ended only because what it had read is another one by now. Nothing with that went out then. With Auto, each model of the
+ * list has given that answer, or could not be asked. One that may have got something ends the list at once and never comes here.
+ */
+export function isOutdated(text: SolumText | undefined): boolean {
+  if (text?.key !== "No model in your Auto list could answer. {reasons}") return text?.key === OUTDATED;
+  const { reasons } = text.params ?? {};
+  return Array.isArray(reasons) && reasons.some(({ params }) => typeof params?.reason === "object" && !Array.isArray(params.reason) && isOutdated(params.reason));
 }
 
 const PROMPT_RULES = `You answer a prompt that the user has saved in Solum, their own workspace app. It runs on a schedule, so nobody can answer a question.
@@ -583,9 +624,12 @@ export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: P
   });
 }
 
+/** The models that Auto or Quota came to first and that failed or were at a limit, each with the reason. Not those that are only in the list. */
+export const switched = (routing: Routing | undefined): string[] => (routing?.skipped ?? []).filter(({ asked, limit }) => asked || limit).map(({ model, reason }) => `Another model was asked instead of ${accountLabel(model)}: ${reason.replace(/\s+/g, " ")}` satisfies string);
+
 /** Nothing but the prompt goes out, not even the user's rules. */
 async function ask(call: StepCall): Promise<StepResult> {
   if (call.own) return call.own(call);
-  const { reply, modelUsed } = await askAlone(call.db, call.prompt!, { system: PROMPT_RULES, prompt: call.prompt!.prompt, about: [{ kind: "message" }] }, call.signal);
-  return { summary: `${accountLabel(modelUsed)} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
+  const { reply, modelUsed, routing } = await askAlone(call.db, call.prompt!, { system: PROMPT_RULES, prompt: call.prompt!.prompt, about: [{ kind: "message" }] }, call.signal);
+  return { summary: lines(`${accountLabel(modelUsed)} answered with ${reply.length} characters.`, ...switched(routing)), metrics: { answerCharacters: reply.length }, log: reply };
 }
