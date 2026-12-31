@@ -61,6 +61,7 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   endIncognito(ctx.db);
   invalidateTaskApprovals(ctx.db);
   settleHome(ctx);
+  existingHomeConversation(ctx)?.free?.();
   ctx.taskLifecycle?.settleAnswers();
   return { incognito: incognitoState(ctx), discarded };
 }

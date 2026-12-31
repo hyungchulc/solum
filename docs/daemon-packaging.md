@@ -64,9 +64,9 @@ small script that solumd writes again at each start with the Node and the `mcpSt
 Do not copy Node from Homebrew or depend on the user's PATH: those executables
 may refer to other files in a developer's installation. The staging tool takes
 a locally supplied, official Node.js 24 LTS archive for `darwin-arm64`,
-`darwin-x64` or `linux-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
+`darwin-x64`, `linux-x64` or `win-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
 It checks the exact archive size and SHA-256 before unpacking only the
-`bin/node` executable and `LICENSE` into a new resource directory. It also
+`bin/node` executable (`bin/node.exe` for Windows) and `LICENSE` into a new resource directory. It also
 writes `runtime.json` with the pinned release, target, source URL and archive
 digest. The resource does not contain npm, a package manager, a shell script,
 or a path to the build machine. There is no download at app startup.
@@ -92,12 +92,14 @@ node scripts/stage-node.mjs darwin-arm64 \
   /absolute/path/to/node-v24.24.0-darwin-arm64.tar.gz \
   /absolute/path/to/new-node-resource
 # For Intel, use darwin-x64 and the corresponding signed archive. Linux has linux-x64.
+# Windows has win-x64, with the .zip file. It can be staged on every system.
 node --test scripts/stage-node.test.mjs
 ```
 
 All output paths must be new. The input must be a regular file, not a symlink,
 and its bytes must match the pinned archive. Extraction uses the host's
-`/usr/bin/tar` and fixed member names, not arbitrary archive paths. The
+`/usr/bin/tar` and fixed member names, not arbitrary archive paths. The zip for
+Windows is read by the script itself, in the same way. The
 script reads a bounded archive snapshot (at most 128 MiB), hashes that same
 snapshot, and never extracts unverified bytes. It is a build-host tool, not a
 sandbox against somebody who can concurrently replace build directories.
@@ -132,7 +134,9 @@ A native launcher can opt into an attributed startup receipt by setting
 redirected to pipes. Generate 32 fresh random bytes for each launch, and send their
 64-character lowercase hex representation plus LF through stdin. With
 `SOLUM_MANAGED_LIFELINE=1`, as the app does it, keep the pipe's write end open
-for as long as the launcher lives and write nothing more: its end tells the
+for as long as the launcher lives. The line `quit` asks the daemon to end in order,
+as SIGTERM does, and is the only thing that it takes after the challenge. The app
+writes it on Windows, which has no such signal. The end of the pipe tells the
 daemon that the launcher is gone, and the daemon ends as with SIGTERM
 ([recovery](recovery.md#when-the-app-is-gone-and-solumd-is-not)). Without that
 variable, close the write end. The daemon requires this exact frame (and EOF
@@ -324,6 +328,17 @@ removes only the invocation-owned temporary paths. A successful command
 prints a local path, byte count and SHA-256; it never publishes a release,
 installs the app or drives Finder. This script's fake-command regression tests
 are not proof of a usable native installer or packaged daemon lifecycle.
+
+## Windows
+
+There is no package for Windows yet. What starts and ends solumd in the app is there, with the same
+receipt, proof and requests as on a Mac, and has only been compiled and tested by CI
+([#757](https://github.com/hyungchulc/solum/issues/757)). A package has to put `node.exe` into
+`runtime/bin` and the daemon into `daemon` beside the app. Differences to the other systems, with
+their reasons, are in [security.md](security.md#its-start-and-its-end-on-windows). Not there yet: a
+second start shows no window of the first one and ends in "another service still uses the
+workspace", and links, saved files and the sound of a recording do nothing
+([#759](https://github.com/hyungchulc/solum/issues/759)).
 
 ## Linux
 

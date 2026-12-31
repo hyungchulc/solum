@@ -119,27 +119,37 @@ function isPipe(fd: number): boolean {
     const stat = fstatSync(fd);
     // Node child_process pipes can be Unix sockets, whereas a native
     // launcher may use OS pipes. Never read from a terminal or file.
-    return stat.isFIFO() || stat.isSocket();
+    // On Windows isFIFO() always says no, and only the mode itself is right.
+    return (stat.mode & 0o170000) === 0o010000 || stat.isSocket();
   } catch {
     return false;
   }
 }
 
-/** The frame of an app that keeps its end of stdin open. What comes after it says nothing, only the end does: the app is gone then, whatever the reason was. */
-function readOpenFrame(frame: Buffer, signal: AbortSignal, ownerGone: () => void): Promise<number> {
+/** The app asks for an orderly end with this line. On Windows it is the only way, because no signal asks there. */
+const quitOrder = "quit\n";
+
+/**
+ * The frame of an app that keeps its end of stdin open. After it only `quit` as the first line says something, and the end: the app is gone
+ * then, whatever the reason was.
+ */
+function readOpenFrame(frame: Buffer, signal: AbortSignal, ownerGone: () => void, asked: () => void): Promise<number> {
   const input = process.stdin;
   return new Promise((resolve, reject) => {
-    let used = 0, gone = false;
+    let used = 0, gone = false, order = "";
     const end = () => {
       if (gone) return;
       gone = true;
       if (used < frame.length) reject(new Error("The app has gone.")); else ownerGone();
     };
     input.on("data", (chunk: Buffer) => {
-      if (used === frame.length) return;
-      if (used + chunk.length > frame.length) { reject(new Error("Invalid launch frame.")); return; }
-      chunk.copy(frame, used);
-      if ((used += chunk.length) === frame.length) resolve(used);
+      const rest = chunk.subarray(frame.length - used);
+      // An app that calls off its start at once sends both together. Anything else is no frame.
+      if (used < frame.length && rest.length && !quitOrder.startsWith(rest.toString("latin1"))) { reject(new Error("Invalid launch frame.")); return; }
+      if (used < frame.length && (used += chunk.copy(frame, used)) === frame.length) resolve(used);
+      if (!rest.length || order.length >= quitOrder.length) return;
+      order = (order + rest.toString("latin1")).slice(0, quitOrder.length);
+      if (order === quitOrder) asked();
     });
     for (const event of ["end", "close", "error"]) input.once(event, end);
     signal.addEventListener("abort", () => reject(new Error("Timed out.")), { once: true });
@@ -150,11 +160,11 @@ function readOpenFrame(frame: Buffer, signal: AbortSignal, ownerGone: () => void
 
 /**
  * An opt-in launcher sends a fresh challenge through its own child's stdin. With `SOLUM_MANAGED_LIFELINE=1` it keeps the
- * write end open for as long as it lives, and `ownerGone` is called once when that ends (#725). Without, it closes the
- * write end. Complete the bounded handshake before opening a
+ * write end open for as long as it lives, and `ownerGone` is called once when that ends (#725). `asked` is called when the
+ * app asks for the end through the same pipe (#757). Without, it closes the write end. Complete the bounded handshake before opening a
  * listener or touching the workspace. Ordinary CLI starts ignore stdin.
  */
-export async function readManagedLaunch(ownerGone: () => void): Promise<ManagedLaunch | undefined> {
+export async function readManagedLaunch(ownerGone: () => void, asked: () => void): Promise<ManagedLaunch | undefined> {
   const managed = process.env.SOLUM_MANAGED_LAUNCH;
   const lifeline = process.env.SOLUM_MANAGED_LIFELINE === "1";
   delete process.env.SOLUM_MANAGED_LIFELINE;
@@ -170,7 +180,7 @@ export async function readManagedLaunch(ownerGone: () => void): Promise<ManagedL
   // Without the app nobody reads these any more. An orderly end must not become a crash by that.
   for (const output of [process.stdout, process.stderr]) output.on("error", () => {});
   try {
-    if (lifeline) used = await readOpenFrame(frame, controller.signal, ownerGone);
+    if (lifeline) used = await readOpenFrame(frame, controller.signal, ownerGone, asked);
     else for await (const chunk of addAbortSignal(controller.signal, process.stdin)) {
       if (!Buffer.isBuffer(chunk) || used + chunk.length > frame.length) {
         throw new Error("Invalid launch frame.");

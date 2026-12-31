@@ -260,6 +260,8 @@ it('saves the layout as a file, and takes one from a file after a question', asy
   await give(text, 'mine.json')
   expect(await screen.findByText('Replace the current sidebar layout with mine.json?')).toBeTruthy()
   expect(screen.queryByText('There is no sidebar layout in this file that Solum can use.')).toBeNull()
+  // The question is there a moment before the focus is in it, and Escape anywhere else closes Settings.
+  await waitFor(() => expect(screen.getByRole('group', { name: 'Confirm sidebar layout' }).contains(document.activeElement)).toBe(true))
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
   await waitFor(() => expect(document.activeElement).toBe(chooser())); expect(send).not.toHaveBeenCalled(); expect(shown()).not.toContain('Rules')
   await give(text, 'mine.json')

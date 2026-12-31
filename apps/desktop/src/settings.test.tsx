@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
+import { ComputerHere } from './computer'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { mockHome, homeSnapshot } from './homeTestFixture'
@@ -630,16 +632,25 @@ describe('Settings window integration',()=>{
     expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
     expect(screen.queryByRole('switch',{name:/capture/i})).toBeNull()
   })
+  it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{
+    const {unmount}=modal('general'),choice=screen.getByRole('switch',{name:'Keep this Mac awake while a Task works'})
+    expect(choice.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(choice);await saved();expect(stored.general.awakeForTasks).toBe(true);unmount()
+    for(const system of ['linux','win32']){
+      const {unmount}=render(<ComputerHere value={computerAbilities(system)}><SettingsModal data={fixture()} initialTab="general" close={vi.fn()} onSettings={vi.fn()}/></ComputerHere>)
+      expect(screen.getByRole('combobox',{name:'Language'})).toBeTruthy()
+      expect(screen.queryByRole('switch',{name:'Keep this Mac awake while a Task works'})).toBeNull();unmount()
+    }
+  })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Only tell me']])
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
     fireEvent.change(choice,{target:{value:'local'}});await saved();expect(stored.models.whenOffline).toBe('local')
   })
-  it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
-    stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
-    expect(screen.getByText(/Home does not wait for a connection: nothing is sent later by itself\.$/)).toBeTruthy()
-    fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
+  it('says what waiting for a connection does on Home, and when it does not',async()=>{
+    modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect(screen.getByText(/goes out once when there is a connection\. Solum does that only when it is certain that the message has not arrived\./)).toBeTruthy()
+    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')

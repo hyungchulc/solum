@@ -1,9 +1,9 @@
-//! Bounded startup and direct-child shutdown on Unix (macOS/Linux); no app or daemon command selection.
+//! Bounded startup and direct-child shutdown; no app or daemon command selection. What the systems do in different ways is
+//! in `unix.rs` and `windows.rs`: to start a process, to ask it to end, and to read a pipe without waiting.
 use crate::{LaunchChallenge, ManagedHttpToken, ReceiptError, ReceiptState, StartProgress};
 use std::{
     io::{self, Read, Write},
-    os::fd::AsRawFd,
-    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -11,6 +11,10 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod system;
 
 const CHUNK: usize = 8192;
 const STDERR_LIMIT: usize = 64 * 1024;
@@ -40,7 +44,8 @@ pub enum StartupError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShutdownOutcome {
     AlreadyExited(ExitStatus),
-    /// The child exited after SIGTERM was sent, before force fallback.
+    /// The child exited after it was asked to (SIGTERM, or the order on its
+    /// stdin on Windows), before force fallback.
     AfterTerm(ExitStatus),
     /// The grace period expired and the force/reap fallback completed. The
     /// child may have exited on its own just as that fallback began.
@@ -58,15 +63,17 @@ pub enum ShutdownError {
 
 /// Owns exactly the child spawned for this attempt. Dropping it directly
 /// force-terminates/reaps that child and stops its pipe readers. It does not
-/// signal process groups or unrelated processes.
+/// signal process groups or unrelated processes. On Windows everything that the
+/// child has started ends with it.
 pub struct OwnedChild {
-    child: Child,
+    child: system::Process,
     /// The write end of the child's stdin. It stays open for as long as this
     /// process lives, so its end tells the child that its owner is gone, also
-    /// after a crash or SIGKILL. Nothing is written after the challenge. Only
+    /// after a crash or SIGKILL. After the challenge only Windows writes to it,
+    /// to ask the child to end, because it has no signal for that. Only
     /// this process has the write end, so nothing that the child starts can
     /// keep it open.
-    lifeline: Option<ChildStdin>,
+    lifeline: Option<system::Input>,
     stop: Arc<AtomicBool>,
     drain: Option<JoinHandle<()>>,
 }
@@ -99,7 +106,8 @@ impl OwnedChild {
         result
     }
 
-    /// Ask the owned direct child to stop using SIGTERM, allow a bounded
+    /// Ask the owned direct child to stop (SIGTERM, or the order on its stdin
+    /// on Windows), allow a bounded
     /// grace period (greater than zero, at most 30 seconds), then fall back
     /// to force-stop/reap. Reader threads keep draining until the child exits.
     ///
@@ -126,18 +134,7 @@ impl OwnedChild {
             self.stop_drain();
             return Ok(ShutdownOutcome::AlreadyExited(status));
         }
-        let pid: libc::pid_t = self
-            .child
-            .id()
-            .try_into()
-            .map_err(|_| ShutdownError::Signal)?;
-        if pid <= 0 {
-            return Err(ShutdownError::Signal);
-        }
-        // SAFETY: this is a positive PID of the still-unreaped direct child
-        // exclusively owned by self.child. No other code here can reap it
-        // between try_wait above and this signal. Never use zero/-PID.
-        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+        if !system::ask(&self.child, self.lifeline.as_mut()) {
             if let Some(status) = self.child.try_wait().map_err(|_| ShutdownError::Wait)? {
                 self.stop_drain();
                 return Ok(ShutdownOutcome::AlreadyExited(status));
@@ -175,22 +172,6 @@ impl Drop for OwnedChild {
         // should remain detached from its dropped owner.
         self.stop_drain();
     }
-}
-
-// Only change the status flags on the parent-owned pipe endpoints. Reading
-// must not block when a child (or a descendant holding a pipe) goes silent.
-fn nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
-    let fd = pipe.as_raw_fd();
-    // SAFETY: the caller owns the live descriptor for both fcntl calls.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: F_SETFL expects the integer status flags for the live descriptor.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 enum ReadState {
@@ -291,14 +272,10 @@ fn start_owned_with_cancel(
     if cancelled() {
         return Err(StartupError::Cancelled);
     }
-    let child = command
+    command
         .env("SOLUM_MANAGED_LAUNCH", "1")
-        .env("SOLUM_MANAGED_LIFELINE", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| StartupError::Spawn)?;
+        .env("SOLUM_MANAGED_LIFELINE", "1");
+    let (child, pipes) = system::spawn(command).map_err(|_| StartupError::Spawn)?;
     // All failure paths after spawn drop this owner, not just normal success.
     let mut owned = OwnedChild {
         child,
@@ -306,16 +283,12 @@ fn start_owned_with_cancel(
         stop: Arc::new(AtomicBool::new(false)),
         drain: None,
     };
-    let mut input = owned.child.stdin.take().ok_or(StartupError::Pipe)?;
-    let mut stdout = Some(owned.child.stdout.take().ok_or(StartupError::Pipe)?);
-    let mut stderr = Some(owned.child.stderr.take().ok_or(StartupError::Pipe)?);
-    nonblocking(&input).map_err(|_| StartupError::Pipe)?;
-    nonblocking(stdout.as_ref().unwrap()).map_err(|_| StartupError::Pipe)?;
-    nonblocking(stderr.as_ref().unwrap()).map_err(|_| StartupError::Pipe)?;
+    let (mut input, stdout, stderr) = pipes.map_err(|_| StartupError::Pipe)?;
+    let (mut stdout, mut stderr) = (Some(stdout), Some(stderr));
     input
         .write_all(challenge.frame())
         .map_err(|_| StartupError::Pipe)?;
-    // No EOF and no control channel: the open end only says that we are here.
+    // No EOF: the open end says that we are here.
     owned.lifeline = Some(input);
     let mut matcher = challenge
         .expect_receipt(owned.id(), port)
