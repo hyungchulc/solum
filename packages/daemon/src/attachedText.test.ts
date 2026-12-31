@@ -76,9 +76,9 @@ it("takes only what reads like Korean or Japanese for that, and not other text w
 });
 
 it("reads the syllables too that only Windows has, also in a small part of a file", () => {
-  // "펩시, 똠얌꿍, 햏" and its last syllable cut in two.
-  const dishes = Buffer.from("c6e9bdc32c208c63bee4b2e12c20c164", "hex");
-  expect(text("a.txt", dishes)).toContain("펩시, 똠얌꿍, 햏");
+  // "어제 먹은 펩시, 똠얌꿍, 햏" and its last syllable cut in two.
+  const dishes = Buffer.from("beeec1a620b8d4c0ba20c6e9bdc32c208c63bee4b2e12c20c164", "hex");
+  expect(text("a.txt", dishes)).toContain("어제 먹은 펩시, 똠얌꿍, 햏");
   expect(text("a.txt", dishes.subarray(0, -1))).toMatch(/펩시, 똠얌꿍, $|펩시, 똠얌꿍,$/);
 });
 
