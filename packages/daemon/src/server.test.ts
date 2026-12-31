@@ -346,9 +346,10 @@ describe("server basics", () => {
     } finally { await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: false } }); }
   });
 
-  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+  it("limits tray status to what is on and a number, and rejects a stale workspace capture toggle", async () => {
+    await ok("GET", "/api/notices");
     const snapshot = await ok("GET", "/api/tray-status");
-    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, capture: "off"});
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, capture: "off", incognito: false, waiting: expect.any(Number)});
     expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
     expect((await call("PATCH", "/api/capture", {paused: true},
       {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
@@ -1507,7 +1508,7 @@ describe("security and Reprise", () => {
     expect((await call("POST", "/api/search/ask", { ...ask, modelId: "solum-local" })).status).toBe(200);
     await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
     const { tools } = ((await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, ctx, "stdio")) as { result: { tools: { name: string }[] } }).result;
-    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringContaining("ask"));
+    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringMatching(/(?:^|_)ask/));
   });
 
   it("bookmarks captures, shows what they take and removes old ones only when told to", async () => {
@@ -2470,6 +2471,29 @@ describe("notices", () => {
     ctx.db.deleteRecord(task.id);
   });
 
+  it("are counted for the icon of the app as the bell counts them, until somebody has seen them", async () => {
+    const icon = async () => (await ok("GET", "/api/tray-status")).waiting as number | undefined, unseen = (list: { seen: boolean }[]) => list.filter(({ seen }) => !seen).length;
+    const { onboardingCompleted } = getSettings(ctx.db).general, before = unseen((await ok("GET", "/api/notices")).notices);
+    await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true } });
+    const task = ctx.db.createRecord({ type: "task", title: "Private words", dueAt: new Date(Date.now() + 600).toISOString(), provenance: "user_direct" });
+    try {
+      await new Promise((resolve) => { setTimeout(resolve, 700); });
+      const { notices } = await ok("GET", "/api/notices"), notice = notices.find(({ records }: { records?: { id: string }[] }) => records?.some(({ id }) => id === task.id));
+      expect([await icon(), unseen(notices)]).toEqual([before + 1, before + 1]);
+      expect(JSON.stringify(await ok("GET", "/api/tray-status"))).not.toContain("Private");
+      await ok("POST", "/api/notices/seen", { ids: [notice.id] });
+      expect(await icon()).toBe(before);
+      await ok("PATCH", "/api/settings", { general: { noticeBadge: false } });
+      expect(await icon()).toBe(0);
+      // In Setup there is no bell.
+      await ok("PATCH", "/api/settings", { general: { noticeBadge: true, onboardingCompleted: false } });
+      expect(await icon()).toBe(0);
+    } finally {
+      await ok("PATCH", "/api/settings", { general: { onboardingCompleted } });
+      ctx.db.deleteRecord(task.id);
+    }
+  });
+
   it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
     await ctx.memoryHub.proposeWrite({
       path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,
@@ -2542,10 +2566,10 @@ describe("MCP", () => {
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
-      "db_change_event", "scheduler_run",
+      "db_change_event", "db_change_task", "scheduler_run",
     ]);
     expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
-      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "scheduler_run",
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "db_change_task", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);
