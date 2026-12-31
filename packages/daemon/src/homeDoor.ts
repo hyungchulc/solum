@@ -175,9 +175,10 @@ export class HomeDoor {
   private asleep() { return this.lastTick > 0 && Math.abs(Date.now() - this.lastTick) > HOME_LIMITS.asleepMs; }
 
   private async see(): Promise<HomeNetwork[]> {
-    // A card that the system has forgotten for a moment is still that of the same router, as long as nothing else has changed.
+    // A card that the system has forgotten for a moment is still that of the same router, as long as nothing else has changed. After a sleep nobody knows.
+    const slept = this.asleep();
     return (await this.look()).map((network) => {
-      const before = network.card ? undefined : this.here.find((last) => isSame(last, network));
+      const before = network.card || slept ? undefined : this.here.find((last) => isSame(last, network));
       return { ...network, ...(before?.card && { card: before.card }) };
     });
   }
