@@ -6773,4 +6773,7 @@ export const ptBR: LoadedTexts = {
   "Out of reach now: {services}.": "Fora de alcance agora: {services}.",
   "Its tools cannot be used until then.": "Até lá, as ferramentas dele não podem ser usadas.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” foi lido pela última vez: {time}. O que mudou lá desde então falta aqui.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "O Solum ainda está percorrendo registros novos (faltam {count}), então alguns podem não aparecer aqui. Pesquise de novo daqui a pouco.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "O Solum ainda está lendo os títulos. Até lá, {count} páginas aparecem com o nome do arquivo.",
+  "Solum did not answer in time. It may have done this all the same, so look before you try again.": "O Solum não respondeu a tempo. Talvez isso tenha sido feito mesmo assim, então confira antes de tentar de novo.",
 }

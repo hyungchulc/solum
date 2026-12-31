@@ -25,11 +25,11 @@ let base: string, workspace: string, folder: string, db: OneDb;
 let stored: unknown;
 
 const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []).flatMap((entry) => (entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]));
-/** What in a folder, by name or content, tells anything of the workspace. */
+/** What in a folder, by name or content, tells anything of the workspace. Its marks are long enough that encrypted bytes never have one by chance. */
 const readable = (dir: string) => files(dir).filter((path) => {
   let bytes: Buffer;
   try { bytes = readFileSync(path); } catch { return false; }
-  return [SECRET, "SQLite format 3", "solum.db", "uploads", "recordings", "memory-forest", "RIFF", WORDS].some((mark) => path.slice(dir.length).includes(mark) || bytes.includes(mark));
+  return [SECRET, "SQLite format 3", "solum.db", "uploads", "recordings", "memory-forest", "WAVEfmt ", WORDS].some((mark) => path.slice(dir.length).includes(mark) || bytes.includes(mark));
 });
 /** Of the database, on their way into an encrypted backup. */
 const copies = () => readdirSync(workspace).filter((name) => name.startsWith(".backup-copy"));

@@ -4,7 +4,7 @@ import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
 import type { AccountRow } from "./models/accountIds.js";
-import type { MemoryPageOutline } from "./memory/links.js";
+import type { MemoryPageListing, MemoryPageOutline } from "./memory/links.js";
 import type { Forgotten, MemoryVersions } from "./memory/versions.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
@@ -401,6 +401,8 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /** The same without a wait for a large memory that was never read, for a screen that asks again as long as `reading` is there. */
+  outlinesSoon?(): Promise<MemoryPageListing>;
   /**
    * The names of the pages, where the memory gives out no list with titles. To read one can still be refused, because only its own
    * program knows who may.
