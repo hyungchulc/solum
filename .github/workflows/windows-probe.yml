@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: {n: [1, 2]}
+      matrix: {n: [1, 2, 3]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -29,4 +29,4 @@ jobs:
         run: |
           set +eo pipefail
           (timeout 420 pnpm exec vitest run src/home*.test.ts src/task*.test.ts > /tmp/other.txt 2>&1 &)
-          for i in $(seq 12); do echo "ROUND $i"; timeout 90 pnpm exec vitest run src/deviceChat.test.ts -t "has a limit for a day" 2>&1 | grep -aE "STUCK|PROC|HANDLES|EPERM|Tests |rror" || true; done; tail -5 /tmp/other.txt
+          for i in $(seq 14); do echo "ROUND $i"; timeout 90 pnpm exec vitest run src/deviceChat.test.ts -t "has a limit for a day" 2>&1 | grep -aE "STUCK|PROC|HANDLES|EPERM|Tests |timed out" || true; done; tail -5 /tmp/other.txt
