@@ -4,10 +4,7 @@ import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
 
-<<<<<<< HEAD
 /** Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, a paired device of the user, the user's own click in a widget, or the user in the app where one change goes to several records. */
-=======
->>>>>>> ae349ceee891b3bea20d2f996f9c4e5dd250d3d0
 export type ChangeSource = { by: "user" } | { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string } | { by: "device"; name: string } | { by: "widget" };
 
 /** In `record_changes.receipt`, next to what the changed columns were before. */
