@@ -98,6 +98,8 @@ flow 8-speak '- extendedWaitUntil: {visible: "Speak.*", timeout: 20000}
 - extendedWaitUntil: {visible: "Saved on.*", timeout: 15000}
 - takeScreenshot: d2-saved'
 sleep 5; echo "notes: $(order notes)"
+left() { if [ "$system" = android ]; then adb root > /dev/null; sleep 3; adb wait-for-device; adb shell "cd /data/data/dev.solum.phone && find cache/ImagePicker cache/Audio cache/ExpoAudio files/waiting -type f; echo end"; else (cd "$(xcrun simctl get_app_container booted dev.solum.phone data)" && find Library/Caches/ImagePicker Library/Caches/ExpoAudio Documents/waiting -type f; echo end); fi 2>&1; }
+echo "left: $(left)"
 echo "$(order reads)"
 restart
 flow 9-find '- extendedWaitUntil: {visible: "Records", timeout: 20000}
