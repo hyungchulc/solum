@@ -7,7 +7,7 @@ import {initializeI18n,translate} from './i18n'
 import {DOCTOR_MESSAGES} from '../../../packages/core/src/doctorReport'
 const report:DoctorReport={version:1,checks:[{id:'port',status:'pass',message:'This Solum daemon is responding on the loopback port.'},{id:'memory.runtime',status:'fail',message:'The selected memory is unavailable to the running daemon. Reconnect it or choose another backend.'}]}
 beforeEach(()=>{localStorage.clear();act(()=>initializeI18n().setPreference('en'))})
-afterEach(()=>{cleanup();vi.restoreAllMocks()})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals()})
 it('only checks on the user click and localizes the entire report live',async()=>{
   const check=vi.spyOn(api,'doctor').mockResolvedValue({report});render(<DoctorPanel/>);expect(check).not.toHaveBeenCalled()
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check setup'}))});expect(check).toHaveBeenCalledOnce()
@@ -32,4 +32,11 @@ it('sends the explicit program-start intent header for a manual check',async()=>
   const send=vi.fn(async()=>new Response(JSON.stringify({report})));vi.stubGlobal('fetch',send)
   try {showWorkspace('key');await apiOf('key').doctor()} finally {vi.unstubAllGlobals()}
   expect(send).toHaveBeenCalledExactlyOnceWith('/api/doctor',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'key','X-Solum-Request':'1'}}))
+})
+it('names no command that the packaged app does not have',async()=>{
+  vi.spyOn(api,'doctor').mockRejectedValue(Error('gone'))
+  const failed=async()=>{render(<DoctorPanel/>);fireEvent.click(screen.getByRole('button',{name:'Check setup'}));const text=(await screen.findByRole('alert')).textContent;cleanup();return text}
+  expect(await failed()).toContain('solum doctor')
+  vi.stubEnv('DEV',false);vi.stubGlobal('__TAURI_INTERNALS__',{})
+  expect(await failed()).toBe('The check did not finish. Try it again. If that does not help, quit Solum and open it again.')
 })

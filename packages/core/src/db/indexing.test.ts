@@ -75,6 +75,24 @@ it("never finds what was deleted or changed in the middle", async () => {
   expect((await search.search("kestrel")).map(({ recordId }) => recordId)).toEqual([indexed[1]]);
 });
 
+it("leaves a changed record out of the search for a noun of one syllable too, until it is indexed", async () => {
+  for (const id of ["stays", "changed"]) db.createRecord({ id, type: "note", title: "집에서 일하기", provenance: "user_direct" });
+  await search.catchUp();
+  cameIn();
+  db.updateRecord("changed", { title: "문은 닫힘, 집이 좁다" });
+  for (const query of ["집에서", "집을"]) {
+    // Another program writes, so nothing is indexed in between.
+    const other = new OneDb({ workspaceDir: dir });
+    try {
+      other.sqlite.exec("BEGIN IMMEDIATE");
+      const { hits, indexing } = await search.searchSoon(query, { patienceMs: 0 });
+      expect([query, indexing, hits.map(({ recordId }) => recordId)]).toEqual([query, MANY + 1, ["stays"]]);
+    } finally { other.sqlite.exec("COMMIT"); other.close(); }
+  }
+  expect((await search.search("집을")).map(({ recordId }) => recordId).sort()).toEqual(["changed", "stays"]);
+  expect((await search.search("문을")).map(({ recordId }) => recordId)).toEqual(["changed"]);
+});
+
 it("goes on after a stop, also in a copy of the database that was made in the middle", async () => {
   cameIn();
   await part();

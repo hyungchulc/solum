@@ -219,11 +219,14 @@ function instant(value: string, end: boolean): string {
   return new Date(time).toISOString();
 }
 
+/** As words that the user keeps out are compared. A name that comes from the Finder has "한" in parts, and people type it whole. */
+export const plainWords = (text: string) => text.normalize("NFC").toLowerCase();
+
 export function normalizeScope(scope: AgentHistoryScope = {}): NormalizedScope {
   const since = scope.since?.trim() ? instant(scope.since, false) : undefined;
   const until = scope.until?.trim() ? instant(scope.until, true) : undefined;
   if (since && until && since > until) throw new TypeError("The date range ends before it begins.");
-  const unique = (values: string[] | undefined, lower = false) => [...new Set((values ?? []).map((value) => (lower ? value.trim().toLowerCase() : value.trim())).filter(Boolean))].sort();
+  const unique = (values: string[] | undefined, lower = false) => [...new Set((values ?? []).map((value) => (lower ? plainWords(value.trim()) : value.trim())).filter(Boolean))].sort();
   return { ...(since && { since }), ...(until && { until }), excludeSessions: unique(scope.excludeSessions), excludeTerms: unique(scope.excludeTerms, true), ...(scope.excludeProjects?.length && { excludeProjects: [...new Set(scope.excludeProjects)].sort() }) };
 }
 
@@ -356,7 +359,7 @@ export async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, 
       continue;
     }
     const excluded = !inside(record) || scope.excludeProjects?.includes(record.project) || scope.excludeSessions.includes(key) || scope.excludeSessions.includes(record.sessionId)
-      || scope.excludeTerms.some((term) => record.text.toLowerCase().includes(term));
+      || scope.excludeTerms.some((term) => plainWords(record.text).includes(term));
     if (excluded) {
       counts.excluded++;
       summary.excluded++;

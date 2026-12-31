@@ -8,8 +8,8 @@ const TIME = `strftime(${FORM}, COALESCE(start_at, created_at))`;
 /** When something that was said was over. Without an end it is a moment. */
 const END = `COALESCE(strftime(${FORM}, end_at), ${TIME})`;
 /** Transcripts are captures of what was said. They belong below the frames and are none. */
-const SPOKEN = "(COALESCE(json_extract(properties, '$.kind') = 'transcript', 0) OR COALESCE(json_extract(properties, '$.sourceId') LIKE 'transcripts:%', 0))";
-const OF_FRAMES = `type = 'capture' AND NOT ${SPOKEN}`, OF_LINES = `type = 'capture' AND ${SPOKEN}`;
+export const SPOKEN_CAPTURE = "(COALESCE(json_extract(properties, '$.kind') = 'transcript', 0) OR COALESCE(json_extract(properties, '$.sourceId') LIKE 'transcripts:%', 0))";
+const OF_FRAMES = `type = 'capture' AND NOT ${SPOKEN_CAPTURE}`, OF_LINES = `type = 'capture' AND ${SPOKEN_CAPTURE}`;
 /** Each kind has its own index, so that a lot of the one never stands in the way of the other. */
 export const TIMELINE_SCHEMA = `
 CREATE INDEX IF NOT EXISTS idx_records_frames ON records(${TIME}, id) WHERE ${OF_FRAMES};

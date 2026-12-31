@@ -521,6 +521,20 @@ pub async fn hide_quick_capture(
     rx.recv().map_err(|error| error.to_string())?
 }
 
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn solum_hide_window(window: *mut std::ffi::c_void);
+}
+/// The window goes, and the app stays in the menu bar. Events of windows come on the main thread.
+fn put_away(window: &tauri::Window) {
+    #[cfg(target_os = "macos")]
+    if let Ok(native) = window.ns_window() {
+        unsafe { solum_hide_window(native) };
+        return;
+    }
+    let _ = window.hide();
+}
+
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     #[cfg(target_os = "macos")]
     {
@@ -538,7 +552,7 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             if crate::tray::keeps_running(window.app_handle()) {
                 api.prevent_close();
-                let _ = window.hide();
+                put_away(window);
             }
         } else if matches!(event, tauri::WindowEvent::Destroyed)
             && !crate::tray::keeps_running(window.app_handle())

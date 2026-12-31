@@ -23,6 +23,7 @@ import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { AGENT_HISTORY_SCHEMA } from "../agentHistory/store.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { wordAt } from "../memory/ranking.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
@@ -750,6 +751,7 @@ export class OneDb {
     // The timeout comes before the first read, because also that needs a lock that another program may hold while it opens or closes this.
     try { this.sqlite.exec("PRAGMA busy_timeout = 5000"); requireKnownFormat(this.sqlite); } catch (error) { this.sqlite.close(); throw error; }
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
+    this.sqlite.function("has_word", { deterministic: true }, (words, text) => (wordAt([...(words as string)], (text as string).normalize("NFC")) < 0 ? 0 : 1));
     this.sqlite.exec(
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
       "PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
+import https from "node:https";
 import type { Socket } from "node:net";
 import { BRIDGE_PORT, DEVICE_KINDS, DEVICE_RIGHTS, DeviceFileRefusal, DeviceRecordRefusal, reasonOf, textOf, told, type DeviceDoor, type DeviceFileWhy, type DeviceRecordChange, type DeviceRecordWhy, type DeviceRight, type Devices, type SolumText } from "@solum/core";
 import { ChatRefused, type DeviceChat } from "./deviceChat.js";
+import { HOME_LIMITS, HomeDoor, type HomeDoorStatus } from "./homeDoor.js";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
 import type { DevicesAwake } from "./devicesAwake.js";
 import { asObject, InputError, optBoolean, optCount, optEnum, optString, optStrings, reqString, type Input } from "./validate.js";
@@ -66,12 +68,17 @@ export interface DeviceDoorStatus extends DeviceDoor {
   asked: number;
   /** Whether Solum keeps this computer awake now. Missing where it cannot. */
   keepsAwake?: boolean;
+  /** The way in from the network at home. Missing while it is switched off. */
+  home?: HomeDoorStatus;
 }
+/** The way that a request has come. `host` is what it must have as its address, and `strangers` counts the bad ones of who sent it. */
+interface Way { server: http.Server; host?: string; strangers: Brake }
 
 /**
  * The way in for the user's own devices, on a port of its own of this computer. The user leads a private address there, such as with
  * Tailscale Serve. So the app and `/api` cannot be reached through it, and neither can a device come in through the public address of
- * the inbox for agents. It listens only while the user lets devices in.
+ * the inbox for agents. It listens only while the user lets devices in. With `HomeDoor` it takes the same requests from the network at home,
+ * once the user has said yes to that too.
  */
 export class DeviceServer {
   private server?: http.Server;
@@ -90,12 +97,19 @@ export class DeviceServer {
   partMs: { whole: number; still: number } = FILE_PART_MS;
   /** The Home chat. It needs the whole of solumd, so it comes after this. */
   chat?: DeviceChat;
+  readonly home: HomeDoor;
 
-  constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number, private readonly awake: DevicesAwake) {}
+  constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number, private readonly awake: DevicesAwake) {
+    this.home = new HomeDoor(devices, {
+      port: () => (!this.closed && this.server ? this.devices.door().port : undefined), oneByOne: (work) => this.oneByOne(work),
+      // TLS 1.3 only: with it, who listens in the network does not even see the certificate.
+      make: (tls) => this.serve(https.createServer({ ...this.times(), ...tls, minVersion: "TLSv1.3", handshakeTimeout: HOME_LIMITS.handshakeMs, ALPNProtocols: ["http/1.1"] }), "secureConnection").on("tlsClientError", (_, socket) => socket.destroy()),
+    });
+  }
 
   status(): DeviceDoorStatus {
-    const text = textOf(this.problem);
-    return { ...this.devices.door(), open: !!this.server, refused: this.refused, asked: this.devices.questions.today(), ...(this.awake.possible && { keepsAwake: this.awake.on }), ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
+    const text = textOf(this.problem), home = this.home.status();
+    return { ...this.devices.door(), open: !!this.server, refused: this.refused, asked: this.devices.questions.today(), ...(this.awake.possible && { keepsAwake: this.awake.on }), ...(home && { home }), ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
   }
 
   /** Only solumd calls this, when it starts. A problem is shown to the user and stops nothing else. */
@@ -107,7 +121,7 @@ export class DeviceServer {
       const { enabled, port } = this.devices.door();
       if (enabled) await this.open(port).catch((error: Error) => { this.problem = error; });
       this.stayAwake();
-    });
+    }).then(() => (this.closed ? undefined : this.home.start()));
   }
 
   /** What is not given stays as it is when its turn comes, so another window that has closed the door is not overruled. */
@@ -116,9 +130,11 @@ export class DeviceServer {
       const before = this.devices.door(), { enabled, port } = { ...before, ...change };
       if ((enabled || port !== before.port) && (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT)) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
       if (enabled) await this.open(port);
-      else this.shut();
+      // The network at home needs a new yes when the door opens again.
+      else { this.shut(); this.home.off(); }
       this.devices.setDoor(change);
       this.problem = undefined;
+      await this.home.settle();
       this.stayAwake();
     });
   }
@@ -128,15 +144,22 @@ export class DeviceServer {
     const ended = this.devices.end(id);
     this.brakes.delete(id);
     for (const [socket, device] of this.connections) if (device === id) socket.destroy();
+    this.home.cut(id);
     return ended;
   }
+
+  /** Closes the way from the network at home, and nothing else. */
+  homeOff(): Promise<void> { return this.oneByOne(async () => this.home.off()); }
+
+  /** The code for pairing, with the ways that are open now. */
+  newCode() { return this.devices.newCode(this.home.reach()); }
 
   async close(): Promise<void> {
     this.closed = true;
     clearInterval(this.tidy);
-    this.shut();
+    this.shut(); this.home.stop();
     await this.last;
-    this.shut();
+    this.shut(); this.home.stop();
   }
 
   private oneByOne(work: () => Promise<void>): Promise<void> {
@@ -158,11 +181,7 @@ export class DeviceServer {
   private async open(port: number) {
     const address = this.server?.address();
     if (address && typeof address === "object" && address.port === port) return;
-    // Node has one time for all requests, so it is the one of a part of a file. `take` and `handle` cut off every other one much earlier.
-    const server = http.createServer({ headersTimeout: headersMs, requestTimeout: this.partMs.whole, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
-    // So that a tunnel that keeps connections cannot mix two devices, and ending one cuts off only its own.
-    server.maxRequestsPerSocket = 1;
-    server.on("connection", (socket) => this.take(socket)).on("request", (req, res) => void this.handle(req, res, server));
+    const server = this.serve(http.createServer(this.times()), "connection");
     await new Promise<void>((resolve, reject) => {
       server.once("error", (error: NodeJS.ErrnoException) => reject(error.code === "EADDRINUSE" ? told(Error, "Another program uses port {port}. Choose another one.", { port })
         : told(Error, "The port for devices could not be opened: {reason}", { reason: reasonOf(error) })));
@@ -174,6 +193,17 @@ export class DeviceServer {
     else this.server = server;
   }
 
+  /** Node has one time for all requests, so it is the one of a part of a file. `watched` and `handle` cut off every other one much earlier. */
+  private times() { return { headersTimeout: headersMs, requestTimeout: this.partMs.whole, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 }; }
+
+  private serve<S extends http.Server>(server: S, begins: "connection" | "secureConnection"): S {
+    // So that a tunnel that keeps connections cannot mix two devices, and ending one cuts off only its own.
+    server.maxRequestsPerSocket = 1;
+    // How many come in from the network at home is counted there.
+    server.on(begins, (socket: Socket) => void (begins === "connection" ? this.take(socket) : this.watched(socket))).on("request", (req, res) => void this.handle(req, res, server));
+    return server;
+  }
+
   /** The oldest goes when a place is needed, strangers first. */
   private take(socket: Socket) {
     if (this.connections.size >= MOST) {
@@ -182,9 +212,13 @@ export class DeviceServer {
       this.connections.delete(oldest);
     }
     this.connections.set(socket, undefined);
+    this.watched(socket).on("close", () => this.connections.delete(socket));
+  }
+
+  private watched(socket: Socket): Socket {
     const clocks = { whole: setTimeout(() => socket.destroy(), connectionMs), asked: undefined };
     this.clocks.set(socket, clocks);
-    socket.on("error", () => {}).on("close", () => { clearTimeout(clocks.whole); clearTimeout(clocks.asked); this.connections.delete(socket); });
+    return socket.on("error", () => {}).on("close", () => { clearTimeout(clocks.whole); clearTimeout(clocks.asked); });
   }
 
   /** Another end for this connection. `still` is how long nothing may come. */
@@ -195,7 +229,12 @@ export class DeviceServer {
     socket.setTimeout(still, still ? () => socket.destroy() : undefined);
   }
 
+  private isOpen({ server }: Way) { return this.server === server || this.home.has(server); }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse, server: http.Server) {
+    const home = this.home.wayOf(server, req.socket), way: Way = { server, strangers: this.strangers, ...home };
+    // Closed in the moment in which it came.
+    if (!home && this.server !== server) { req.socket.destroy(); return; }
     let status = 200, body: object, headers: http.OutgoingHttpHeaders = {};
     const clocks = this.clocks.get(req.socket)!, over = setTimeout(() => {
       if (res.headersSent) req.socket.destroy();
@@ -204,9 +243,9 @@ export class DeviceServer {
     clocks.asked = over;
     req.once("end", () => clearTimeout(over));
     try {
-      body = await this.answer(req, server);
+      body = await this.answer(req, way);
     } catch (error) {
-      if (this.server !== server || req.socket.destroyed) { req.socket.destroy(); return; }
+      if (!this.isOpen(way) || req.socket.destroyed) { req.socket.destroy(); return; }
       if (error instanceof Refused) ({ status, headers } = error);
       else if (error instanceof DeviceFileRefusal) {
         status = FILE_STATUS[error.why];
@@ -231,21 +270,21 @@ export class DeviceServer {
   }
 
   /** Counts a try that was no good. After too many in a minute, others wait. A good token or code is never held up by that. */
-  private stranger(why: Error = unknown()): Error {
+  private stranger({ strangers }: Way, why: Error = unknown()): Error {
     this.refused++;
-    return this.strangers.hit() ? new Refused(429, "Too many requests without a good token.", { "Retry-After": "60" }) : why;
+    return strangers.hit() ? new Refused(429, "Too many requests without a good token.", { "Retry-After": "60" }) : why;
   }
 
-  private async answer(req: http.IncomingMessage, server: http.Server): Promise<object> {
+  private async answer(req: http.IncomingMessage, way: Way): Promise<object> {
     // The app on the device is no browser. So no page in one can try anything here, wherever it comes from.
-    if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) throw this.stranger(new Refused(403, "This address is not for browsers."));
-    if (!this.isMine(req.headers.host)) throw this.stranger(new Refused(403, "This is not the address of this computer for devices."));
+    if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) throw this.stranger(way, new Refused(403, "This address is not for browsers."));
+    if (!this.isMine(req.headers.host, way)) throw this.stranger(way, new Refused(403, "This is not the address of this computer for devices."));
     const target = `http://127.0.0.1${req.url}`, path = URL.canParse(target) ? new URL(target).pathname : "";
-    if (path === "/v1/pair") return this.pair(req, server);
+    if (path === "/v1/pair") return this.pair(req, way);
 
     const token = /^Bearer +([\w-]{20,200})$/i.exec(req.headers.authorization ?? "")?.[1], device = token && this.devices.whose(token);
-    if (!device) throw this.stranger();
-    this.connections.set(req.socket, device.id);
+    if (!device) throw this.stranger(way);
+    if (way.host) this.home.knows(req.socket, device.id); else this.connections.set(req.socket, device.id);
     let brake = this.brakes.get(device.id);
     if (!brake) this.brakes.set(device.id, brake = new Brake(requests));
     if (brake.hit()) throw new Refused(429, "Too many requests. Wait a minute.", { "Retry-After": "60" });
@@ -255,40 +294,40 @@ export class DeviceServer {
     }
     if (device.waits) throw new Refused(403, "The user has not said yes yet.");
     const file = FILE.exec(path);
-    if (file) return this.file(req, server, token!, device, file[1]!, !!file[2]);
-    if (path === "/v1/chat" || path.startsWith("/v1/chat/")) return this.talk(req, server, token!, device, path);
-    if (path === "/v1/records" || path.startsWith("/v1/records/")) return this.records(req, server, token!, device, path);
+    if (file) return this.file(req, way, token!, device, file[1]!, !!file[2]);
+    if (path === "/v1/chat" || path.startsWith("/v1/chat/")) return this.talk(req, way, token!, device, path);
+    if (path === "/v1/records" || path.startsWith("/v1/records/")) return this.records(req, way, token!, device, path);
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined, wishes = path === "/v1/rights";
     if (!route && !wishes) throw new Refused(404, "There is nothing here.");
     only(req, route?.method ?? "POST");
     const body = req.method === "POST" ? jsonOf(await readBody(req)) : {};
     // After this line, nothing waits before it is done. Asking for a right needs none.
-    const now = this.isStill(server, token!, device, route?.right);
+    const now = this.isStill(way, token!, device, route?.right);
     return route ? route.run(this.devices, now, body) : this.wish(now, body);
   }
 
   /** The user can have ended the device, taken the right or closed the door since the request began. */
-  private isStill(server: http.Server, token: string, { id }: Known, right?: DeviceRight, seen = true): Known {
-    if (this.server !== server) throw new Refused(503, "The door for devices is closed.");
+  private isStill(way: Way, token: string, { id }: Known, right?: DeviceRight, seen = true): Known {
+    if (!this.isOpen(way)) throw new Refused(503, "The door for devices is closed.");
     const now = this.devices.whose(token);
-    if (now?.id !== id) throw this.stranger();
+    if (now?.id !== id) throw this.stranger(way);
     if (right && !now.may.includes(right)) throw new Refused(403, "The user has not allowed this device to do that.");
     if (right && seen) this.devices.seen(id);
     return now;
   }
 
-  private async talk(req: http.IncomingMessage, server: http.Server, token: string, device: Known, path: string): Promise<object> {
+  private async talk(req: http.IncomingMessage, way: Way, token: string, device: Known, path: string): Promise<object> {
     if (!this.chat) throw new Refused(404, "There is nothing here.");
     const body = req.method === "POST" ? jsonOf(await readBody(req)) : {}, gone = new AbortController(), left = () => gone.abort();
     req.socket.once("close", left);
     try {
       const query = Object.fromEntries(new URL(`http://127.0.0.1${req.url}`).searchParams);
-      return await this.chat.answer({ method: req.method!, path, query, body, still: () => this.isStill(server, token, device, "chat", false), gone: gone.signal });
+      return await this.chat.answer({ method: req.method!, path, query, body, still: () => this.isStill(way, token, device, "chat", false), gone: gone.signal });
     } finally { req.socket.off("close", left); }
   }
 
-  private async records(req: http.IncomingMessage, server: http.Server, token: string, device: Known, path: string): Promise<object> {
-    const { records } = this.devices, given = RECORD.exec(path)?.[1], still = (right: DeviceRight) => this.isStill(server, token, device, right, false);
+  private async records(req: http.IncomingMessage, way: Way, token: string, device: Known, path: string): Promise<object> {
+    const { records } = this.devices, given = RECORD.exec(path)?.[1], still = (right: DeviceRight) => this.isStill(way, token, device, right, false);
     if (path !== "/v1/records" && given === undefined) throw new Refused(404, "There is nothing here.");
     only(req, ...(given === undefined ? ["GET"] : ["GET", "POST"]));
     const body = req.method === "POST" ? jsonOf(await readBody(req)) : undefined, now = still("records");
@@ -306,19 +345,19 @@ export class DeviceServer {
     return { state: "changed", record: this.devices.changeRecord(now, { id, version: reqString(body, "version"), change: changeOf(body), key: reqString(body, "key") }) };
   }
 
-  private async file(req: http.IncomingMessage, server: http.Server, token: string, device: Known, id: string, done: boolean): Promise<object> {
+  private async file(req: http.IncomingMessage, way: Way, token: string, device: Known, id: string, done: boolean): Promise<object> {
     const { files } = this.devices, { socket } = req;
     if (done) {
       only(req, "POST");
       const body = jsonOf(await readBody(req)), { size } = body, sha256 = reqString(body, "sha256");
       if (typeof size !== "number" || !/^[0-9a-f]{64}$/i.test(sha256)) throw new InputError("size and sha256 must be those of the whole file.");
-      const now = this.isStill(server, token, device, "files");
+      const now = this.isStill(way, token, device, "files");
       // To read a large file once more takes a moment.
       this.clock(socket, this.partMs.whole);
-      return files.finish(now, id, { size, sha256 }, () => this.server === server);
+      return files.finish(now, id, { size, sha256 }, () => this.isOpen(way));
     }
     only(req, "GET", "PUT", "DELETE");
-    const now = this.isStill(server, token, device, "files");
+    const now = this.isStill(way, token, device, "files");
     if (req.method === "GET") return files.state(now, id);
     if (req.method === "DELETE") { files.cancel(now, id); return { id, state: "gone" }; }
     const at = Number(/^\d{1,12}$/.exec(new URL(`http://127.0.0.1${req.url}`).searchParams.get("at") ?? "")?.[0] ?? NaN);
@@ -333,7 +372,9 @@ export class DeviceServer {
   /** How it stands with a device that is let in. */
   private standing({ id, name, may }: Known): object {
     const wish = this.devices.wishes().find(({ device }) => device === id);
-    return { state: "allowed", name, may, knows: DEVICE_RIGHTS, ...(wish && { asks: wish.more, until: wish.until }) };
+    // Both ways in, so that a device that came by one finds the other, and the new address when the router has given out another one.
+    const home = this.home.reach(), { address } = this.devices.door();
+    return { state: "allowed", name, may, knows: DEVICE_RIGHTS, ...(home && { reach: { ...(address && { address }), home: home.at, key: home.key } }), ...(wish && { asks: wish.more, until: wish.until }) };
   }
 
   private wish(device: Known, body: Input): object {
@@ -345,20 +386,21 @@ export class DeviceServer {
     return this.standing(device);
   }
 
-  private async pair(req: http.IncomingMessage, server: http.Server): Promise<object> {
+  private async pair(req: http.IncomingMessage, way: Way): Promise<object> {
     only(req, "POST");
     const raw = await readBody(req);
-    if (this.server !== server) throw new Refused(503, "The door for devices is closed.");
+    if (!this.isOpen(way)) throw new Refused(503, "The door for devices is closed.");
     try {
       // The rights are looked at before the code, so that a wrong one does not use it up.
       const body = jsonOf(raw), may = rightsOf(body), asked = this.devices.ask(reqString(body, "secret"), { name: reqString(body, "name"), may });
       if (asked) return { state: "waiting", ...asked };
-    } catch (error) { throw this.stranger(error as Error); }
-    throw this.stranger();
+    } catch (error) { throw this.stranger(way, error as Error); }
+    throw this.stranger(way);
   }
 
-  /** The name in the address that the user gave. A website whose name leads to this computer has another one. */
-  private isMine(host: string | undefined): boolean {
+  /** The name in the address that the user gave, or from the network at home the very numbers. A website whose name leads to this computer has another one. */
+  private isMine(host: string | undefined, way: Way): boolean {
+    if (way.host) return host === way.host;
     const { address } = this.devices.door(), url = `http://${host}`;
     return !!address && host !== undefined && URL.canParse(url) && new URL(url).hostname === new URL(address).hostname;
   }

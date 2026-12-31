@@ -39,6 +39,7 @@ const NO_ROOM: RunText = "Skipped. The disk is almost full, so this waits until 
 const NEEDS_ROOM: ReadonlySet<string> = new Set<SchedulerJobType | StepKind>(["backup", "reprise_sync"]);
 /** No run says this any more. Those until 31 December 2026 did, and their history is still read in the language of the user. */
 export const OLD_RUN_TEXTS: readonly RunText[] = ["Skipped. The job that does the same was running at that moment."];
+const JOBS = "SELECT *, (SELECT problems FROM scheduler_runs r WHERE r.job_id = scheduler_jobs.id ORDER BY r.rowid DESC LIMIT 1) AS last_problems FROM scheduler_jobs";
 const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_id = scheduler_runs.id) AS steps FROM scheduler_runs";
 
 const SKIP_PAST_SLOTS = `UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -121,6 +122,7 @@ function toJob(row: Row): SchedulerJob {
     ...(row.last_run_at !== null && { lastRunAt: row.last_run_at as string }),
     ...(row.last_status !== null && { lastStatus: row.last_status as SchedulerJob["lastStatus"] }),
     ...(row.last_summary !== null && { lastSummary: row.last_summary as string }),
+    ...(row.last_status === "error" && typeof row.last_problems === "string" && { lastProblems: JSON.parse(row.last_problems) as SchedulerJob["lastProblems"] }),
   };
 }
 
@@ -138,6 +140,7 @@ function toRun(row: Row): SchedulerRunRecord {
     metrics: JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"],
     ...(!!row.steps && { steps: row.steps as number }),
     ...(typeof row.late === "string" && { late: JSON.parse(row.late) as RunLate }),
+    ...(typeof row.problems === "string" && { problems: JSON.parse(row.problems) as SchedulerRunRecord["problems"] }),
   };
 }
 
@@ -271,6 +274,7 @@ export class SchedulerEngine {
     addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
     // Runs from before that have none, also those that were late.
     addColumn(db, "scheduler_runs", "late", "TEXT");
+    addColumn(db, "scheduler_runs", "problems", "TEXT");
     db.sqlite.exec(SCHEMA + BRIEF_SCHEMA);
     refreshTimeZoneTriggers(db);
     this.pipelines = new Pipelines(db);
@@ -316,7 +320,7 @@ export class SchedulerEngine {
   }
 
   private find(id: string): SchedulerJob | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM scheduler_jobs WHERE id = ?").get(id);
+    const row = this.db.sqlite.prepare(`${JOBS} WHERE id = ?`).get(id);
     return row && toJob(row);
   }
 
@@ -349,16 +353,16 @@ export class SchedulerEngine {
   private saveRun(run: SchedulerRunRecord) {
     this.db.sqlite
       .prepare(
-        `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, late)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, late, problems)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id, run.jobId, run.jobName, run.jobType, run.owner, run.startedAt, run.finishedAt, run.status, run.summary,
-        JSON.stringify(run.metrics), run.late ? JSON.stringify(run.late) : null,
+        JSON.stringify(run.metrics), run.late ? JSON.stringify(run.late) : null, run.problems ? JSON.stringify(run.problems) : null,
       );
   }
 
-  async listJobs() { return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob); }
+  async listJobs() { return this.db.sqlite.prepare(`${JOBS} ORDER BY rowid`).all().map(toJob); }
   async getJob(id: string) { return this.find(id); }
 
   /** What a run would do now. `version` is that of its steps, when it has some. */
@@ -439,7 +443,7 @@ export class SchedulerEngine {
   runPluginJobs(runner: PluginJobRunner): void { this.pluginRunner = runner; }
 
   pluginJobs(plugin: string): SchedulerJob[] {
-    return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs WHERE type = 'app_plugin'").all().map(toJob).filter(({ id }) => id.startsWith(pluginJobId(plugin, "")));
+    return this.db.sqlite.prepare(`${JOBS} WHERE type = 'app_plugin'`).all().map(toJob).filter(({ id }) => id.startsWith(pluginJobId(plugin, "")));
   }
 
   /**
@@ -661,7 +665,8 @@ export class SchedulerEngine {
       const made = proposalId && this.own.ofProposal(proposalId);
       if (made) return this.find(made.id)!;
       const own = this.agreed(value, yes, now), id = newOwnId();
-      if (this.own.list().length >= MAX_OWN_JOBS) throw told(Error, "You can have {count} jobs of your own at most. Delete one that you no longer need.", { count: MAX_OWN_JOBS });
+      // Those that are over by themselves do not count, such as a reminder of last month. They stay for their answers.
+      if (this.own.list().filter(({ id, schedule, ended }) => this.find(id)!.enabled || !ended && !isOnce(schedule)).length >= MAX_OWN_JOBS) throw told(Error, "You can have {count} jobs of your own at most. Delete one that you no longer need.", { count: MAX_OWN_JOBS });
       const job = this.save(withTimeZone<SchedulerJob>({ id, name: own.name, type: "own", schedule: own.schedule, owner: "solum_daemon", enabled: true, description: "" }, own.timeZone), now);
       this.own.write(id, 1, own, proposalId);
       return job;
@@ -915,13 +920,15 @@ export class SchedulerEngine {
     if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
+    let problems: SchedulerRunRecord["problems"];
     try {
-      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? { state: "ok", ...await runBrief(this.db, hub, { now: begins ?? new Date(startedAt), timeZone: this.zoneOf(job).timeZone }, slot, stop.signal) } : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, askLikeHome: this.askLikeHome, signal: stop.signal });
+      const { state, summary = "", problem, metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? { state: "ok", ...await runBrief(this.db, hub, { now: begins ?? new Date(startedAt), timeZone: this.zoneOf(job).timeZone }, slot, stop.signal) } : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, askLikeHome: this.askLikeHome, signal: stop.signal });
       result = { summary, metrics };
-      if (state === "error") status = "error";
+      if (state === "error") { status = "error"; problems = [problem ?? summary]; }
     } catch (error) {
       const reason: unknown = stop.signal.reason, byUser = reason === "user" || reason === "incognito" || reason === "plugin", stopped = isStop(error, stop.signal) || plugin && stop.signal.aborted;
       status = byUser && stopped ? "stopped" : "error";
+      if (status === "error") problems = stopped ? [] : [textOf(error) ?? (error instanceof Error ? error.message : String(error))];
       result = { summary: stopped ? (reason === "incognito" ? "Solum went incognito in the middle of this run." : reason === "plugin" ? OFF_NOW : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
       this.running.delete(job.id);
@@ -929,7 +936,7 @@ export class SchedulerEngine {
       this.simpleRunIds.delete(job.id);
       this.pieces.delete(runId);
     }
-    return this.finish(job, { id: runId, startedAt, status, ...result, ...(late && { late }) });
+    return this.finish(job, { id: runId, startedAt, status, ...result, ...(problems && { problems }), ...(late && { late }) });
   }
 
   private async runPlugin({ id }: SchedulerJob, signal: AbortSignal): Promise<StepEnd> {
@@ -964,7 +971,7 @@ export class SchedulerEngine {
     const { enabled, timeZone } = getSettings(this.db).scheduler;
     if (!enabled) return [];
     const common: LiveWait | undefined = isIncognito(this.db) ? { why: "incognito" } : isSafeMode(this.db.workspaceDir) ? { why: "safe_mode" } : undefined;
-    return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob).flatMap((job) => {
+    return this.db.sqlite.prepare(`${JOBS} ORDER BY rowid`).all().map(toJob).flatMap((job) => {
       // One that waits for a change and not for a time has none that could be over.
       if (!isScheduled(job) || this.startedAt.has(job.id) || job.schedule.startsWith("@")) return [];
       const waits = common ?? this.waitOf(job);
@@ -979,7 +986,7 @@ export class SchedulerEngine {
     return this.db.sqlite.prepare(`${RUNS} WHERE finished_at>=? AND finished_at<=? ORDER BY finished_at DESC,rowid DESC LIMIT 12`).all(from,until).map(toRun);
   }
 
-  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps" | "late">): SchedulerRunRecord {
+  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "problems" | "metrics" | "steps" | "late">): SchedulerRunRecord {
     const run: SchedulerRunRecord = { jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, finishedAt: new Date().toISOString(), ...result };
     this.db.transaction(() => {
       this.pipelines.close(job.id);
@@ -1092,14 +1099,17 @@ export class SchedulerEngine {
     for (const [position, { enabled }] of steps.entries()) if (enabled && !done[position]) finish(position, { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText });
     const ends = done.filter(Boolean);
     const cut = stop.signal.aborted && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
-    const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
+    const errors = ends.filter(({ state }) => state === "error").map(({ step, summary = "", problem = summary }) => (step.prompt ? { key: "{name}: {reason}" as const, params: { name: step.prompt.name, reason: problem } } : problem));
+    // Two that say the same are one line.
+    const problems = [...new Map(errors.map((one) => [typeof one === "string" ? one : inEnglish(one), one])).entries()];
     const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === NO_ROOM).map(({ summary }) => summary);
     const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
     return this.finish(job, {
       id: runId, startedAt, ...(late && { late }), ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
       status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
+      ...((errors.length || cut && !byUser) && { problems: problems.map(([, one]) => one) }),
       summary: [...new Set([
-        ...errors, ...(cut ? [stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
+        ...problems.map(([words]) => words), ...(cut ? [stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
       ])].join("\n") || ("Nothing had to be done." satisfies RunText),
     });
   }

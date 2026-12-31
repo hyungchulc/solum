@@ -37,6 +37,7 @@ import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
+import { attachedFiles, type AttachedFiles } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { appleHomeLooks, changeAppleHomeLook, HomeConnected } from "./homeConnected.js";
@@ -246,12 +247,6 @@ export interface SolumContext {
 
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
-const ATTACHMENT_EXCERPT_BYTES = 2000;
-/**
- * How the text of a moment of the timeline begins, see `homeMoment`. More of it goes to a model than of another file: what the user asks
- * about can be at the end of the screen. A file of the user that begins the same gets no more than that either.
- */
-const SCREEN_TEXT = "On the screen at ", SCREEN_EXCERPT_BYTES = 24_000;
 const UI_ACTOR = "desktop_ui";
 
 /** The systems that can use a folder the user connects. */
@@ -1517,25 +1512,13 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
-  return Promise.all(items.map(async (item) => {
-    const label = `Attached ${item.kind}: ${item.name}`;
-    return isText(item) ? withExcerpt(label, await readFile(path.join(ctx.workspaceDir, item.relativePath))) : label;
-  }));
-}
-
-const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
-function withExcerpt(label: string, bytes: Buffer) {
-  const most = bytes.toString("utf8", 0, SCREEN_TEXT.length) === SCREEN_TEXT ? SCREEN_EXCERPT_BYTES : ATTACHMENT_EXCERPT_BYTES;
-  const excerpt = bytes.subarray(0, most).toString("utf8").trim();
-  return excerpt ? `${label}\n${excerpt}` : label;
-}
+const readAttached = async (ctx: SolumContext, items: AttachmentMeta[]) => attachedFiles(await Promise.all(items.map(async (meta) => ({ meta, bytes: await readFile(path.join(ctx.workspaceDir, meta.relativePath)) }))));
 
 export interface Question {
   message: string;
   /** What was said in the same chat before. */
   history?: EarlierMessage[];
-  attached?: string[];
+  attached?: AttachedFiles;
   modelId?: string;
   /** How long to think, for this message alone. */
   effort?: Effort;
@@ -1622,7 +1605,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1636,12 +1619,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
-  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
     ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
-  const jobOffer=home&&asked&&!standsIn&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+  const jobOffer=home&&asked&&!standsIn&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
     ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:chosen,onDevice:!!onDevice||home.localOnly},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message);}catch{return false;}
     }):undefined;
@@ -1659,7 +1642,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice&&!standsIn,window):undefined;
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
-  const directReply=canonicalHome&&!attached.length&&!files.length&&!findings&&!answered.length;
+  const directReply=canonicalHome&&!attached&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&!fromDevice&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   // By account, because one that was added always runs in Manual.
@@ -1686,7 +1669,9 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
   // Home reads for itself, a legacy /api/chat caller without the app's own header reads nothing, a channel reads as always.
   const hits=(incognito?!reads:canonicalHome||run||home&&!canonicalToken&&!asked&&usedFor!=="channel")?[]:(await ctx.memoryHub.search(message,{limit:5})).filter(hit=>!allow||allow(hit.title,hit.excerpt));
-  const contextSnippets=[...attached,...(run?.snippets??hits.map(excerptOf).filter(Boolean))];
+  const contextSnippets=run?.snippets??hits.map(excerptOf).filter(Boolean);
+  // What the last one that was asked has got of the files.
+  let fromFiles:string[]=[];
   const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
@@ -1703,7 +1688,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
-    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
+    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(attached&&{attached:async(id:string)=>fromFiles=await attached.to(id)}),recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
       {kind:"files",names:files.map(({name})=>name)},
@@ -1717,7 +1702,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested||(run?.connected.length?"connected" as const:false)}}), ...((check||home||readOnly)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if((home||readOnly)&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
-    check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
+    check?.([message,...(history??[]).map(({text})=>text),...fromFiles,...contextSnippets],to);
   }})}).catch(error=>{
     // A completed planner reply is prior dispatch evidence for the whole turn.
     if(run?.pinnedName!==undefined&&error instanceof ModelError)delete error.unsent;
@@ -1739,7 +1724,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
   // What a connected service or app had is not kept with the conversation, only what it is called and where it is.
-  return {...answer,contextSnippets:run?[...attached,...run.kept]:contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+  return {...answer,contextSnippets:[...fromFiles,...(run?.kept??contextSnippets)],recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
 }
 
 /** One saved case, through the same function as a message on Home, so that a change there is one here. */
@@ -1832,7 +1817,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const question: ChatQuestion = {
     message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
-    attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
+    attached: await readAttached(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
   requireHomePolicy(ctx.db,home);
   const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
@@ -1911,11 +1896,11 @@ function homeMoment(call:RouteCall) {
   const picture=optString(body,"picture"),part=picture===undefined?undefined:decodeBase64(picture);
   if(part&&!region)throw new InputError("picture needs the region that it shows.");
   if(part&&(part.length>MAX_MARK_BYTES||mediaType("picture",part)!=="image/jpeg"))throw refuse(415,"The picture of the marked part cannot be used.");
-  const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.app==="string"?properties.app.trim():"";
+  const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.appName==="string"?properties.appName.trim():"";
   const name=`${time.replace(":",".")}${app&&" "+app.slice(0,60)}`;
   const attachment=ctx.db.addAttachment({
     name:`${name}.txt`,mimeType:"text/plain",
-    bytes:Buffer.from([`${SCREEN_TEXT}${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
+    bytes:Buffer.from([`On the screen at ${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
       ...(region?[`Marked by the user: a part of this screen, ${annotationPlaceInWords(region)}.`,
         "Not included: the picture of that part. The text below is of the whole screen, and which of it is inside the marked part is not known."]:[]),
       "",record.body].join("\n")),
@@ -2181,7 +2166,7 @@ function homeHands(ctx: SolumContext): HomeHands {
 const chatPartsOf = (ctx: SolumContext) => ({
   ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
   finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
-  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files) }; },
+  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await readAttached(ctx, files) }; },
 });
 export type ChatParts = ReturnType<typeof chatPartsOf>;
 
@@ -2229,7 +2214,7 @@ async function incognitoChat({ ctx, body, signal }: Pick<RouteCall, "ctx" | "bod
   const asked: ChatQuestion = {
     message, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, situation: INCOGNITO_SITUATION, files: files.map(({ meta }) => meta),
     history: held ? ctx.incognito.history(held.id, onDevice) : [],
-    attached: files.map(({ meta, bytes }) => { const label = `Attached ${meta.kind}: ${meta.name}`; return isText(meta) ? withExcerpt(label, bytes) : label; }),
+    attached: attachedFiles(files),
   };
   const question = ctx.incognito.ask(held?.id), either = AbortSignal.any([signal, question.signal]);
   try {
@@ -3469,8 +3454,16 @@ async function changeDeviceDoor({ ctx, body }: RouteCall) {
 /** The code is in this one answer, and in no log. */
 function newDeviceCode({ ctx }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", "make a code for pairing a device");
-  const { text } = ctx.devices.newCode();
+  const { text } = ctx.deviceServer.newCode();
   return { code: text, ...deviceStatus(ctx) };
+}
+
+/** The way in from the network at home: a yes to the network that was shown, by its id. */
+async function letHomeIn({ ctx, body }: RouteCall) {
+  const network = reqString(body, "network");
+  authorizeUserAction(ctx, "settings_change", "let the user's own devices in from the network at home");
+  await ctx.deviceServer.home.letIn(network);
+  return deviceStatus(ctx);
 }
 
 /** Without a choice, all that was shown. */
@@ -3694,6 +3687,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/devices", ({ ctx }) => deviceStatus(ctx)),
   route("PATCH", "/api/devices", changeDeviceDoor),
   route("POST", "/api/devices/code", newDeviceCode),
+  // Before the routes of one device. To look at the networks starts two small programs of the system on macOS and Windows.
+  route("GET", "/api/devices/home", startsPrograms(async ({ ctx }) => ({ networks: await ctx.deviceServer.home.networks() }))),
+  route("POST", "/api/devices/home", letHomeIn),
+  route("DELETE", "/api/devices/home", async ({ ctx }) => { await ctx.deviceServer.homeOff(); return deviceStatus(ctx); }),
   route("POST", "/api/devices/waiting/:id", allowDevice),
   route("DELETE", "/api/devices/waiting/:id", ({ ctx, params }) => { ctx.devices.refuse(params[0]!); return deviceStatus(ctx); }),
   route("POST", "/api/devices/wishes/:id", allowDeviceWish),
@@ -3906,7 +3903,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/widgets", listWidgets), route("POST", "/api/widgets/look", lookAtWidget), route("POST", "/api/widgets", addWidget), route("POST", "/api/widgets/check", checkOffInWidget),
   route("PUT", "/api/widgets/:id", changeWidget), route("DELETE", "/api/widgets/:id", removeWidget),
   route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
-  route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
+  route("GET", "/api/home/conversation", startsPrograms(call=>{
+    const last=optCount(call.query,"last");
+    return canonicalOwner(call).state(last===undefined?undefined:{last,from:optCount(call.query,"from"),more:optCount(call.query,"more")});
+  })),
   route("PUT", "/api/home/private-mode", decidesAccess(homePrivateMode)),
   route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
   route("POST", "/api/home/ask", startsPrograms(homeAsk)),

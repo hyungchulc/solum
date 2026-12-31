@@ -39,6 +39,8 @@ export interface HomeConversationState {
  /** Private mode is on without a word of the draft: in the settings, or else for all of the conversation. */
  privateMode?:"settings"|"conversation";
  workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">;/** The paired device that asked it, by its name. */device?:string})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
+ /** Only the end of the conversation was asked for: how many turns there are before `turns`, and whether one of them stays on this computer. */
+ earlier?:{count:number;here?:true};
  /** Messages that were sent while an answer was being made, in their order. */
  next?:HomeNext[]
 }
