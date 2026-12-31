@@ -155,11 +155,14 @@ export function planSteps(db: OneDb, steps: readonly PlannedStep[], { programs =
   const total = Math.max(0, Math.min(programs - others.length, jobPlaces(programs) - jobs.length));
   // The one of this computer counts as a program.
   const lanes = { own: OWN_WORK, model: Math.max(0, Math.min(NIGHT_PROGRAMS, total - Number(local))), local: Math.min(locals, total) };
-  const stateOf = ({ step, state }: PlannedStep): QueueTaskState => state === "waiting" ? "queued" : state === "running" ? "running" : state === "not_run" || state === "stopped" || state === "interrupted" || state === "error" && step.onFailure === "stop" ? "failed" : "succeeded";
+  // For what deletes after it, a backup that was left out is as good as one that failed.
+  const failed = ({ step, state }: PlannedStep) => state === "error" || state === "skipped" && step.kind === "backup";
+  const stateOf = (item: PlannedStep): QueueTaskState => { const { step, state } = item; return state === "waiting" ? "queued" : state === "running" ? "running" : state === "not_run" || state === "stopped" || state === "interrupted" || failed(item) && step.onFailure === "stop" ? "failed" : "succeeded"; };
   // One that only reads or copies waits for the end of another, whatever that end was. A failed cleanup is no reason to have no backup.
   const needs = ({ step: { kind }, waitsFor: earlier }: PlannedStep) => PLACES[kind]?.changes ? earlier : earlier.filter((index) => ["waiting", "running"].includes(steps[index]!.state));
   // A job on a schedule of its own can be at the same place. The other one has begun, so this one waits for it.
-  const blocked = steps.map(({ step }) => open.find(({ kind }) => clash(placesOfKind(step.kind), placesOfKind(kind)))?.job);
+  // It waits for one that does the same too, and does its own after that: nobody knows yet how the other one ends, and a cleanup can go by this one.
+  const blocked = steps.map(({ step }) => open.find(({ kind }) => clash(placesOfKind(step.kind), placesOfKind(kind)) || STEPS[step.kind].job === kind)?.job);
   const laneOf = (step: PipelineStep) => isLocal(step) ? "local" : asksModel(step.kind) ? "model" : "own";
   const began = steps.filter(({ state }) => state === "running").map(({ step }) => step);
   const isFull = (step: PipelineStep) => {

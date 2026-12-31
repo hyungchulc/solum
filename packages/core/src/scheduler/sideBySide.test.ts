@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
+import { DiskSpace } from "../db/diskSpace.js";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { Notices } from "../notices.js";
 import { updateSettings } from "../settings/settings.js";
+import { lockJob } from "./jobLock.js";
 import { jobWait, planSteps, taskPlaces } from "./lanes.js";
 import { OwnJobs } from "./ownJobs.js";
 import { SchedulerEngine, startScheduler } from "./scheduler.js";
@@ -195,6 +197,67 @@ describe("jobs that work on the same things", () => {
     await vi.waitFor(() => expect([...open.keys()]).toEqual(["a:one", "b:one"]));
     open.get("a:one")!(); await vi.waitFor(() => expect([...open.keys()]).toEqual(["b:one", "a:two"]));
     open.get("a:two")!(); open.get("b:one")!(); await pass;
+  });
+});
+
+describe("a cleanup that comes after a backup in the night", () => {
+  const states = () => engine.pipeline(NIGHTLY)!.running?.steps.map(({ state }) => state);
+  const ended = async () => { const [run] = await engine.listRuns(1, NIGHTLY); return run && engine.runDetail(NIGHTLY, run.id)!.steps.map(({ state }) => state); };
+  /** Due three minutes ago by the real clock, and not again before tomorrow. */
+  const past = (id: string) => {
+    const time = new Date(Date.now() - 3 * MINUTE);
+    db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 1, schedule = ? WHERE id = ?").run(`${time.getUTCMinutes()} ${time.getUTCHours()} * * *`, id);
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(new Date(time.getTime() - 2 * MINUTE).toISOString(), id);
+  };
+
+  it.each([["fails", 0, ["error", "not_run"]], ["is made", 1, ["ok", "ok"]]] as const)("goes by the backup of the night and not by the Backup job, which is still at work then and %s", async (end, cleanups, both) => {
+    const over = async () => { if (end === "fails") throw new Error("The folder is not there."); return fine; };
+    let go!: () => void;
+    const first = new Promise<void>((resolve) => { go = resolve; }), copy = answer("backup", over).mockImplementationOnce(() => first.then(over)), cleans = answer("old_captures", async () => fine);
+    store([step("backup"), step("old_captures")]);
+    past("backup");
+    const stop = startScheduler(engine, () => hub, { intervalMs: 10 });
+    await vi.waitFor(() => expect(copy).toHaveBeenCalledTimes(1));
+    past(NIGHTLY);
+    await vi.waitFor(() => expect(states()).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const steps = engine.pipeline(NIGHTLY)!.running!.steps;
+    go();
+    await vi.waitFor(async () => expect(await ended()).toBeDefined(), 5000);
+    await stop();
+    expect({ copies: copy.mock.calls.length, cleanups: cleans.mock.calls.length, ended: await ended() }).toEqual({ copies: 2, cleanups, ended: both });
+    expect(steps[0]).toMatchObject({ state: "waiting", waits: { why: "job", job: { id: "backup" } } });
+  });
+
+  // Whoever changes the job holds it for a moment, and so does a run that has just been written down as over.
+  it("does not begin because somebody held the Backup job at the moment when the backup was to be made", async () => {
+    const copy = answer("backup", async () => { throw new Error("The folder is not there."); }), cleans = answer("old_captures", async () => fine);
+    store([step("backup"), step("old_captures")]); due(NIGHTLY);
+    let unlock = lockJob(db, "backup")!;
+    const night = engine.runDue(hub, at("09:00"));
+    await vi.waitFor(() => expect(states()).toBeDefined());
+    unlock();
+    expect((await night).map(({ status, summary }) => [status, summary])).toEqual([["error", "The folder is not there."]]);
+    expect([await ended(), copy.mock.calls.length, cleans.mock.calls.length]).toEqual([["error", "not_run"], 1, 0]);
+    // A stop ends the wait too.
+    unlock = lockJob(db, "backup")!;
+    const next = engine.runDue(hub, at("09:00", 3));
+    await vi.waitFor(() => expect(states()).toEqual(["running", "waiting"]));
+    engine.stopRun(NIGHTLY);
+    expect((await next).map(({ status }) => status)).toEqual(["stopped"]);
+    unlock();
+    expect([await ended(), copy.mock.calls.length, cleans.mock.calls.length]).toEqual([["stopped", "not_run"], 1, 0]);
+  });
+
+  it("does not begin either when the disk has no room for that backup, unless the step says that the others go on", async () => {
+    await new DiskSpace(db, async () => ({ free: 1e9, total: 500e9 })).look();
+    const copy = answer("backup", async () => fine), cleans = answer("old_captures", async () => fine);
+    store([step("backup"), step("old_captures")]); due(NIGHTLY);
+    expect((await engine.runDue(hub, at("09:00"))).map(({ summary }) => summary)).toEqual(["Skipped. The disk is almost full, so this waits until there is room."]);
+    expect([await ended(), cleans.mock.calls.length]).toEqual([["skipped", "not_run"], 0]);
+    store([step("backup", { onFailure: "continue" }), step("old_captures")]);
+    await engine.runDue(hub, at("09:00", 3));
+    expect([await ended(), cleans.mock.calls.length, copy.mock.calls.length]).toEqual([["skipped", "ok"], 1, 0]);
   });
 });
 

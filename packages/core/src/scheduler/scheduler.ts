@@ -37,7 +37,8 @@ const NOTHING: RunText = "The plugin says nothing about this run.";
 const NO_ROOM: RunText = "Skipped. The disk is almost full, so this waits until there is room.";
 /** What the scheduler does not begin on a disk that is almost full. All others need next to nothing, or make room. */
 const NEEDS_ROOM: ReadonlySet<string> = new Set<SchedulerJobType | StepKind>(["backup", "reprise_sync"]);
-const ALREADY: RunText = "Skipped. The job that does the same was running at that moment.";
+/** No run says this any more. Those until 31 December 2026 did, and their history is still read in the language of the user. */
+export const OLD_RUN_TEXTS: readonly RunText[] = ["Skipped. The job that does the same was running at that moment."];
 const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_id = scheduler_runs.id) AS steps FROM scheduler_runs";
 
 const SKIP_PAST_SLOTS = `UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -1011,11 +1012,15 @@ export class SchedulerEngine {
   /** As a step, it must not run at the same time as the job that does the same. */
   private async runStep({ kind, prompt, pass }: PipelineStep, call: StepCall, signal: AbortSignal): Promise<StepEnd> {
     const { job } = STEPS[kind];
-    if (NEEDS_ROOM.has(kind) && isPausedForSpace(this.db)) return { state: "skipped", summary: NO_ROOM };
-    const unlock = job ? lockJob(this.db, job) : () => {};
-    if (!unlock) return { state: "skipped", summary: ALREADY };
+    const cutOff = (): StepEnd => ({ state: signal.reason === "user" || signal.reason === "incognito" ? "stopped" : "interrupted" });
+    let unlock = job ? lockJob(this.db, job) : () => {};
+    // No run of that job was at work at the look before this. So it is held for a moment, by somebody who changes it or by a run that is just over.
+    while (!unlock && !signal.aborted) { await untilRoom(); unlock = lockJob(this.db, job!); }
+    if (!unlock) return cutOff();
     const work = () => this.work(kind, { ...call, prompt, pass, signal });
     try {
+      if (signal.aborted) return cutOff();
+      if (NEEDS_ROOM.has(kind) && isPausedForSpace(this.db)) return { state: "skipped", summary: NO_ROOM };
       return await work().catch(async (error: unknown) => {
         if (signal.aborted || !isOutdated(textOf(error))) throw error;
         // It reads all of it anew, once. When that is outdated too, somebody is at work there, and the user hears of it.
@@ -1024,7 +1029,7 @@ export class SchedulerEngine {
       });
     } catch (error) {
       const known = textOf(error);
-      if (signal.aborted && isStop(error, signal)) return signal.reason === "user" || signal.reason === "incognito" ? { state: "stopped" } : { state: "interrupted" };
+      if (signal.aborted && isStop(error, signal)) return cutOff();
       return { state: "error", summary: error instanceof Error ? error.message : String(error), ...(known && { problem: known }) };
     } finally {
       unlock();
@@ -1086,7 +1091,7 @@ export class SchedulerEngine {
     const ends = done.filter(Boolean);
     const cut = stop.signal.aborted && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
     const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
-    const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === NO_ROOM || summary === ALREADY).map(({ summary }) => summary);
+    const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === NO_ROOM).map(({ summary }) => summary);
     const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
     return this.finish(job, {
       id: runId, startedAt, ...(late && { late }), ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
