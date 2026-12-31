@@ -310,17 +310,19 @@ export class CalendarReader {
   }
 
   /** The events of one calendar inside `timeMin`..`timeMax` (RFC 3339), a page at a time. Repeat rules are expanded into single events. */
-  async listEvents(calendarId: string, options: { timeMin?: string; timeMax?: string; maxResults?: number; pageToken?: string; signal?: AbortSignal } = {}): Promise<CalendarEventListResult> {
+  async listEvents(calendarId: string, options: { /** Words that Google looks for in the event. */ query?: string; timeMin?: string; timeMax?: string; maxResults?: number; pageToken?: string; signal?: AbortSignal } = {}): Promise<CalendarEventListResult> {
     this.assertConnected();
     const id = calendarIdOf(calendarId);
     if (!id) throw new TypeError("That is not a Google Calendar id.");
     const maxResults = countOf(options.maxResults, CALENDAR_LIMITS.defaultListEvents, CALENDAR_LIMITS.mostListEvents);
+    const query = cleanText(options.query, CALENDAR_LIMITS.title);
     const timeMin = timestampOf(options.timeMin, "timeMin");
     const timeMax = timestampOf(options.timeMax, "timeMax");
     if (timeMin && timeMax && Date.parse(timeMax) <= Date.parse(timeMin)) throw new RangeError("timeMax must be later than timeMin.");
     if (options.pageToken !== undefined && (typeof options.pageToken !== "string" || !PAGE_TOKEN.test(options.pageToken))) throw new TypeError("That is not a Calendar page token.");
 
     const { body } = await this.call(`/calendars/${encodeURIComponent(id)}/events`, {
+      ...(query && { q: query }),
       ...(timeMin && { timeMin }),
       ...(timeMax && { timeMax }),
       maxResults: String(maxResults),
