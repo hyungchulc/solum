@@ -1054,6 +1054,11 @@ export class OneDb {
     this.write(id, set, actor);
   }
 
+  /** The same for Solum's own upkeep, which may also change the keys that it keeps for itself. */
+  editOwnRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope): void {
+    this.editRecord(id, patch, actor, scope, true);
+  }
+
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
   setBookmark(id: string, bookmarked: boolean, actor = "solum"): OneDbRecord | null {
     this.transaction(() => {

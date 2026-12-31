@@ -36,10 +36,10 @@ function sourceFiles(dir: string): string[] {
 /** Every key that Solum reads or writes in the properties of a record, with a file where it does it. */
 function propertyKeysInSource(): Map<string, string> {
   const keys = new Map<string, string>();
-  const note = (key: string, file: string) => { if (!NOT_PROPERTIES.has(key) && !keys.has(key)) keys.set(key, relative(ROOT, file)); };
+  const note = (key: string, file: string) => { if (!NOT_PROPERTIES.has(key) && !keys.has(key)) keys.set(key, relative(ROOT, file).replaceAll("\\", "/")); };
   for (const root of ["packages/core/src", "packages/daemon/src", "apps/desktop/src"]) {
     for (const file of sourceFiles(join(ROOT, root))) {
-      if (NOT_RECORD_PROPERTIES.has(relative(ROOT, file))) continue;
+      if (NOT_RECORD_PROPERTIES.has(relative(ROOT, file).replaceAll("\\", "/"))) continue;
       const source = readFileSync(file, "utf8");
       for (const match of source.matchAll(/properties\??\.([A-Za-z_][A-Za-z0-9_]*)/g)) note(match[1]!, file);
       for (const match of source.matchAll(/properties\s*,\s*['"]\$\.([A-Za-z_][A-Za-z0-9_]*)/g)) note(match[1]!, file);
