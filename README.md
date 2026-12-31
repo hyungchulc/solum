@@ -198,7 +198,7 @@ The complete list is the pull request list on GitHub.
 - Speech recognized by the system itself, for transcripts of meeting recordings and for spoken messages. Spoken messages and captions there need the speech recognition of the app window or browser. It can be missing, or send the sound to its maker, and Solum asks before that.
 - Quick write, and the timeline above other apps.
 - Apple Notes, Contacts and Mail, and the location.
-- Launch at login, fetching the AI programs in Setup, and making old capture pictures smaller.
+- Launch at login, fetching the AI programs in Setup (on Windows it fetches four of them), and making old capture pictures smaller.
 
 Capture of the screen is on no system yet. It is being built for the Mac first. A recording uses only the microphone, and whether that works in the native window on Windows and Linux has not been tried.
 
