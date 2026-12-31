@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
+import { isPrivatePlace } from "../privacy/privatePlace.js";
 import type { Destination } from "../models/providers.js";
 import { isChoosing } from "../settings/settings.js";
 import { planQueue } from "./queuePlan.js";
@@ -25,7 +26,9 @@ CREATE TABLE IF NOT EXISTS task_admissions (
   -- 1 for a run of a task that the user had before. Such a task can have several, one after the other. begun is set with its start:
   -- from then on the user can go on writing in their task, because the worker has what they approved.
   own_task INTEGER NOT NULL DEFAULT 0,
-  begun INTEGER NOT NULL DEFAULT 0
+  begun INTEGER NOT NULL DEFAULT 0,
+  -- 1 when the request came of a private message, so all that goes out for it is covered.
+  private_mode INTEGER NOT NULL DEFAULT 0
 );`;
 const REST = `
 CREATE INDEX IF NOT EXISTS task_admissions_record ON task_admissions(record_id);
@@ -66,6 +69,7 @@ function install(db: OneDb) {
       DROP TABLE task_admissions; ALTER TABLE task_admissions_new RENAME TO task_admissions;`);
     for (const { name, sql } of triggers) if (name !== "task_admission_record_changed") db.sqlite.exec(sql);
   });
+  if (!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_admissions') WHERE name = 'private_mode'").get()) db.sqlite.exec("ALTER TABLE task_admissions ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0");
   db.sqlite.exec(REST);
 }
 
@@ -123,6 +127,8 @@ export interface TaskAdmission {
   state: TaskAdmissionState; reason?: TaskAdmissionReason; uncertain: boolean;
   /** Removed permanently when its Task is trashed/deleted; never restored from record properties. */
   plan: TaskPlan | null;
+  /** It came of a private message, so all that goes out for it is covered. */
+  privateMode?: true;
   createdAt: string; updatedAt: string;
 }
 
@@ -218,7 +224,7 @@ function validatePlan(plan: TaskPlan, authority: TaskAdmissionAuthority, request
 function fromRow(row: Record<string, unknown>): TaskAdmission {
   return { id: row.id as string, recordId: row.record_id as string, workspace: row.workspace_key as string, policyRevision: row.policy_revision as string,
     submissionId: row.submission_id as string, requestDigest: row.request_digest as string, ...(row.conversation_id !== null && {conversationId: row.conversation_id as string}),
-    ...(row.own_task === 1 && { ownTask: true as const }), state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1,
+    ...(row.own_task === 1 && { ownTask: true as const }), state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1, ...(row.private_mode === 1 && { privateMode: true }),
     plan: row.plan === null ? null : planOf(JSON.parse(row.plan as string)), createdAt: row.created_at as string, updatedAt: row.updated_at as string };
 }
 
@@ -271,8 +277,8 @@ export class TaskAdmissions {
         throw new TypeError("Task conversation is not in this workspace.");
       const run = randomUUID(), record = this.db.createRecord({ type: "task", title, body: request, status: "todo", provenance: "user_direct", properties: { taskAdmissionId: run } });
       const at = this.at();
-      this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?)`)
-        .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at);
+      this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at,private_mode) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?,?)`)
+        .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at,Number(isPrivatePlace()));
       return use(fromRow(this.row(run)!));
     });
   }

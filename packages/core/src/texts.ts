@@ -22,6 +22,7 @@ export const PICK_TEXTS = [
   "It could use its own tools without any question: Bypass permissions.",
   "It ran in Manual this time, because the answer uses the web or a tool of a server.",
   "It ran in Manual this time, because private mode is on.",
+  "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
   "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
 ] as const;
