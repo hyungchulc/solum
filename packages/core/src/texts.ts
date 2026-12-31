@@ -328,6 +328,8 @@ export const ERROR_TEXTS = [
   "{maker} could not be reached. Check the connection and try again.",
   "{maker} did not send its program ({reason}). Try again later, or use its page.",
   "{product} does not have the signature of {maker}, so Solum does not start it.",
+  "{product} has the signature of somebody else and not of {maker}, so Solum does not start it.",
+  "Windows did not say who has signed {product}, so Solum does not start it. Try again, or use the page of {maker}.",
   "{product} is installed, but does not start: {reason}",
   "{product} is not on this computer any more.",
   "{product} is on this computer already. Sign in to it.",
