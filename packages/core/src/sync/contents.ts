@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { Conversations, titleOfChat } from "../db/conversations.js";
+import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import type { OneDb } from "../db/oneDb.js";
 import { noteEdit, RecordTrash } from "../db/recordTrash.js";
 import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { scrubSecrets } from "../security/scrubSecrets.js";
 import type { ExclusionRules } from "../types.js";
 
-export type SyncKind = "record" | "chat";
+/** What a person can let leave this computer. A kind that is not in here cannot be chosen, and stays. */
+export const SYNC_KINDS = ["record", "chat"] as const;
+export type SyncKind = typeof SYNC_KINDS[number];
 type Row = Record<string, SQLInputValue>;
 type Link = [whole: string, createdAt: string];
 
@@ -21,6 +25,8 @@ export interface SyncDoc {
   /** Of a chat. */
   turns?: Row[];
 }
+
+export interface SyncStays { captures: number; files: number; /** Messages of the conversation on Home. */ home: number; privateMessages: number; drafts: number }
 
 const words = (text = "") => text.split(" ").filter(Boolean);
 
@@ -39,8 +45,9 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   // here, and the same chat can have been imported on two devices.
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
   // What was private in one place stays so on every device (`private_mode`). Of `files` only the names. `rules` counts versions of the rules on this device. `on_device` is a private turn that stays on this
-  // computer: only turns with `on_device = 0` are sent, and the receipts of local tools stay here too (see `sharedTools`).
-  conversation_turns: { sent: "message reply model_used routing context files web tools imported unfinished private_mode created_at", not: "id conversation_id rules forest on_device memory_context record_context usage_id pages" },
+  // computer: only turns with `on_device = 0` are sent, and the receipts of local tools stay here too (see `sharedTools`). `context`
+  // quotes captures, memory and records that may not go, and `routing` is about the accounts of this device.
+  conversation_turns: { sent: "message reply model_used files web tools imported unfinished private_mode created_at", not: "id conversation_id rules routing context forest on_device memory_context record_context usage_id pages" },
 };
 
 /** Tables that stay on the device, whatever is in them. */
@@ -130,7 +137,7 @@ const TRIGGERS: [name: string, on: string, kind: SyncKind, id: string, when?: st
   ["chat_changed", "UPDATE OF title, pinned ON conversations", "chat", "NEW.id"],
   ["chat_removed", "DELETE ON conversations", "chat", "OLD.id"],
   ["turn_added", "INSERT ON conversation_turns", "chat", "NEW.conversation_id"],
-  ["turn_changed", "UPDATE OF message, reply, model_used, context, files, web, tools ON conversation_turns", "chat", "NEW.conversation_id"],
+  ["turn_changed", "UPDATE OF message, reply, model_used, files, web, tools ON conversation_turns", "chat", "NEW.conversation_id"],
   ["turn_removed", "DELETE ON conversation_turns", "chat", "OLD.conversation_id"],
 ];
 
@@ -145,7 +152,12 @@ export class SyncContents {
   constructor(private readonly db: OneDb) {
     this.trash = new RecordTrash(db);
     this.chats = new Conversations(db);
+    installHomeConversationSchema(db);
     db.sqlite.exec(SCHEMA);
+  }
+
+  private isHome(id: string): boolean {
+    return this.db.sqlite.prepare("SELECT 1 FROM home_conversation WHERE conversation_id = ?").get(id) !== undefined;
   }
 
   /** Notes every change from now on, whichever program on this workspace makes it. */
@@ -163,6 +175,22 @@ export class SyncContents {
       UNION SELECT 'record', json_extract(record, '$.id') FROM trash UNION SELECT 'chat', id FROM conversations`);
   }
 
+  /** All that could go, before anybody has looked at it. */
+  ids(kind: SyncKind): string[] {
+    return this.db.sqlite.prepare(kind === "chat" ? "SELECT id FROM conversations ORDER BY id" : "SELECT id FROM records WHERE type <> 'capture' UNION SELECT json_extract(record, '$.id') AS id FROM trash").all().map((row) => row.id as string);
+  }
+
+  /** What stays here whatever is chosen, by how many. */
+  staying(): SyncStays {
+    const count = (sql: string) => this.db.sqlite.prepare(`SELECT count(*) AS n FROM ${sql}`).get()!.n as number;
+    return {
+      captures: count("records WHERE type = 'capture'"), files: count("attachments"),
+      home: count("conversation_turns WHERE conversation_id IN (SELECT conversation_id FROM home_conversation)"),
+      privateMessages: count("conversation_turns WHERE on_device = 1 AND conversation_id NOT IN (SELECT conversation_id FROM home_conversation WHERE conversation_id IS NOT NULL)"),
+      drafts: count("home_conversation WHERE trim(draft) <> ''") + count("home_next") + count("chat_queue"),
+    };
+  }
+
   /** Null when it is not here, and nothing when it is here and stays here. */
   read(kind: SyncKind, id: string): SyncDoc | null | undefined {
     return kind === "chat" ? this.readChat(id) : this.readRecord(id);
@@ -171,6 +199,8 @@ export class SyncContents {
   private readChat(id: string): SyncDoc | null | undefined {
     const row = this.db.sqlite.prepare(`SELECT ${list(CHAT)} FROM conversations WHERE id = ?`).get(id) as Row | undefined;
     if (!row) return null;
+    // Home is one conversation for each computer, with its draft and what it is at. No other device adds to it or takes from it.
+    if (this.isHome(id)) return undefined;
     // Private turns stay on this computer, and so do the receipts of local tools. A chat with no shared turn stays here as well:
     // its name comes from its first message, which is private then.
     const turns = this.db.sqlite.prepare(`SELECT ${list(TURN)} FROM conversation_turns WHERE conversation_id = ? AND on_device = 0 ORDER BY id`).all(id) as Row[];
@@ -293,7 +323,7 @@ export class SyncContents {
     this.chats.removeTurns(id, before.slice(same).map((turn) => turn.id as number).filter((turn) => !kept.has(turn)));
     // Nothing that comes in goes on to a forest: the device where it was said does that, if the user wants it.
     const forest = this.db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY)?.key ?? null;
-    const add = sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, on_device, forest, ${list(TURN)}) VALUES (?, 0, ?, ${marks(TURN)})`);
+    const add = sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, on_device, context, forest, ${list(TURN)}) VALUES (?, 0, '[]', ?, ${marks(TURN)})`);
     // A device from before private mode for one message does not know of it, and must not take it away.
     const wasPrivate = (turn: Row) => !!turn.private_mode || before.some((one) => one.private_mode === 1 && one.message === turn.message && one.reply === turn.reply);
     for (const turn of turns.slice(same)) {
@@ -324,19 +354,16 @@ function pathUp(from: string, to: string, above: (id: string) => LinkRow[]): Lin
 const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string | { name: string })[]).map((file) => typeof file === "string" ? file : file.name));
 
 /**
- * The tool steps of a turn as they go to another device. A saved note, a change of a record, a Task plan and its results carry receipts of this computer — the record id,
- * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job or widget waits for a yes on this computer. They stay here. What comes in
- * goes through this as well, so a file from another device cannot put a receipt here either.
+ * The tool steps of a turn as they go to another device: which tool, and what became of it. What a tool was asked and what it said can be
+ * a capture, a mail or a page of the memory, and those stay here. So do the receipts of this computer for a saved note, a change, a Task,
+ * a job or a widget, which no other device may act on. What comes in goes through this as well, so a file from another device cannot put a
+ * receipt here.
  */
 function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (typeof tools !== "string" || !tools) return null;
   const steps = JSON.parse(tools) as unknown;
   if (!Array.isArray(steps)) return null;
-  return JSON.stringify(steps.map((step) => {
-    if (!step || typeof step !== "object") return step;
-    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, widgetProposal: _widgetProposal, ...rest } = step as Record<string, unknown>;
-    return rest;
-  }));
+  return JSON.stringify(steps.filter((step) => step && typeof step === "object").map(({ server, tool, outcome }: Row) => ({ server, tool, input: {}, outcome, text: "" })));
 }
 
 /** What a turn says, as it goes to another device: the same cut on the sound of this computer and of another one. */
@@ -367,6 +394,17 @@ export function isExcluded(kind: SyncKind, { row }: SyncDoc, rules: ExclusionRul
   if (!appName && !bundleId && !url) return false;
   const site = url && URL.canParse(url) ? new URL(url).host : url;
   return !evaluateIngestFilter({ kind: "capture", appName, bundleId, site, title: row.title as string, body: row.body as string }, rules).allowed;
+}
+
+export type HeldBack = "excluded" | "secret";
+/**
+ * Why something that is chosen does not go all the same. Asked with what goes, right before it does. A chat counts as a whole: one with a
+ * hole in it would say something else.
+ */
+export function heldBack(kind: SyncKind, doc: SyncDoc, rules: ExclusionRules): HeldBack | undefined {
+  const { title, body, tags, properties } = doc.row, said = [title, body, tags, properties, ...(doc.turns ?? []).flatMap(({ message, reply, files, web }) => [message, reply, files, web])].filter((text) => typeof text === "string").join("\n");
+  if (isExcluded(kind, doc, rules) || !evaluateIngestFilter({ kind: "notification", title: "", body: said }, rules).allowed) return "excluded";
+  return scrubSecrets(said) !== said ? "secret" : undefined;
 }
 
 export interface Difference { field: string; mine: unknown; theirs: unknown }
