@@ -130,7 +130,7 @@ export function inboxForestToolsOf(ctx: ForestInboxContext): InboxForestTools {
       if (!found.ok) deny(ctx, gate, "memory_timeline", found.reason, forestOutcome(gate, found.reason));
       recheck(ctx, gate, "memory_timeline");
       auditForestRead(ctx, "inbox", gate.agent.id, "memory_timeline", true, "granted", gate.scope);
-      return { entries: found.entries, ...(found.note && { note: found.note }) };
+      return { entries: found.entries, ...(found.note && { note: found.note }), ...(found.keptBack && { keptBack: true }) };
     },
     async propose(agent, args) {
       const path = reqString(args, "path"), layer = reqEnum(args, "layer", MEMORY_LAYERS), content = reqString(args, "content");

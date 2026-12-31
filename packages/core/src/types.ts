@@ -535,6 +535,8 @@ export interface ConnectedChat {
   names: string[];
   /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
   records: boolean;
+  /** The user has said that they are the one person in this chat and in every other one with this. These share the last turns and `records`. */
+  joined?: true;
   enabled: boolean;
   /** Why the last check or answer failed. */
   problem?: string;
