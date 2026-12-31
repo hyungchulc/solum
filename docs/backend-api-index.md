@@ -445,6 +445,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 
 ### 3.10 App plugins, devices & agent inbox (23)
 
+What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
+[devices.md](devices.md#protocol).
+
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
@@ -454,7 +457,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
-| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each and since when, waiting requests, `wishes` for more rights, door state, code expiry |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`) and since when, waiting requests, `wishes` for more rights, door state, code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (enabled, port, address) |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |

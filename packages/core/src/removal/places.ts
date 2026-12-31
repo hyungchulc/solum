@@ -78,7 +78,7 @@ export const thisComputer = (program?: string): Computer => ({ platform: process
 /** Everything that Solum makes in a workspace. A test compares this with what a running solumd has made. */
 const PARTS: [PartKind, RegExp][] = [
   ["database", /^solum\.db(?:-wal|-shm|-journal)?$/],
-  ["files", /^(?:uploads|recordings)$/],
+  ["files", /^(?:uploads|recordings|incoming)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
   ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],

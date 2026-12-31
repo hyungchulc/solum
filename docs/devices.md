@@ -1,6 +1,6 @@
 # Your phone and other devices
 
-The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today, and check a task of that off. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, and send photos and files. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
 
 **Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
 
@@ -24,7 +24,9 @@ To take the address away again: `tailscale serve --https=9443 off`. Solum cannot
 | --- | --- | --- |
 | `note` | `POST /v1/note` | Saves a note as the quick note of the app does, with `#tags`. It gets the property `device` |
 | `today` | `GET /v1/today` | Titles, times and ids of open tasks and events that are due today or overdue. No text of them, no captures, no notes |
+| `ahead` | `GET /v1/ahead` | Titles, times and ids of the tasks and events of the next two weeks, today included, and whether each is done. No text, no place, no people, and not from which calendar |
 | `done` | `POST /v1/done` | Checks a task off that is due today or overdue, or takes that back. Nothing else of it changes |
+| `files` | `POST /v1/files` and below it | Saves photos and files, each in a note. It can read none of them back, only how far one of its own is |
 
 A device asks for everything that it can use, and gets exactly what you left on. Nothing else has a route on this port: no chat, search, memory, settings, passwords, permissions, backups, sync, and no other devices.
 
@@ -45,15 +47,27 @@ POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today", 
               -> {"state": "waiting", "id": "…", "token": "solum_device_…", "check": "012345", "until": "…"}
 GET  /v1/device  Authorization: Bearer <token>
               -> {"state": "waiting"}   ask again every few seconds
-              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"], "knows": ["note", "today", "done"]}
+              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"], "knows": ["note", "today", "done", "ahead", "files"]}
 POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
 GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
                // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
+GET  /v1/ahead   If-None-Match: <the ETag of the last answer>
+              -> 304, or {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "until": "2030-01-15T23:00:00.000Z", "more": false,
+                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead"}]}
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
+POST /v1/files   {"key": "<one for each file>", "name": "IMG_1.jpg", "size": 10000000, "text": "The harbor #trip", "note": "<one for each note>"}
+              -> {"id": "…", "state": "open", "at": 0, "size": 10000000, "until": "…"}
+PUT  /v1/files/<id>?at=0     the bytes of the file from there on, as many as fit
+              -> {"id": "…", "state": "open", "at": 10000000, …}
+GET  /v1/files/<id>
+              -> the same: "at" is how much is there
+POST /v1/files/<id>/done     {"size": 10000000, "sha256": "<of the whole file>"}
+              -> {"id": "…", "state": "saved", "at": 10000000, "size": 10000000, "saved": "<id of the note>"}
+DELETE /v1/files/<id>        when the person does not want to send it any more
 ```
 
 - `check` must be shown to the user. Keep the token where the system keeps passwords. It is given once.
@@ -71,20 +85,64 @@ POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one f
 | `missing` | There is no task with this id: deleted for good, or a note, an event or nothing at all |
 
 - The day and what is overdue go by the clock of the computer.
+- **The next two weeks:** `items` has everything from the start of `day` on that begins before `until`, sorted by its beginning, with what goes on from before. After `until` nothing is said, so a phone that has only this list must not say "nothing" there. Usually `until` is the end of the 14th day. With more than 500 items the list ends earlier, `more` is true, and `until` says where.
+  - `allDay` says that the times are days, `YYYY-MM-DD`: the same day wherever the phone is, and `endAt` is the last one. Otherwise they are moments in UTC, or with their offset. Show them in the zone of the phone. `timeZone` of an item is the one that its calendar has for it, when it has one.
+  - A task has `dueAt`, or only `startAt`. An event has `startAt`, and `endAt` when it lasts. Every time of an event that repeats is an item of its own, with its own `id`.
+  - What is overdue from before today is not in it, only in the list of today. What is done is in it, with `done`. What is in the archive or the trash is not.
+  - Send the `ETag` of the last answer along as `If-None-Match`. When nothing is different, the answer is 304 without a body. It is another one each day.
+  - The computer reads connected calendars about every 15 minutes, and this request does not make it read them.
+- **Photos and files:** start one, send its bytes, finish it. The part of a file goes as it is, not as JSON.
+  - **After a break,** ask with `GET` where to go on (`at`), and send the rest from there. What has come stays, also over a restart of the computer. A new part ends an older one that still hangs. A part can take 10 minutes and has to go on within 30 seconds, so nothing has to be cut into small pieces.
+  - **A queue:** make the `key` when the person sends it, and start with exactly the same again until the state is `saved`. It is saved once. `sha256` is the one of the file as it was sent, also when the place was taken out.
+  - **The note:** `text` is what to write with it, as in `POST /v1/note`. Without it, the note has the name of the file. Files with the same `note` and the same `text` are in one note, also one that was sent with `POST /v1/note` before, where `note` is its `key`. Without `note`, each file has a note of its own. When the user has deleted that note in the meantime, a file that comes later gets one of its own.
+  - **Limits:** 100 MB for a file, 1 GB for one device in 24 hours, 5 files at a time that are not finished. An upload that is not finished after a day is gone, and so is all that a device has not finished when you press **End**, take the right away or restore a backup. 512 MB of the disk always stay free, and a file needs twice its size until it is saved.
+  - **The place** of a photo is taken out, unless `"keepPlace": true` says that the person wants to keep it. See [below](#photos-without-their-place).
+
+A file that is not taken has a `why` in the answer, so that the phone can say it. The phone keeps the file until it is `saved`:
+
+| `why` | Status | What to do |
+| --- | --- | --- |
+| `too_large` | 413 | It has more than 100 MB, or more bytes came than `size` said. |
+| `day_full` | 429 | The day is used up. `Retry-After` says when there is room for this one. |
+| `too_many` | 429 | Finish or delete one of the others first. |
+| `no_room` | 507 | The computer has too little free space. What had come of this file is gone there, so that the computer has the room. Start again later. |
+| `offset` | 409 | Go on from `at`. |
+| `damaged` | 409 | The SHA-256 is another one. `at` is 0: send it again. |
+| `place` | 415 | Solum cannot take the place out. Ask the person whether to send it with the place, and then start it with `keepPlace`. |
+| `gone` | 404 | There is no such upload, or it is of another device. Start again. |
 
 | Status | Meaning |
 | --- | --- |
 | 400 | Something in the request is wrong. An unknown right refuses the whole request, does not use up the code, and the answer says in `knows` which ones there are |
 | 401 | No good token or code: never paired, refused, out of time, ended, or after a restore |
 | 403 | A browser, another address, no yes yet, or a right that this device does not have |
-| 404, 405, 413 | No such route, another method, or more than about 130 kB |
+| 404, 405, 413 | No such route, another method, or more than about 130 kB. Only a part of a file can be longer |
+| 408 | The request took more than 15 seconds to come. A part of a file has the times above |
 | 429 | More than 120 requests of one device in a minute, or more than 30 bad ones of everybody. For `POST /v1/rights` also: the user was asked about it less than an hour ago. `Retry-After` has the seconds |
+
+## Photos without their place
+
+A phone writes into each photo where it was taken, and so do some programs. Solum takes that out before the photo gets into the note. It does not search for the place: of everything that is not the picture, only the color profile and how the picture is turned stay. So the day, the camera and the comments in the file go too. The picture itself stays the same, bit for bit.
+
+| File | What happens |
+| --- | --- |
+| JPEG | Exif, XMP, IPTC, comments and the notes of programs are left out. What a phone puts behind the picture is left out too, such as a second picture for depth or brightness, or the short film of a moving photo |
+| PNG, WebP | The same: Exif, XMP, texts, the time and everything unknown |
+| HEIC, AVIF | These have tables that say where in the file everything is. So nothing is moved, and Exif, XMP and what is not the picture are written over with zeros or spaces where they are |
+| Films (MP4, MOV, WebM, AVI), sound in M4A, raw photos (DNG, CR2, CR3, NEF, ARW, ORF, RW2, RAF), TIFF, JPEG XL and JPEG 2000 | Not taken without `keepPlace`, because they can have a place that Solum cannot take out safely. A film is refused at its beginning |
+| A photo that is not built as its format says | Not taken without `keepPlace` either |
+| Everything else, such as PDF, GIF, ZIP or text | Saved as it is. What somebody has written into such a file stays in it |
+
+This is tested on the bytes of small photos from real encoders for JPEG, PNG, WebP and AVIF, and on a HEIC that the test makes itself. **Not tried** with photos of a real phone.
+
+A file is known by its content and not by its name. A picture that is called `run.exe` is saved as `run.exe.jpg`, and a web page is only a text. Solum opens, unpacks and runs none of them. As everywhere in Solum, a picture of more than 15 MB is kept but not shown in the app, and a HEIC is shown only on a Mac.
 
 ## How it is kept
 
 - The code, the devices that wait and the questions about more rights are only in the memory of solumd. A restart, closing the door and another address or port end them.
 - A code and a token have 256 random bits each. One DB has only the SHA-256 of a token. Neither is in a log, a backup or an export.
 - Of each device, One DB also has since when it has each right, what else it has asked for, and hashes of its last 1,000 requests to check something off.
+- A file that is on its way is in the folder `incoming` of the workspace, and in no backup. When it is finished it is an attachment of its note in `uploads`, like a file that you add in the app, with all that goes for those. Of the last 1,000 files of a device, One DB has a hash of what was said at the start, the size, the time and the id of the note, but not the name or the text once more.
 - An export has the list of devices without their hashes. A [restore](backups.md) brings back no device and closes the door.
 - At most 10 devices, and 5 that wait.
 
@@ -92,5 +150,6 @@ POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one f
 
 - Somebody who has your unlocked phone can do what the phone may. End it on the computer.
 - Whoever sees the code within its time can ask first. They show another number, and your own device gets a 401. That is what the number is for.
+- Taking the place out is about what is written in the file. What can be seen in the picture, or stands in its name or in the note, still says where it was.
 - A public address leads strangers to this port. They get nothing without a token, but they can try, and slow down other strangers. Solum cannot see whether an address is public.
 - Tailscale sees which of your devices talk to each other, not what they say.
