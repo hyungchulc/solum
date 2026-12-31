@@ -118,7 +118,8 @@ describe("records", () => {
   it("says that there are more instead of a number that would take long to get right", async () => {
     ctx.db.transaction(() => { for (let i = 0; i < 2001; i++) add({ type: "note", title: i % 2 ? "Zanzibar" : "Free", body: "osprey" }); });
     const many = await tool("db_query", { type: "note", limit: 3 });
-    expect([many.records.length, many.more, "total" in many, LEAK.test(JSON.stringify(many))]).toEqual([3, true, false, false]);
+    // Without the ids: they are made of random letters and numbers, and those can say 4711.
+    expect([many.records.length, many.more, "total" in many, LEAK.test(JSON.stringify(many.records.map(({ id: _, ...said }: { id: string }) => said)))]).toEqual([3, true, false, false]);
   });
 
   it("counts by what the user excludes now", async () => {
