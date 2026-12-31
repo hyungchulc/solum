@@ -50,7 +50,7 @@ public final class MacWindowCaptureSource: OwnedWindowCaptureSource {
     }
 
     /// Nothing without a session on the screen. macOS adds the second key while the screen is locked.
-    private static func locked() -> Bool {
+    nonisolated static func locked() -> Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
         let onConsole = (session["kCGSSessionOnConsoleKey"] as? NSNumber)?.boolValue ?? true
         return !onConsole || (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue == true

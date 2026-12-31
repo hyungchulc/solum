@@ -57,6 +57,7 @@ import type { CaptionContext } from '../../../packages/core/src/captions/caption
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
+import type { MeetingChange, MeetingWatchStatus, OthersState } from '../../../packages/core/src/meetings/meetingWatch'
 import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
@@ -1159,8 +1160,10 @@ export const api = {
   /** The recording that is being made, here or in another window. */
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
-  startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
-  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
+  /** `own` is the call for one that begins by itself. `others` when solumd puts the sound of the call app under it. */
+  startRecording: (title:string,lease:string,signal?:AbortSignal,own?:string) => request<{record:OneDbRecord;lease:string;others?:boolean}>('recording','POST',{title,lease,...(own&&{own})},signal),
+  /** `behind` is how much sound fits between the end of this piece and now, so that solumd knows when it was heard. `resumed` when there was a pause before it. */
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal,mixed?:{others:true;behind:number;resumed?:boolean}) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number;others?:OthersState}>('recording/audio','POST',{lease,offset,contentBase64,...mixed},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
@@ -1328,6 +1331,11 @@ export const api = {
   changeCapture:async(change:{on:boolean}|{paused:boolean}) => (await request<{capture:CaptureStatus}>('capture','PATCH',change,undefined,ASKED)).capture,
   /** What macOS allows now. With `ask` it asks the user first, if it has not done that yet. */
   capturePermission:async(ask:boolean) => (await request<{capture:CaptureStatus}>('capture/permission','POST',{ask},undefined,ASKED)).capture,
+  meetingWatch:async() => (await request<{meetings:MeetingWatchStatus}>('meetings/watch')).meetings,
+  changeMeetings:async(change:MeetingChange) => (await request<{meetings:MeetingWatchStatus}>('meetings/watch','PATCH',change,undefined,ASKED)).meetings,
+  meetingPermission:async(ask:boolean) => (await request<{meetings:MeetingWatchStatus}>('meetings/watch/permission','POST',{ask},undefined,ASKED)).meetings,
+  /** What becomes of a call, once. Refused when it is over or was decided in another window. */
+  decideMeeting:async(id:string,what:'record'|'own'|'no') => (await request<{meetings:MeetingWatchStatus}>('meetings/watch/call','POST',{id,what},undefined,ASKED)).meetings,
   importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
   /** The one that solumd is doing, or the last one since it has started. */
   repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,

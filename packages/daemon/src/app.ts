@@ -2,6 +2,7 @@ import { bootstrapRecords } from "./bootstrapRecords.js";
 import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
 import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
+import { NativeMeetingRuntime } from './nativeMeetingRuntime.js';
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
@@ -30,7 +31,7 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
-  liveThrough, type AnswerLive, chooseCapture, pauseCapture,
+  liveThrough, type AnswerLive, chooseCapture, pauseCapture, AUDIO, chooseMeetings,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
@@ -133,6 +134,7 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   /** Records the screen. Only the Mac app gives it the part that can look at it. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
+  nativeMeetingRuntime?: NativeMeetingRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
   /** Writes the text of what was spoken into a paired phone. */
@@ -436,10 +438,10 @@ export async function createSolumContext(
         ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
-    const nativeCaptureRuntime = new NativeCaptureRuntime(db);
+    const nativeCaptureRuntime = new NativeCaptureRuntime(db), nativeMeetingRuntime = new NativeMeetingRuntime(db);
     if (options.finishRestore) void endLeftPlugins().catch((error: Error) => console.error(error.message));
     const appPlugins = new AppPlugins(db, scheduler, setupReady);
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, forest, () => { nativeCaptureRuntime.follow(); nativeMeetingRuntime.follow(); }, setupReady, () => appPlugins.stopAll());
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -461,7 +463,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -612,12 +614,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, native:()=>void, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
-    nativeCapture.follow();
+    native();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
@@ -1405,6 +1407,7 @@ function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
   const language=optString(body,"language");
   if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
   const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
+  ctx.nativeMeetingRuntime?.quiet(lease);
   if(record&&complete&&taskAuthorized)ctx.nativeSpeech?.offer(record.id);
   return {record};
 }
@@ -2946,6 +2949,45 @@ async function changeCapture({ ctx, body }: RouteCall) {
   return { capture: captureStatus(ctx) };
 }
 
+const meetingStatus = (ctx: SolumContext) => ctx.nativeMeetingRuntime?.status() ?? { supported: false, notice: false, own: [], others: false, permission: "unknown" as const };
+
+/** One yes at a time, where the user has read what it means: to the notice, to one app by itself, or to the sound of the others. */
+async function changeMeetings({ ctx, body }: RouteCall) {
+  const notice = optBoolean(body, "notice"), others = optBoolean(body, "others"), app = optString(body, "app"), own = optBoolean(body, "own");
+  if ([notice, others, app].filter((one) => one !== undefined).length !== 1 || (app === undefined) !== (own === undefined)) throw new InputError("Send either notice, others, or app with own.");
+  if ((notice || others || own) && !meetingStatus(ctx).supported) throw refuse(409, "Only the Mac app can notice calls.");
+  chooseMeetings(ctx.db, notice !== undefined ? { notice } : others !== undefined ? { others } : { app: app!, own: own! });
+  await ctx.followSettings();
+  return { meetings: meetingStatus(ctx) };
+}
+
+async function startRecording({ ctx, body }: RouteCall) {
+  await ctx.disk.look(new Date(), ROOM_AGE_MS);
+  const own = optString(body, "own"), native = ctx.nativeMeetingRuntime;
+  // The call that this window began to record by itself. Meanwhile it can be over, or the user has taken the yes back.
+  if (own !== undefined && !native?.mayBegin(own)) throw refuse(409, "Stale call: it is over, or it was decided already.");
+  const started = new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease"));
+  return { ...started, others: native?.hear(started.lease) ?? false };
+}
+
+async function addSound({ ctx, body }: RouteCall) {
+  const { offset, behind = 0 } = body, came = performance.now();
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
+  if (typeof behind !== "number" || !Number.isSafeInteger(behind) || behind < 0) throw new InputError("behind must be a non-negative whole number.");
+  // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
+  const recordings = new Recordings(ctx.db), sound = decodeBase64(optString(body, "contentBase64") ?? ""), lease = reqString(body, "lease"), resumed = optBoolean(body, "resumed");
+  // The window has more of the microphone after this piece, so the piece ended that much earlier.
+  const others = ctx.nativeMeetingRuntime?.soundOf(lease), ends = came - behind / AUDIO.bytesPerSecond * 1000;
+  if (sound.byteLength) await others?.until(ends);
+  const { paused, room } = await ctx.disk.look(new Date(), ROOM_AGE_MS);
+  // Before this piece, so that what is there is made whole while there is room for it.
+  recordings.endOnLastRoom();
+  const mix = others ? (fresh: Uint8Array) => others.mix(fresh, ends, resumed) : optBoolean(body, "others") ? (fresh: Uint8Array) => fresh : undefined;
+  const added = recordings.add(lease, offset, sound, undefined, mix), heard = ctx.nativeMeetingRuntime?.othersOf(lease);
+  others?.kept();
+  return { ...added, ...(paused && room && { freeBytes: room.free }), ...(heard && { others: heard }) };
+}
+
 /** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
 function localTime(at: string): string {
   const minutes = -new Date(at).getTimezoneOffset(), two = (value: number) => String(Math.floor(value)).padStart(2, "0");
@@ -3848,16 +3890,8 @@ const ROUTES: Route[] = [
   route("GET", "/api/attachments/:id/image", attachedImage),
   route("GET", "/api/attachments/:id/audio", attachedSound),
   route("GET", "/api/recording", ({ ctx }) => ({ recording: new Recordings(ctx.db).state() })),
-  route("POST", "/api/recording", async ({ ctx, body }) => (await ctx.disk.look(new Date(), ROOM_AGE_MS), new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease")))),
-  route("POST", "/api/recording/audio", async ({ ctx, body }) => {
-    const { offset } = body;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
-    // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
-    const recordings = new Recordings(ctx.db), sound = decodeBase64(optString(body, "contentBase64") ?? ""), { paused, room } = await ctx.disk.look(new Date(), ROOM_AGE_MS);
-    // Before this piece, so that what is there is made whole while there is room for it.
-    recordings.endOnLastRoom();
-    return { ...recordings.add(reqString(body, "lease"), offset, sound), ...(paused && room && { freeBytes: room.free }) };
-  }),
+  route("POST", "/api/recording", startRecording),
+  route("POST", "/api/recording/audio", addSound),
   route("POST", "/api/recording/end", endRecording),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
   route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
@@ -4230,6 +4264,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/capture", ({ ctx }) => ({ capture: captureStatus(ctx) })),
   route("PATCH", "/api/capture", startsPrograms(changeCapture)),
   // With `ask`, macOS puts its own question to the user. Without, it is only asked what it allows now.
+  route("GET", "/api/meetings/watch", ({ ctx }) => ({ meetings: meetingStatus(ctx) })),
+  route("PATCH", "/api/meetings/watch", startsPrograms(changeMeetings)),
+  route("POST", "/api/meetings/watch/permission", startsPrograms(async ({ ctx, body }) => ({ meetings: await ctx.nativeMeetingRuntime?.look(optBoolean(body, "ask") === true) ?? meetingStatus(ctx) }))),
+  route("POST", "/api/meetings/watch/call", startsPrograms(({ ctx, body }) => {
+    const what = reqString(body, "what");
+    if (what !== "record" && what !== "own" && what !== "no") throw new InputError("what must be record, own or no.");
+    if (!ctx.nativeMeetingRuntime) throw refuse(409, "Only the Mac app can notice calls.");
+    return { meetings: ctx.nativeMeetingRuntime.decide(reqString(body, "id"), what) };
+  })),
   route("POST", "/api/capture/permission", startsPrograms(async ({ ctx, body }) => ({ capture: await ctx.nativeCaptureRuntime?.look(optBoolean(body, "ask") === true) ?? captureStatus(ctx) }))),
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),

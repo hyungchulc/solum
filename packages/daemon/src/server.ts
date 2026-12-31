@@ -15,6 +15,7 @@ import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
+import { NativeMeetingOwner, startMeetingHelper } from "./nativeMeetingOwner.js";
 import { movieFrameReader } from "./movieFrames.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
@@ -90,7 +91,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopUpdates(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopUpdates(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeMeetingRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -167,6 +168,8 @@ try {
     if(managed&&!ctx.recoveryOnly&&captureHelper){
       const owner=ctx,start=startCaptureHelper(captureHelper);
       owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized()));
+      const listen=startMeetingHelper(captureHelper);
+      owner.nativeMeetingRuntime?.attach(()=>new NativeMeetingOwner(()=>{if(stopping||ctx!==owner||!managedSetupReady(owner.db))throw new Error("Not now");return listen();}));
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
     if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db,undefined,{chats:()=>ctx?chatsNow(ctx):[]})).settleCutOff();
