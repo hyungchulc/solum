@@ -64,7 +64,10 @@ const company = () => within(screen.getByRole('article', { name: 'OpenAI API' })
 const tile = (name: RegExp) => screen.queryByRole<HTMLInputElement>('radio', { name })
 /** Not one that Setup shows while it still looks for programs. */
 const looked = () => screen.findByText(/No AI on this computer is signed in yet/, undefined, { timeout: 10_000 })
-async function choose() { fireEvent.change(await screen.findByLabelText('Company of the key'), { target: { value: 'openai-api' } }) }
+async function choose() {
+  fireEvent.click(screen.getByText('Use an API key of your own'))
+  fireEvent.change(await screen.findByLabelText('Company of the key'), { target: { value: 'openai-api' } })
+}
 /** Once nothing is under way, as in a window, where it takes no press before that. */
 async function start(model: string) {
   await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Model to start with').disabled).toBe(false), { timeout: 5_000 })
@@ -82,7 +85,7 @@ it('goes on with a model of the company whose key was put in, and has the key no
   const { complete, view } = open(); await looked()
   // Who does not need it sees one closed line, and nothing was asked.
   expect(screen.getByText('Use an API key of your own').closest('details')!.open).toBe(false)
-  expect(screen.queryByRole('article', { name: /API/ })).toBeNull()
+  expect(screen.queryByLabelText('Company of the key')).toBeNull()
   await choose()
   expect(company().getByRole('link', { name: 'Make a key at OpenAI API' }).getAttribute('href')).toBe('https://platform.openai.com/api-keys')
   await save()

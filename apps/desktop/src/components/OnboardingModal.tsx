@@ -120,7 +120,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const picked = useRef(false)
   const [installing,setInstalling] = useState(false)
   /** A key that is typed and not saved would be lost with the next step. */
-  const [keyWaits,setKeyWaits] = useState<'typed'|'busy'>()
+  const [keyWaits,setKeyWaits] = useState<'typed'|'busy'>(), [keyOpened,setKeyOpened] = useState(false)
   /** The check that goes on or was the last, with the AI to start with. Undefined when there is none, or when a saved choice stays. */
   const suggested = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
   /** What is known now, also for a step that began before it was. */
@@ -268,8 +268,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         <div className="setup-provider-grid">{shown.map(tile)}</div>
         {ollama.length>1&&<Disclosure title={t('Ollama models ({count})',{count:ollama.length})} defaultOpen={model.startsWith('ollama/')}><div className="setup-provider-grid">{ollama.map(tile)}</div></Disclosure>}
       </fieldset>
-      <Disclosure title={t('Use an API key of your own')}><SetupKey model={model} changed={refresh} pending={setKeyWaits} pick={id=>{ picked.current=true;setModel(id) }}
-        gone={()=>{ picked.current=false;void suggested.current.then(start=>{ if(!picked.current&&alive.current)setModel(start??defaultModel) }) }}/></Disclosure>
+      <Disclosure title={t('Use an API key of your own')} onOpen={open=>{ if(open)setKeyOpened(true) }}>{keyOpened&&<SetupKey model={model} changed={refresh} pending={setKeyWaits} pick={id=>{ picked.current=true;setModel(id) }}
+        gone={()=>{ picked.current=false;void suggested.current.then(start=>{ if(!picked.current&&alive.current)setModel(start??defaultModel) }) }}/>}</Disclosure>
       {keyWaits==='typed'&&<p role="status">{t('Save your API key or cancel it before you go on.')}</p>}
       {found&&<Disclosure title={t('Cloud agents')}><div className="setup-provider-grid" aria-live="polite">
         {found.agents.map(agent=><article key={agent.id} className="setup-provider setup-cloud"><span className="setup-provider-mark" aria-hidden="true"><Cloud/></span>
