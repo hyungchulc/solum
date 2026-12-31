@@ -46,7 +46,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
 /** Tables that stay on the device, whatever is in them. */
 export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
-  "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
+  "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes", "imported_views",
   // What was done here.
   "brief_items",
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "retrieval_questions", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
@@ -56,7 +56,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "task_routing_audit",
   // What is allowed or connected here. A yes counts only on the device where it was given.
   "permission_grants", "permission_audit", "agent_asks", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "channel_others", "mcp_servers",
-  "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "local_agents", "task_admissions",
+  "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_files", "inbox_notes", "local_agents", "task_admissions",
   // Per-agent Memory Forest read grants and their one-time prompts: a yes counts only on the device where it was given (#524).
   "forest_read_grants", "forest_read_prompts",
   // The review queue of Memory Forest proposals from agents with a propose grant: approval counts only on the device where it is given (#524).
@@ -82,7 +82,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
-  "calendar_task_lists", "calendar_tasks", "calendar_writes", "calendar_event_writes",
+  "calendar_task_lists", "calendar_tasks", "calendar_task_places", "calendar_writes", "calendar_event_writes", "calendar_changes", "calendar_event_facts", "calendar_google_tasks",
   // Which tasks and events were told on this computer, and which calendars it tells of.
   "due_told", "due_sources",
   // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.

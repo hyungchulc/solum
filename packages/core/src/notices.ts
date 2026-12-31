@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
-import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
@@ -38,7 +38,8 @@ export type Notice = {
 } & (
   /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
   | { kind: "brief"; day: string; count: number }
-  | {kind:"meeting_summary"; recordId:string; title:string}
+  /** `todos` and `questions` are how many of them nobody has dealt with yet, when there are any. */
+  | ({ kind: "meeting_summary" } & Pick<MeetingNotice, "recordId" | "title" | "todos" | "questions">)
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
   /**
@@ -102,7 +103,7 @@ export class Notices {
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
+    const meetings=new MeetingCompletion(this.db).notices(now).map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
     const { notices: jobs, held } = this.jobs(now, told);
