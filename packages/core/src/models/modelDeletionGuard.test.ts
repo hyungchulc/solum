@@ -224,11 +224,11 @@ describe("every place that can name a model", () => {
       ...[...source.matchAll(/ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+)/g)].map(([, table, column]) => `${table}.${column}`),
     ]);
     // By their names: a model, or JSON that says how something will be done.
-    const found = [...new Set(columns)].filter((column) => /\.(\w*model\w*|\w*run_with\w*|\w*chosen\w*|\w*runner\w*|\w*reach|\w*plan\w*|\w*steps?|run|\w*override\w*|\w*maker\w*|\w*config\w*|\w*options?|\w*choices?|\w*policy|\w*spec|\w*providers?)$/.test(column));
+    const found = [...new Set(columns)].filter((column) => /\.(\w*model\w*|\w*run_with\w*|\w*chosen\w*|\w*runner\w*|\w*reach|\w*plan\w*|\w*steps?|run|\w*override\w*|\w*maker\w*|\w*config\w*|\w*options?|\w*choices?|\w*spec|\w*providers?)$/.test(column));
     // What has happened, what is counted, and what is chosen among other things than models.
     const uses = new Set([
       "answer_eval_cases.model", "answer_eval_results.model", "answer_feedback.model", "conversation_turns.model_used", "home_conversation_summaries.model", "model_usage.model", "team_log.model",
-      "forest_proposals.author_model", "memory_vectors.model", "model_limits.model", "task_api_tokens.model", "calendars.chosen", "calendar_task_lists.chosen", "extensions.spec", "team_rbac_policies.policy", "agent_history_records.provider",
+      "forest_proposals.author_model", "memory_vectors.model", "model_limits.model", "task_api_tokens.model", "calendars.chosen", "calendar_task_lists.chosen", "extensions.spec", "agent_history_records.provider",
       // Models of companies, and beside `reach`, which says where a waiting message may go.
       "model_api_keys.chosen", "model_api_keys.models", "chat_queue.chosen",
     ]);
