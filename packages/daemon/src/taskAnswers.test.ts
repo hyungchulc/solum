@@ -317,6 +317,10 @@ it("closes the Task that Home made once its answer is in the chat, and an undo k
   expect((await approve()).data.start).toBe("finished");
   await told(runId);
   expect((await record(recordId)).status).toBe("done");
+  // The run that is over keeps its admission: closing its Task does not hold it.
+  const closed = await look(runId);
+  expect(closed).toMatchObject({ start: "finished", run: { state: "admitted" } });
+  expect(closed.run.reason).toBeUndefined();
   const changes = (await call("GET", `/api/records/${recordId}/history`)).data.changes as { id: number; before: Record<string, unknown>; receipt?: { id: string; from: { by: string }; state: string } }[];
   const change = changes.find(({ receipt, before }) => receipt?.from.by === "home" && before.status === "todo");
   expect(change?.receipt?.state).toBe("current");

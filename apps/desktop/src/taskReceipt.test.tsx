@@ -110,6 +110,19 @@ describe('durable Task receipt',()=>{
     expect(screen.getAllByRole('region',{name:'Task proposal'})).toHaveLength(1)
     await screen.findByText('Waiting for your approval');expect(api.taskRun).toHaveBeenCalledOnce()
   })
+  it('reads a Task that finished as finished, also when its admission was held after its record changed',async()=>{
+    const api=apiFixture(),state=fixture() as any
+    state.start='finished';state.payloads=[];state.run.state='held'
+    state.workerSummary={planned:1,notStarted:0,queued:0,claimed:0,sending:0,succeeded:1,failed:0,held:0,cancelled:0,uncertain:0}
+    api.taskRun.mockResolvedValue(state);setup(api)
+    await screen.findByText('Task execution finished')
+    expect(screen.queryByText('Task held')).toBeNull()
+    cleanup()
+    const partly={...state,workerSummary:{...state.workerSummary,planned:2,succeeded:1}}
+    api.taskRun.mockResolvedValue(partly);setup(api)
+    await screen.findByText('Partly done')
+    expect(screen.queryByText('Task held')).toBeNull()
+  })
 })
 
 

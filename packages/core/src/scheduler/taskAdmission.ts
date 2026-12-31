@@ -33,14 +33,6 @@ CREATE TABLE IF NOT EXISTS task_admissions (
 const REST = `
 CREATE INDEX IF NOT EXISTS task_admissions_record ON task_admissions(record_id);
 CREATE INDEX IF NOT EXISTS task_admissions_state ON task_admissions(state, created_at);
--- A Task is a user-editable projection, not execution authority. Editing the request or marking the task done/archived
--- cannot silently change admitted work. Trash/restore must never revive it, and the plan payload is removed on deletion.
-CREATE TRIGGER IF NOT EXISTS task_admission_record_changed AFTER UPDATE OF type,title,body,status ON records
-WHEN OLD.type <> NEW.type OR OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.status <> NEW.status
-BEGIN
-  UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-  WHERE record_id=OLD.id AND state='admitted' AND begun=0;
-END;
 -- Who is to do a task is a part of what the user said yes to.
 CREATE TRIGGER IF NOT EXISTS task_admission_target_changed AFTER UPDATE OF properties ON records
 WHEN json_extract(OLD.properties,'$.taskExecutionTarget') IS NOT json_extract(NEW.properties,'$.taskExecutionTarget')
@@ -53,6 +45,34 @@ BEGIN
   UPDATE task_admissions SET state='cancelled',reason='record_removed',plan=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
   WHERE record_id=OLD.id;
 END;`;
+
+/**
+ * A Task is a user-editable projection, not execution authority. Editing the request or marking the task done/archived
+ * cannot silently change admitted work. Trash/restore must never revive it, and the plan payload is removed on deletion.
+ * A record change holds an admitted run only while it has not begun and is not over: once the run has finished (or its
+ * end is unclear), the closing of its Task or a later edit does not take back what it was admitted for. The closing of a
+ * Task happens only after its run is over, so an edit during a run still holds it. `task_api_starts` is not in a
+ * workspace that never started a Task, so the trigger names it only once the table is there (`installTaskAdmissionTriggers`).
+ */
+const recordChangedTrigger = (starts: boolean) => `CREATE TRIGGER task_admission_record_changed AFTER UPDATE OF type,title,body,status ON records
+WHEN OLD.type <> NEW.type OR OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.status <> NEW.status
+BEGIN
+  UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  WHERE record_id=OLD.id AND state='admitted' AND begun=0${starts ? `
+    AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id=task_admissions.id AND s.state IN ('finished','uncertain'))` : ""};
+END`;
+
+/** Written again when its wording is not the one this version makes (it was IF NOT EXISTS, so an older workspace has the older one). */
+export function installTaskAdmissionTriggers(db: OneDb): void {
+  // Only a workspace with the ledger has the trigger, which names it; one that never started a Task has neither.
+  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_admissions'").get()) return;
+  const starts = !!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_api_starts'").get();
+  const sql = recordChangedTrigger(starts);
+  const drawn = db.sqlite.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='task_admission_record_changed'").get() as { sql?: unknown } | undefined;
+  if (drawn?.sql === sql) return;
+  db.sqlite.exec("DROP TRIGGER IF EXISTS task_admission_record_changed");
+  db.sqlite.exec(sql);
+}
 
 /** One from before a task could have several runs: `record_id` was unique, which only a new table can take back. */
 function install(db: OneDb) {
@@ -71,6 +91,7 @@ function install(db: OneDb) {
   });
   if (!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_admissions') WHERE name = 'private_mode'").get()) db.sqlite.exec("ALTER TABLE task_admissions ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0");
   db.sqlite.exec(REST);
+  installTaskAdmissionTriggers(db);
 }
 
 export const TASK_ADMISSION_LIMITS = { workers: 16, recipients: 32, inputs: 32, text: 8_000, title: 200, id: 200, deadlineMs: 3_600_000 } as const;

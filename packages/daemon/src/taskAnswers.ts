@@ -62,8 +62,10 @@ export class TaskAnswers {
     if (this.retry || this.host.closing()) return;
     this.retry = setTimeout(() => {
       this.retry = undefined;
-      try { this.closures.settle(); } catch (error) { console.error(`The results of a Task: ${(error as Error).message}`); }
-      if (this.closures.pending().length) this.retryLater();
+      try {
+        this.closures.settle();
+        if (this.closures.pending().length) this.retryLater();
+      } catch (error) { console.error(`The results of a Task: ${(error as Error).message}`); }
     }, RETRY_MS).unref();
   }
 

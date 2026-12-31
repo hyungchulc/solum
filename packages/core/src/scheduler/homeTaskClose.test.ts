@@ -178,4 +178,74 @@ describe("the Task that Home made, after its answer is in the chat", () => {
     expect(closures.settle()).toBe(0);
     expect(db.getRecord(old.run.recordId)!.status).toBe("todo");
   });
+
+  it("keeps the admission of a run that ended well when its Task is closed, and still holds one that is edited while it runs", () => {
+    const { run } = admission({ submissionId: "ended", title: "Ended well" });
+    finish(run);
+    expect(closures.answered(run.id)).toMatchObject({ outcome: "done" });
+    expect(db.getRecord(run.recordId)!.status).toBe("done");
+    // Neither the closing nor a later edit takes back what the run was admitted for.
+    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
+    db.updateRecord(run.recordId, { title: "Renamed" }, "desktop_ui");
+    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
+
+    // A run that is still going is held when its Task record is edited.
+    const running = admission({ submissionId: "running", title: "Still running" });
+    db.sqlite.prepare("INSERT INTO task_api_starts(run_id, workspace, state, reserved_cost, started_at) VALUES(?, ?, 'running', 0, ?)")
+      .run(running.run.id, workspaceKey(db), new Date().toISOString());
+    db.updateRecord(running.run.recordId, { title: "Edited while running" }, "desktop_ui");
+    expect(admissions.read(running.run.id)).toMatchObject({ state: "held", reason: "record_changed" });
+  });
+
+  it("makes the trigger again for a workspace whose trigger is the older one, so closing does not hold the run", () => {
+    const { run } = admission();
+    db.sqlite.exec(`DROP TRIGGER task_admission_record_changed;
+      CREATE TRIGGER task_admission_record_changed AFTER UPDATE OF type,title,body,status ON records
+      WHEN OLD.type <> NEW.type OR OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.status <> NEW.status
+      BEGIN UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE record_id=OLD.id AND state='admitted' AND begun=0; END`);
+    new TaskAdmissions(db);
+    const sql = String(db.sqlite.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='task_admission_record_changed'").get()!.sql);
+    expect(sql).toContain("task_api_starts");
+    finish(run);
+    expect(closures.answered(run.id)).toMatchObject({ outcome: "done" });
+    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
+  });
+
+  it("waits with the closing while the start of a run says it is still going, and closes once it is marked over", () => {
+    const { run } = admission();
+    finish(run);
+    db.sqlite.prepare("UPDATE task_api_starts SET state = 'running' WHERE run_id = ?").run(run.id);
+    expect(closures.answered(run.id)).toBeUndefined();
+    expect(db.getRecord(run.recordId)!.status).toBe("todo");
+    expect(closures.pending()).toEqual([run.id]);
+    // As the start of the next solumd marks what a restart cut off.
+    db.sqlite.prepare("UPDATE task_api_starts SET state = 'uncertain', cut_off = 1 WHERE run_id = ?").run(run.id);
+    expect(closures.settle()).toBe(1);
+    expect(db.getRecord(run.recordId)!.status).toBe("done");
+    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
+  });
+
+  it("leaves a Task from before the update open when its history shows the person changed its status", () => {
+    const reopened = admission({ submissionId: "reopened", title: "Done by hand, opened again" });
+    finish(reopened.run);
+    db.updateRecord(reopened.run.recordId, { status: "done" }, "desktop_ui");
+    db.updateRecord(reopened.run.recordId, { status: "todo" }, "desktop_ui");
+    expect(closures.settle()).toBe(1);
+    expect(db.getRecord(reopened.run.recordId)!.status).toBe("todo");
+    expect(db.sqlite.prepare("SELECT outcome FROM home_task_closures WHERE run_id = ?").get(reopened.run.id)).toEqual({ outcome: "left" });
+    // Nothing was written on the record by the decision.
+    expect(new RecordTrash(db).history(reopened.run.recordId).filter(({ receipt }) => receipt !== undefined)).toEqual([]);
+    expect(closures.settle()).toBe(0);
+
+    // A part that did not come back is not put on such a Task either.
+    const partly = admission({ submissionId: "partly", title: "Taken in hand" });
+    finish(partly.run, { workers: { a: "succeeded", b: "failed" } });
+    db.updateRecord(partly.run.recordId, { status: "in_progress" }, "desktop_ui");
+    expect(closures.settle()).toBe(1);
+    const record = db.getRecord(partly.run.recordId)!;
+    expect(record.status).toBe("in_progress");
+    expect(record.properties[TASK_MISSING_PROPERTY]).toBeUndefined();
+    expect(db.sqlite.prepare("SELECT outcome FROM home_task_closures WHERE run_id = ?").get(partly.run.id)).toEqual({ outcome: "left" });
+  });
 });

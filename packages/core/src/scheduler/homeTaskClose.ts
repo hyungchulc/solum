@@ -1,5 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
 import { ChangeReceipts, type ChangeSource } from "../db/changeReceipts.js";
+import { RecordTrash } from "../db/recordTrash.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isIncognito } from "../incognito/session.js";
 import type { TaskPlan } from "./taskAdmission.js";
@@ -78,7 +79,7 @@ export class HomeTaskClosures {
     if (isIncognito(this.db)) return 0;
     let decided = 0;
     for (const runId of this.pending()) {
-      try { if (this.answered(runId)) decided++; }
+      try { if (this.answered(runId, undefined, true)) decided++; }
       catch (error) { console.error(`The Task record of ${runId}: ${(error as Error).message}`); }
     }
     return decided;
@@ -87,16 +88,20 @@ export class HomeTaskClosures {
   /**
    * Decides the Task record of one run. Call in the transaction that has just put the answer in the chat (the chat
    * turn and `answer_state`), or from `settle`. Without the answer in the chat (or a plan) nothing is closed: the
-   * record stays open and is marked `left`. While a turn of Home is being answered it returns undefined and keeps
-   * no decision, so the caller tries again when that turn is over.
+   * record stays open and is marked `left`. While a turn of Home is being answered, or the run itself has not ended
+   * yet, it returns undefined and keeps no decision, so the caller tries again when that is over.
+   *
+   * `settled` is a decision made later by `settle`, for a run from before this decision existed or one that waited:
+   * a Task whose history shows its status changed (done by hand, then opened again) is the person's, and is left as
+   * it is.
    */
-  answered(runId: string, turn?: number): HomeTaskClosure | undefined {
+  answered(runId: string, turn?: number, settled = false): HomeTaskClosure | undefined {
     return this.db.transaction(() => {
       if (isIncognito(this.db)) return undefined;
       const workspace = workspaceKey(this.db);
-      const start = this.db.sqlite.prepare(`SELECT s.workspace, s.answer_state, a.record_id, a.own_task, a.conversation_id, a.plan, a.workspace_key
+      const start = this.db.sqlite.prepare(`SELECT s.workspace, s.state, s.answer_state, a.record_id, a.own_task, a.conversation_id, a.plan, a.workspace_key
         FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id WHERE s.run_id = ?`).get(runId) as
-        { workspace?: unknown; answer_state?: unknown; record_id?: unknown; own_task?: unknown; conversation_id?: unknown; plan?: unknown; workspace_key?: unknown } | undefined;
+        { workspace?: unknown; state?: unknown; answer_state?: unknown; record_id?: unknown; own_task?: unknown; conversation_id?: unknown; plan?: unknown; workspace_key?: unknown } | undefined;
       if (!start || start.workspace !== workspace || start.workspace_key !== workspace) return undefined;
       // A task that the user wrote themselves is theirs to close; a run never closes it.
       if (start.own_task !== 0) return undefined;
@@ -137,16 +142,28 @@ export class HomeTaskClosures {
       const receipts = new ChangeReceipts(this.db);
       const from: ChangeSource = { by: "home", turn: turn ?? chatTurn };
       const open = record.status === "todo" || record.status === "in_progress";
+      // A Task that the person has changed the status of in its history (done by hand and opened again): theirs.
+      const theirs = settled && this.statusChanged(recordId);
       if (missing.length === 0) {
         if (!open) return this.remember(runId, recordId, "left", undefined, undefined, at);
+        if (theirs) return this.remember(runId, recordId, "left", undefined, undefined, at);
+        // The Task is closed once the run is over. A start that a restart cut off is marked over just after this
+        // try (`settleCutOff`), and the next one decides it.
+        if (start.state === "running") return undefined;
         const receiptId = receipts.edit(recordId, { status: "done" }, "assistant", from);
         return receiptId ? this.remember(runId, recordId, "done", receiptId, undefined, at) : this.remember(runId, recordId, "left", undefined, undefined, at);
       }
       // Ended without a result, or only a part of it is there: it stays open and says what is missing.
       if (!open) return this.remember(runId, recordId, "left", undefined, missing, at);
+      if (theirs) return this.remember(runId, recordId, "left", undefined, missing, at);
       const receiptId = receipts.editOwn(recordId, { properties: { ...record.properties, [TASK_MISSING_PROPERTY]: homeTaskMissingText(missing) } }, "assistant", from);
       return this.remember(runId, recordId, "partial", receiptId, missing, at);
     });
+  }
+
+  /** Whether the history of the record shows its status changed: the person had the Task in hand (in the app, a widget, a paired device or the chat). */
+  private statusChanged(recordId: string): boolean {
+    return new RecordTrash(this.db).history(recordId).some(({ before }) => Object.hasOwn(before, "status"));
   }
 
   /** A turn of Home that is being answered now (`home_conversation`, see `HomeConversationStore`). */
