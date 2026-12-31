@@ -5,6 +5,8 @@ import { isNativeQuickCapture } from './nativeQuickCapture'
 export interface TrayLabels {
   statusIdle: string
   statusRecording: string
+  /** Of the screen. */
+  statusCapturing: string
   statusAgents: string
   statusPaused: string
   /** The service of Solum does not answer, such as while it starts. */
@@ -28,6 +30,7 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
   return {
     statusIdle: t('Idle'),
     statusRecording: t('Recording'),
+    statusCapturing: t('Recording the screen'),
     statusAgents: t('Running agents'),
     statusPaused: t('Capture paused'),
     statusOffline: t('Not connected'),

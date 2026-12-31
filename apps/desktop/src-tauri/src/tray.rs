@@ -28,8 +28,6 @@ const INCOGNITO: &str = "tray-incognito";
 /// Where no key works in every app, as under Wayland, this is the way to a quick note.
 #[cfg(not(target_os = "macos"))]
 const NOTE: &str = "tray-note";
-#[cfg(target_os = "macos")]
-const CAPTURE_ONCE: &str = "tray-capture-one-window";
 const UPDATES: &str = "tray-updates";
 const QUIT: &str = "tray-quit";
 /// So many seconds a click on "Go incognito" has, until the window is shown.
@@ -42,6 +40,7 @@ const DAEMON: &str = "127.0.0.1:47821";
 pub struct TrayLabels {
     pub status_idle: String,
     pub status_recording: String,
+    pub status_capturing: String,
     pub status_agents: String,
     pub status_paused: String,
     pub status_offline: String,
@@ -64,32 +63,43 @@ pub enum LiveState {
     Agents,
 }
 
+/// Capture of the screen. It goes on beside a meeting or an agent.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Capture {
+    /// Not switched on. That needs what the settings say about it, so the menu cannot do it.
+    Off,
+    Paused,
+    /// Switched on, and nothing can be recorded now, such as without the permission of macOS.
+    Waiting,
+    Recording,
+}
+
 /// What the mole in the menu bar does. While agents work it is under the ground and looks for something. Its eyes are closed while capture is paused, in incognito, or while the service does not answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
     Idle,
     Recording,
+    /// It looks at the screen. Before the agents, because that has to be seen at all times.
+    Watching,
     Agents,
     Asleep,
 }
 
 pub fn face(snapshot: &Snapshot) -> Face {
-    match snapshot.live {
-        LiveState::Recording => Face::Recording,
-        LiveState::Agents => Face::Agents,
-        LiveState::Idle
-            if snapshot.reachable && snapshot.capture_enabled && !snapshot.incognito =>
-        {
-            Face::Idle
-        }
-        LiveState::Idle => Face::Asleep,
+    match (snapshot.live, snapshot.capture) {
+        (LiveState::Recording, _) => Face::Recording,
+        (_, Capture::Recording) => Face::Watching,
+        (LiveState::Agents, _) => Face::Agents,
+        (LiveState::Idle, Capture::Off | Capture::Waiting) if snapshot.reachable && !snapshot.incognito => Face::Idle,
+        (LiveState::Idle, _) => Face::Asleep,
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub live: LiveState,
-    pub capture_enabled: bool,
+    pub capture: Capture,
     pub reachable: bool,
     pub incognito: bool,
     /// How many notices nobody has seen yet. None while the service does not know it.
@@ -101,7 +111,7 @@ impl Snapshot {
     fn unknown() -> Self {
         Self {
             live: LiveState::Idle,
-            capture_enabled: false,
+            capture: Capture::Off,
             reachable: false,
             incognito: false,
             waiting: None,
@@ -174,6 +184,7 @@ pub fn icon_changed(shown: Option<Face>, next: Face) -> bool {
 pub struct TrayLabelInput {
     status_idle: String,
     status_recording: String,
+    status_capturing: String,
     status_agents: String,
     status_paused: String,
     status_offline: String,
@@ -260,6 +271,18 @@ impl TrayLabels {
                 "Enregistrement",
                 "Aufzeichnung",
                 "Spelar in",
+            ]),
+            status_capturing: text([
+                "Recording the screen",
+                "화면 기록 중",
+                "画面を記録中",
+                "正在记录屏幕",
+                "正在記錄螢幕",
+                "Grabando la pantalla",
+                "Gravando a tela",
+                "Enregistrement de l’écran",
+                "Bildschirm wird aufgezeichnet",
+                "Spelar in skärmen",
             ]),
             status_agents: text([
                 "Running agents",
@@ -403,6 +426,7 @@ impl TrayLabels {
                 "Buscar atualizações",
                 "Rechercher des mises à jour",
                 "Nach Updates suchen",
+                "Sök efter uppdateringar",
             ]),
             quit: text([
                 "Quit Solum",
@@ -423,6 +447,7 @@ impl TrayLabels {
         let labels = Self {
             status_idle: input.status_idle,
             status_recording: input.status_recording,
+            status_capturing: input.status_capturing,
             status_agents: input.status_agents,
             status_paused: input.status_paused,
             status_offline: input.status_offline,
@@ -440,6 +465,7 @@ impl TrayLabels {
         let fields = [
             &labels.status_idle,
             &labels.status_recording,
+            &labels.status_capturing,
             &labels.status_agents,
             &labels.status_paused,
             &labels.status_offline,
@@ -466,16 +492,23 @@ impl TrayLabels {
             LiveState::Agents => &self.status_agents,
             // The service did not answer, so nobody can say that it only has nothing to do.
             LiveState::Idle if !snapshot.reachable => &self.status_offline,
-            // Nothing is captured in incognito, whatever the switch for it says.
-            LiveState::Idle if snapshot.incognito => return self.incognito.clone(),
-            LiveState::Idle if !snapshot.capture_enabled => &self.status_paused,
-            LiveState::Idle => &self.status_idle,
+            LiveState::Idle => match snapshot.capture {
+                Capture::Recording => &self.status_capturing,
+                // Nothing is captured in incognito, whatever the switch for it says.
+                _ if snapshot.incognito => return self.incognito.clone(),
+                Capture::Paused => &self.status_paused,
+                Capture::Off | Capture::Waiting => &self.status_idle,
+            },
         };
-        if snapshot.incognito {
-            format!("{} · {live}", self.incognito)
-        } else {
-            live.clone()
+        let mut text = live.clone();
+        // Whatever else goes on, it is always said that the screen is being recorded.
+        if snapshot.capture == Capture::Recording && snapshot.live != LiveState::Idle {
+            text = format!("{text} · {}", self.status_capturing);
         }
+        if snapshot.incognito {
+            text = format!("{} · {text}", self.incognito);
+        }
+        text
     }
 
     /// Beside the icon for as long as it is on, so that nobody has to open the menu to see it.
@@ -492,11 +525,16 @@ impl TrayLabels {
     }
 
     fn capture_text(&self, snapshot: &Snapshot) -> &str {
-        if snapshot.capture_enabled {
-            &self.pause
-        } else {
-            &self.resume
+        match snapshot.capture {
+            Capture::Recording | Capture::Waiting => &self.pause,
+            Capture::Off | Capture::Paused => &self.resume,
         }
+    }
+}
+
+impl Snapshot {
+    fn can_pause(&self) -> bool {
+        self.reachable && self.capture != Capture::Off
     }
 }
 
@@ -533,13 +571,6 @@ pub fn agents_running(body: &str) -> bool {
         .filter_map(|agent| agent.get("tasks").and_then(Value::as_array))
         .flatten()
         .any(|task| task.get("state").and_then(Value::as_str) == Some("claimed"))
-}
-
-pub fn capture_enabled(body: &str) -> Option<bool> {
-    let value = serde_json::from_str::<Value>(body).ok()?;
-    value
-        .pointer("/settings/connections/repriseCaptureEnabled")
-        .and_then(Value::as_bool)
 }
 
 pub fn http_body(response: &str) -> Option<String> {
@@ -625,17 +656,15 @@ fn daemon_request(
         use crate::managed_transport::TrayRequest;
         let endpoint = match (method, path, body, workspace) {
             ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
-            ("POST", "/api/reprise/toggle", Some(payload), Some(key))
-                if valid_workspace(key) =>
-            {
-                let enabled = match payload {
-                    r#"{"enabled":true}"# => true,
-                    r#"{"enabled":false}"# => false,
+            ("PATCH", "/api/capture", Some(payload), Some(key)) if valid_workspace(key) => {
+                let paused = match payload {
+                    r#"{"paused":true}"# => true,
+                    r#"{"paused":false}"# => false,
                     _ => return None,
                 };
                 TrayRequest::Capture {
                     workspace: key.into(),
-                    enabled,
+                    paused,
                 }
             }
             _ => return None,
@@ -695,8 +724,7 @@ fn snapshot_from_body(body: &str) -> Option<Snapshot> {
             value.get("recording")?.as_bool()?,
             value.get("agents")?.as_bool()?,
         ),
-        // Only a Mac captures, so nothing is paused elsewhere, whatever the workspace brings along.
-        capture_enabled: value.get("captureEnabled")?.as_bool()? || cfg!(not(target_os = "macos")),
+        capture: serde_json::from_value(value.get("capture")?.clone()).ok()?,
         reachable: true,
         incognito: value.get("incognito")?.as_bool()?,
         waiting: value
@@ -720,6 +748,7 @@ fn icon_bytes(face: Face) -> &'static [u8] {
         match face {
             Face::Idle => include_bytes!("../icons/tray-template@2x.png"),
             Face::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
+            Face::Watching => include_bytes!("../icons/tray-template-capture@2x.png"),
             Face::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
             Face::Asleep => include_bytes!("../icons/tray-template-paused@2x.png"),
         }
@@ -727,7 +756,8 @@ fn icon_bytes(face: Face) -> &'static [u8] {
     #[cfg(not(target_os = "macos"))]
     {
         match face {
-            Face::Idle => include_bytes!("../icons/tray-color.png"),
+            // Only the Mac app looks at the screen.
+            Face::Idle | Face::Watching => include_bytes!("../icons/tray-color.png"),
             Face::Recording => include_bytes!("../icons/tray-color-recording.png"),
             Face::Agents => include_bytes!("../icons/tray-color-agents.png"),
             Face::Asleep => include_bytes!("../icons/tray-color-paused.png"),
@@ -746,8 +776,6 @@ struct TrayMenu {
     #[cfg(not(target_os = "macos"))]
     note: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
-    #[cfg(target_os = "macos")]
-    capture_once: Option<MenuItem<tauri::Wry>>,
     incognito: MenuItem<tauri::Wry>,
     updates: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
@@ -771,12 +799,6 @@ fn dot() -> Image<'static> {
     Image::new_owned(rgba, SIZE as u32, SIZE as u32)
 }
 
-/// The service refuses it in incognito as well.
-#[cfg(any(target_os = "macos", test))]
-fn may_capture_once(snapshot: &Snapshot) -> bool {
-    snapshot.reachable && snapshot.capture_enabled && !snapshot.incognito
-}
-
 fn build_menu(
     app: &tauri::AppHandle,
     labels: &TrayLabels,
@@ -798,7 +820,7 @@ fn build_menu(
         app,
         CAPTURE,
         labels.capture_text(snapshot),
-        snapshot.reachable,
+        snapshot.can_pause(),
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
@@ -816,25 +838,11 @@ fn build_menu(
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
-    let capture_once = if !tauri::is_dev() && crate::native_capture_identity::capture_profile_configured() {
-        let label = match system_locale().as_str() {
-            "ko" => "화면 텍스트 한 번 캡처…", "ja" => "画面テキストを一度収集…",
-            "zh-Hans" => "截取一次屏幕文字…", "zh-Hant" => "擷取一次螢幕文字…",
-            "es" => "Capturar el texto de la pantalla una vez…", "pt-BR" => "Capturar o texto da tela uma vez…",
-            "fr" => "Capturer une fois le texte à l’écran…", "de" => "Bildschirmtext einmal aufnehmen…",
-            "sv" => "Läs av skärmens text en gång…",
-            _ => "Capture screen text once…",
-        };
-        Some(MenuItem::with_id(app, CAPTURE_ONCE, label,
-            may_capture_once(snapshot), None::<&str>)
-            .map_err(|error| error.to_string())?)
-    } else { None };
-    #[cfg(target_os = "macos")]
-    let menu = if let Some(once) = &capture_once {
-        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, once, &incognito, &separator, &updates, &quit])
-    } else {
-        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &incognito, &separator, &updates, &quit])
-    }.map_err(|error| error.to_string())?;
+    let menu = Menu::with_items(
+        app,
+        &[&status, &separator, &open, &timeline, &capture, &incognito, &separator, &updates, &quit],
+    )
+    .map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
     let note = MenuItem::with_id(app, NOTE, &labels.note, true, None::<&str>)
         .map_err(|error| error.to_string())?;
@@ -856,8 +864,6 @@ fn build_menu(
             #[cfg(not(target_os = "macos"))]
             note,
             capture,
-            #[cfg(target_os = "macos")]
-            capture_once,
             incognito,
             updates,
             quit,
@@ -872,11 +878,7 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     #[cfg(not(target_os = "macos"))]
     let _ = menu.note.set_text(&labels.note);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
-    let _ = menu.capture.set_enabled(snapshot.reachable);
-    #[cfg(target_os = "macos")]
-    if let Some(once) = &menu.capture_once {
-        let _ = once.set_enabled(may_capture_once(snapshot));
-    }
+    let _ = menu.capture.set_enabled(snapshot.can_pause());
     let _ = menu.incognito.set_text(labels.incognito_text(snapshot));
     let _ = menu.incognito.set_enabled(snapshot.reachable);
     let _ = menu.updates.set_text(&labels.updates);
@@ -1013,15 +1015,16 @@ fn toggle_capture(app: &tauri::AppHandle, snapshot: Snapshot) {
     let Some(workspace) = snapshot.workspace.as_deref().filter(|_| snapshot.reachable) else {
         return;
     };
-    let body = if snapshot.capture_enabled {
-        r#"{"enabled":false}"#
-    } else {
-        r#"{"enabled":true}"#
+    // It only pauses and goes on. What was never switched on stays off.
+    let body = match snapshot.capture {
+        Capture::Off => return,
+        Capture::Paused => r#"{"paused":false}"#,
+        Capture::Waiting | Capture::Recording => r#"{"paused":true}"#,
     };
     let success = daemon_request(
         app,
-        "POST",
-        "/api/reprise/toggle",
+        "PATCH",
+        "/api/capture",
         Some(body),
         Some(workspace),
     )
@@ -1081,22 +1084,6 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             if let Some(snapshot) = shown {
                 switch_incognito(app, &snapshot);
             }
-        }
-        #[cfg(target_os = "macos")]
-        CAPTURE_ONCE => {
-            // Distinct direct native menu event: never issued by the Pause/Resume
-            // preference toggle, renderer or API, and the modal still confirms.
-            if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
-                return;
-            }
-            let snapshot = app.try_state::<TrayHost>()
-                .and_then(|host| host.snapshot.lock().ok().map(|snapshot| snapshot.clone()));
-            let Some(snapshot) = snapshot.filter(may_capture_once) else { return; };
-            let Some(workspace) = snapshot.workspace else { return; };
-            // Explicitly bring up the main app for its native consent dialog.
-            // The review explains switching to the intended app afterward.
-            show_main(app);
-            crate::managed_daemon::capture_once_from_tray(app, workspace, system_locale());
         }
         UPDATES => check_for_updates(app),
         QUIT => app.exit(0),
@@ -1204,7 +1191,7 @@ mod tests {
     fn snapshot() -> Snapshot {
         Snapshot {
             live: LiveState::Idle,
-            capture_enabled: true,
+            capture: Capture::Off,
             reachable: true,
             incognito: false,
             waiting: Some(0),
@@ -1232,38 +1219,25 @@ mod tests {
         assert!(!agents_running(
             r#"{"agents":[{"tasks":[{"state":"done"}]}]}"#
         ));
-        assert_eq!(
-            capture_enabled(r#"{"settings":{"connections":{"repriseCaptureEnabled":true}}}"#),
-            Some(true)
-        );
-        assert_eq!(capture_enabled("{}"), None);
     }
 
     #[test]
     fn status_and_capture_labels_follow_the_snapshot() {
         let labels = TrayLabels::fallback("en");
-        let paused = Snapshot {
-            live: LiveState::Idle,
-            capture_enabled: false,
-            ..snapshot()
+        let seen = |live, capture| {
+            let snapshot = Snapshot { live, capture, ..snapshot() };
+            (labels.status_text(&snapshot), labels.capture_text(&snapshot).to_string(), snapshot.can_pause())
         };
-        assert_eq!(labels.status_text(&paused), "Capture paused");
-        assert_eq!(labels.capture_text(&paused), "Resume capture");
+        let is = |status: &str, item: &str, can: bool| (status.to_string(), item.to_string(), can);
+        assert_eq!(seen(LiveState::Idle, Capture::Off), is("Idle", "Resume capture", false));
+        assert_eq!(seen(LiveState::Idle, Capture::Paused), is("Capture paused", "Resume capture", true));
+        assert_eq!(seen(LiveState::Idle, Capture::Waiting), is("Idle", "Pause capture", true));
+        assert_eq!(seen(LiveState::Idle, Capture::Recording), is("Recording the screen", "Pause capture", true));
+        assert_eq!(seen(LiveState::Agents, Capture::Paused), is("Running agents", "Resume capture", true));
+        assert_eq!(seen(LiveState::Agents, Capture::Recording), is("Running agents · Recording the screen", "Pause capture", true));
+        assert_eq!(seen(LiveState::Recording, Capture::Recording), is("Recording · Recording the screen", "Pause capture", true));
         assert_eq!(labels.status_text(&Snapshot::unknown()), "Not connected");
-        assert_eq!(labels.status_text(&Snapshot { capture_enabled: true, ..paused.clone() }), "Idle");
-        let recording = Snapshot {
-            live: LiveState::Recording,
-            capture_enabled: true,
-            ..snapshot()
-        };
-        assert_eq!(labels.status_text(&recording), "Recording");
-        assert_eq!(labels.capture_text(&recording), "Pause capture");
-        let agents = Snapshot {
-            live: LiveState::Agents,
-            capture_enabled: true,
-            ..snapshot()
-        };
-        assert_eq!(labels.status_text(&agents), "Running agents");
+        assert!(!Snapshot::unknown().can_pause());
     }
 
     #[test]
@@ -1272,7 +1246,6 @@ mod tests {
         let off = snapshot();
         assert_eq!(labels.title(&off), None);
         assert_eq!(labels.incognito_text(&off), "Go incognito");
-        assert!(may_capture_once(&off));
         let on = Snapshot {
             incognito: true,
             ..off.clone()
@@ -1281,9 +1254,8 @@ mod tests {
         assert_eq!(labels.incognito_text(&on), "Leave incognito");
         assert_eq!(labels.status_text(&on), "Incognito");
         assert_eq!((face(&off), face(&on)), (Face::Idle, Face::Asleep));
-        assert!(!may_capture_once(&on));
         let paused = Snapshot {
-            capture_enabled: false,
+            capture: Capture::Paused,
             ..on.clone()
         };
         assert_eq!(labels.status_text(&paused), "Incognito");
@@ -1292,6 +1264,13 @@ mod tests {
             ..on
         };
         assert_eq!(labels.status_text(&agents), "Incognito · Running agents");
+        // Should the screen still be recorded, both are said.
+        let still = Snapshot {
+            capture: Capture::Recording,
+            ..paused
+        };
+        assert_eq!(labels.status_text(&still), "Incognito · Recording the screen");
+        assert_eq!(face(&still), Face::Watching);
     }
 
     #[test]
@@ -1425,6 +1404,7 @@ mod tests {
         let blank = TrayLabelInput {
             status_idle: "Idle".into(),
             status_recording: "Recording".into(),
+            status_capturing: "Recording the screen".into(),
             status_agents: "Running agents".into(),
             status_paused: " ".into(),
             status_offline: "Not connected".into(),
@@ -1445,29 +1425,33 @@ mod tests {
     #[test]
     fn scoped_snapshot_requires_complete_state() {
         let snapshot = snapshot_from_body(
-            r#"{"workspace":"key-1","recording":true,"agents":false,"captureEnabled":true,"incognito":true,"waiting":3}"#,
+            r#"{"workspace":"key-1","recording":true,"agents":false,"capture":"recording","incognito":true,"waiting":3}"#,
         )
         .unwrap();
         assert_eq!(snapshot.workspace.as_deref(), Some("key-1"));
-        assert!(snapshot.reachable && snapshot.capture_enabled);
+        assert!(snapshot.reachable && snapshot.capture == Capture::Recording);
         assert_eq!(snapshot.live, LiveState::Recording);
         assert!(snapshot.incognito);
         assert_eq!(snapshot.waiting, Some(3));
         let unknown = snapshot_from_body(
-            r#"{"workspace":"key-1","recording":false,"agents":false,"captureEnabled":true,"incognito":false}"#,
+            r#"{"workspace":"key-1","recording":false,"agents":false,"capture":"off","incognito":false}"#,
         )
         .unwrap();
         assert_eq!(unknown.waiting, None);
         // Never "not incognito" because an answer says nothing of it.
         assert!(snapshot_from_body(
-            r#"{"workspace":"key-1","recording":false,"agents":false,"captureEnabled":true}"#
+            r#"{"workspace":"key-1","recording":false,"agents":false,"capture":"recording"}"#
         )
         .is_none());
         assert!(snapshot_from_body(
-            r#"{"workspace":"../wrong","recording":false,"agents":false,"captureEnabled":true,"incognito":false}"#
+            r#"{"workspace":"../wrong","recording":false,"agents":false,"capture":"recording","incognito":false}"#
         )
         .is_none());
-        assert!(snapshot_from_body(r#"{"workspace":"key-1","captureEnabled":true}"#).is_none());
+        assert!(snapshot_from_body(r#"{"workspace":"key-1","capture":"recording","incognito":false}"#).is_none());
+        assert!(snapshot_from_body(
+            r#"{"workspace":"key-1","recording":false,"agents":false,"capture":"something","incognito":false}"#
+        )
+        .is_none());
     }
 
     #[test]
@@ -1493,25 +1477,33 @@ mod tests {
 
     #[test]
     fn the_mole_sleeps_only_when_nothing_runs_and_nothing_is_seen() {
-        let at = |live, capture_enabled, reachable| {
+        let at = |live, capture, reachable| {
             face(&Snapshot {
                 live,
-                capture_enabled,
+                capture,
                 reachable,
                 ..snapshot()
             })
         };
-        assert_eq!(at(LiveState::Idle, true, true), Face::Idle);
-        assert_eq!(at(LiveState::Idle, false, true), Face::Asleep);
+        assert_eq!(at(LiveState::Idle, Capture::Off, true), Face::Idle);
+        assert_eq!(at(LiveState::Idle, Capture::Waiting, true), Face::Idle);
+        assert_eq!(at(LiveState::Idle, Capture::Paused, true), Face::Asleep);
+        assert_eq!(at(LiveState::Idle, Capture::Off, false), Face::Asleep);
         assert_eq!(face(&Snapshot::unknown()), Face::Asleep);
         // A recording goes on while capture of the screen is paused.
-        assert_eq!(at(LiveState::Recording, false, true), Face::Recording);
-        assert_eq!(at(LiveState::Agents, false, true), Face::Agents);
+        assert_eq!(at(LiveState::Recording, Capture::Paused, true), Face::Recording);
+        assert_eq!(at(LiveState::Agents, Capture::Paused, true), Face::Agents);
+        // That the screen is recorded is seen whatever else works.
+        assert_eq!(at(LiveState::Idle, Capture::Recording, true), Face::Watching);
+        assert_eq!(at(LiveState::Agents, Capture::Recording, true), Face::Watching);
     }
 
     #[test]
     fn every_face_has_a_picture_of_its_own() {
-        let faces = [Face::Idle, Face::Recording, Face::Agents, Face::Asleep];
+        let mut faces = vec![Face::Idle, Face::Recording, Face::Agents, Face::Asleep];
+        if cfg!(target_os = "macos") {
+            faces.push(Face::Watching);
+        }
         for (index, face) in faces.iter().enumerate() {
             let icon = load_icon(*face).unwrap();
             let size = if cfg!(target_os = "macos") { 44 } else { 32 };
