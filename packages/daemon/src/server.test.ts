@@ -372,6 +372,34 @@ describe("server basics", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("ends a limit that was to last until tomorrow when the program says that there is room, and Auto asks it with the next message", async () => {
+    const bin=path.join(workspaceDir,"limit-ends-bin"); await mkdir(bin);
+    const asked=path.join(workspaceDir,"limit-ends-asked"), free=path.join(workspaceDir,"limit-ends-free");
+    await writeFile(path.join(bin,"claude"), `#!${process.execPath}
+const fs=require("node:fs"),args=process.argv.slice(2),say=(line)=>console.log(JSON.stringify(line));
+if(args[0]==="auth")process.exit(0);
+if(args.includes("--input-format"))require("node:readline").createInterface({input:process.stdin}).on("line",(line)=>say({type:"control_response",response:{subtype:"success",request_id:JSON.parse(line).request_id,response:{rate_limits:{five_hour:{utilization:2},seven_day:{utilization:9}}}}}));
+else{fs.appendFileSync(${JSON.stringify(asked)},"x");fs.readFileSync(0);
+if(fs.existsSync(${JSON.stringify(free)}))say({type:"result",is_error:false,result:"From Claude"});
+else{say({type:"rate_limit_event",rate_limit_info:{status:"rejected",rateLimitType:"seven_day",resetsAt:Math.floor(Date.now()/1000)+86400}});say({type:"result",is_error:true,result:"You've hit your weekly limit"});process.exitCode=1;}}`,{mode:0o755});
+    await writeFile(path.join(bin,"codex"), `#!${process.execPath}
+if(process.argv[2]!=="exec")process.exit(1);
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"From Codex"}}));console.log(JSON.stringify({type:"turn.completed"}));`,{mode:0o755});
+    vi.stubEnv("PATH",bin); vi.stubEnv("OLLAMA_HOST","127.0.0.1:1"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC","");
+    const {general:{onboardingCompleted},models:{routingMode,providerPriority}}=getSettings(ctx.db);
+    try {
+      await ok("PATCH","/api/settings",{general:{onboardingCompleted:true},models:{routingMode:"auto",providerPriority:["claude","codex"]}});
+      const say=async()=>(await ok("POST","/api/chat",{message:"What is new?",modelId:"auto"})).modelUsed;
+      expect([await say(),await say(),await readFile(asked,"utf8")]).toEqual(["codex","codex","x"]);
+      await writeFile(free,"");
+      expect(await say()).toBe("codex");
+      const reading=(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).find(({model}:{model:string})=>model==="claude");
+      expect(reading).toMatchObject({whole:true,readings:[{window:"five_hour",usedPct:2},{window:"seven_day",usedPct:9}]});
+      expect([await say(),await readFile(asked,"utf8")]).toEqual(["claude","xx"]);
+      expect((await ok("GET","/api/bootstrap")).limits).toMatchObject([{model:"claude",window:"five_hour",usedPct:2,reached:false,asked:true},{model:"claude",window:"seven_day",usedPct:9,reached:false,asked:true}]);
+    } finally { vi.unstubAllEnvs(); updateSettings(ctx.db,{general:{onboardingCompleted},models:{routingMode,providerPriority}}); }
+  });
+
   it("guards explicit subscription quota checks before launching a CLI", async () => {
     const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
     const started=path.join(workspaceDir,"quota-status-started");
@@ -383,16 +411,18 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
       expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
       expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
-      // Automatic startup is still protected, is unavailable before setup, and never invokes Claude.
+      // Automatic startup is still protected and is unavailable before setup.
       expect((await call("POST","/api/usage/subscription-quotas",{automatic:true})).status).toBe(403);
       expect((await call("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).status).toBe(409);
       expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
       await ok("PATCH","/api/settings",{general:{onboardingCompleted:true}});
-      expect(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).toEqual([]);
-      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
-      const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
-      expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
-      expect(await readFile(started,"utf8")).toBe("auth status");
+      const usage="-p --input-format stream-json --output-format stream-json --verbose --tools  --strict-mcp-config --setting-sources  --disable-slash-commands --no-session-persistence";
+      for(const body of [{automatic:true},{}]){
+        // This one knows nothing about its usage, so what is known from its answers stays.
+        expect(await ok("POST","/api/usage/subscription-quotas",body,ASKED)).toMatchObject([{model:"claude",signedIn:true,supported:false,failed:true,readings:[]}]);
+        expect(await readFile(started,"utf8")).toBe(`auth status${usage}`);
+        await rm(started);
+      }
     } finally { vi.unstubAllEnvs(); }
   });
 

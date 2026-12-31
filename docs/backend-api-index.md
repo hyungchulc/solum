@@ -155,7 +155,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
 | POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
 | POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
-| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
+| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes of Claude Code, Codex, Grok, Antigravity and Cursor) and lets a whole reading with room end a limit; `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
@@ -584,9 +584,9 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
-| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, and as `made` what agents have added in the last day, with their receipts |
+| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, as `expired` the newest that nobody answered in time (`moreExpired` counts the others), and as `made` what agents have added in the last day, with their receipts |
 | POST | `/api/agent-asks/:id` | yes | write | — | — | Answers an agent's change question |
-| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask |
+| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask that is unclear, or one that nobody answered in time. The same call is a new question then; it allows nothing |
 | GET | `/api/sent` | — | read | — | — | "What leaves your computer" log (`before`, `limit` ≤ 200) |
 | GET | `/api/sent/export` | — | read | ⚠ sent text | — | Exports the sent log (`format=json\|csv`), including kept text |
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
