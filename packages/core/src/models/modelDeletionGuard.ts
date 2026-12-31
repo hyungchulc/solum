@@ -35,7 +35,7 @@ const KINDS: readonly ModelReferenceKind[] = [
 ];
 const CHOOSING = new Set(["auto", "quota", "auto_quota"]);
 const RELEVANT_SETTINGS = new Set([
-  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel", "scheduler.briefModel",
+  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel", "scheduler.briefModel", "scheduler.questionModel",
 ]);
 const TASK_LOCATIONS = ["main", "main.fallback", "worker", "worker.fallback"] as const;
 type TaskLocation = typeof TASK_LOCATIONS[number];
@@ -199,6 +199,8 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
   const embedding = settings.memory.embeddingModel;
   if (typeof embedding === "string" && embedding && sameModel(embedding, target)) add("settings", "memory.embeddingModel");
 
+  if (matches(settings.scheduler.questionModel, target)) add("settings", "scheduler.questionModel");
+
   // Shared Home draft and live turn. Its conversation row follows this selector, not the other way around.
   let sharedHomeConversation: string | null = null;
   if (tableExists(db.sqlite, "home_conversation")) {
@@ -224,6 +226,14 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
         }
       }
     } catch { unread.add("home_conversation"); }
+  }
+
+  // What was sent during an answer and goes out by itself. A held one asks the user first.
+  if (tableExists(db.sqlite, "home_next")) {
+    try {
+      const count = (db.sqlite.prepare("SELECT chosen FROM home_next WHERE state = 'waiting'").all() as Row[]).filter(({ chosen }) => typeof chosen === "string" && matches(chosen, target)).length;
+      if (count) add("home_conversation", "next_message", count);
+    } catch { unread.add("home_next.chosen"); }
   }
 
   // Any ordinary chat whose next message would go to the selected model. Historical turn text is never read.

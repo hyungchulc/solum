@@ -13,6 +13,7 @@ import { changesBetween, ForestUndo, snapshot } from "../memory/forestCopy.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
+import { likeHome, searchFor } from "../models/likeHome.testProgram.js";
 import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
@@ -36,6 +37,7 @@ async function open() {
   hub = new MemoryHub(workspace);
   await engine.init();
   await hub.init();
+  engine.askLikeHome = likeHome(db, hub);
 }
 
 beforeEach(async () => {
@@ -44,6 +46,7 @@ beforeEach(async () => {
   mkdirSync(bin);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   await open();
+  await searchFor(db, hub, "01-xltm/index.md", "enduring workspace principles");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -304,11 +307,11 @@ describe("a run", () => {
   });
 
   it("proposes nothing in a memory that was switched to meanwhile", async () => {
-    save([step("collect_notes"), step("retrieval_eval"), step("propose_highlights")]);
+    save([step("collect_notes"), step("retrieval_eval", { onFailure: "continue" }), step("propose_highlights")]);
     const search = hub.search.bind(hub);
     vi.spyOn(hub, "search").mockImplementation(async (...args) => { await hub.switchSystem("llm-wiki"); return search(...args); });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "error", summary: expect.stringContaining("nothing was proposed there") });
+    expect(ran).toMatchObject({ status: "error", summary: expect.stringMatching(/its search was not measured\.\n.*nothing was proposed there/) });
     expect([await hub.listProposals(), await hub.getAdapter("memory-forest").listProposals()]).toEqual([[], []]);
   });
 
@@ -403,6 +406,8 @@ const python = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "co
 
 describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
   let root: string;
+  // A day before the last good run counts as looked at then, so a new page of the daily record has to be one of today.
+  const today = () => new Date().toISOString().slice(0, 10);
   const act = (script: string) => writeFileSync(join(bin, "act"), script);
   const info = () => new ForestAgent(db).info()!;
   const filing = (more: Partial<PipelineStep> = {}) => step("forest_filing", { pass: { modelId: "claude", yes: yesTo(info(), "filing", "claude") }, ...more });
@@ -440,7 +445,7 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "ok", modelId: "claude", log: "Filed.", pages: [{ path: "03 mtm/board.md" }, { path: "04 stm/kiln.md", change: "changed", diff: "@ 1\n-Blue.\n+Red." }] });
     expect(view().last.forest_filing).not.toHaveProperty("pages");
 
-    act('await write("04 stm/kiln.md", "BROKEN"); end("Filed.");'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
+    act('await write("04 stm/kiln.md", "BROKEN"); end("Filed.");'); writeFileSync(join(root, `05 daily/${today()}.md`), "x\n");
     const failed = await run();
     expect(failed).toMatchObject({ status: "error", summary: expect.stringContaining("made something in the forest worse") });
     expect(engine.runDetail(NIGHTLY, failed.id)!.steps[0]).toMatchObject({ state: "error", problem: { params: { count: 1 } }, log: expect.stringContaining("wikilink_not_up  04 stm/kiln.md") });
@@ -499,7 +504,7 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     expect([left, kept.map(({ file }) => readFileSync(file, "utf8")), readFileSync(join(root, "04 stm/kiln.md"), "utf8")]).toEqual([["04 stm/kiln.md"], ["Blue.\n"], "Red, and mine.\n"]);
     expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "interrupted", summary: expect.stringContaining("Somebody else has changed some of them since: 1. Those stayed"), log: `04 stm/kiln.md\n04 stm/kiln.md: ${kept[0]!.file}` });
 
-    act('fs.writeFileSync(dir + "/began", ""); setInterval(() => {}, 1000);'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
+    act('fs.writeFileSync(dir + "/began", ""); setInterval(() => {}, 1000);'); writeFileSync(join(root, `05 daily/${today()}.md`), "x\n");
     const running = run();
     await vi.waitFor(() => expect(existsSync(join(bin, "began"))).toBe(true), { timeout: 10_000 });
     engine.stopRun(NIGHTLY);
