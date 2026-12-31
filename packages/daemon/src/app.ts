@@ -18,7 +18,7 @@ import {
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -109,7 +109,7 @@ import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery, seeStop }
 import { VERSION } from "./version.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { keepFilesTidy } from "./tidyFiles.js";
-import { finishedActivity, liveActivity } from "./activity.js";
+import { chatsNow, finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { WaitingNotices } from "./waitingNotices.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
@@ -467,6 +467,7 @@ export async function createSolumContext(
     scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
     scheduler.reachFor(ownJobReach(ctx));
+    scheduler.chatsFrom(() => chatsNow(ctx));
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     ctx.deviceServer.chat = new DeviceChat(ctx, homeHands(ctx));
     ctx.spokenNotes = new SpokenNotes(ctx, devices.files);
@@ -2348,7 +2349,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       if(run.state!=="admitted"||!run.plan)throw new HttpError(409,"Task proposal is no longer current.");
       const title=ctx.db.getRecord(run.recordId)?.title;
       if(!title)throw new HttpError(409,"Task proposal record is unavailable.");
-      const reply=TASK_PROPOSED[languageOf(ctx)];
+      const reply=TASK_PROPOSED[appLanguage(ctx.db)];
       const receipt={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted" as const,start:"not_started" as const};
       const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
@@ -2441,16 +2442,23 @@ function changeEvalCase({ ctx, params, body }: RouteCall) {
   }), "Case") };
 }
 
-const CHAT_NOTICES = {
+const CHAT_NOTICES: Record<Language, { failed: string; notes: string; none: string }> = {
   en: { failed: "I could not answer this. Solum says why under Connections.", notes: "From your workspace", none: "I found no note that fits this question. Try the name of a project or a tag." },
   ko: { failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요.", notes: "작업 공간에서 찾은 내용이에요.", none: "이 질문에 맞는 메모를 찾지 못했어요. 프로젝트 이름이나 태그로 물어보세요." },
   ja: { failed: "お答えできませんでした。理由は Solum の「接続」画面にあります。", notes: "ワークスペースで見つかった内容です。", none: "その質問に合うノートは見つかりませんでした。プロジェクトの名前やタグで試してください。" },
+  "zh-Hans": { failed: "这个我无法回答。原因在 Solum 的“连接”里。", notes: "来自你的工作区", none: "没有找到与这个问题相符的笔记。请试试项目名称或标签。" },
+  "zh-Hant": { failed: "這個我無法回答。原因在 Solum 的「連線」裡。", notes: "來自你的工作區", none: "沒有找到與這個問題相符的筆記。請試試專案名稱或標籤。" },
+  es: { failed: "No he podido responder a esto. Solum dice por qué en «Conexiones».", notes: "De tu espacio de trabajo", none: "No he encontrado ninguna nota para esta pregunta. Prueba con el nombre de un proyecto o una etiqueta." },
+  "pt-BR": { failed: "Não consegui responder a isto. O Solum diz por quê em “Conexões”.", notes: "Do seu espaço de trabalho", none: "Não encontrei nenhuma nota para esta pergunta. Tente o nome de um projeto ou uma etiqueta." },
+  fr: { failed: "Je n’ai pas pu répondre à cela. Solum dit pourquoi dans « Connexions ».", notes: "Depuis ton espace de travail", none: "Je n’ai trouvé aucune note pour cette question. Essaie le nom d’un projet ou une étiquette." },
+  de: { failed: "Darauf konnte ich nicht antworten. Warum, sagt Solum unter „Verbindungen“.", notes: "Aus deinem Arbeitsbereich", none: "Zu dieser Frage habe ich keine Notiz gefunden. Versuch es mit dem Namen eines Projekts oder einem Tag." },
+  sv: { failed: "Jag kunde inte svara på detta. Solum säger varför under Anslutningar.", notes: "Från din arbetsyta", none: "Jag hittade ingen anteckning som passar den här frågan. Prova namnet på ett projekt eller en etikett." },
 };
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
 async function answerMessage(ctx: SolumContext, message: AskedInChat, signal: AbortSignal): ReturnType<AnswerMessage> {
   // Nobody wrote anything whose language could be followed, so it is the one of the app.
-  if (!message.text) return { reply: ONLY_TEXT_HERE[languageOf(ctx)] };
+  if (!message.text) return { reply: ONLY_TEXT_HERE[appLanguage(ctx.db)] };
   const id = ctx.live.begin({ kind: "channel", agent: "Solum", task: message.text, status: "running" });
   try {
     const result = await answerChannel(ctx, message, signal);
@@ -2462,15 +2470,9 @@ async function answerMessage(ctx: SolumContext, message: AskedInChat, signal: Ab
   }
 }
 
-/** The one that the user chose, or that of the system when Solum has it. */
-function languageOf({ db }: SolumContext): Language {
-  const { language } = getSettings(db).general;
-  return language === "system" ? languageFor(new Intl.DateTimeFormat().resolvedOptions().locale) ?? "en" : language;
-}
-
 async function answerChannel(ctx: SolumContext, { text, lines, attachments, earlier, records, now }: AskedInChat, signal: AbortSignal): ReturnType<AnswerMessage> {
   await ctx.followSettings();
-  const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
+  const notices = CHAT_NOTICES[languageOfMessage(text, appLanguage(ctx.db))];
   try {
     // What a model here has said may not go to one elsewhere because the user has changed the model since.
     const chosen = chosenNow(ctx.db), here = await answersHere(ctx.db, chosen), readOnly = records && recordsMayLeave(ctx.db);
@@ -4494,7 +4496,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
   if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
-  if(managed&&!ctx.recoveryOnly)ctx.taskLifecycle??=new TaskLifecycle(ctx.db);
+  if(managed&&!ctx.recoveryOnly)ctx.taskLifecycle??=new TaskLifecycle(ctx.db,undefined,{chats:()=>chatsNow(ctx)});
   server.on("request", (req, res) => {
     if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx, !!managed, !!managed).catch((reason: unknown) => {

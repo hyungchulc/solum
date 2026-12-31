@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS scheduler_open_runs (
   run_id TEXT NOT NULL,
   started_at TEXT NOT NULL,
   -- It came with a backup that was made while it went on.
-  restored INTEGER NOT NULL DEFAULT 0
+  restored INTEGER NOT NULL DEFAULT 0,
+  -- Since when something in it takes so long that it may hang.
+  long_at TEXT
 );
 CREATE TABLE IF NOT EXISTS scheduler_run_steps (
   run_id TEXT NOT NULL,
@@ -127,10 +129,13 @@ function toStepRun(row: Row): StepRun {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export class Pipelines {
+  /** The models that answer the user in a chat now. The daemon knows them. */
+  chats: () => readonly string[] = () => [];
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
     addColumn(db, "scheduler_run_steps", "pages", "TEXT");
     addColumn(db, "scheduler_run_steps", "waits_for", "TEXT");
+    addColumn(db, "scheduler_open_runs", "long_at", "TEXT");
   }
 
   /** Writes the default down, so that it stays what it is now when a later version has another one. */
@@ -206,13 +211,13 @@ export class Pipelines {
   private rows(runId: string): Row[] { return this.db.sqlite.prepare("SELECT * FROM scheduler_run_steps WHERE run_id = ? ORDER BY position").all(runId); }
 
   /** What may begin now in this run, and why the others wait. */
-  plan(runId: string, rows = this.rows(runId)) {
-    return planSteps(this.db, rows.map((row): PlannedStep => ({ step: JSON.parse(row.step as string) as PipelineStep, state: row.state as StepState, waitsFor: row.waits_for === null ? [] : JSON.parse(row.waits_for as string) as number[] })));
+  plan(runId: string, /** One that the user has started leaves no place to a chat, which can be waiting for this very run. */ leavesPlaces = true, rows = this.rows(runId)) {
+    return planSteps(this.db, rows.map((row): PlannedStep => ({ step: JSON.parse(row.step as string) as PipelineStep, state: row.state as StepState, waitsFor: row.waits_for === null ? [] : JSON.parse(row.waits_for as string) as number[] })), { runId, ...(leavesPlaces && { chats: this.chats() }) });
   }
 
   /** With the logs. */
   stepsOf(runId: string): RunDetail["steps"] {
-    const rows = this.rows(runId), waits = rows.some(({ state }) => state === "waiting") ? this.plan(runId, rows).waits : undefined;
+    const rows = this.rows(runId), waits = rows.some(({ state }) => state === "waiting") ? this.plan(runId, true, rows).waits : undefined;
     return rows.map((row, index) => {
       const { prompt } = JSON.parse(row.step as string) as PipelineStep, wait = waits?.get(index);
       return { ...toStepRun(row), ...(wait && { waits: wait }), ...(row.log !== null && { log: row.log as string }), ...(prompt && { prompt }), ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as PageChange[] }) };

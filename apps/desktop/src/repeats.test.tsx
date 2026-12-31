@@ -39,6 +39,24 @@ it('shows the next three dates before a new task that repeats is saved',async()=
   expect(create.mock.calls[0]![0]).toMatchObject({type:'task',dueAt:'2030-01-05',repeat:{rule:'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR;COUNT=3'}})
 })
 
+it('keeps the chosen days while a date is typed, which gives another date with each key',()=>{
+  form()
+  const days=()=>['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].filter(day=>screen.getByLabelText<HTMLInputElement>(day).checked)
+  pick('Due date','2030-01-07');pick('Repeats','week')
+  for(const day of ['Wed','Fri']) fireEvent.click(screen.getByLabelText(day))
+  // The 21st, a Monday: "2", which is a Wednesday, and then "1".
+  pick('Due date','2030-01-02');pick('Due date','2030-01-21')
+  expect(days()).toEqual(['Mon','Wed','Fri'])
+  // Taken away first, and then written.
+  pick('Due date','');pick('Due date','2030-01-15')
+  expect(days()).toEqual(['Tue','Wed','Fri'])
+  cleanup();form()
+  pick('Due date','2030-01-31');pick('Repeats','month');pick('Which day','last')
+  pick('Due date','2030-02-28')
+  pick('Due date','2030-03-02');pick('Due date','2030-03-31')
+  expect(screen.getByLabelText<HTMLSelectElement>('Which day').value).toBe('last')
+})
+
 it('offers the day, the last day and the weekday of a month, and to count from when it was done',()=>{
   form()
   pick('Due date','2030-01-31');pick('Repeats','month')

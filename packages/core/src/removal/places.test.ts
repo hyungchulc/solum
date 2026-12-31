@@ -658,8 +658,13 @@ describe("what this list goes by", () => {
     const quickSource = readFileSync(quick,"utf8");
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
+    // The language of the Mac: one fixed program that only reads a setting.
+    const language = native.find((path) => basename(path) === "mac_language.rs")!;
+    const languageSource = readFileSync(language, "utf8");
+    expect([...languageSource.matchAll(/\bprocess::\w+|Command::new\([^)]*\)/g)].map(([name]) => name)).toEqual(["process::Command", 'Command::new("/usr/bin/defaults")']);
+    expect(languageSource).toContain('.args(["read", "-g", "AppleLanguages"])');
     expect(native.filter((path) => {
-      if(path===quick)return false;
+      if(path===quick||path===language)return false;
       const source = readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
