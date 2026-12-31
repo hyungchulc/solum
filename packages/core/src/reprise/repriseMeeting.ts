@@ -11,6 +11,7 @@ const PARTS = {
   "pt-BR": { decisions: "Decisões", actionItems: "A fazer", keyPoints: "Pontos principais" },
   fr: { decisions: "Décisions", actionItems: "À faire", keyPoints: "Points principaux" },
   de: { decisions: "Entscheidungen", actionItems: "Zu erledigen", keyPoints: "Wichtigste Punkte" },
+  sv: { decisions: "Beslut", actionItems: "Att göra", keyPoints: "Huvudpunkter" },
 } as const satisfies Record<Language, object>;
 
 function parsed(json: string | undefined): unknown {

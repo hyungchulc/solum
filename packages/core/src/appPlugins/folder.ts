@@ -3,7 +3,7 @@ import { opendir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { told } from "../texts.js";
 import { openPlain, READ_NOW } from "../openPlain.js";
-import { PLUGIN_API_VERSION, PLUGIN_LIMITS, PLUGIN_PERMISSIONS, type PluginContribution, type PluginJob, type PluginManifest, type PluginPermission } from "./sdk.js";
+import { PLUGIN_API_VERSION, PLUGIN_LIMITS, PLUGIN_PERMISSIONS, type PluginConnector, type PluginContribution, type PluginExporter, type PluginImporter, type PluginJob, type PluginManifest, type PluginPermission } from "./sdk.js";
 
 export const PLUGIN_MANIFEST = "solum-plugin.json";
 
@@ -17,7 +17,7 @@ export interface PluginCopy {
   files: Map<string, Buffer>;
 }
 
-export type CheckedManifest = Omit<Required<PluginManifest>, "contributes"> & { contributes: { commands: PluginContribution[]; panels: PluginContribution[]; jobs: PluginJob[] } };
+export type CheckedManifest = Omit<Required<PluginManifest>, "contributes"> & { contributes: Required<NonNullable<PluginManifest["contributes"]>> };
 
 const MB = 1024 * 1024;
 
@@ -80,6 +80,12 @@ const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Also what turns the direction of the text around, because the user decides by what these say. */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ENDING = /^\.[a-z0-9]{1,10}$/;
+/** A name with a dot and no number at its end, so no address and nothing in a local network that has only one word. */
+const HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+/** What needs a version and a permission of its own. Neither goes without the other, so that the user is asked for exactly what is there. */
+const POINTS = [["jobs", "jobs.run", 2], ["importers", "files.import", 4], ["exporters", "records.export", 4], ["connectors", "connectors.search", 4]] as const;
+const KINDS = ["commands", "panels", "jobs", "importers", "exporters", "connectors"] as const;
 const FIELDS = ["apiVersion", "id", "name", "version", "description", "entry", "permissions", "contributes"];
 
 export function checkManifest(raw: unknown, files: ReadonlyMap<string, unknown>): CheckedManifest {
@@ -114,10 +120,10 @@ export function checkManifest(raw: unknown, files: ReadonlyMap<string, unknown>)
     if (!PLUGIN_PERMISSIONS.includes(name as PluginPermission)) throw wrong(`there is no permission "${typeof name === "string" ? name.slice(0, 40) : "?"}".`);
     return name as PluginPermission;
   });
-  const contributes = object(manifest.contributes ?? {}, '"contributes"', ["commands", "panels", "jobs"]);
-  const things = (kind: "commands" | "panels" | "jobs", more: string[] = []) => {
+  const contributes = object(manifest.contributes ?? {}, '"contributes"', [...KINDS]);
+  const things = (kind: typeof KINDS[number], more: string[] = []) => {
     // One run after the other holds up the jobs of Solum itself, so there are fewer of these.
-    const all = list(contributes[kind], kind, kind === "jobs" ? 5 : 20).map((item) => {
+    const all = list(contributes[kind], kind, kind === "commands" || kind === "panels" ? 20 : 5).map((item) => {
       const given = object(item, `an entry of "${kind}"`, ["id", "title", ...more]);
       return { ...given, id: id(given.id, `an id in "${kind}"`), title: line(given.title, "title", 60) } as PluginContribution & Record<string, unknown>;
     });
@@ -129,12 +135,28 @@ export function checkManifest(raw: unknown, files: ReadonlyMap<string, unknown>)
     if (every === "day" && typeof at === "string" && TIME.test(at)) return { ...job, every, at };
     throw wrong('a job has "every": "hour", or "every": "day" with "at" and a time such as "07:30".');
   });
-  // A Solum that knows only version 1 would refuse them with less clear words.
-  if ((version as number) < 2 && (jobs.length || permissions.includes("jobs.run"))) throw wrong('jobs need "apiVersion": 2.');
-  if (!!jobs.length !== permissions.includes("jobs.run")) throw wrong('"jobs" and the permission "jobs.run" go together.');
+  const matching = (value: unknown, what: string, longest: number, fits: RegExp, like: string) => {
+    const all = list(value, what, longest);
+    if (!all.length || !all.every((one) => typeof one === "string" && fits.test(one))) throw wrong(`"${what}" must have from 1 to ${longest} such as "${like}".`);
+    return [...new Set(all as string[])];
+  };
+  const contributed = {
+    commands: things("commands"), panels: things("panels"), jobs,
+    importers: things("importers", ["files"]).map(({ files, ...one }): PluginImporter => ({ ...one, files: matching(files, "files", 10, ENDING, ".csv") })),
+    exporters: things("exporters", ["file"]).map(({ file, ...one }): PluginExporter => {
+      if (typeof file !== "string" || !ENDING.test(file)) throw wrong('an exporter has "file" with the ending of its file, such as ".csv".');
+      return { ...one, file };
+    }),
+    connectors: things("connectors", ["hosts"]).map(({ hosts, ...one }): PluginConnector => ({ ...one, hosts: matching(hosts, "hosts", 5, HOST, "api.example.org") })),
+  };
+  for (const [kind, permission, since] of POINTS) {
+    // A Solum that knows only an earlier version would refuse them with less clear words.
+    if ((version as number) < since && (contributed[kind].length || permissions.includes(permission))) throw wrong(`${kind} need "apiVersion": ${since}.`);
+    if (!!contributed[kind].length !== permissions.includes(permission)) throw wrong(`"${kind}" and the permission "${permission}" go together.`);
+  }
   return {
     apiVersion: version as number, id: id(manifest.id, '"id"'), name: line(manifest.name, "name", 60), version: line(manifest.version, "version", 40),
     description: manifest.description === undefined ? "" : line(manifest.description, "description", 300),
-    entry, permissions: [...new Set(permissions)], contributes: { commands: things("commands"), panels: things("panels"), jobs },
+    entry, permissions: [...new Set(permissions)], contributes: contributed,
   };
 }

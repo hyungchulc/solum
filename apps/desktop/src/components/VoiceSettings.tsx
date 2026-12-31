@@ -40,7 +40,7 @@ export function MicrophoneTest() {
 /** What a voice says to be chosen by. */
 const SAMPLE: Record<Language, string> = {
   en: 'This is how I sound.', ko: '제 목소리는 이렇습니다.', ja: '私の声はこのように聞こえます。', 'zh-Hans': '我的声音听起来是这样的。', 'zh-Hant': '我的聲音聽起來是這樣的。',
-  es: 'Así suena mi voz.', 'pt-BR': 'É assim que eu falo.', fr: 'Voici à quoi ressemble ma voix.', de: 'So klingt meine Stimme.',
+  es: 'Así suena mi voz.', 'pt-BR': 'É assim que eu falo.', fr: 'Voici à quoi ressemble ma voix.', de: 'So klingt meine Stimme.', sv: 'Så här låter min röst.',
 }
 
 /** Whether there is a voice for answers in the language that is spoken, and how it sounds. */

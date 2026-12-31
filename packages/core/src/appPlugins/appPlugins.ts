@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { hasExcludedWords } from "../captions/withheld.js";
+import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { RecordSearch } from "../db/recordSearch.js";
-import { isIncognito } from "../incognito/session.js";
+import { assertNotIncognito, isIncognito } from "../incognito/session.js";
+import { mayAnswerFrom } from "../models/chatRecords.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { PermissionStore } from "../security/permissions.js";
 import type { SchedulerEngine } from "../scheduler/scheduler.js";
@@ -13,8 +16,9 @@ import { findGaps as tryOut, type FindGaps } from "./enforcement.js";
 import { readPlugin, type CheckedManifest, type PluginCopy } from "./folder.js";
 import { jobSchedule, PLUGIN_JOB, pluginJobId } from "./jobs.js";
 import { StaleAppPluginError, toNote, type AppPluginNote } from "./note.js";
+import { checkExport, checkFound, checkImport, checkRead, checkRecord, fetchPage as reachPage, isAt, isTime, type CheckedImport, type FetchPage } from "./points.js";
 import { AppPluginError, PluginProcess, PluginRefused } from "./process.js";
-import { PLUGIN_LIMITS, type PluginGap, type PluginJson, type PluginOutcome, type PluginPermission, type PluginRecordHit, type PluginRecordMade, type PluginRecordType, type PluginView } from "./sdk.js";
+import { PLUGIN_LIMITS, type PluginExportRecord, type PluginGap, type PluginJson, type PluginOutcome, type PluginPermission, type PluginQuestion, type PluginRead, type PluginRecordHit, type PluginRecordMade, type PluginRecordType, type PluginView } from "./sdk.js";
 import { checkAction, checkOutcome, checkView, PluginShapeError } from "./view.js";
 
 export { StaleAppPluginError, type AppPluginNote } from "./note.js";
@@ -32,7 +36,9 @@ CREATE TABLE IF NOT EXISTS app_plugins (
   -- Why it is off or was stopped, as JSON.
   note TEXT,
   -- What else the yes was for, as JSON. Null for one from before this was kept.
-  terms TEXT
+  terms TEXT,
+  -- The last import with it that nobody has taken back, as JSON.
+  imported TEXT
 );
 CREATE TABLE IF NOT EXISTS app_plugin_storage (
   plugin_id TEXT NOT NULL REFERENCES app_plugins(id) ON DELETE CASCADE,
@@ -52,7 +58,27 @@ export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "d
   /** Its jobs as the scheduler has them. `on` is the switch of each one there, whatever the plugin itself may do. */
   jobs: (Pick<SchedulerJob, "schedule" | "lastRunAt" | "lastStatus" | "lastSummary" | "lastProblems"> & { id: string; title: string; on: boolean })[];
   note?: AppPluginNote;
+  /** The last import with it, which can be taken back as one. */
+  imported?: Omit<LastImport, "receipt">;
 };
+
+interface LastImport { receipt: string; at: string; file: string; count: number }
+
+/** What an import would do. Nothing is written yet. */
+export interface PluginImportPreview {
+  /** Goes back with the yes, which is for exactly these records. */
+  receipt: string;
+  file: string;
+  /** Those that are here from an earlier import, and those that the user has deleted since, stay as they are. */
+  counts: Record<ImportState, number>;
+  /** The first of them, and of what the plugin has left out. */
+  records: { type: "task" | "note"; title: string; done: boolean; dueAt?: string; state: ImportState }[];
+  leftOut: CheckedImport["leftOut"];
+  left: number;
+}
+type ImportState = "new" | "known" | "trash";
+
+export type PluginConnectorHits = ReturnType<typeof checkFound> & { /** Found, and not shown because of what the user excludes. */ keptBack: number };
 
 export type AppPluginPreview = CheckedManifest & {
   dir: string;
@@ -71,21 +97,47 @@ const SAID = 500;
 /** What one is called in the list of what the user has allowed. */
 export const appPluginPermission = (id: string) => `app-plugin:${id}`;
 const FOUND: readonly PluginRecordType[] = ["task", "note", "event", "project", "artifact"];
-const DAY = /^\d{4}-\d\d-\d\d$/, MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?Z$/;
+const MB = 1024 * 1024;
+/** How much of an import is shown. */
+const SHOWN = 200;
+/** Who has put the records of an import that was taken back into the trash. The next import of the same file makes them again. */
+export const IMPORT_UNDO = "import-undo";
+
+interface Running {
+  digest: string;
+  process: PluginProcess;
+  /** What it is asked for at this moment that may write nothing, each with the servers that Solum fetches from for it. */
+  asked: Set<{ hosts: readonly string[] }>;
+  over: AbortController;
+}
+
+/** What a request to a plugin is for, beside a command or a panel that the user has opened. */
+interface Purpose {
+  /** Not the user wants it now, but one of its jobs. It ends with `over`. */
+  job?: { id: string; over: AbortSignal };
+  needs?: PluginPermission;
+  /** It only gives something back, and makes no record itself. */
+  asks?: { hosts: readonly string[] };
+  /** Bytes of the answer. */
+  most?: number;
+}
 
 /** The app plugins of a workspace. Only the user can add one or switch it on, and each runs only while the user wants something from it, or while one of its jobs is due that the user lets it do. */
 export class AppPlugins {
-  private readonly running = new Map<string, { digest: string; process: PluginProcess }>();
+  private readonly running = new Map<string, Running>();
   /** How often the user has decided about each one. A later word wins over one that is still being carried out. */
   private readonly words = new Map<string, number>();
   /** What the user has been shown and not said yes to, one for each plugin. Only in memory, so a restart or another workspace ends it. */
   private readonly looks = new Map<string, Pick<AppPluginPreview, "look" | "dir" | "digest" | "gaps"> & { until: number }>();
+  /** The import that the user looks at. Only the last one, and only in memory. */
+  private held?: CheckedImport & { receipt: string; plugin: string; digest: string; file: string; until: number };
   private closed = false;
 
   /** Without a scheduler, no job of a plugin ever runs. `ready` says whether Setup is done: until then, and when it is open again, none runs. */
-  constructor(private readonly db: OneDb, private readonly scheduler?: SchedulerEngine, private readonly ready: () => boolean = () => true, private readonly findGaps: FindGaps = tryOut) {
+  constructor(private readonly db: OneDb, private readonly scheduler?: SchedulerEngine, private readonly ready: () => boolean = () => true, private readonly findGaps: FindGaps = tryOut, private readonly fetchPage: FetchPage = reachPage) {
     db.sqlite.exec(TABLES);
     addColumn(db, "app_plugins", "terms", "TEXT");
+    addColumn(db, "app_plugins", "imported", "TEXT");
     scheduler?.runPluginJobs((plugin, job, signal) => this.runJob(plugin, job, signal));
   }
 
@@ -167,6 +219,7 @@ export class AppPlugins {
       return this.get(id);
     });
     if (info && name === "jobs.run" && !allowed) this.scheduler?.stopPluginJobs(id);
+    if (name === "files.import" && !allowed && this.held?.plugin === id) this.held = undefined;
     return info;
   }
 
@@ -198,6 +251,116 @@ export class AppPlugins {
     return this.use(id, "panel.action", { id: panel, action: given }, checkView);
   }
 
+  /** Gives a file that the user has picked to an importer, and shows what it makes of it. Null when there is no such importer. */
+  async previewImport(id: string, importer: string, file: { name: string; bytes: Uint8Array }): Promise<PluginImportPreview | null> {
+    const manifest = this.row(id)?.manifest, one = manifest?.contributes.importers.find((item) => item.id === importer);
+    if (!manifest || !one) return null;
+    // Only the name, also when an app sends a whole path.
+    const name = file.name.split(/[\\/]/).at(-1)!.slice(0, 300);
+    if (!one.files.some((ending) => name.toLowerCase().endsWith(ending))) throw told(TypeError, "{name} reads only files that end in {endings}.", { name: one.title, endings: one.files.join(", ") });
+    if (file.bytes.byteLength > PLUGIN_LIMITS.fileBytes) throw told(TypeError, "This file is too large for a plugin. It can have {size} MB.", { size: PLUGIN_LIMITS.fileBytes / MB });
+    this.held = undefined;
+    const given = { name, base64: Buffer.from(file.bytes).toString("base64") };
+    const found = await this.use(id, "file.import", { id: importer, file: given }, checkImport, { needs: "files.import", asks: { hosts: [] }, most: PLUGIN_LIMITS.fileMessageBytes });
+    const { digest } = this.row(id) ?? {}, receipt = randomUUID(), before = this.importedBefore(id), counts = { new: 0, known: 0, trash: 0 };
+    if (!digest) throw told(AppPluginError, "This plugin is off.");
+    const records = found.records.map(({ id: key, type, title, done, dueAt }) => ({ type, title, done, ...(dueAt && { dueAt }), state: before.get(key) ?? "new" as const }));
+    for (const { state } of records) counts[state]++;
+    this.held = { ...found, receipt, plugin: id, digest, file: name, until: performance.now() + PLUGIN_LIMITS.lookMs };
+    return { receipt, file: name, counts, records: records.slice(0, SHOWN), leftOut: found.leftOut.slice(0, SHOWN), left: found.leftOut.length };
+  }
+
+  /** The yes of the user to what `previewImport` has shown. Solum writes that, and the plugin is not asked again. All of it, or nothing. */
+  writeImport(id: string, receipt: string): AppPluginInfo {
+    this.mayStart();
+    const held = this.held, row = this.row(id);
+    if (!held || held.receipt !== receipt || held.plugin !== id || held.until < performance.now() || !row?.enabled || row.digest !== held.digest || !row.granted.includes("files.import")) {
+      throw told(StaleAppPluginError, "What you looked at does not count any more, so nothing was imported. Choose the file again.");
+    }
+    this.db.transaction(() => {
+      assertNotIncognito(this.db);
+      // Something can have come in since, such as from another device, so nothing is made twice.
+      const before = this.importedBefore(id), made = held.records.filter((record) => !before.has(record.id)), receipts = new ChangeReceipts(this.db);
+      // The newest is above in the app, so the first one is written last.
+      for (const { id: key, done, ...record } of made.toReversed()) {
+        const { id: recordId } = this.db.createRecord({ ...record, ...(done && { status: "done" }), provenance: "tool_output", properties: { plugin: id, pluginKey: key, pluginFile: held.file } });
+        receipts.created(recordId, `plugin:${id}`, { by: "plugin", name: row.manifest.name }, receipt);
+      }
+      if (!made.length) return;
+      this.db.sqlite.prepare("UPDATE app_plugins SET imported = ? WHERE id = ?").run(JSON.stringify({ receipt, at: new Date().toISOString(), file: held.file, count: made.length } satisfies LastImport), id);
+      this.audit(id, "create_record", `${made.length} records from a file`, true, "Allowed by the permissions that the user gave this plugin.");
+    });
+    this.held = undefined;
+    return this.get(id)!;
+  }
+
+  /** Takes the last import back as one. A record that was changed or used since stays, and so does one that is in the trash already. Null when there is none. */
+  undoImport(id: string): { undone: number; kept: number } | null {
+    return this.db.transaction(() => {
+      const last = this.row(id)?.imported;
+      if (!last) return null;
+      const receipts = new ChangeReceipts(this.db), made = this.db.sqlite.prepare("SELECT record_id AS id FROM record_changes WHERE actor = ? AND action = 'create' AND json_extract(receipt, '$.id') = ?").all(`plugin:${id}`, last.receipt);
+      let undone = 0;
+      for (const { id: record } of made) if (receipts.undo(record as string, last.receipt, IMPORT_UNDO).state === "trash") undone++;
+      this.db.sqlite.prepare("UPDATE app_plugins SET imported = NULL WHERE id = ?").run(id);
+      return { undone, kept: made.length - undone };
+    });
+  }
+
+  /** What an earlier import has made, by the ids of the plugin. What was taken back as a whole does not count. */
+  private importedBefore(id: string): Map<string, "known" | "trash"> {
+    const { sqlite } = this.db, keys = (state: "known" | "trash", rows: Record<string, unknown>[]) => rows.map(({ key }) => [key as string, state] as const);
+    return new Map([
+      ...keys("trash", sqlite.prepare(`SELECT json_extract(properties, '$.pluginKey') AS key FROM (SELECT json_extract(record, '$.properties') AS properties FROM trash WHERE deleted_by <> ?)
+        WHERE json_extract(properties, '$.plugin') = ? AND key IS NOT NULL`).all(IMPORT_UNDO, id)),
+      ...keys("known", sqlite.prepare("SELECT json_extract(properties, '$.pluginKey') AS key FROM records WHERE type <> 'capture' AND json_extract(properties, '$.plugin') = ? AND key IS NOT NULL").all(id)),
+    ]);
+  }
+
+  /** Gives the records that the user has chosen to an exporter, but none that the user excludes. The file is only given back. Null when there is no such exporter. */
+  async exportRecords(id: string, exporter: string, ids: string[]): Promise<{ name: string; bytes: Buffer; records: number; keptBack: number } | null> {
+    const one = this.row(id)?.manifest.contributes.exporters.find((item) => item.id === exporter), { db } = this;
+    if (!one) return null;
+    const tooMany = () => told(TypeError, "This is too much for a plugin at once. It can get {count} records, and {size} MB of text.", { count: PLUGIN_LIMITS.exported, size: PLUGIN_LIMITS.fileMessageBytes / MB });
+    if (ids.length > PLUGIN_LIMITS.exported) throw tooMany();
+    const chosen = db.listRecords({ ids, captures: false }).filter(({ type }) => FOUND.includes(type as PluginRecordType));
+    const records = chosen.filter((record) => mayAnswerFrom(db, record) && !hasExcludedWords(db, [record.title, record.body, record.tags]))
+      .map(({ id, type, title, body, tags, status, priority, dueAt, startAt, endAt, createdAt, updatedAt }): PluginExportRecord =>
+        ({ id, type: type as PluginRecordType, title, body, tags, status, priority, ...(dueAt && { dueAt }), ...(startAt && { startAt }), ...(endAt && { endAt }), createdAt, updatedAt }));
+    if (!records.length) throw told(TypeError, "None of these records can go to a plugin, so no file was made. What you exclude stays out.");
+    if (Buffer.byteLength(JSON.stringify(records)) > PLUGIN_LIMITS.fileMessageBytes) throw tooMany();
+    const file = await this.use(id, "records.export", { id: exporter, records }, (raw) => checkExport(raw, one.file), { needs: "records.export", asks: { hosts: [] }, most: PLUGIN_LIMITS.fileMessageBytes });
+    this.audit(id, "agent_service_call", `get ${records.length} records for a file`, true, "Allowed by the permissions that the user gave this plugin.");
+    return { ...file, records: records.length, keptBack: chosen.length - records.length };
+  }
+
+  /** Asks a connector. Nothing of the answer is kept. Null when there is no such connector. */
+  async searchConnector(id: string, connector: string, { query, since, until }: Omit<PluginQuestion, "limit">): Promise<PluginConnectorHits | null> {
+    const one = this.row(id)?.manifest.contributes.connectors.find((item) => item.id === connector), { db } = this;
+    if (!one) return null;
+    if (query.length > 500 || since !== undefined && !isTime(since) || until !== undefined && !isTime(until)) throw new TypeError("query must have at most 500 characters, and since and until must be days or times in UTC.");
+    if (hasExcludedWords(db, query)) throw told(TypeError, "Your search has words that you exclude, so the plugin did not get it. Nothing was looked up.");
+    const question = { query, ...(since && { since }), ...(until && { until }), limit: PLUGIN_LIMITS.found };
+    const { items, more } = await this.askConnector(id, one, "connector.search", { question }, (raw) => checkFound(raw, one));
+    const shown = items.filter(({ title, about, text, link }) => mayAnswerFrom(db, { type: "capture", title, body: [...about, text].join("\n"), properties: { url: link ?? `https://${one.hosts[0]}/` } }) && !hasExcludedWords(db, [title, about, text]));
+    return { items: shown, more, keptBack: items.length - shown.length };
+  }
+
+  /** The text of one that a search has found. */
+  async readConnector(id: string, connector: string, item: string): Promise<Required<PluginRead> | null> {
+    const one = this.row(id)?.manifest.contributes.connectors.find((other) => other.id === connector);
+    if (!one) return null;
+    const read = await this.askConnector(id, one, "connector.read", { item: item.slice(0, 500) }, checkRead);
+    if (hasExcludedWords(this.db, read.text)) throw told(TypeError, "This text has words that you exclude, so it is not shown.");
+    return read;
+  }
+
+  private askConnector<T>(id: string, { id: connector, hosts }: { id: string; hosts: readonly string[] }, method: string, params: object, check: (raw: unknown) => T): Promise<T> {
+    // It goes to a server that somebody else runs.
+    if (isIncognito(this.db)) throw told(AppPluginError, "Solum is incognito, so no plugin looks anything up. Leave incognito first.");
+    return this.use(id, method, { id: connector, ...params }, check, { needs: "connectors.search", asks: { hosts } });
+  }
+
   /**
    * For the scheduler, which holds the lock of the job and has the last word about when. It fails with what the user should read, or
    * when `signal` ends it. Reading the folder is a part of it, because a disk that does not answer must not hold up the other jobs.
@@ -210,7 +373,7 @@ export class AppPlugins {
     try {
       over.throwIfAborted();
       const outcome = await Promise.race([
-        this.use(id, "job.run", { id: job }, (raw) => checkOutcome(raw, []), { id: job, over }),
+        this.use(id, "job.run", { id: job }, (raw) => checkOutcome(raw, []), { job: { id: job, over }, needs: "jobs.run" }),
         new Promise<never>((_, reject) => over.addEventListener("abort", () => reject(over.reason), { once: true })),
       ]);
       return outcome && "message" in outcome ? outcome.message.slice(0, SAID) : "";
@@ -226,6 +389,7 @@ export class AppPlugins {
   /** Kills every one that runs, such as in safe mode. What the user was looking at needs another look then. */
   stopAll(): void {
     this.looks.clear();
+    this.held = undefined;
     this.scheduler?.stopPluginJobs();
     for (const id of [...this.running.keys()]) this.stop(id);
   }
@@ -255,20 +419,21 @@ export class AppPlugins {
     });
   }
 
-  private info({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note, terms }: Row): AppPluginInfo {
+  private info({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note, terms, imported }: Row): AppPluginInfo {
     const jobs = contributes.jobs.length ? this.scheduler?.pluginJobs(id) ?? [] : [];
     return {
       id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), gaps: terms?.gaps ?? BEFORE,
       jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary, lastProblems }) => ({
         id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary, ...(lastProblems && { lastProblems }) }),
       }))),
-      ...(note && { note }),
+      ...(note && { note }), ...(imported && { imported: { at: imported.at, file: imported.file, count: imported.count } }),
     };
   }
 
   private stop(id: string, except?: string): void {
     this.scheduler?.stopPluginJobs(id, "plugin", except);
     this.running.get(id)?.process.stop();
+    if (this.held?.plugin === id) this.held = undefined;
   }
 
   /** The files as they are now, if they are the ones that the user has said yes to. Otherwise the plugin is off until the next yes. The job that looks says why itself, so it is not stopped. */
@@ -294,29 +459,32 @@ export class AppPlugins {
     throw why;
   }
 
-  /** With `job`, it is not the user who wants it now, but one of its jobs. That needs a permission of its own, and ends with `over`. */
-  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T, job?: { id: string; over: AbortSignal }): Promise<T> {
+  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T, { job, needs, asks, most }: Purpose = {}): Promise<T> {
     this.mayStart();
-    const off = () => told(AppPluginError, "This plugin is off.");
-    const may = (row: Row | undefined) => !!row?.enabled && (!job || mayRunJobs(row) && !job.over.aborted);
+    const may = (row: Row | undefined) => !!row?.enabled && (!needs || row.granted.includes(needs)) && !job?.over.aborted;
+    const off = () => told(AppPluginError, this.row(id)?.enabled && needs && !job ? "You do not let this plugin do that. You can change it on its card in Connections." : "This plugin is off.");
     if (!may(this.row(id))) throw off();
     const copy = await this.look(id, job?.id), row = this.row(id);
     // It could have been switched off or replaced while the files were read. From here to the call nothing waits.
     if (!row || !may(row) || row.digest !== copy.digest || this.closed) throw off();
     this.mayStart();
-    const process = this.start(id, copy, !!job), end = () => process.stop();
+    const { process, asked } = this.start(id, copy, !!job), end = () => process.stop();
     job?.over.addEventListener("abort", end);
+    if (asks) asked.add(asks);
     let answer: T;
     try {
-      const raw = await process.call(method, params);
+      const raw = await process.call(method, params, most);
       answer = check(raw);
     } catch (error) {
       if (!(error instanceof PluginShapeError)) throw error;
       throw told(AppPluginError, "{name} gave Solum something that it cannot show: {reason}", { name: row.manifest.name, reason: error.message });
     } finally {
       job?.over.removeEventListener("abort", end);
+      if (asks) asked.delete(asks);
     }
     if (process.ended) throw process.ended;
+    // The user can have taken the permission back meanwhile.
+    if (!may(this.row(id))) throw off();
     this.db.sqlite.prepare("UPDATE app_plugins SET note = NULL WHERE id = ? AND digest = ?").run(id, copy.digest);
     return answer;
   }
@@ -329,9 +497,9 @@ export class AppPlugins {
     if (!this.ready()) throw told(AppPluginError, "Finish Setup first. Until then, no plugin runs.");
   }
 
-  private start(id: string, copy: PluginCopy, byItself: boolean): PluginProcess {
+  private start(id: string, copy: PluginCopy, byItself: boolean): Running {
     const now = this.running.get(id);
-    if (now && !now.process.ended && now.digest === copy.digest) return now.process;
+    if (now && !now.process.ended && now.digest === copy.digest) return now;
     now?.process.stop();
     const action = "shell_exec", target = `start the app plugin ${id}`, actor = byItself ? "solum_daemon" : UI_ACTOR;
     // For a job, the yes of the user to these files is what allows it.
@@ -339,8 +507,9 @@ export class AppPlugins {
     this.db.recordAudit({ ...evaluateExecutionGate({ action, target, actor, ...because }), actor });
     new PermissionStore(this.db).noteFeature("used", { id: appPluginPermission(id), name: copy.manifest.name }, byItself ? "solum" : "user");
     const { digest } = copy, denied = new Set<PluginPermission>();
-    const entry = { digest, process: undefined as unknown as PluginProcess };
-    entry.process = new PluginProcess(copy, (method, params) => this.answer(id, digest, entry.process, denied, method, params), (fault) => {
+    const entry: Running = { digest, process: undefined as unknown as PluginProcess, asked: new Set(), over: new AbortController() };
+    entry.process = new PluginProcess(copy, (method, params) => this.answer(id, entry, denied, method, params), (fault) => {
+      entry.over.abort();
       if (this.running.get(id) === entry) this.running.delete(id);
       // What it printed can hold what the user wrote into it just now. Whoever waits for it gets the error all the same.
       if (!fault || this.closed || isIncognito(this.db)) return;
@@ -355,7 +524,7 @@ export class AppPlugins {
       }
     });
     if (!entry.process.ended) this.running.set(id, entry);
-    return entry.process;
+    return entry;
   }
 
   private audit(id: string, action: ProtectedActionType, target: string, allowed: boolean, reason: string, summary?: string) {
@@ -363,7 +532,7 @@ export class AppPlugins {
   }
 
   /** Everything that a plugin can get from Solum goes through here, and is checked with what the user allows at this moment. */
-  private async answer(id: string, digest: string, process: PluginProcess, denied: Set<PluginPermission>, method: string, params: unknown): Promise<unknown> {
+  private async answer(id: string, { digest, process, asked, over }: Running, denied: Set<PluginPermission>, method: string, params: unknown): Promise<unknown> {
     const given = (typeof params === "object" && params !== null && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
     const here = () => {
       const row = process.ended || !this.ready() ? undefined : this.row(id);
@@ -396,12 +565,9 @@ export class AppPlugins {
       }
       case "records.create": {
         need("records.create", "create_record", "create a record");
-        const { type, title, body = "", tags = [], dueAt, key } = fields(given, ["type", "title", "body", "tags", "dueAt", "key"]);
-        if (type !== "task" && type !== "note") throw invalid("type must be task or note.");
-        if (typeof title !== "string" || !title.trim() || title.length > 300) throw invalid("title must be a text with at most 300 characters.");
-        if (typeof body !== "string" || body.length > 100_000) throw invalid("body must be a text with at most 100000 characters.");
-        if (!Array.isArray(tags) || tags.length > 20 || !tags.every((tag) => typeof tag === "string" && tag.trim() && tag.length <= 60)) throw invalid("tags must be a list of at most 20 short texts.");
-        if (dueAt !== undefined && (typeof dueAt !== "string" || !(DAY.test(dueAt) || MOMENT.test(dueAt)) || Number.isNaN(Date.parse(dueAt)))) throw invalid("dueAt must be a day such as 2026-12-31, or a time in UTC such as 2026-12-31T09:00:00Z.");
+        // The user has seen nothing of an import yet, and asks the others for nothing of this kind.
+        if (asked.size) throw new PluginRefused("not_allowed", "An importer, an exporter or a connector makes no records itself. An importer gives them back.");
+        const { key } = fields(given, ["type", "title", "body", "tags", "dueAt", "key"]), record = checkRecord(given, invalid);
         if (key !== undefined) {
           if (here().manifest.apiVersion < 3) throw invalid('key needs "apiVersion": 3 in the manifest.');
           if (typeof key !== "string" || !key.trim() || key.length > PLUGIN_LIMITS.recordKey) throw invalid(`key must be a text with at most ${PLUGIN_LIMITS.recordKey} characters.`);
@@ -414,9 +580,9 @@ export class AppPlugins {
         process.created++;
         return this.db.transaction(() => {
           mayWrite();
-          const record = this.db.createRecord({ type, title: title.trim(), body, tags: tags as string[], ...(dueAt !== undefined && { dueAt: dueAt as string }), provenance: "tool_output", properties: { plugin: id, ...(key !== undefined && { pluginKey: key as string }) } });
-          this.audit(id, "create_record", record.id, true, "Allowed by the permissions that the user gave this plugin.");
-          return { id: record.id } satisfies PluginRecordMade;
+          const made = this.db.createRecord({ ...record, provenance: "tool_output", properties: { plugin: id, ...(key !== undefined && { pluginKey: key as string }) } });
+          this.audit(id, "create_record", made.id, true, "Allowed by the permissions that the user gave this plugin.");
+          return { id: made.id } satisfies PluginRecordMade;
         });
       }
       case "storage.get": case "storage.set": case "storage.delete": {
@@ -435,6 +601,23 @@ export class AppPlugins {
       case "storage.keys":
         here();
         return this.db.sqlite.prepare("SELECT key FROM app_plugin_storage WHERE plugin_id = ? ORDER BY key").all(id).map((row) => row.key);
+      case "fetch": {
+        const allowed = () => {
+          need("connectors.search", "agent_service_call", "fetch from a server");
+          if (isIncognito(this.db)) throw new PluginRefused("not_allowed", "Solum fetches nothing for plugins at the moment. Try again later.");
+        };
+        allowed();
+        const { url, accept = "*/*" } = fields(given, ["url", "accept"]), hosts = [...asked].flatMap((one) => one.hosts);
+        if (!hosts.length) throw new PluginRefused("not_allowed", "Solum fetches something only while a connector is asked.");
+        if (!isAt(url, hosts)) throw new PluginRefused("not_allowed", `Solum fetches only with https from: ${hosts.join(", ")}.`);
+        if (typeof accept !== "string" || !/^[\w.+*/;=, -]{1,200}$/.test(accept)) throw invalid("accept must be a short list of types, such as application/json.");
+        if (process.fetched >= PLUGIN_LIMITS.fetches) throw new PluginRefused("too_much", `A connector can fetch at most ${PLUGIN_LIMITS.fetches} times for one question.`);
+        process.fetched++;
+        // What went wrong is no secret for the plugin, and has nothing of the user in it.
+        const page = await this.fetchPage(url, accept, over.signal).catch((error: Error) => { throw new PluginRefused("unreachable", error.message.slice(0, 300)); });
+        allowed();
+        return page;
+      }
       default: throw invalid("Solum has nothing with this name for plugins.");
     }
   }
@@ -487,20 +670,20 @@ async function read(dir: string): Promise<PluginCopy> {
   }
 }
 
-interface Row { id: string; dir: string; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote; terms?: Terms }
+interface Row { id: string; dir: string; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote; terms?: Terms; imported?: LastImport }
 
 /** The yes counts in this workspace since its last restore, and while nothing more is open than the user was told. */
 interface Terms { workspace: string; gaps: PluginGap[] }
 /** What the app said before every yes, when it did not find out yet. */
 const BEFORE: PluginGap[] = ["network"];
 
-/** One that was added before there were jobs has none. */
-const withJobs = ({ contributes, ...manifest }: CheckedManifest): CheckedManifest => ({ ...manifest, contributes: { ...contributes, jobs: contributes.jobs ?? [] } });
+/** One that was added before there were jobs, or what came later, has none. */
+const withAll = ({ contributes, ...manifest }: CheckedManifest): CheckedManifest => ({ ...manifest, contributes: { ...contributes, jobs: contributes.jobs ?? [], importers: contributes.importers ?? [], exporters: contributes.exporters ?? [], connectors: contributes.connectors ?? [] } });
 
 const mayRunJobs = (row: Row | undefined) => !!row?.enabled && row.granted.includes("jobs.run");
 
 const toRow = (row: Record<string, unknown>): Row => ({
-  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: withJobs(JSON.parse(row.manifest as string) as CheckedManifest),
+  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: withAll(JSON.parse(row.manifest as string) as CheckedManifest),
   granted: JSON.parse(row.granted as string) as PluginPermission[], enabled: row.enabled === 1 && row.digest !== null, ...(row.note !== null && { note: JSON.parse(row.note as string) as AppPluginNote }),
-  ...(row.terms !== null && { terms: JSON.parse(row.terms as string) as Terms }),
+  ...(row.terms !== null && { terms: JSON.parse(row.terms as string) as Terms }), ...(row.imported !== null && { imported: JSON.parse(row.imported as string) as LastImport }),
 });
