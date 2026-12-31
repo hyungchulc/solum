@@ -18,6 +18,7 @@ import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
 import { outages, type JobState, type Outage as JobOutage } from "./scheduler/outages.js";
+import { passwordGate } from "./security/passwordGate.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -55,6 +56,8 @@ export type Notice = {
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
+  /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
+  | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
   /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
   | { kind: "channel_paused"; name: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
@@ -103,7 +106,7 @@ export class Notices {
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
     const { notices: jobs, held } = this.jobs(now, told);
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
@@ -264,6 +267,11 @@ export class Notices {
     const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
     // With the time, because one that asks again after its permission has expired is news again.
     return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
+  }
+
+  private passwords(now: Date): Fresh[] {
+    const trouble = passwordGate(this.db.workspaceDir).trouble(now.getTime());
+    return trouble ? [{ id: `passwords:${trouble.id}`, kind: "passwords_locked", at: trouble.at, ...(process.platform === "win32" && { windows: true }) }] : [];
   }
 
   /** One for each outage. Its id stays over a restart, and goes when the connection works again, is switched off or is removed. */

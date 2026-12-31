@@ -15,6 +15,7 @@ import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
 import { forestProposalReviewDigest } from "./forestReview.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
+import { byTime, decidedAt, pageKey, settledTexts, versionAuthor, type DeletedPage, type ForgetPlan, type Forgotten, type MemoryVersions, type PageVersion, type PageVersionList, type PageVersionText, type Revision } from "./versions.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
 
@@ -49,12 +50,23 @@ type Snapshot = {
   actor: string;
   provenance: ProvenanceTag;
   parent: string;
+  /** Missing in one from an earlier version of Solum, as is `action`. */
+  at?: string;
+  action?: SnapshotAction;
 };
+type SnapshotAction = "changed" | "deleted" | "restored" | "imported";
 
 /** Where Solum keeps proposals and revisions, apart from the pages. */
 export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
 const textFile = (proposalId: string) => `${meta}/texts/${proposalId}.txt`;
+const revisionFile = (revisionId: string) => `${meta}/revisions/${revisionId}.json`;
+const isRevision = /^[\da-f-]{36}$/;
+/** What `save` leaves behind when its process ends in the middle. */
+const unfinishedFile = /^page\.md\.[\da-f-]{36}\.tmp$/;
+/** A save takes milliseconds, so a file of one that is older than this belongs to nobody. */
+const UNFINISHED_MS = 60_000;
+const DAY_MS = 86_400_000;
 /** A state that could not be read, kept under the time at which Solum found that. */
 const damagedState = /^state-damaged-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d\.\d{3}Z)\.json$/;
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
@@ -414,7 +426,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       for (const proposal of written) {
         if (proposal.path !== path) continue;
         // What was added is by its author. Of a whole page, only what is new in it.
-        const revision = proposal.mode === "append" ? {} : parsed<Snapshot>(await this.load(`${meta}/revisions/${proposal.revisionId}.json`) ?? "");
+        const revision = proposal.mode === "append" ? {} : parsed<Snapshot>(await this.load(revisionFile(proposal.revisionId!)) ?? "");
         if (!revision) continue;
         const before = new Set(linesIn(revision.before ?? ""));
         const text = proposal.content || ((await this.load(textFile(proposal.id))) ?? "");
@@ -542,6 +554,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
       proposal.status = "rejected";
+      proposal.rejectedAt = new Date().toISOString();
       delete state.baseHashes[proposalId];
       await this.keep(state);
       return proposal;
@@ -566,15 +579,21 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     if (hash(before) !== state.baseHashes[proposal.id]) throw told(Error, "Page changed since proposal");
     const after = proposal.mode === "append" && before
       ? before + (before.endsWith("\n") ? "" : "\n") + content : content;
-    const revisionId = randomUUID();
-    const snapshot: Snapshot = { path, before, actor, provenance, parent: state.revision, afterHash: hash(after) };
-    await this.save(meta + "/revisions/" + revisionId + ".json", JSON.stringify(snapshot));
+    const { revisionId, at } = await this.snapshot(state, { path, before, actor, provenance, afterHash: hash(after), action: "changed" });
     proposal.status = "committed";
-    proposal.committedAt = new Date().toISOString();
-    proposal.revisionId = state.revision = revisionId;
+    proposal.committedAt = at;
+    proposal.revisionId = revisionId;
     this.expireProposals(state, path);
     await this.applyChange(state, path, before, after, "Committed");
     return { revisionId, path };
+  }
+
+  /** Keeps the page as it was, before the change. The state names it once the caller keeps that. */
+  private async snapshot(state: State, change: Omit<Snapshot, "parent" | "at"> & { action: SnapshotAction }) {
+    const revisionId = randomUUID(), at = new Date().toISOString();
+    await this.save(revisionFile(revisionId), JSON.stringify({ ...change, parent: state.revision, at } satisfies Snapshot));
+    state.revision = revisionId;
+    return { revisionId, at };
   }
 
   private async applyChange(state: State, path: string, before: string | null, after: string | null, action: string) {
@@ -597,26 +616,228 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
-  async rollback(revisionId: string, actor: string, provenance: ProvenanceTag) {
+  async rollback(revisionId: string, actor: string, provenance: ProvenanceTag, seen?: string) {
     return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
-      if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
-      const snapshot = parsed<Snapshot>(await this.load(meta + "/revisions/" + revisionId + ".json") ?? "") as Snapshot | undefined;
+      if (!isRevision.test(revisionId)) throw new Error("Invalid revision id");
+      const snapshot = parsed<Snapshot>(await this.load(revisionFile(revisionId)) ?? "") as Snapshot | undefined;
       if (!snapshot) throw new Error("Unknown revision");
       const state = await this.state();
       this.checkPage(snapshot.path);
       const before = await this.load(snapshot.path);
-      if (hash(before) !== snapshot.afterHash) throw new Error("Page changed since that revision");
+      // Without `seen`, only a page that is as this change left it. With it, the one that somebody has looked at beside the earlier text.
+      if (seen === undefined && hash(before) !== snapshot.afterHash) throw new Error("Page changed since that revision");
+      if (seen !== undefined && hash(before) !== seen) throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was put back.", undefined, before);
       await this.requireEditable(snapshot.path);
       // Restoring earlier text must not make proposals written against it valid again.
       this.expireProposals(state, snapshot.path);
-      const restoredRevision = randomUUID();
-      const undo: Snapshot = { path: snapshot.path, before, parent: state.revision, actor, provenance,
-        afterHash: hash(snapshot.before) };
-      await this.save(meta + "/revisions/" + restoredRevision + ".json", JSON.stringify(undo));
-      state.revision = restoredRevision;
+      const { revisionId: restoredRevision } = await this.snapshot(state, { path: snapshot.path, before, actor, provenance, afterHash: hash(snapshot.before), action: "restored" });
       await this.applyChange(state, snapshot.path, before, snapshot.before, "Restored");
       return { restoredRevision };
+    });
+  }
+
+  /** A page that Solum writes itself, and would write again. */
+  protected upkept(_path: string) { return false; }
+
+  /** What was kept of the pages before each change. Missing where Solum cannot promise anything about it. */
+  readonly versions: MemoryVersions | undefined = {
+    list: (path, limit) => this.versionsOf(path, limit), text: (path, revisionId) => this.versionText(path, revisionId), deleted: () => this.deletedPages(),
+    mayDelete: (path) => !this.upkept(path), deletePage: (path, seen, actor) => this.deletePage(path, seen, actor), forgetting: (path) => this.exclusive(async () => (await this.forgettable(await this.state(), path)).plan),
+    forget: (digest, path) => this.forget(digest, path),
+  };
+
+  /** A file of a revision never changes, so each is read once. */
+  private readonly revisions = new Map<string, Revision>();
+
+  private async namesIn(folder: string): Promise<string[]> {
+    return readdir(await this.local(folder)).catch((error: unknown) => { if (missing(error)) return []; throw error; });
+  }
+
+  /** Of a file of Solum's own, also in a memory whose pages are somewhere else. */
+  private async writtenAt(path: string) { return (await stat(await this.local(path))).mtime.toISOString(); }
+
+  /** Oldest first. `damaged` are files that say nothing any more, so nobody can put anything back with them. */
+  private async history(state: State): Promise<{ revisions: Revision[]; damaged: string[] }> {
+    const ids = (await this.namesIn(meta + "/revisions")).flatMap((name) => (name.endsWith(".json") && isRevision.test(name.slice(0, -5)) ? [name.slice(0, -5)] : []));
+    const there = new Set(ids), damaged: string[] = [], fresh = ids.filter((id) => !this.revisions.has(id));
+    for (const id of this.revisions.keys()) if (!there.has(id)) this.revisions.delete(id);
+    const committed = new Map(state.proposals.flatMap((proposal) => (proposal.revisionId ? [[proposal.revisionId, proposal] as const] : [])));
+    for (let i = 0; i < fresh.length; i += READ_AT_ONCE) {
+      await Promise.all(fresh.slice(i, i + READ_AT_ONCE).map(async (id) => {
+        const data = await this.load(revisionFile(id));
+        if (data === null) return;
+        const { path, before, afterHash, actor = "", provenance = "agent_service", parent = "", at, action } = parsed<Snapshot>(data) ?? {};
+        if (typeof path !== "string" || before === undefined || typeof afterHash !== "string") return void damaged.push(id);
+        this.revisions.set(id, {
+          id, path, at: at ?? committed.get(id)?.committedAt ?? await this.writtenAt(revisionFile(id)), parent, actor, provenance, beforeHash: hash(before), afterHash, title: before === null ? undefined : titleOf(path, before),
+          action: action ?? (actor === "reprise_migration" ? "imported" : "changed"),
+        });
+      }));
+    }
+    return { revisions: byTime([...this.revisions.values()], state.revision), damaged };
+  }
+
+  private async versionsOf(path: string, limit = Infinity): Promise<PageVersionList> {
+    return this.exclusive(async () => {
+      this.checkPage(path);
+      const state = await this.state(), page = await this.load(path), now = hash(page), found = (await this.history(state)).revisions.filter((item) => pageKey(item.path) === pageKey(path));
+      const proposals = new Map(state.proposals.map((proposal) => [proposal.revisionId, proposal]));
+      const versions = found.map((item, i): PageVersion => ({
+        revision: item.id, at: item.at, action: item.afterHash === hash(null) ? "deleted" : item.beforeHash === hash(null) && item.action === "changed" ? "created" : item.action,
+        ...versionAuthor(item, proposals.get(item.id)), there: item.beforeHash !== hash(null), isNow: item.afterHash === now, sameAsNow: item.beforeHash === now,
+        changedOutside: (found[i + 1]?.beforeHash ?? now) !== item.afterHash,
+      })).reverse();
+      return { versions: versions.slice(0, limit), total: versions.length };
+    });
+  }
+
+  private async versionText(path: string, revisionId: string): Promise<PageVersionText> {
+    return this.exclusive(async () => {
+      this.checkPage(path);
+      const state = await this.state(), found = (await this.history(state)).revisions.filter((item) => pageKey(item.path) === pageKey(path)), at = found.findIndex(({ id }) => id === revisionId);
+      const textBefore = async (id: string) => (parsed<Snapshot>(await this.load(revisionFile(id)) ?? "")?.before);
+      const item = found[at], before = item && await textBefore(item.id);
+      if (!item || before === undefined) throw told(Error, "Stale choice: this earlier version is not kept any more. Nothing was changed.");
+      const now = await this.load(path);
+      // Nobody keeps the text after a change. It is the one before the next change, the page now, or what the proposal said.
+      const written = async () => {
+        const proposal = state.proposals.find((one) => one.revisionId === revisionId), text = proposal && (proposal.content || await this.load(textFile(proposal.id)));
+        return text === undefined || text === null ? undefined : proposal!.mode === "append" && before ? before + (before.endsWith("\n") ? "" : "\n") + text : text;
+      };
+      let after: string | null | undefined;
+      for (const text of [async () => (item.afterHash === hash(null) ? null : undefined), async () => now, async () => (found[at + 1] ? textBefore(found[at + 1]!.id) : undefined), written]) {
+        const candidate = await text();
+        if (candidate !== undefined && hash(candidate) === item.afterHash) { after = candidate; break; }
+      }
+      return { before, ...(after !== undefined && { after }), now, isNow: hash(now) === item.afterHash };
+    });
+  }
+
+  /** The last change of each page that is gone now because of it, by the key of its path. */
+  private async inTrash(revisions: Revision[]): Promise<Map<string, Revision>> {
+    const last = new Map(revisions.map((item) => [pageKey(item.path), item]));
+    for (const [key, item] of last) if (item.afterHash !== hash(null) || item.beforeHash === hash(null) || await this.load(item.path).catch(() => "") !== null) last.delete(key);
+    return last;
+  }
+
+  private async deletedPages(): Promise<DeletedPage[]> {
+    return this.exclusive(async () => {
+      const state = await this.state(), gone = await this.inTrash((await this.history(state)).revisions);
+      return byTime([...gone.values()], state.revision).map((item) => ({ path: item.path, title: item.title!, revision: item.id, at: item.at, ...versionAuthor(item) })).reverse();
+    });
+  }
+
+  /** Into the trash: its text stays with the change, so that `rollback` brings it back. */
+  private async deletePage(path: string, seen: string, actor: string) {
+    return this.changing(async () => {
+      this.checkPage(path);
+      path = await this.asOnDisk(path);
+      if (this.upkept(path)) throw told(Error, "Solum writes this page itself, so it cannot be deleted.");
+      const before = await this.load(path);
+      if (before === null || hash(before) !== seen) throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was deleted.", undefined, before);
+      await this.requireEditable(path);
+      const state = await this.state();
+      this.expireProposals(state, path);
+      const { revisionId } = await this.snapshot(state, { path, before, actor, provenance: "user_direct", afterHash: hash(null), action: "deleted" });
+      await this.applyChange(state, path, before, null, "Deleted");
+      return { revisionId };
+    });
+  }
+
+  /**
+   * Everything that has an earlier text of this page, or of all pages. What no page is known for goes with either: it is of no use
+   * to anybody, and can have such a text.
+   */
+  private async forgettable(state: State, path?: string) {
+    if (path !== undefined) this.checkPage(path);
+    const { revisions, damaged } = await this.history(state), key = path === undefined ? undefined : pageKey(path), ours = (other: string) => key === undefined || pageKey(other) === key;
+    const versions = revisions.filter((item) => ours(item.path)), trash = await this.inTrash(revisions);
+    const { going, orphans } = await this.settled(state, (proposal) => ours(proposal.path));
+    const lists: string[] = [];
+    for (const name of (await this.namesIn(meta)).filter((name) => damagedState.test(name))) {
+      const data = path === undefined ? "" : await this.load(`${meta}/${name}`) ?? "";
+      if (path === undefined || [path.normalize("NFC"), path.normalize("NFD")].some((name) => data.includes(JSON.stringify(name)))) lists.push(`${meta}/${name}`);
+    }
+    const files = [...damaged.map(revisionFile), ...orphans, ...await this.unfinished()];
+    const plan: ForgetPlan = {
+      versions: versions.length, proposals: going.length, pages: new Set(versions.map((item) => pageKey(item.path))).size, deletedPages: [...trash.keys()].filter((other) => key === undefined || other === key).length,
+      damagedLists: lists.length, otherFiles: files.length, waiting: state.proposals.filter(({ status, path }) => status === "pending" && ours(path)).length,
+      ...(versions[0] && { oldest: versions[0].at }), digest: hash(JSON.stringify([this.kind, this.rootDir, key ?? null, versions.map(({ id }) => id), going.map(({ id }) => id).sort(), lists, files.sort()])),
+    };
+    return { plan, versions, going, files: [...lists, ...files] };
+  }
+
+  /** Decided proposals whose text can have what is in no page now, and texts whose proposal nobody knows any more. */
+  private async settled(state: State, wanted: (proposal: MemoryProposal) => boolean) {
+    const kept = new Set(await this.namesIn(meta + "/texts")), known = new Set(state.proposals.map(({ id }) => id + ".txt")), going: MemoryProposal[] = [];
+    const pages = new Map<string, Set<string>>(), linesOf = async (path: string) => {
+      const lines = pages.get(path) ?? new Set(linesIn(await this.load(path).catch(() => "") ?? ""));
+      pages.set(path, lines);
+      return lines;
+    };
+    for (const proposal of state.proposals) {
+      if (proposal.status === "pending" || !wanted(proposal) || !(proposal.content || kept.has(proposal.id + ".txt") || settledTexts(proposal).length < proposal.evidenceRefs.length)) continue;
+      // What was added and is all still there is no earlier text. It says who wrote those lines.
+      if (proposal.status === "committed" && proposal.mode === "append") {
+        const lines = await linesOf(proposal.path), text = proposal.content || await this.load(textFile(proposal.id)) || "";
+        if (linesIn(text).every((line) => lines.has(line))) continue;
+      }
+      going.push(proposal);
+    }
+    return { going, orphans: [...kept].filter((name) => !known.has(name)).map((name) => `${meta}/texts/${name}`) };
+  }
+
+  /** Files of a save that was cut off. They have the text of a page, and nothing ever reads them. */
+  private async unfinished(): Promise<string[]> {
+    const found: string[] = [], over = async (path: string) => Date.now() - Date.parse(await this.writtenAt(path)) > UNFINISHED_MS;
+    const walk = async (parent: string) => {
+      for (const item of await readdir(await this.local(parent), { withFileTypes: true }).catch(() => [])) {
+        const path = `${parent}/${item.name}`;
+        if (item.isDirectory() && isName(item.name)) await walk(path);
+        else if (item.isFile() && unfinishedFile.test(item.name) && await over(path)) found.push(path);
+      }
+    };
+    for (const folder of [...this.directories, meta]) await walk(folder);
+    for (const name of await readdir(this.rootDir)) if (unfinishedFile.test(name) && await over(name)) found.push(name);
+    return found;
+  }
+
+  private async forget(digest: string, path?: string): Promise<Forgotten> {
+    return this.changing(async () => {
+      const state = await this.state(), found = await this.forgettable(state, path);
+      if (found.plan.digest !== digest) throw told(Error, "Stale list: an earlier version was added or removed since you looked. Nothing was removed now. Look at the list again.");
+      return this.drop(state, found);
+    });
+  }
+
+  private async drop(state: State, { versions, going, files }: { versions: Revision[]; going: MemoryProposal[]; files: string[] }): Promise<Forgotten> {
+    if (!versions.length && !going.length && !files.length) return { versions: 0, proposals: [], filesLeft: 0 };
+    for (const proposal of going) Object.assign(proposal, { content: "", evidenceRefs: settledTexts(proposal) });
+    if (going.length) await this.keep(state);
+    let filesLeft = 0;
+    const paths = [...versions.map(({ id }) => revisionFile(id)), ...going.map(({ id }) => textFile(id)), ...files];
+    for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
+      // One that cannot go must not keep the others. The list has it again the next time.
+      await Promise.all(paths.slice(i, i + READ_AT_ONCE).map(async (path) => rm(await this.local(path), { force: true }).catch(() => { filesLeft++; })));
+    }
+    for (const { id } of versions) this.revisions.delete(id);
+    return { versions: versions.length, proposals: going.map(({ id }) => id), filesLeft };
+  }
+
+  async forgetOld({ versionDays, trashDays }: { versionDays: number; trashDays: number }, now = new Date()) {
+    return this.changing(async () => {
+      const before = (days: number) => (days > 0 ? new Date(now.getTime() - days * DAY_MS).toISOString() : ""), old = before(versionDays), oldTrash = before(trashDays);
+      const state = await this.state(), { revisions, damaged } = await this.history(state), trash = await this.inTrash(revisions);
+      const gone = new Set([...trash].flatMap(([key, item]) => (item.at < oldTrash ? [key] : [])));
+      // A page in the trash goes by the days for the trash, so its last text stays until then.
+      const versions = revisions.filter((item) => gone.has(pageKey(item.path)) || item.at < old && trash.get(pageKey(item.path)) !== item);
+      const { going, orphans } = await this.settled(state, (proposal) => gone.has(pageKey(proposal.path)) || decidedAt(proposal) < old);
+      const files: string[] = [];
+      for (const path of old ? [...damaged.map(revisionFile), ...orphans, ...(await this.namesIn(meta)).filter((name) => damagedState.test(name)).map((name) => `${meta}/${name}`)] : []) if (await this.writtenAt(path) < old) files.push(path);
+      if (old) files.push(...await this.unfinished());
+      const dropped = await this.drop(state, { versions, going, files });
+      return { ...dropped, versions: versions.filter((item) => !gone.has(pageKey(item.path))).length, pages: gone.size };
     });
   }
 
@@ -749,11 +970,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       }
       await this.requireEditable(path);
       const state = await this.state();
-      const revisionId = randomUUID();
-      const snapshot: Snapshot = { path, before, afterHash, actor: "reprise_migration",
-        provenance: "ocr", parent: state.revision };
-      await this.save(meta + "/revisions/" + revisionId + ".json", JSON.stringify(snapshot));
-      state.revision = revisionId;
+      await this.snapshot(state, { path, before, afterHash, actor: "reprise_migration", provenance: "ocr", action: "imported" });
       this.expireProposals(state, path);
       await this.applyChange(state, path, before, entry.content, "Imported Reprise capture");
       return afterHash;

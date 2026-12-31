@@ -22,7 +22,7 @@ const now=()=>clock;
 const client={clientId:CLIENT_ID,clientSecret:CLIENT_SECRET};
 const input={agentId:"fixture-agent",connectorId:"google",serviceId:"gmail",capabilities:["read" as const]};
 const request={agentId:input.agentId,connectorId:"google",serviceId:"gmail",action:"search",input:{query:"synthetic"}};
-const token=(connection:GoogleConnection)=>JSON.parse(credentials.get(connectorCredentialName(connection.accountId,"google-tokens"))??"null") as {subject:string;access:string;refresh:string}|null;
+const token=async (connection:GoogleConnection)=>JSON.parse(await credentials.get(connectorCredentialName(connection.accountId,"google-tokens"))??"null") as {subject:string;access:string;refresh:string}|null;
 const create=(accountId=LEGACY_CONNECTOR_ACCOUNT_ID)=>{
   const connection=new GoogleConnection(db,credentials,{endpoints:fake.endpoints,now,accountId});connections.push(connection);return connection;
 };
@@ -55,9 +55,9 @@ afterEach(async()=>{await Promise.all(connections.map(connection=>connection.clo
 describe("verified multi-account Google core (synthetic, not a transport)",()=>{
   it("uses separate identities, credentials, broker grants, Drive selections and picker config; disconnect and renewal isolate accounts",async()=>{
     const a=create(),b=create(newConnectorAccountId());
-    await consent(a,"1000");expect(b.client()).toBeUndefined();expect(b.accountEvidence().bound).toBe(false);
-    await consent(b,"2000");expect(a.currentAccount()?.account).toBe(b.currentAccount()?.account);expect(token(a)?.subject).toBe("1000");expect(token(b)?.subject).toBe("2000");
-    expect(token(a)?.access).not.toBe(token(b)?.access);gmailHandlers();
+    await consent(a,"1000");expect(await b.client()).toBeUndefined();expect(b.accountEvidence().bound).toBe(false);
+    await consent(b,"2000");expect(a.currentAccount()?.account).toBe(b.currentAccount()?.account);expect((await token(a))?.subject).toBe("1000");expect((await token(b))?.subject).toBe("2000");
+    expect((await token(a))?.access).not.toBe((await token(b))?.access);gmailHandlers();
     const ba=broker(a),bb=broker(b);ba.grantConnection(input);
     const before=fake.requests.length;expect(await bb.connectionsCall(request)).toMatchObject({allowed:false,denial:"no_grant"});expect(fake.requests.length).toBe(before);
     bb.grantConnection(input);const aa=await ba.connectionsCall(request),ab=await bb.connectionsCall(request);
@@ -65,27 +65,27 @@ describe("verified multi-account Google core (synthetic, not a transport)",()=>{
     const pa=new PickedDriveFiles(db,now,a.accountId),pb=new PickedDriveFiles(db,now,b.accountId);
     pa.pick({fileId:"same-file",name:"A"});expect(pb.has("same-file")).toBe(false);pb.pick({fileId:"same-file",name:"B"});
     const ca=new DrivePickerConfigStore(db,credentials,a.accountId),cb=new DrivePickerConfigStore(db,credentials,b.accountId);
-    ca.save({appId:"10001",apiKey:"synthetic_picker_key_aaaaaaaa"});expect(cb.view().configured).toBe(false);cb.save({appId:"20002",apiKey:"synthetic_picker_key_bbbbbbbb"});expect(ca.view().appId).toBe("10001");
+    await ca.save({appId:"10001",apiKey:"synthetic_picker_key_aaaaaaaa"});expect((await cb.view()).configured).toBe(false);await cb.save({appId:"20002",apiKey:"synthetic_picker_key_bbbbbbbb"});expect((await ca.view()).appId).toBe("10001");
     expect(()=>new ConnectionBroker({db,connectors:b.store,google:b,adapters:[new GmailReadOnlyAdapter(new GmailReader(a))]})).toThrow(/another network account/);
     expect(()=>new ConnectionBroker({db,connectors:b.store,google:b,grants:ba.grants})).toThrow(/another account/);
     expect(()=>new DriveReadOnlyAdapter(new DriveReader(b),{pickedFiles:pa})).toThrow(/another/);
     expect(()=>new DriveReadOnlyAdapter(new DriveReader(b))).toThrow(/registry/);
-    const oldA=token(a)!,oldB=token(b)!;await a.disconnect();expect(pa.count()).toBe(0);expect(pb.get("same-file")?.name).toBe("B");expect(ba.grants.get(input.agentId,"google","gmail")?.revokedAt).toBeTruthy();expect(bb.grants.get(input.agentId,"google","gmail")?.revokedAt).toBeUndefined();
+    const oldA=(await token(a))!,oldB=(await token(b))!;await a.disconnect();expect(pa.count()).toBe(0);expect(pb.get("same-file")?.name).toBe("B");expect(ba.grants.get(input.agentId,"google","gmail")?.revokedAt).toBeTruthy();expect(bb.grants.get(input.agentId,"google","gmail")?.revokedAt).toBeUndefined();
     expect(fake.accessTokens.has(oldA.access)).toBe(false);expect(fake.accessTokens.has(oldB.access)).toBe(true);expect(fake.refreshTokens.has(oldB.refresh)).toBe(true);
-    expect(cb.view().appId).toBe("20002");clock+=3600_000;
-    const refreshed=await bb.connectionsCall(request);expect(refreshed.allowed&&JSON.stringify(refreshed.result)).toContain("Fixture 2000");expect(token(b)?.access).not.toBe(oldB.access);expect(token(a)).toBeNull();
+    expect((await cb.view()).appId).toBe("20002");clock+=3600_000;
+    const refreshed=await bb.connectionsCall(request);expect(refreshed.allowed&&JSON.stringify(refreshed.result)).toContain("Fixture 2000");expect((await token(b))?.access).not.toBe(oldB.access);expect(await token(a)).toBeNull();
     expect((await ba.connectionsCall(request)).allowed).toBe(false);
     expect(bb.audit.list().some(row=>row.subject?.id===`google/${b.accountId}/gmail`)).toBe(true);
   });
   it("refuses duplicate verified subject without revoking either the old grant or the independent account",async()=>{
     const a=create(),b=create(newConnectorAccountId()),duplicate=create(newConnectorAccountId());
-    await consent(a,"1000");await consent(b,"2000");const beforeA=token(a)!,beforeB=token(b)!;
-    await consent(duplicate,"2000",false);expect(token(duplicate)).toBeNull();expect(fake.revoked).toEqual([]);
-    expect(token(a)).toEqual(beforeA);expect(token(b)).toEqual(beforeB);expect(fake.refreshTokens.has(beforeB.refresh)).toBe(true);
+    await consent(a,"1000");await consent(b,"2000");const beforeA=(await token(a))!,beforeB=(await token(b))!;
+    await consent(duplicate,"2000",false);expect(await token(duplicate)).toBeNull();expect(fake.revoked).toEqual([]);
+    expect(await token(a)).toEqual(beforeA);expect(await token(b)).toEqual(beforeB);expect(fake.refreshTokens.has(beforeB.refresh)).toBe(true);
   });
   it("does not add a new account while an old unbound credential needs deliberate review",async()=>{
-    const a=create();await a.saveClient(client);credentials.add("google-tokens",JSON.stringify({access:"synthetic-unbound",refresh:"synthetic-unbound-refresh",scopes:["openid"]}));
-    const b=create(newConnectorAccountId());await consent(b,"2000",false);expect(token(b)).toBeNull();expect(credentials.get("google-tokens")).toContain("synthetic-unbound");expect(fake.revoked).toEqual([]);
+    const a=create();await a.saveClient(client);await credentials.add("google-tokens",JSON.stringify({access:"synthetic-unbound",refresh:"synthetic-unbound-refresh",scopes:["openid"]}));
+    const b=create(newConnectorAccountId());await consent(b,"2000",false);expect(await token(b)).toBeNull();expect(await credentials.get("google-tokens")).toContain("synthetic-unbound");expect(fake.revoked).toEqual([]);
   });
   it("stops additional provider reads and discards the result after the scoped grant changes during a call",async()=>{
     const b=create(newConnectorAccountId());await consent(b,"2000");const bb=broker(b);bb.grantConnection(input);

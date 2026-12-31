@@ -73,7 +73,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "" },
+  // Nobody reads pages of the memory to write questions about them before the user picks who.
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "", questionModel: "" },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
@@ -85,7 +86,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
+  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -189,6 +190,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "privacy.sentRetentionDays": [0, 36_500],
   "advanced.soundRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
+  "advanced.versionRetentionDays": [0, 36_500],
   "advanced.backupsKept": [1, 1000],
 };
 
@@ -272,6 +274,8 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
+    // It asks at night, so it is one model by name, and Solum Local writes nothing.
+    if (path === "scheduler.questionModel" && value.trim() && (isChoosing(value.trim()) || value.trim() === DEFAULT_SOLUM_SETTINGS.models.defaultProvider || value.length > 200)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value });
     // Solum Local writes no sentences, and one that nobody can run would fail each morning.
     if (path === "scheduler.briefModel" && value.trim() && !isChoosing(value.trim()) && (value.trim() === "solum-local" || !/^[\w.:/-]{1,200}$/.test(value.trim()))) {
       throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value.trim().slice(0, 100) });

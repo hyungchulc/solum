@@ -72,21 +72,21 @@ describe("the Google Drive Picker configuration core (#521, slice 4a)", () => {
     }
   });
 
-  it("keeps the app ID and API key in Credentials only, answers configured/appId without the key, and clears both", () => {
-    expect(store.view()).toEqual({ configured: false, appId: null });
+  it("keeps the app ID and API key in Credentials only, answers configured/appId without the key, and clears both", async () => {
+    expect(await store.view()).toEqual({ configured: false, appId: null });
     expect(store.hasStored()).toBe(false);
     // Clearing nothing creates nothing.
-    store.clear();
+    await store.clear();
     expect(existsSync(credentialsDir())).toBe(false);
 
     // The key alone does not configure the Picker: it needs the project number too.
-    expect(store.save({ apiKey: API_KEY })).toEqual({ configured: false, appId: null });
+    expect(await store.save({ apiKey: API_KEY })).toEqual({ configured: false, appId: null });
     expect(store.hasStored()).toBe(true);
     expect(readFileSync(keyPath(), "utf8")).toBe(API_KEY);
     expect(existsSync(appIdPath())).toBe(false);
 
     // Adding the app ID configures it; the view carries the app ID and never the key.
-    const configured = store.save({ appId: APP_ID });
+    const configured = await store.save({ appId: APP_ID });
     expect(configured).toEqual({ configured: true, appId: APP_ID });
     expect(JSON.stringify(configured)).not.toContain(API_KEY);
     expect(readFileSync(appIdPath(), "utf8")).toBe(APP_ID);
@@ -97,32 +97,32 @@ describe("the Google Drive Picker configuration core (#521, slice 4a)", () => {
     expect(dbBytes().includes(OTHER_KEY)).toBe(false);
 
     // Changing one value keeps the other: only the key changes here.
-    expect(store.save({ apiKey: OTHER_KEY })).toEqual({ configured: true, appId: APP_ID });
+    expect(await store.save({ apiKey: OTHER_KEY })).toEqual({ configured: true, appId: APP_ID });
     expect(readFileSync(keyPath(), "utf8")).toBe(OTHER_KEY);
     expect(readFileSync(appIdPath(), "utf8")).toBe(APP_ID);
 
     // Clearing removes both and the view is unconfigured again.
-    store.clear();
+    await store.clear();
     expect(existsSync(keyPath())).toBe(false);
     expect(existsSync(appIdPath())).toBe(false);
     expect(store.hasStored()).toBe(false);
-    expect(store.view()).toEqual({ configured: false, appId: null });
+    expect(await store.view()).toEqual({ configured: false, appId: null });
   });
 
-  it("treats a stored value that is not a valid app ID or key as not stored", () => {
-    store.save({ appId: APP_ID, apiKey: API_KEY });
+  it("treats a stored value that is not a valid app ID or key as not stored", async () => {
+    await store.save({ appId: APP_ID, apiKey: API_KEY });
     // A damaged API key file no longer counts as a configured Picker, while the valid app ID is still reported.
     writeFileSync(keyPath(), "not-a-key");
-    expect(store.view()).toEqual({ configured: false, appId: APP_ID });
+    expect(await store.view()).toEqual({ configured: false, appId: APP_ID });
     // A damaged app ID file is not reported, and a later save of a good key still does not configure it.
     mkdirSync(credentialsDir(), { recursive: true });
     writeFileSync(appIdPath(), "not-a-number");
-    expect(store.view()).toEqual({ configured: false, appId: null });
-    expect(store.save({ apiKey: API_KEY })).toEqual({ configured: false, appId: null });
+    expect(await store.view()).toEqual({ configured: false, appId: null });
+    expect(await store.save({ apiKey: API_KEY })).toEqual({ configured: false, appId: null });
     // Saving a valid app ID again brings the configuration back.
-    expect(store.save({ appId: APP_ID })).toEqual({ configured: true, appId: APP_ID });
+    expect(await store.save({ appId: APP_ID })).toEqual({ configured: true, appId: APP_ID });
     // Clearing still removes both files, even the damaged one.
-    store.clear();
+    await store.clear();
     expect(existsSync(appIdPath())).toBe(false);
     expect(existsSync(keyPath())).toBe(false);
   });

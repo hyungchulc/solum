@@ -93,13 +93,23 @@ function isDue(record: OneDbRecord, due: RecordViewSpec["due"], now: Date): bool
   const date = record.dueAt ?? record.startAt;
   if (due === "none") return !date;
   if (!date) return false;
-  const { at, ends } = moment(date);
-  const overdue = !!record.dueAt && isOpen(record) && ends < now.getTime();
+  const overdue = !!record.dueAt && isOpen(record) && moment(date).ends < now.getTime();
   if (due === "overdue") return overdue;
+  return !overdue && isWithinDays(record, due === "today" ? 1 : 7, now);
+}
+
+/** Whether something of it is today or on one of the days after it, `days` in all. Also what is done, or overdue since this morning. */
+export function isWithinDays(record: Pick<OneDbRecord, "dueAt" | "startAt" | "endAt">, days: number, now = new Date()): boolean {
+  const date = record.dueAt ?? record.startAt;
+  if (!date) return false;
+  const { at, ends } = moment(date);
   // An event can go on for hours or days. The moment when it ends is not a part of it.
   const until = !record.dueAt && record.endAt ? Math.max(ends, moment(record.endAt).ends - 1) : ends;
-  return !overdue && until >= dayStart(now) && at < dayStart(now, due === "today" ? 1 : 7);
+  return until >= dayStart(now) && at < dayStart(now, days);
 }
+
+/** When it begins, to sort by. A whole day begins at its midnight here. */
+export const beginsAt = ({ dueAt, startAt }: Pick<OneDbRecord, "dueAt" | "startAt">): number => moment((dueAt ?? startAt)!).at;
 
 /** As text, the way it is compared and shown. Empty for a property that the record does not have. */
 export function propertyText(value: unknown): string {
