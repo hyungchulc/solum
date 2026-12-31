@@ -26,12 +26,23 @@ export async function saveFile(api:Pick<Api,'saveDesktopFile'>,name:string,conte
 export function linkIntent(event:Pick<MouseEvent,'isTrusted'|'button'|'altKey'|'ctrlKey'|'metaKey'|'shiftKey'>):boolean{
   return event.isTrusted&&event.button===0&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey
 }
+const PANES={Privacy_ScreenCapture:'screen',Privacy_Microphone:'microphone',Privacy_SpeechRecognition:'speech',Privacy_Accessibility:'accessibility'} as const
+/** The page of System Settings that an "Open System Settings" leads to. A web view follows no such address, so the app has to open it. */
+export function settingsPane(address:string|null|undefined) {
+  const name=/^x-apple\.systempreferences:com\.apple\.preference\.security\?(\w+)$/.exec(address??'')?.[1]
+  return name&&Object.hasOwn(PANES,name)?PANES[name as keyof typeof PANES]:undefined
+}
+export async function openSettingsPane(pane:string) {
+  const {invoke}=await import('@tauri-apps/api/core')
+  if(await invoke<unknown>('quick_write_settings',{pane})!==true)throw new Error('System Settings did not open.')
+}
 export function openLinksOutside(failure:(message:string)=>void):()=>void{
   const click=(event:MouseEvent)=>{
-    const link=event.target instanceof Element?event.target.closest<HTMLAnchorElement>('a[href][target="_blank"]'):null
-    if(!link||event.defaultPrevented)return
+    const link=event.target instanceof Element?event.target.closest<HTMLAnchorElement>('a[href]'):null,pane=settingsPane(link?.getAttribute('href'))
+    if(!link||event.defaultPrevented||!pane&&link.target!=='_blank')return
     event.preventDefault()
     if(!linkIntent(event))return
+    if(pane){void openSettingsPane(pane).catch(()=>failure(t('Desktop action could not be completed.')));return}
     const workspace=currentDesktopWorkspace()
     if(!workspace){failure(t('Packaged workspace connection unavailable'));return}
     const address=link.getAttribute('href')??''
