@@ -126,9 +126,18 @@ export const SUMMARY_HEADINGS = {
   en: "Summary", ko: "요약", ja: "要約", "zh-Hans": "摘要", "zh-Hant": "摘要", es: "Resumen", "pt-BR": "Resumo", fr: "Résumé", de: "Zusammenfassung",
 } as const satisfies Record<Language, string>;
 
-export function summaryOf(body: string): string {
-  const at = place(body, SUMMARY_HEADINGS);
-  return at ? body.slice(at.start, at.end).trim() : "";
+/** The summary, and where its first letter is in the text of the record. */
+export function summaryIn(body: string): { from: number; text: string } | undefined {
+  const at = place(body, SUMMARY_HEADINGS), section = at && body.slice(at.start, at.end), text = section?.trim();
+  return text ? { from: at!.start + section!.length - section!.trimStart().length, text } : undefined;
+}
+
+export const summaryOf = (body: string): string => summaryIn(body)?.text ?? "";
+
+/** The text of the record with a change within its summary, and nothing else changed. */
+export function withinSummary(body: string, change: (summary: string) => string): string {
+  const at = summaryIn(body);
+  return at ? body.slice(0, at.from) + change(at.text) + body.slice(at.from + at.text.length) : body;
 }
 
 /** The text of the record with this summary in place of the one it had. A heading in it would end it, so it becomes a smaller one. */

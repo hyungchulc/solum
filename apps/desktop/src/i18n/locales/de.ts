@@ -3957,7 +3957,6 @@ export const de: LoadedTexts = {
   "Comes over in another way: {count}": "Kommt in anderer Form: {count}",
   "Does not come over: {count}": "Kommt nicht mit: {count}",
   "Save the whole list": "Ganze Liste speichern",
-  "Solum does not read comments, and an export does not say who changed a page and when.": "Solum liest keine Kommentare, und ein Export sagt nicht, wer eine Seite wann geändert hat.",
   "A status that Solum has no name for stays as a property.": "Ein Status, für den Solum keinen Namen hat, bleibt als Eigenschaft.",
   "Markdown and CSV do not say what kind a column is, so Solum tells it from the values. An HTML export says it.": "Markdown und CSV sagen nicht, welche Art eine Spalte hat, deshalb schließt Solum es aus den Werten. Ein HTML-Export sagt es.",
   "Formulas and rollups come as the values that they had.": "Formeln und Rollups kommen als die Werte, die sie hatten.",

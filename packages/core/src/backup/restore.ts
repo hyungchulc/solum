@@ -600,7 +600,9 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_lists'").get()) {
       sqlite.exec("UPDATE calendar_task_lists SET writes = 0, new_since = NULL, mark = NULL, missing = 0, missing_go = NULL; UPDATE calendar_tasks SET wish = NULL WHERE wish = 'delete'");
     }
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_places'").get()) sqlite.exec("DELETE FROM calendar_task_places");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_writes'").get()) sqlite.exec("DELETE FROM calendar_writes; UPDATE calendar_event_writes SET wish = NULL WHERE wish = 'delete'");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_changes'").get()) sqlite.exec("DELETE FROM calendar_changes");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);
