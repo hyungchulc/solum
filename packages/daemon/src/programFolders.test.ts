@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findExecutable } from "@solum/core";
-import { withProgramFolders } from "./programFolders.js";
+import { folderWord, withProgramFolders } from "./programFolders.js";
 
 let home: string, given: string;
 beforeEach(() => {
@@ -32,6 +32,15 @@ it.skipIf(process.platform === "win32")("finds programs where nvm, fnm, asdf and
   for (const index of places.keys()) expect(await findExecutable(`made-up-${index}`)).toBeUndefined();
   vi.stubEnv("PATH", withProgramFolders(given, home));
   for (const [index, place] of places.entries()) expect(await findExecutable(`made-up-${index}`)).toBe(join(home, place, `made-up-${index}`));
+});
+
+it.skipIf(process.platform === "win32")("finds what pip has put into the folder of the user on a Mac, the newest Python first", async () => {
+  for (const version of ["3.9", "3.14", "3.12"]) program(`Library/Python/${version}/bin/made-up`);
+  for (const other of ["2.7", "3.x", "4.0"]) program(`Library/Python/${other}/bin/made-up`);
+  expect(added()).toEqual(["3.14", "3.12", "3.9"].map((version) => `Library/Python/${version}/bin`));
+  vi.stubEnv("PATH", withProgramFolders(given, home));
+  const found = await findExecutable("made-up");
+  expect(found).toBe(join(home, "Library/Python/3.14/bin/made-up")); expect(folderWord(found!, home)).toBe("~/Library/Python/3.14/bin");
 });
 
 it("keeps the order that was there, adds only folders that are there, and nothing twice", () => {

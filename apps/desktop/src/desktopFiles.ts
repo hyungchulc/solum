@@ -4,7 +4,10 @@ import { usesManagedDaemon } from './daemonConnection'
 import { initializeI18n, translate } from './i18n'
 
 const t=(key:Parameters<typeof translate>[1])=>translate(initializeI18n().getSnapshot().locale,key)
-const MAX_BYTES=16*1024*1024
+/** What the packaged app can save at once (MAX_BYTES in desktop_actions.rs). */
+export const MAX_BYTES=16*1024*1024
+/** What solumd keeps for it at most (MAX_DOWNLOAD_BYTES in heldDownload.ts). */
+export const MAX_HELD_BYTES=200*1024*1024
 /** This is invoked from an explicit Save click, never from export generation
  * itself or when a workspace view opens. Native consent independently proves
  * intent; the captured trusted-event flag is an additional renderer gate.

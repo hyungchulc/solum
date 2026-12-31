@@ -2,6 +2,7 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export function captureSigningRequirement(id, team, profile) {
   if (!['dev.solum.app','dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.local-speech'].includes(id) ||
@@ -54,6 +55,8 @@ export async function stageCaptureVerifier({repoDir,stagedDir,arch,run,env}) {
   verifyMachO(await canonicalFile(verifier),arch);
   return {scratch,verifier};
 }
+/** With the hardened runtime, macOS refuses the microphone, Notes, Mail, Contacts and the rest without a question when these are not in the signature. */
+const appEntitlements=fileURLToPath(new URL('../apps/desktop/src-tauri/Entitlements.plist',import.meta.url));
 export async function signCaptureCopy({app,stage,plan,run}) {
   const env={PATH:'/usr/bin:/bin',LANG:'C'};
   const sign=(path,id,entitlements)=>run('/usr/bin/codesign',['--force','--sign',plan.identity,'--identifier',id,
@@ -67,13 +70,14 @@ export async function signCaptureCopy({app,stage,plan,run}) {
   await writeFile(entitlements,'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>\n',{flag:'wx',mode:0o600});
   const nested=plan.code.slice(0,-1), outer=plan.code.at(-1);
   // Only known nested code, no --deep signing. Explicit library validation
-  // and allow-jit only for Node; never disable-library-validation.
+  // and allow-jit only for Node; never disable-library-validation. Only the
+  // app itself has the entitlements of its own file.
   for(const code of nested) {
     const path=join(app,code.path);await canonicalFile(path,256*1024*1024);
     sign(path,code.identifier,code===nested[0]?entitlements:undefined);
     check(path,code.identifier,code===nested[0]);
   }
-  sign(app,outer.identifier);
+  sign(app,outer.identifier,appEntitlements);
   for(const code of nested) check(join(app,code.path),code.identifier,code===nested[0]);
   check(app,outer.identifier);
   run('/usr/bin/codesign',['--verify','--deep','--strict',app],{env,stdio:'inherit'});

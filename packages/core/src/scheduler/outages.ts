@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { inEnglish, type SolumText } from "../texts.js";
+import type { SchedulerRunRecord } from "../types.js";
 
 /** A job that works again for less than this, from its first good run to its last one, has not been fixed. So one good run alone never counts. */
 const GRACE_MS = 3 * 3_600_000;
@@ -48,11 +49,14 @@ export interface Outage extends Cause {
   /** The last run of the job failed for it. */
   now: boolean;
   summary: string;
+  problems?: SchedulerRunRecord["problems"];
   /** Of an eval that worked. */
   score?: number;
   /** Names it. The same for as long as it goes on, whatever else fails for the same cause meanwhile. */
   id: string;
 }
+/** One cause of a run, in the words of the run, with their keys where Solum wrote them. */
+interface Failure extends Pick<SchedulerRunRecord, "summary" | "problems"> { cause: Cause }
 /** `end` is the first run after it that did not fail for it. */
 interface Open extends Omit<Outage, "id"> { several: boolean; from: number; end?: number }
 
@@ -65,22 +69,23 @@ export type JobState = "on" | "off" | "once" | undefined;
  * and neither do those in `except`. When such a one was the last of its job, what tells of it stands for the job until it runs again.
  */
 export function outages(db: OneDb, lowScore: (type: string, metrics: string) => number | undefined, stateOf: (jobId: string) => JobState, except: string[] = []): { found: Outage[]; /** Ids of those of jobs that are off, or of which something else tells. */ held: Set<string> } {
-  const { sqlite } = db, steps = new Map<string, { cause: Cause; summary: string }[]>();
+  const { sqlite } = db, steps = new Map<string, Failure[]>();
   if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'scheduler_run_steps'").get()) {
     for (const row of sqlite.prepare("SELECT s.run_id, s.summary, s.problem, json_extract(s.step, '$.prompt.name') AS name FROM scheduler_run_steps s JOIN scheduler_runs r ON r.id = s.run_id AND r.status = 'error' WHERE s.state = 'error' ORDER BY s.position").iterate()) {
-      const summary = row.summary as string ?? "", cause = causeOf(row.problem === null ? summary : JSON.parse(row.problem as string) as SolumText);
-      steps.set(row.run_id as string, [...steps.get(row.run_id as string) ?? [], { cause, summary: row.name ? `${row.name as string}: ${summary}` : summary }]);
+      const summary = row.summary as string ?? "", problem = row.problem === null ? summary : JSON.parse(row.problem as string) as SolumText, name = row.name as string | null;
+      steps.set(row.run_id as string, [...steps.get(row.run_id as string) ?? [], { cause: causeOf(problem), summary: name ? `${name}: ${summary}` : summary, problems: [name ? { key: "{name}: {reason}", params: { name, reason: problem } } : problem] }]);
     }
   }
   const open = new Map<string, Map<string, Open>>(), all: Open[] = [], toldElsewhere = new Set<string>();
-  for (const row of sqlite.prepare("SELECT id, job_id, job_type, finished_at, status, summary, metrics FROM scheduler_runs WHERE status <> 'stopped' ORDER BY rowid").iterate()) {
+  for (const row of sqlite.prepare("SELECT id, job_id, job_type, finished_at, status, summary, problems, metrics FROM scheduler_runs WHERE status <> 'stopped' ORDER BY rowid").iterate()) {
     const run = row.id as string, jobId = row.job_id as string, at = row.finished_at as string, time = Date.parse(at);
     if (except.includes(run)) { toldElsewhere.add(jobId); continue; }
     toldElsewhere.delete(jobId);
-    const causes = new Map<string, { cause: Cause; summary: string }>();
+    const causes = new Map<string, Failure>();
     if (row.status === "error") {
-      const told = steps.get(run) ?? [{ cause: causeOf(row.summary as string), summary: row.summary as string }];
-      for (const one of told) if (!causes.has(one.cause.key)) causes.set(one.cause.key, told.every(({ cause }) => cause.key === one.cause.key) ? { ...one, summary: row.summary as string } : one);
+      const whole = { summary: row.summary as string, problems: typeof row.problems === "string" ? JSON.parse(row.problems) as SchedulerRunRecord["problems"] : undefined };
+      const told = steps.get(run) ?? [{ cause: causeOf(whole.summary), ...whole }];
+      for (const one of told) if (!causes.has(one.cause.key)) causes.set(one.cause.key, told.every(({ cause }) => cause.key === one.cause.key) ? { ...one, ...whole } : one);
     }
     const score = row.status === "ok" ? lowScore(row.job_type as string, row.metrics as string) : undefined;
     // A score belongs to its job alone.
@@ -93,14 +98,14 @@ export function outages(db: OneDb, lowScore: (type: string, metrics: string) => 
       outage.end ??= time;
       if (time - outage.end >= GRACE_MS) mine.delete(key);
     }
-    for (const [key, { cause, summary }] of causes) {
+    for (const [key, { cause, summary, problems }] of causes) {
       let outage = mine.get(key);
       if (!outage) {
-        outage = { ...cause, jobId, first: run, last: run, since: at, at, runs: 0, now: true, summary, several: causes.size > 1, from: time };
+        outage = { ...cause, jobId, first: run, last: run, since: at, at, runs: 0, now: true, summary, problems, several: causes.size > 1, from: time };
         mine.set(key, outage); all.push(outage);
       }
       delete outage.end;
-      Object.assign(outage, { last: run, at, now: true, summary, score, runs: outage.runs + 1 });
+      Object.assign(outage, { last: run, at, now: true, summary, problems, score, runs: outage.runs + 1 });
     }
   }
   // One that begins while the same thing has stopped another job already, or soon after that, is not told anew.

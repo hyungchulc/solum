@@ -54,6 +54,7 @@ export const shortcuts = {
   first: { place: 'palette', does: 'First result, while nothing is typed', keys: ['Home'] },
   last: { place: 'palette', does: 'Last result, while nothing is typed', keys: ['End'] },
   run: { place: 'palette', does: 'Open the result', keys: ['Enter'] },
+  allResults: { place: 'palette', does: 'Show all results of the search', keys: ['CommandOrControl+Enter'], either: true },
   save: { place: 'capture', does: 'Save the note or task', keys: ['Enter'] },
   captureLine: { place: 'capture', does: 'Start a new line', keys: ['Shift+Enter'], native: true },
   older: { place: 'timeline', does: 'One capture back', keys: ['Left'] },

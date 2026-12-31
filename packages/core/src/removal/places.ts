@@ -81,7 +81,7 @@ const PARTS: [PartKind, RegExp][] = [
   ["database", /^solum\.db(?:-wal|-shm|-journal)?$/],
   ["files", /^(?:uploads|recordings|incoming)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
-  ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models))?|\.solum-keychain|\.solum-keyring)$/],
+  ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models|devices))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
   ["upkeep", /^(?:agents|locks|forest|recovery|config-copies|skill-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];

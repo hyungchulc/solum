@@ -245,6 +245,15 @@ describe.skipIf(NO_SHELL)("a sign-in", () => {
     expect(() => installer.signIn("codex", run)).toThrow("This installation is over");
   });
 
+  it.skipIf(process.platform === "win32")("signs in with one of Volta, which is a link to one file for all of its programs and goes by its own name", async () => {
+    vi.stubEnv("PATH", `/usr/bin:/bin:${home}`);
+    await mkdir(join(home, "tools")); await writeFile(join(home, "tools", "codex"), program()); await chmod(join(home, "tools", "codex"), 0o755);
+    await writeFile(join(home, "volta-shim"), `#!/bin/sh\nname=\${0##*/}\n[ "$name" = volta-shim ] && exit 126\nexec "${home}/tools/$name" "$@"\n`); await chmod(join(home, "volta-shim"), 0o755);
+    await symlink("volta-shim", join(home, "codex"));
+    expect(await end(await make(), "signIn", "codex")).toEqual({ id: "codex", step: "done", installed: true, unchecked: true });
+    expect(await lines("calls")).toEqual(["login status", "login", "login status"]);
+  });
+
   it("does not go on after a stop that comes when it has just been installed", async () => {
     const installer = await make(); await end(installer); const { run } = installer.state()!;
     expect(installer.awaits("claude", run)).toBe(true);

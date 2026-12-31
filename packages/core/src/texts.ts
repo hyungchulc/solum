@@ -761,6 +761,7 @@ export const ERROR_TEXTS = [
   "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.",
   "Solum cannot read how backups are encrypted, so it makes none. Set the passphrase again.",
   "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.",
+  "What was found has changed since. Search again.",
   "The encryption of backups was changed while this one was made, so it was thrown away. Try again.",
   "The copy of the database is not sound, so no backup was made.",
   "A passphrase cannot have line breaks or control characters.",
@@ -1037,7 +1038,9 @@ export const ERROR_TEXTS = [
   "First give the inbox a public address.",
   // devices
   "First let devices in.",
-  "First give the address at which your devices reach this computer.",
+  "First give the address at which your devices reach this computer, or let them in from your home network.",
+  "This computer is not in that network any more. Look again and say yes to the one that is shown.",
+  "The key by which your devices know this computer is gone. Switch the way from your home network off and on again, and then pair your devices anew.",
   "These are {count} devices already. End one first.",
   "Another device cannot reach this address. It means the device itself.",
   "The port for devices could not be opened: {reason}",

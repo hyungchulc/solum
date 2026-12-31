@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type ImportPreview, type OneDbRecord } from './api'
+import { MAX_HELD_BYTES } from './desktopFiles'
 import { NoteTransfer } from './components/NoteTransfer'
 import { initializeI18n } from './i18n'
 
@@ -163,6 +166,25 @@ it('saves the zip that solumd made', async () => {
   await act(async () => fireEvent.click(button('Save a zip file')))
   expect([click.mock.instances.length, (click.mock.instances[0] as unknown as HTMLAnchorElement).download]).toEqual([1, expect.stringMatching(/^solum-notes-\d{4}-\d\d-\d\d\.zip$/)])
   expect((make.mock.calls as unknown as [Blob][])[0]![0].size).toBe(3)
+})
+
+it('says in the packaged app how large a zip can be, and where more goes', async () => {
+  // The same number stands in solumd, which keeps the zip until the app takes it.
+  const [, many] = /MAX_DOWNLOAD_BYTES = (\d+) \* 1024 \* 1024;/.exec(readFileSync(join(import.meta.dirname, '../../../packages/daemon/src/heldDownload.ts'), 'utf8'))!
+  expect(MAX_HELD_BYTES).toBe(Number(many) * 1024 * 1024)
+  const take = vi.spyOn(api, 'exportNotes').mockRejectedValue(new Error('Too much'))
+  vi.stubEnv('DEV', false); vi.stubGlobal('__TAURI_INTERNALS__', {})
+  try {
+    show()
+    fireEvent.click(screen.getByRole('radio', { name: 'Export' }))
+    expect(screen.getByText(/^A zip file can have up to 2(00|1\d(\.\d)?|09\.7) MB here\./)).toBeTruthy()
+    await act(async () => fireEvent.click(button('Save a zip file')))
+    expect(take.mock.lastCall![1]).not.toHaveProperty('folder')
+    fireEvent.change(screen.getByLabelText('New folder on this computer'), { target: { value: '/out' } })
+    expect(screen.queryByText(/^A zip file can have up to/)).toBeNull()
+    await act(async () => fireEvent.click(button('Save into the folder')))
+    expect(take.mock.lastCall![1]).toMatchObject({ folder: '/out' })
+  } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals() }
 })
 
 const reading = (more = {}) => ({ id: 'n1', running: true, read: 0, known: 1, files: 0, ...more })

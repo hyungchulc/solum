@@ -46,7 +46,7 @@ export async function queueBehind(ctx: SolumContext, question: ChatQuestion, wri
 }
 
 /** Asked when it is written, so that the user knows at once. It is asked again when it goes out, about all that goes along. */
-const excluded = ({ db }: SolumContext, { message, attached = [] }: ChatQuestion) => hasExcludedWords(db, [message, attached]);
+const excluded = ({ db }: SolumContext, { message, attached }: ChatQuestion) => hasExcludedWords(db, [message, ...attached?.texts ?? []]);
 
 /** What the user has chosen for a message that did not reach the service. Any other failure stays what it is. */
 export async function unreachedChat(parts: ChatParts, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined, error: unknown, signal: AbortSignal) {

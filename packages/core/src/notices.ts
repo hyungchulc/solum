@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { getDefaultChannelAdapters } from "./adapters/channels.js";
+import { DEVICE_HOME_KEY, type DeviceHome } from "./adapters/devices.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
@@ -51,7 +52,7 @@ export type Notice = {
    * From the first run that failed for one cause until it is over, for all jobs that fail for it. `run`, `job` and `summary` are of
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
    */
-  | { kind: "job_failed"; run: string; job: JobName; summary: string; since: string; runs: number; others?: JobName[]; signIn?: string[] }
+  | { kind: "job_failed"; run: string; job: JobName; summary: string; problems?: SchedulerRunRecord["problems"]; since: string; runs: number; others?: JobName[]; signIn?: string[] }
   /** Something in this run has taken more than an hour, and goes on. It is over with the run. */
   | { kind: "job_long"; run: string; job: JobName }
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
@@ -70,6 +71,8 @@ export type Notice = {
   | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
   /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
   | { kind: "channel_paused"; name: string }
+  /** The user lets devices in from the network at home, and this computer is in another one, so nobody comes in there. One for each such network. */
+  | { kind: "devices_elsewhere" }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   /** A connection that has stopped (#721): refused at once, and out of reach after a while. `of` is what stops with it. */
@@ -107,6 +110,7 @@ export class Notices {
     db.sqlite.exec(SCHEMA);
     // The scheduler adds them as well, and may not have been here yet.
     addColumn(db, "scheduler_runs", "late", "TEXT");
+    addColumn(db, "scheduler_runs", "problems", "TEXT");
     addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
   }
 
@@ -118,7 +122,7 @@ export class Notices {
     const { notices: jobs, held } = this.jobs(now, told);
     const waiting = this.proposedTasks();
     for (const job of jobs) if (job.kind === "job_done" && waiting.some(({ recordId }) => recordId === job.taskId)) job.waits = true;
-    const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.devicesElsewhere(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.longJobs(), ...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
@@ -214,10 +218,10 @@ export class Notices {
     for (const id of off) held.add(id);
     for (const outage of found) groups.set(outage.id, [...groups.get(outage.id) ?? [], outage]);
     for (const [id, group] of groups) {
-      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [JobOutage, ...JobOutage[]], { at, last: run, summary, signIn, score } = last, { job } = jobs.get(last.jobId)!;
+      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [JobOutage, ...JobOutage[]], { at, last: run, summary, problems, signIn, score } = last, { job } = jobs.get(last.jobId)!;
       notices.push(score !== undefined ? { id, kind: "eval_low", at, run, job, score, mark } : {
         id, kind: "job_failed", at, run, job, summary, since: group.map(({ since }) => since).sort()[0]!, runs: group.reduce((sum, { runs }) => sum + runs, 0),
-        ...(others.length && { others: others.map(({ jobId }) => jobs.get(jobId)!.job) }), ...(signIn && { signIn }),
+        ...(others.length && { others: others.map(({ jobId }) => jobs.get(jobId)!.job) }), ...(signIn && { signIn }), ...(problems && { problems }),
       });
     }
     return { notices: [...notices, ...lates.values()], held };
@@ -310,6 +314,11 @@ export class Notices {
   /** One for each outage. Its id stays over a restart, and goes when the connection works again, is switched off or is removed. */
   private outages(now: Date): Fresh[] {
     return new Outages(this.db, () => now.getTime()).list().map(({ id, kind, ...outage }) => ({ id: `stopped:${id}`, kind: "connection_stopped", at: outage.since, of: kind, ...outage }));
+  }
+
+  private devicesElsewhere(): Fresh[] {
+    const home = this.db.getSetting<DeviceHome>(DEVICE_HOME_KEY);
+    return home?.on && home.away ? [{ id: `devices-elsewhere:${home.away.id}`, kind: "devices_elsewhere", at: home.away.since }] : [];
   }
 
   /** Once for each pause, and only while the chat is switched on. */
