@@ -3,6 +3,7 @@
 use crate::desktop_actions::{review_copy, trusted};
 use gtk::{glib, prelude::*};
 use std::{
+    cell::Cell,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -10,6 +11,43 @@ use tauri::WebviewWindow;
 
 const UNAVAILABLE: &str = "Desktop action unavailable.";
 const REVIEW: Duration = Duration::from_secs(120);
+
+/// Shows a question with a title, its detail, a no and a yes. `answered` hears once what it was, and a
+/// no when nobody answers. It comes later: waiting for it here would stop the whole window.
+pub fn ask(
+    parent: &gtk::ApplicationWindow,
+    [title, detail, cancel, confirm]: [&str; 4],
+    answered: impl FnOnce(bool) + 'static,
+) {
+    let dialog = gtk::MessageDialog::new(
+        Some(parent),
+        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
+        gtk::MessageType::Question,
+        gtk::ButtonsType::None,
+        title,
+    );
+    dialog.set_secondary_text(Some(detail));
+    dialog.add_button(cancel, gtk::ResponseType::Cancel);
+    dialog.add_button(confirm, gtk::ResponseType::Accept);
+    // Return does not confirm by accident.
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let answered = Cell::new(Some(answered));
+    dialog.connect_response(move |dialog, response| {
+        dialog.hide();
+        if let Some(answered) = answered.take() {
+            answered(response == gtk::ResponseType::Accept);
+        }
+        // SAFETY: nothing here uses the dialog after its answer.
+        unsafe { dialog.destroy() };
+    });
+    let weak = dialog.downgrade();
+    glib::timeout_add_local_once(REVIEW, move || {
+        if let Some(dialog) = weak.upgrade() {
+            dialog.response(gtk::ResponseType::Cancel);
+        }
+    });
+    dialog.present();
+}
 
 pub async fn review(
     window: &WebviewWindow,
@@ -27,32 +65,9 @@ pub async fn review(
                 let _ = tx.send(false);
                 return;
             };
-            // Its answer comes later. Waiting for it here would stop the whole window.
-            let dialog = gtk::MessageDialog::new(
-                Some(&parent),
-                gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
-                gtk::MessageType::Question,
-                gtk::ButtonsType::None,
-                title,
-            );
-            dialog.set_secondary_text(Some(&detail));
-            dialog.add_button(cancel, gtk::ResponseType::Cancel);
-            dialog.add_button(confirm, gtk::ResponseType::Accept);
-            // Return does not confirm by accident.
-            dialog.set_default_response(gtk::ResponseType::Cancel);
-            dialog.connect_response(move |dialog, response| {
-                dialog.hide();
-                let _ = tx.try_send(response == gtk::ResponseType::Accept);
-                // SAFETY: nothing here uses the dialog after its answer.
-                unsafe { dialog.destroy() };
+            ask(&parent, [title, &detail, cancel, confirm], move |yes| {
+                let _ = tx.try_send(yes);
             });
-            let weak = dialog.downgrade();
-            glib::timeout_add_local_once(REVIEW, move || {
-                if let Some(dialog) = weak.upgrade() {
-                    dialog.response(gtk::ResponseType::Cancel);
-                }
-            });
-            dialog.present();
         })
         .map_err(|_| UNAVAILABLE)?;
     let owner = window.clone();

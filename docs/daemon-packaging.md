@@ -360,5 +360,46 @@ whether anything shows such icons (`IsStatusNotifierHostRegistered`). If so, the
 not, as on GNOME without the extension, closing it quits. Linux shows no text beside the pointer
 for these icons, so the state is the first line of their menu.
 
+**The microphone** (`linux_media.rs`, [#829](https://github.com/hyungchulc/solum/issues/829)). WebKitGTK
+has no question of its own and refuses what nobody answers. So the first press that needs the
+microphone, such as **Record a meeting**, opens a question of Solum: what it is for, and that the sound
+stays on this computer unless you send it.
+
+| | |
+| --- | --- |
+| Yes | Counts until Solum is quit. It is written nowhere. WebKitGTK remembers it for the page of this window too and does not come back to Solum, also not after a reload. |
+| No, `Esc`, or two minutes without an answer | Nothing is recorded, and the page says how to try again. The next press asks again, because no settings have a place where a no could be taken back. |
+| Who can get it | Only the main window, only with Solum's own page (`tauri://localhost`), and the window has to be in front for the question. This is the rule of the Mac (`media_permissions.rs`). |
+| Always refused, without a question | Camera, camera and microphone at once, the screen, the location, notifications of the page, a locked pointer, every other window and every other address. The page gets no list of the devices before the yes. |
+| Frames | The page may load none from anywhere (`frame-src 'none'`). WebKitGTK does not say which frame asks, so a frame that Solum's own script wrote into its page would count as the page. Solum has none. |
+| WebRTC | Stays off. |
+| No microphone | "No microphone was found." There is no question then. |
+| In development (`tauri dev`) | Refused as before, because the page comes from a server. |
+
+Tried on Ubuntu 24.04 with WebKitGTK 2.52.6, a virtual screen and made-up microphones: before this change
+**Record a meeting** failed with `NotAllowedError`. With it, a recording of more than ten minutes was kept with sound
+all the way, and no, `Esc`, a reload during the question, another window and no microphone at all did what the table says. A real
+microphone, PulseAudio or PipeWire, GNOME, KDE and Wayland were not tried.
+
+A debug build with `SOLUM_MOCK_MICROPHONE=1` has made-up microphones that beep, for a computer that has
+none. A release build does not contain this.
+
 **Links and files.** A link opens in the browser of the desktop, and a file is saved in Downloads,
 each after the same question as on a Mac.
+
+## The microphone on Windows
+
+Nothing of this is built or was tried. It is what the documents and the code of `wry` say:
+
+- WebView2 [has a question of its own](https://v3.wails.io/features/windows/permissions) when the app does not
+  answer, and Solum answers only on a Mac and on Linux. So a press on **Record a meeting** should open it.
+- The answer is [saved in the profile by default](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2permissionrequestedeventargs3).
+  It lasts beyond the next start and becomes the answer to later requests. An app can switch that off for a request
+  (`SavesInProfile`), but the handler that `wry` offers cannot. So a no may also stay, and Solum has no
+  place to take it back.
+- Windows has [switches of its own](https://support.microsoft.com/en-US/Windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows)
+  under Settings → Privacy & security → Microphone, with one for desktop apps.
+
+To be looked at on Windows: whether the question comes and what it calls Solum, what a no does after
+the next start, whether camera and location are asked for too (on Linux and on a Mac they are refused), and which
+error comes without a microphone.

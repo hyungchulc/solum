@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
 import type { MicrophoneEnd } from './microphone'
-import { createConverter, createRecorder, openMicrophone, RATE, RecorderProblem } from './recorder'
+import { createConverter, createRecorder, openMicrophone, problemOn, RATE, RecorderProblem } from './recorder'
 
 const record = { id: 'm', title: 'Weekly' } as OneDbRecord
 let speak: (samples: Float32Array) => void, unplug: (why?: MicrophoneEnd) => void
@@ -71,6 +71,19 @@ describe('the microphone', () => {
       context.change('suspended'); await pass(0); expect(context.state).toBe('running')
       microphone.close(); await pass(0)
       expect([context.state, context.resume.mock.calls.length]).toEqual(['closed', 2])
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('says why there is none, also in the words of WebKitGTK, and on Linux where the yes is given', async () => {
+    let name = ''
+    vi.stubGlobal('AudioWorkletNode', class {})
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => { throw new DOMException('no', name) } } })
+    const why = async (now: string) => { name = now; return openMicrophone(() => {}, () => {}, new AbortController().signal).then(() => undefined, (error: RecorderProblem) => error.key) }
+    try {
+      expect(await Promise.all([await why('NotFoundError'), await why('OverconstrainedError'), await why('NotReadableError')])).toEqual(['No microphone was found.', 'No microphone was found.', 'The microphone could not be opened.'])
+      const refused = (await why('NotAllowedError'))!
+      expect([problemOn('mac', refused), problemOn('linux', refused), problemOn('linux', 'No microphone was found.')]).toEqual([
+        'Solum may not use the microphone. Allow it in the settings of your computer, and try again.', 'Solum may not use the microphone. Try again and choose “Allow”.', 'No microphone was found.'])
     } finally { vi.unstubAllGlobals() }
   })
 })
