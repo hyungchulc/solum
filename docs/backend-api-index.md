@@ -276,9 +276,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
-| POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
+| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
+| PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
+| DELETE | `/api/home/next/:id` | yes | write | — | #717 | Takes a message that waits back, and answers with it. 409 when it has gone out |
+| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
@@ -557,6 +560,9 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
 | PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
 | DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |
+| GET | `/api/retrieval-questions` | — | read | — | #743 | What Retrieval Eval asks the memory in use: each question with its page, who wrote it, where the page came last (`rank`, 0 for not found) or why it was left out |
+| DELETE | `/api/retrieval-questions/:id` | — | write | — | #743 | Deletes a question that a model wrote; 404 for one of a saved case, which goes with the case |
+| GET | `/api/rated-answers/:id/sources` | — | read | — | #743 | What a case of this rated answer can have to cite: `{ model, records }`, the records by title |
 | GET | `/api/scheduler/:id/runs` | — | read | — | — | Runs of a job |
 | GET | `/api/scheduler/:id/runs/:run` | — | read | — | — | One run's detail |
 | GET | `/api/scheduler/:id/pipeline` | — | read | — | — | Pipeline view of a job |
