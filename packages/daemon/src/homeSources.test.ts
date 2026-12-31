@@ -78,7 +78,7 @@ describe("one question over everything", () => {
     expect(data.memoryContext.sources).toEqual([expect.objectContaining({ path: "02-ltm/launch.md", line: 3 })]);
     expect(data.tools.flatMap((step: { looked: object[] }) => step.looked)).toEqual([{ place: "records", found: 1 }, { place: "meetings", found: 1 }, { place: "captures", found: 1 }, { place: "memory", found: 1 }]);
     const [first, second] = sent();
-    expect(first!.system).toMatch(/Today is Wednesday, 2026-12-30, and the time is 09:00 \(.+\) on the user's computer\. In the question, "지난주 화요일" is 2026-12-22\./);
+    expect(first!.system).toMatch(/On the user's computer: Wednesday, 2026-12-30, 09:00 \(.+\)\. In the question, "지난주 화요일" is 2026-12-22\./);
     expect(first!.prompt).not.toContain("1월 27일");
     expect(second!.prompt).toContain("matched at 12:30 of the recording");
     expect(second!.prompt).toContain("app: Slack");
@@ -297,8 +297,8 @@ it("takes only the wide calls that are exactly as described", () => {
 });
 
 it("says the day of the computer, the time and its zone, and the days that a question means", () => {
-  expect(questionFacts("hello", new Date("2026-01-04T09:30:00.000Z"), "Asia/Seoul")).toBe("Today is Sunday, 2026-01-04, and the time is 18:30 (Asia/Seoul, UTC+09:00) on the user's computer.");
-  expect(questionFacts("hello", new Date("2027-07-05T13:00:00.000Z"), "Europe/Berlin")).toBe("Today is Monday, 2027-07-05, and the time is 15:00 (Europe/Berlin, UTC+02:00) on the user's computer.");
-  expect(questionFacts("hello", new Date("2027-01-05T14:00:00.000Z"), "Europe/Berlin")).toBe("Today is Tuesday, 2027-01-05, and the time is 15:00 (Europe/Berlin, UTC+01:00) on the user's computer.");
+  expect(questionFacts("hello", new Date("2026-01-04T09:30:00.000Z"), "Asia/Seoul")).toBe("On the user's computer: Sunday, 2026-01-04, 18:30 (Asia/Seoul).");
+  expect(questionFacts("hello", new Date("2027-07-05T13:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Monday, 2027-07-05, 15:00 (Europe/Berlin).");
+  expect(questionFacts("hello", new Date("2027-01-05T14:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Tuesday, 2027-01-05, 15:00 (Europe/Berlin).");
   expect(questionFacts("昨日と先週", new Date(2026, 0, 4))).toContain('"昨日" is 2026-01-03, and "先週" is 2025-12-22 to 2025-12-28.');
 });

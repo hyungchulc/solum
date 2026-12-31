@@ -1,5 +1,5 @@
 import {
-  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory, zoneWithOffset,
+  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory,
   type ChatMemorySnapshot, type ChatRecordReceipt, type LookPlace, type MemoryCitation, type MemoryHub, type MemoryLayer, type MemorySearchHit, type OneDb, type RecordSearchFilters, type RecordSearchHit, type ToolStep,
 } from "@solum/core";
 import { parseConnectedCall, type ConnectedCall, type HomeConnected } from "./homeConnected.js";
@@ -47,7 +47,7 @@ export function questionFacts(question: string, now = new Date(), timeZone = com
   const { weekday, year, month, day } = Object.fromEntries(local({ weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now).map(({ type, value }) => [type, value]));
   const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(now);
   const dates = questionDates(question, now).map(({ said, since, until }) => `${JSON.stringify(said)} is ${since === until ? since : `${since} to ${until}`}`);
-  return `Today is ${weekday}, ${year}-${month}-${day}, and the time is ${time} (${zoneWithOffset(now.getTime(), timeZone)}) on the user's computer.${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
+  return `On the user's computer: ${weekday}, ${year}-${month}-${day}, ${time} (${timeZone}).${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
 }
 
 const NAMES: Record<LookPlace, string> = { records: "notes, tasks and events", captures: "screen history", meetings: "meetings", memory: "memory",
