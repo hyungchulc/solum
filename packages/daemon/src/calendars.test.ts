@@ -225,6 +225,12 @@ it("lets an agent change an event only after a yes that shows old and new, in th
   expect(await api("POST", `api/records/${row.id}/changes/${receiptId}/undo`, {})).toMatchObject({ state: "undone" });
   expect([fake.files.size, events().filter(({ title }) => title === "row")]).toMatchObject([3, { length: 3 }]);
 
+  // Nobody answered in time: it can do nothing any more, and says which event it was about.
+  await agent({ id: wish.id, title: "Chat" });
+  ctx.db.sqlite.exec("UPDATE agent_asks SET at = at - 7200000, until = until - 7200000 WHERE state = 'waiting'");
+  expect(await api("GET", "api/agent-asks")).toMatchObject({ asks: [], expired: [{ agent: "codex", change: { kind: "event", title: "one" } }] });
+  expect((await agent({ id: wish.id, title: "Chat" })).structuredContent.status).toBe("expired");
+
   // Somebody was invited after the question, so the yes does nothing.
   await agent({ id: wish.id, title: "Talk" });
   const [late] = await asks();

@@ -5,6 +5,7 @@ import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
 import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
+import type { Forgotten, MemoryVersions } from "./memory/versions.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -224,6 +225,7 @@ export interface MemoryProposal {
   status: "pending" | "committed" | "rejected";
   createdAt: string;
   committedAt?: string;
+  rejectedAt?: string;
   revisionId?: string;
   /** Set by listProposals on a pending proposal whose page has changed, so it can only be rejected. */
   stale?: boolean;
@@ -351,6 +353,11 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /**
+   * The names of the pages, where the memory gives out no list with titles. To read one can still be refused, because only its own
+   * program knows who may.
+   */
+  paths?(): Promise<string[]>;
   /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
   unreadable?(): string[];
   commitWrite(
@@ -362,7 +369,15 @@ export interface MemoryAdapter {
     review?: ReviewedChange,
   ): Promise<{ revisionId: string; path: string }>;
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
-  rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
+  /**
+   * Gives a page the text from before a change. `seen` is the `pageHash` of the page as somebody has looked at it beside that text.
+   * Without it, a page that has changed since that change is refused.
+   */
+  rollback(revisionId: string, actor: string, provenance: ProvenanceTag, seen?: string): Promise<{ restoredRevision: string }>;
+  /** Missing for a memory that somebody else looks after: Solum neither keeps its earlier texts nor deletes its pages. */
+  readonly versions?: MemoryVersions;
+  /** Removes for good what is older. 0 days is never. A page counts from when it was deleted, a version from when it was replaced. `versions` are those of other pages than `pages`. */
+  forgetOld?(days: { versionDays: number; trashDays: number }, now?: Date): Promise<Forgotten & { pages: number }>;
   listProposals(): Promise<MemoryProposal[]>;
   /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
   damagedStates?(): Promise<{ file: string; at: string }[]>;
@@ -461,6 +476,24 @@ export interface ModelProviderInfo {
   account?: AccountRow;
 }
 
+/** One chat of a messenger that the user connected. */
+export interface ConnectedChat {
+  id: string;
+  name: string;
+  people: string[];
+  /** When there are any, only messages that start with one of them are for Solum. */
+  names: string[];
+  /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+  records: boolean;
+  enabled: boolean;
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
+}
+
 export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
@@ -469,13 +502,13 @@ export interface ChannelAdapterInfo {
   available: boolean;
   configured: boolean;
   enabled: boolean;
-  /** The one chat that Solum answers in. */
-  chat?: {
-    name: string; people: string[]; names: string[];
-    /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
-    records: boolean;
-  };
-  /** Why the last check or answer failed. */
+  /** Every chat that Solum answers in, the first one first. */
+  chats?: ConnectedChat[];
+  /** The first of them. */
+  chat?: { name: string; people: string[]; names: string[]; records: boolean };
+  /** Chats where somebody wrote whom Solum does not answer, and about which the user has not decided. Without anything of what was written. */
+  others?: { id: string; chat: { id: string; name: string; people: string[] } }[];
+  /** Why the last check or answer failed, of the first chat where one did. */
   problem?: string;
   /** For the app, to show the problem in its language. */
   problemText?: SolumText;
@@ -723,6 +756,8 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** The model that writes the questions of the retrieval eval, and gets the text of the pages for that. Empty for none. */
+    questionModel: string;
     /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
     briefModel: string;
   };
@@ -733,6 +768,8 @@ export interface SolumSettings {
     /** Automatic post-meeting summary is off unless the local-only method was chosen. */
     meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
+    /** How long a change that an agent over MCP asks for waits for a yes: an hour, until nine in the evening, or a day. */
+    agentAskWait: "hour" | "evening" | "day";
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
@@ -770,6 +807,8 @@ export interface SolumSettings {
     soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
+    /** Days until an earlier version of a memory page is removed for good. 0 keeps them all. */
+    versionRetentionDays: number;
     /** Where backups go. Empty until the user has chosen a folder. */
     backupDir: string;
     /** How many of the backups that the scheduler makes stay. */

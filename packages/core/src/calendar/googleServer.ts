@@ -1,8 +1,8 @@
 import type { OneDb } from "../db/oneDb.js";
 import type { Reached } from "../adapters/mcpReach.js";
-import { GoogleError, GoogleSignInNeeded, type GoogleConnection } from "../connectors/google.js";
+import { GoogleError, GoogleLocked, GoogleSignInNeeded, type GoogleConnection } from "../connectors/google.js";
 import { scopeStringsFor, type ConnectorCapability } from "../connectors/registry.js";
-import { told } from "../texts.js";
+import { textOf, told } from "../texts.js";
 import { parseIcs, type IcsDateTime } from "./ics.js";
 import { atOf, clean, compact, escapeText, notTaken, pathFor, zoneOf } from "./icsText.js";
 import { CalendarError, digest, type CalendarServer, type Change, type FoundCalendar, type KnownFiles } from "./provider.js";
@@ -48,6 +48,12 @@ interface TaskBody { title: string; notes: string; due: string | null; status: "
 type Row = Record<string, string | number | null>;
 
 const failure = (status: number) => Object.assign(told(CalendarError, "{host} answered with the error {status}.", { host: "Google", status }), { status });
+/** What is wrong with the sign-in, in the words of a calendar. A keychain that is locked needs the person there, and nothing at Google. */
+function said(error: unknown): unknown {
+  if (error instanceof GoogleLocked) return Object.assign(told(CalendarError, textOf(error)!.key), { locked: true as const });
+  if (error instanceof GoogleSignInNeeded) return told(CalendarError, "Google is not connected for this any more. Connect it again under Connections.");
+  return error instanceof GoogleError ? new CalendarError(error.message) : error;
+}
 const damaged = () => told(CalendarError, "The server's answer is damaged, so Solum has not used it.");
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** Only what Google writes into an id. Anything else could be another address. */
@@ -112,6 +118,9 @@ export class GoogleServer implements CalendarServer {
     this.account = google.store.account("google")?.account?.toLowerCase() || google.accountId;
   }
 
+  /** Reads the sign-in anew, so that `may` goes by what is there now. */
+  async look(signal?: AbortSignal): Promise<void> { try { await this.google.look(signal); } catch (error) { throw said(error); } }
+
   /** Whether the user lets Solum itself do this there, and Google has said yes to it. */
   may(service: Service, capability: ConnectorCapability): boolean {
     const now = this.google.currentService(service);
@@ -131,9 +140,7 @@ export class GoogleServer implements CalendarServer {
       if (answer.status === 403 && /"(?:rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded|RATE_LIMIT_EXCEEDED|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions|accessNotConfigured|SERVICE_DISABLED)"/.test(answer.text)) error.status = 429;
       throw error;
     } catch (error) {
-      if (error instanceof GoogleSignInNeeded) throw told(CalendarError, "Google is not connected for this any more. Connect it again under Connections.");
-      if (error instanceof GoogleError) throw new CalendarError(error.message);
-      throw error;
+      throw said(error);
     }
   }
   private json<T>(answer: Reached): T {

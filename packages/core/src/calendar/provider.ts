@@ -7,6 +7,8 @@ import type { Feed } from "./feed.js";
 export class CalendarError extends McpError {
   /** It wants another name or password, so asking again with the same ones helps nobody and can lock an account. */
   signIn = false;
+  /** The keychain did not give out the password, so the server was not asked at all. */
+  locked?: true;
   /** How long it wants to be left alone. */
   waitMs?: number;
   /** What the server answered, when it did. */

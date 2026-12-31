@@ -51,7 +51,7 @@ describe("Quota", () => {
     expect(room(report("a", "seven_day", undefined, 48))).toEqual({ state: "unknown", rate: 100 / 7 });
     expect(room(report("a", "seven_day", 40))).toEqual({ state: "unknown", rate: 100 / 7 });
     expect(room(report("a", "seven_day", 95))).toEqual({ state: "reserve", rate: 0, left: 5, window: "seven_day" });
-    expect(room(report("a", "seven_day", 40, 48))).toEqual({ state: "room", rate: 25, left: 60, window: "seven_day", resetsAt: inHours(48) });
+    expect(room(report("a", "seven_day", 40, 48))).toEqual({ state: "room", rate: 25, left: 60, window: "seven_day", resetsAt: inHours(48), at: expect.any(String) });
     // Without a time, asking is the only way to know.
     expect(room(report("a", "seven_day", undefined, undefined, 0, { reached: true }))).toEqual({ state: "unknown", rate: 100 / 7 });
     // The limit of Codex has no name.

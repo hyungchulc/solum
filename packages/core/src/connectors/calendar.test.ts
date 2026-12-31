@@ -38,7 +38,7 @@ const event = (id: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: CalendarReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const calendarRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/calendar"));
 
 async function connect(): Promise<void> {
@@ -88,8 +88,8 @@ describe("Calendar reading before it is connected", () => {
     const connected = google.store.service("google", "calendar")!;
     expect(connected).toMatchObject({ state: "authenticated", enabled: { read: true, write: false, send: false } });
     expect([...connected.scopes].sort()).toEqual([EVENTS_READ, LIST_READ].sort());
-    expect(tokensOf()!.scopes).toContain(EVENTS_READ);
-    expect(tokensOf()!.scopes).toContain(LIST_READ);
+    expect((await tokensOf())!.scopes).toContain(EVENTS_READ);
+    expect((await tokensOf())!.scopes).toContain(LIST_READ);
 
     google.store.setEnabled("google", "calendar", "read", false);
     await expect(reader.listCalendars()).rejects.toBeInstanceOf(CalendarError);
@@ -141,7 +141,7 @@ describe("Calendar reading", () => {
     const call = calendarRequests().find((request) => request.url.pathname === "/calendar/v3/users/me/calendarList")!;
     expect(call.url.searchParams.get("maxResults")).toBe("5");
     expect(call.url.searchParams.get("pageToken")).toBe("cal-page-1");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     expect(google.store.service("google", "calendar")?.state).toBe("connected");
     expect(google.store.account("google")?.state).toBe("connected");
@@ -351,20 +351,20 @@ describe("Calendar errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on(/^\/calendar\/v3\/users\/me\/calendarList$/, (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: { items: [] } };
     });
     expect(await reader.listCalendars()).toMatchObject({ calendars: [] });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "calendar")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.listCalendars()).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "calendar")?.state).toBe("needs_reauth");
   });

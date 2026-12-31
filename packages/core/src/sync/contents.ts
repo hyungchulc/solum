@@ -49,13 +49,13 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
   "brief_items",
-  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
+  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "retrieval_questions", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
   "task_routing_audit",
   // What is allowed or connected here. A yes counts only on the device where it was given.
-  "permission_grants", "permission_audit", "agent_asks", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
+  "permission_grants", "permission_audit", "agent_asks", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "channel_others", "mcp_servers",
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
   // Per-agent Memory Forest read grants and their one-time prompts: a yes counts only on the device where it was given (#524).
   "forest_read_grants", "forest_read_prompts",
@@ -78,7 +78,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
   "app_plugins", "app_plugin_storage",
   // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
-  "devices", "device_requests",
+  "devices", "device_requests", "device_uploads",
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
@@ -95,7 +95,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "agent_history_imports", "agent_history_records", "agent_history_imported", "agent_history_runs",
   // Sync itself.
   "sync_items", "sync_changed", "sync_devices", "sync_links", "sync_conflicts",
-  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "chat_note_origins",
+  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "home_next", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "chat_note_origins",
 ]);
 
 const RECORD = words(SYNCED.records!.sent), TURN = words(SYNCED.conversation_turns!.sent), CHAT = words(SYNCED.conversations!.sent);

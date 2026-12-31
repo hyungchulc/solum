@@ -33,7 +33,7 @@ const task = (id: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: TasksReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const tasksRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/tasks"));
 
 async function connect(): Promise<void> {
@@ -84,8 +84,8 @@ describe("Tasks reading before it is connected", () => {
     const connected = google.store.service("google", "tasks")!;
     expect(connected).toMatchObject({ state: "authenticated", enabled: { read: true, write: false, send: false } });
     expect(connected.scopes).toEqual([TASKS_READONLY]);
-    expect(tokensOf()!.scopes).toContain(TASKS_READONLY);
-    expect(tokensOf()!.scopes).not.toContain("https://www.googleapis.com/auth/tasks");
+    expect((await tokensOf())!.scopes).toContain(TASKS_READONLY);
+    expect((await tokensOf())!.scopes).not.toContain("https://www.googleapis.com/auth/tasks");
 
     google.store.setEnabled("google", "tasks", "read", false);
     await expect(reader.listTaskLists()).rejects.toBeInstanceOf(TasksError);
@@ -132,7 +132,7 @@ describe("Tasks reading", () => {
     const call = tasksRequests().find((request) => request.url.pathname === "/tasks/v1/users/@me/lists")!;
     expect(call.url.searchParams.get("maxResults")).toBe("5");
     expect(call.url.searchParams.get("pageToken")).toBe("tasks-page-1");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     expect(google.store.service("google", "tasks")?.state).toBe("connected");
     expect(google.store.account("google")?.state).toBe("connected");
@@ -187,7 +187,7 @@ describe("Tasks reading", () => {
     expect(call.url.searchParams.get("maxResults")).toBe("10");
     expect(call.url.searchParams.get("pageToken")).toBe("tasks-page-1");
     expect(call.url.searchParams.has("fields")).toBe(false);
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
   });
 
   it("leaves out the fields a task does not have", async () => {
@@ -213,7 +213,7 @@ describe("Tasks reading", () => {
     expect(byDefault.notesLength).toBe(notes.replace(/\r\n/g, "\n").length);
     expect(byDefault.notesTruncated).toBe(true);
     const call = tasksRequests().find((request) => request.url.pathname === "/tasks/v1/lists/list1/tasks/t1")!;
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const cut = await reader.getTask("list1", "t1", { maxNotesChars: 40 });
     expect(cut.notes).toBe(notes.replace(/\r\n/g, "\n").slice(0, 40));
@@ -324,20 +324,20 @@ describe("Tasks errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on("/tasks/v1/users/@me/lists", (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: { items: [] } };
     });
     expect(await reader.listTaskLists()).toMatchObject({ taskLists: [] });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "tasks")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.listTaskLists()).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "tasks")?.state).toBe("needs_reauth");
   });

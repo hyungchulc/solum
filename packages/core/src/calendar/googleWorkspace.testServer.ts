@@ -110,7 +110,7 @@ export class FakeWorkspace {
 
   /** The person says yes on the consent page, to all or to these scopes. */
   async allow(google: GoogleConnection, serviceId: "calendar" | "tasks", capability: "read" | "write"): Promise<string[]> {
-    if (!google.client()) await google.saveClient({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
+    if (!await google.client()) await google.saveClient({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
     const { address, scopes } = await google.beginSignIn({ serviceId, capabilities: [capability] });
     if (address) {
       const asked = new URL(address).searchParams;

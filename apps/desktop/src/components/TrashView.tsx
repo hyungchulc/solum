@@ -71,6 +71,7 @@ export const TrashView = dialogPart(function TrashView({close,refresh}:{close:()
             <button className="btn danger" disabled={locked} onClick={()=>void purge(asking)}>{t('Yes, delete for good')}</button></div>
         </div>:!query.trim()&&<div className="actions"><button className="btn danger" disabled={locked} onClick={()=>setAsking({total:trash.total,through:trash.through})}>{t('Empty Trash')}</button></div>}
       </>}
+      <p className="muted">{t('Deleted pages of the memory are not here. They are in Memory, under “Deleted pages and earlier versions”.')}</p>
     </div>
   </Modal>
 })

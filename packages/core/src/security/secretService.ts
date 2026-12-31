@@ -1,13 +1,14 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, closeSync, constants, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import type { Stats } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 import { keychainAccount, type SecretVault } from "./keychain.js";
+import { askProgram, StoreRefused, type StoreRun } from "./passwordGate.js";
 
 /** Runs `secret-tool` (libsecret). Injected in tests; it never goes through a shell and is fixed to the tool found on PATH. */
-export type SecretToolRun = (args: string[], input?: string) => { status: number; stdout: string; stderr: string };
+export type SecretToolRun = StoreRun;
 
 const TOOL = "secret-tool";
 const SERVICE = "com.solum.credentials";
@@ -22,17 +23,8 @@ const MAX_ENCODED = 8191;
 const ACCOUNT = /^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/;
 const PROBE_ACCOUNT = "000000000000000000000000-credentials-probe";
 
-function runSecretTool(tool: string, args: string[], input?: string): { status: number; stdout: string; stderr: string } {
-  // Both streams are read on every exit, including a successful one: a diagnostic printed on stderr beside exit 0
-  // (a fake tool, a warning, a locked keyring) must not be thrown away and read as a quiet, empty answer.
-  const result = spawnSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, maxBuffer: 1024 * 1024, shell: false });
-  const failure = result.error as NodeJS.ErrnoException | undefined;
-  if (failure && (typeof result.status !== "number" || failure.code === "ETIMEDOUT" || failure.code === "ENOBUFS")) {
-    throw new Error("The system keyring could not be reached.");
-  }
-  if (typeof result.status !== "number") throw new Error("The system keyring could not be reached.");
-  return { status: result.status, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
-}
+/** Both streams count on every exit, including a successful one: a diagnostic on stderr beside exit 0 must not be read as a quiet, empty answer. */
+const secretTool = (tool: string): SecretToolRun => (args, input) => askProgram(tool, args, input, "The system keyring could not be reached.");
 
 /** The `secret-tool` program on PATH, or undefined when this Linux system has none. */
 export function findSecretTool(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -61,13 +53,13 @@ function hasSessionBus(env: NodeJS.ProcessEnv): boolean {
  * message when the service is not there (or no session bus can be found), which is how a headless computer without a
  * keyring is told from a desktop.
  */
-export function secretServiceAvailable(env: NodeJS.ProcessEnv = process.env, run?: SecretToolRun): boolean {
+export async function secretServiceAvailable(env: NodeJS.ProcessEnv = process.env, run?: SecretToolRun): Promise<boolean> {
   if (!hasSessionBus(env)) return false;
   const tool = findSecretTool(env);
   if (!tool) return false;
   let result: { status: number; stdout: string; stderr: string };
   try {
-    result = run ? run(["lookup", "service", SERVICE, "account", PROBE_ACCOUNT]) : runSecretTool(tool, ["lookup", "service", SERVICE, "account", PROBE_ACCOUNT]);
+    result = await (run ?? secretTool(tool))(["lookup", "service", SERVICE, "account", PROBE_ACCOUNT]);
   } catch {
     return false;
   }
@@ -77,7 +69,8 @@ export function secretServiceAvailable(env: NodeJS.ProcessEnv = process.env, run
 
 const badItem = () => new Error("The item in the system keyring is not one that Solum saved.");
 const indexError = () => new Error("The keyring index cannot be read.");
-const readError = () => new Error("The saved password cannot be read from the system keyring.");
+/** The keyring has it, or may have it, and does not give it out. */
+const readError = () => new StoreRefused("The saved password cannot be read from the system keyring.");
 const saveError = () => new Error("The password could not be saved in the system keyring.");
 const removeError = () => new Error("The saved password could not be removed from the system keyring.");
 
@@ -118,12 +111,10 @@ const LOCK_WAIT_MS = 5_000;
 const SQLITE_BUSY = 5;
 const LOCK_MAGIC = "solum-keyring-lock-v1";
 const NO_FOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
-const sleepCell = new Int32Array(new SharedArrayBuffer(4));
 interface LockHolder { depth: number; verify: () => void }
 /** Locks held by this process, by lock file path: a reentrant call from a runner hook shares the outer one. */
 const heldLocks = new Map<string, LockHolder>();
 
-const sleep = (ms: number) => { Atomics.wait(sleepCell, 0, 0, ms); };
 const lockError = () => new Error("The keyring index lock is not safe to use.");
 const uidNow = () => (typeof process.getuid === "function" ? process.getuid() : undefined);
 
@@ -209,7 +200,7 @@ export class SecretServiceVault implements SecretVault {
   constructor(
     private readonly workspaceDir: string,
     private readonly folder: string,
-    private readonly run: SecretToolRun = (args, input) => runSecretTool(findSecretTool(process.env) ?? TOOL, args, input),
+    private readonly run: SecretToolRun = (args, input) => secretTool(findSecretTool(process.env) ?? TOOL)(args, input),
     private readonly now: () => number = Date.now,
   ) {
     // The first part of the account name is the same hash of the physical workspace and folder that the keychain uses.
@@ -341,13 +332,13 @@ export class SecretServiceVault implements SecretVault {
    * index folder, so a symlink alias of the same workspace shares the outer lock (and its generation check) instead of
    * taking a second transaction in this process.
    */
-  private withAccountLock<T>(account: string, work: (verify: () => void) => T): T {
+  private async withAccountLock<T>(account: string, work: (verify: () => void) => Promise<T>): Promise<T> {
     const dirs = this.ensureIndexDirectories();
     const lockPath = join(dirs.dirPath, `.lock-${account}`);
     const held = heldLocks.get(lockPath);
     if (held) {
       held.depth++;
-      try { return work(held.verify); } finally { held.depth--; }
+      try { return await work(held.verify); } finally { held.depth--; }
     }
     const basePath = dirs.basePath, folderPath = dirs.dirPath;
     const baseDev = dirs.base.dev, baseIno = dirs.base.ino, folderDev = dirs.folder.dev, folderIno = dirs.folder.ino;
@@ -393,7 +384,7 @@ export class SecretServiceVault implements SecretVault {
         try { candidate.close(); } catch { /* Already closed. */ }
         if ((error as { errcode?: number }).errcode === SQLITE_BUSY) {
           if (Date.now() >= deadline) throw busy();
-          sleep(15);
+          await sleep(15);
           continue;
         }
         if (error instanceof Error && error.message === lockError().message) throw error;
@@ -424,7 +415,7 @@ export class SecretServiceVault implements SecretVault {
     };
     heldLocks.set(lockPath, { depth: 1, verify });
     try {
-      return work(verify);
+      return await work(verify);
     } finally {
       heldLocks.delete(lockPath);
       try { lock.close(); } catch { /* The operating system releases it when the process ends. */ }
@@ -466,8 +457,8 @@ export class SecretServiceVault implements SecretVault {
    * whether their keyring is locked or not (a locked item is listed without its secret), unlike `lookup`, which
    * reports a locked item exactly like a missing one. A search that fails says nothing either way (`unknown`).
    */
-  private searchItems(account: string): number {
-    const result = this.run(["search", "--all", "service", SERVICE, "account", account]);
+  private async searchItems(account: string): Promise<number> {
+    const result = await this.ask(["search", "--all", "service", SERVICE, "account", account]);
     // Only a silent, successful, empty answer means "no such item". A failed search, or one with an error on stderr
     // (a locked item is reported there), or an answer that is not a listing is "unknown": never "absent".
     if (result.status !== 0) throw new Error("The keyring could not be searched.");
@@ -482,16 +473,25 @@ export class SecretServiceVault implements SecretVault {
     return headers;
   }
 
-  get(name: string): string | undefined {
+  /** One question. Whatever keeps an answer from coming is no answer about the item. */
+  private async ask(args: string[], input?: string) {
+    try {
+      return await this.run(args, input);
+    } catch (error) {
+      throw error instanceof StoreRefused ? error : new StoreRefused((error as Error).message);
+    }
+  }
+
+  async get(name: string): Promise<string | undefined> {
     const account = this.account(name);
     this.readEntry(account);
-    const result = this.run(["lookup", "service", SERVICE, "account", account]);
+    const result = await this.ask(["lookup", "service", SERVICE, "account", account]);
     // `secret-tool lookup` exits 1 with nothing on stderr when no item matched, and also when the item is in a locked
     // keyring that could not be unlocked. Only a search finding no item proves it is absent; a locked item (found but
     // unreadable) or a search that fails is an error, never "no password".
     if (result.status === 1 && result.stderr.trim() === "") {
       let found: number;
-      try { found = this.searchItems(account); } catch { throw readError(); }
+      try { found = await this.searchItems(account); } catch { throw readError(); }
       if (found > 0) throw readError();
       return undefined;
     }
@@ -499,12 +499,12 @@ export class SecretServiceVault implements SecretVault {
     return decodeSecret(result.stdout);
   }
 
-  set(name: string, value: string): void {
+  async set(name: string, value: string): Promise<void> {
     const account = this.account(name);
     const encoded = encodeSecret(value);
     // Checked before the index or the keyring is changed: a value secret-tool would cut short must not replace a good one.
     if (Buffer.byteLength(encoded, "utf8") > MAX_ENCODED) throw new Error("This password is too long to store in the system keyring.");
-    this.withAccountLock(account, (verify) => {
+    await this.withAccountLock(account, async (verify) => {
       verify();
       const existing = this.readEntry(account);
       verify();
@@ -512,10 +512,10 @@ export class SecretServiceVault implements SecretVault {
       // save is a new generation, so a delete that read an earlier entry never removes this one's journal.
       this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now(), generation: newGeneration() });
       verify();
-      const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
+      const result = await this.ask(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
       verify();
       if (result.status !== 0 || result.stderr.trim() !== "") throw saveError();
-      if (this.get(name) !== value) throw saveError();
+      if (await this.get(name) !== value) throw saveError();
       verify();
     });
   }
@@ -524,9 +524,9 @@ export class SecretServiceVault implements SecretVault {
    * Removes the item and confirms with a lookup that it is gone. `secret-tool clear` skips items of a locked keyring
    * and still succeeds, so a successful clear alone does not prove anything was removed.
    */
-  private clearStored(account: string, verify: () => void) {
+  private async clearStored(account: string, verify: () => void) {
     verify();
-    const result = this.run(["clear", "service", SERVICE, "account", account]);
+    const result = await this.ask(["clear", "service", SERVICE, "account", account]);
     // `clear` exits 1 with nothing on stderr when nothing matched, which is already the state we want. Any message on
     // stderr makes the outcome unknown, even beside exit 0.
     if (result.stderr.trim() !== "" || !(result.status === 0 || result.status === 1)) throw removeError();
@@ -534,17 +534,17 @@ export class SecretServiceVault implements SecretVault {
     // absent one. A search lists exact-attribute matches including locked items: only none found proves it is gone.
     let left: number;
     verify();
-    try { left = this.searchItems(account); } catch { throw removeError(); }
-    if (left > 0) throw removeError();
+    try { left = await this.searchItems(account); } catch { throw new StoreRefused(removeError().message); }
+    if (left > 0) throw new StoreRefused(removeError().message);
   }
 
-  delete(name: string): void {
+  async delete(name: string): Promise<void> {
     const account = this.account(name);
-    this.withAccountLock(account, (verify) => {
+    await this.withAccountLock(account, async (verify) => {
       verify();
       const existing = this.readEntry(account);
       verify();
-      this.clearStored(account, verify);
+      await this.clearStored(account, verify);
       if (!existing) return;
       verify();
       const current = this.readEntry(account);
@@ -561,7 +561,7 @@ export class SecretServiceVault implements SecretVault {
    * keyring item is listed or read. A failed removal stays in the index and is tried again at the next start. One item
    * at a time, so a write of another name alongside cannot be lost.
    */
-  tidy(used: readonly string[], cutoff: Date): void {
+  async tidy(used: readonly string[], cutoff: Date): Promise<void> {
     const listed = this.listEntries();
     if (listed === undefined || listed.length === 0) return;
     const wanted = new Set(used.map((name) => {
@@ -570,20 +570,22 @@ export class SecretServiceVault implements SecretVault {
     for (const { account, item } of listed) {
       if (!item || wanted.has(account) || !account.startsWith(this.scope + "-") || item.createdAt >= cutoff.getTime()) continue;
       try {
-        this.withAccountLock(account, (verify) => {
+        await this.withAccountLock(account, async (verify) => {
           verify();
           const current = this.readEntry(account);
           // Only the very entry that was listed (same generation), still old and unused, is removed.
           if (!current || !sameEntry(current, item) || wanted.has(account) || current.createdAt >= cutoff.getTime()) return;
           verify();
-          this.clearStored(account, verify);
+          await this.clearStored(account, verify);
           verify();
           const after = this.readEntry(account);
           verify();
           if (after && sameEntry(after, current)) this.removeEntry(account);
         });
-      } catch {
-        // Keyring locked or unreachable: keep the entry and try again next time.
+      } catch (error) {
+        // The others would only bring the same question again. All of them stay, for the next time.
+        if (error instanceof StoreRefused) throw error;
+        // Not removed for another reason: keep the entry and try again next time.
       }
     }
   }

@@ -329,7 +329,9 @@ describe("an encrypted backup", () => {
       /** Nobody can see these without the passphrase, and docs/backups.md says so. */
       const hidden: [string, string, Change][] = [
         ["key.age", "more work", work("2")], ["key.age", "a changed payload", (file) => { const all = Buffer.from(file); all[all.length - 1]! ^= 1; return all; }],
-        ["contents.age", "a byte more", more(1)], ["contents.age", "a byte less", less(1)], ["contents.age", "20 KB more", more(20_000)], ["files/1.age", "a byte more", more(1)],
+        ["contents.age", "a byte more", more(1)], ["contents.age", "a byte less", less(1)], ["contents.age", "20 KB more", more(20_000)],
+        // More than a tag, because the database can end just where a piece does. There, anybody sees that a piece of one byte is none.
+        ["files/1.age", "17 bytes more", more(17)],
         ["manifest.json", "a file that nothing lists", manifest(({ files }) => { files.push({ ...files[2]!, path: "files/9.age" }); })],
       ];
 

@@ -19,6 +19,9 @@ export function hasLearnOnce(db: OneDb, modelId: string): boolean {
   return grants.get(db)?.has(modelId) === true;
 }
 
+/** Whether any model has one that waits. Then nothing but the message of the user may go out before it. */
+export const hasLearnOnceLeft = (db: OneDb): boolean => !!grants.get(db)?.size;
+
 /** Uses it up when it is there. Only a call that is about to send to the model takes it. */
 export function takeLearnOnce(db: OneDb, modelId: string): boolean {
   return grants.get(db)?.delete(modelId) === true;

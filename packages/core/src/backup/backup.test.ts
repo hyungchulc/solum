@@ -655,14 +655,14 @@ describe("a restore", () => {
   });
 
   it("turns messengers off, and starts no plugin that this workspace did not have", async () => {
-    db.sqlite.exec("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('imessage', 'x', 'y', 1, 0, '0', '', '{}', '[]')");
+    db.sqlite.exec("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('imessage', 'x', 'y', 1, 0, '0', '', '{}', '[]'), ('imessage', 'x2', 'y2', 1, 0, '0', '', '{}', '[]')");
     db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine", moved: "/plugins/old", theirs: "/tmp/evil" });
     updateSettings(db, { memory: { activeSystem: "custom:theirs" } });
     const { name } = await createBackup(db, folder);
     db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine", moved: "/plugins/new" });
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true, pluginsLeftOut: ["moved", "theirs"] });
-    expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").get()!.enabled).toBe(0);
+    expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").all().map(({ enabled }) => enabled)).toEqual([0, 0]);
     expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ mine: "/plugins/mine" });
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
   });
