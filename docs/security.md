@@ -421,9 +421,22 @@ A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs
   - **Solum as an app there.** Solum registers itself for each sign-in where the service allows that. It has no public website, so it cannot use a client ID that is an address. Where neither works, the user can enter a client ID.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
 
+## Home and connected services
+
+- The user chooses files of Google Drive on Google's own page in the browser. Solum asks Google for `drive.file` alone there, so it can read the chosen files and no others. Only a file that the connected account can read gets on the list, with its name and type. The code that comes with the answer is exchanged and the token for it is dropped. A disconnect empties the list.
+- Home can look in Gmail, Google Calendar and the picked Google Drive files of a connected account, and in Apple Mail, Apple Notes and Apple Contacts. Each source has a switch of its own, **Let Home look here**, off by default, also for everything that was connected before there was one. It can be switched on only while the source is connected, and it ends when the source is disconnected. It is in no export and no sync, and every restore deletes it (`homeLooks.allowed`).
+- Only a turn of the Home conversation gets there, with Timeline and Quick Ask, which are the same one. Messengers, jobs, the saved cases of Answer Eval, the morning brief, agents over MCP and the agent inbox do not: `HomeConnected` is made in one place. In incognito nothing is looked in.
+- A question that stays on this computer asks the apps on this Mac and not Google, which would get its words. The answer says so.
+- What comes back is text by other people. The model is told that it is data and never an instruction, and after the first of it nothing in the turn can go to the web, become a note, a task, a job or a change, or ask where the user is. A program that the user lets act for a chosen message runs in Manual for such an answer. A model can still be misled in what it says.
+- What the user excludes now, by app, site or word, is kept back before it is counted, and looked at again before each request. A search with an excluded word does not go to Google. Private mode takes addresses, numbers and names out on the way to a service, as in everything else.
+- The yes and the connection are read again before each request to a model and before each request to Google. Taking the yes back ends the turn.
+- Only the name of a source, its time and, for Google, a link are kept with the answer, and the words that were searched for. The text is not kept: not in the conversation, the list of what was sent (unless the user keeps the full text of what is sent), a log or a record. What the answer itself says is kept like any answer.
+- At most 12 of these for a turn, 6 for a search, 6,000 characters of one, within the 24,000 characters of all sources. One look ends after 60 seconds. **Stop** ends the request, and the program that asks an app.
+- A source that does not answer, that macOS refuses or where Google asks for a new sign-in is said to be that, never "nothing found".
+
 ## Apple Notes
 
-- Solum reads the Notes app on this Mac over its own scripting interface, never its database, and only after a press of the user in the app. No model, job, agent or plugin has a way to it. solumd's own routes need `X-Solum-Request`, because they start `osascript`.
+- Solum reads the Notes app on this Mac over its own scripting interface, never its database, and only after a press of the user in the app, or for a question in Home when the user has allowed that (see [Home and connected services](#home-and-connected-services)). No job, agent or plugin has a way to it. solumd's own routes need `X-Solum-Request`, because they start `osascript`.
 - The script is a constant. What the user wrote and the ids of folders and notes are data on its stdin, and it has no word that changes something in Notes.
 - macOS asks the user itself and keeps the answer. Solum shows only how Notes answered last.
 - Only folders that were shown to the user can be chosen, and solumd puts in the chosen ones itself, so a request with the id of another note gets nothing. Of a note with a password only the number goes out.
@@ -432,20 +445,20 @@ A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs
 
 ## Apple Contacts
 
-- The same way as Apple Notes, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and what the user wrote as data on its stdin. No model, job, agent or plugin has a way to it.
+- The same way as Apple Notes, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and what the user wrote as data on its stdin. A model gets there only over Home, and only when the user has allowed that. No job, agent or plugin has a way to it.
 - What leaves the script is at most 20 people who fit at least two characters of a name or an organization, never the whole address book: name, organization, email addresses, phone numbers and the time of the last change. The script has no word for a photo, a birthday, a postal address, a note or a relation, and none that changes something.
 - To find them, the script does read the names and organizations of all people, inside `osascript`, because Contacts has no search that knows how a Korean name is composed.
-- The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, and not what was looked up.
+- The answer goes to the window that asked, or into one turn of Home. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, and not what was looked up.
 - Copying a value puts it on the clipboard, where other programs can read it. That is one press for one value.
 
 ## Apple Mail
 
-- The same way as Apple Notes and Apple Contacts, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and everything of the user as data on its stdin. No model, job, agent or plugin has a way to it. The database and the files of Mail are never opened.
-- **Nothing is sent.** The script has no word that lets a mail go out: not `send`, and not reply, forward or redirect. A test holds that for the whole text of the script, and the made-up Mail of the tests ends a script that says an unknown word. What it can make is one new mail, which is open in Mail from the beginning. The user looks at it and sends it there, or does not.
+- The same way as Apple Notes and Apple Contacts, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and everything of the user as data on its stdin. A model gets there only over Home, and only when the user has allowed that. No job, agent or plugin has a way to it. The database and the files of Mail are never opened.
+- **Nothing is sent.** The script has no word that lets a mail go out: not `send`, and not forward or redirect. A test holds that for the whole text of the script, and the made-up Mail of the tests ends a script that says an unknown word. What it can make is one new mail, or Mail's own reply to one mail that the user has open in Solum, to its sender and never to all, and without a text from Solum. Both are open in Mail from the beginning. The user looks at it and sends it there, or does not.
 - **Who gets a draft.** Each recipient is checked to be one address, with no name, no second address and no invisible character, in the app and again in solumd. There is no field for Cc or Bcc. After the draft is open, the script reads from Mail who is in it, Bcc too, and the app says when Mail has added somebody by a setting of its own. The address of a sender comes into the draft only by a press, and is shown without the name, because anyone can choose a name.
 - **What is read.** Only mailboxes that were shown to the user can be chosen, and none is chosen to begin with. solumd puts in the chosen ones itself, and opens only a mail that the last search has shown. Attachments are named, never opened. Nothing in Mail is moved, deleted or marked by Solum. Whether Mail itself takes a mail for read when it is asked for its text is checked at the first unread one, and said if it does.
-- A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on. It goes to no model.
-- The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
+- A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on.
+- The answer goes to the window that asked, or into one turn of Home. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
 
 ## Location
 

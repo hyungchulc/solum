@@ -8,7 +8,7 @@ This first slice creates a native-only Connections catalog. A platform permissio
 | Calendar | EventKit status, explicit full-access request (macOS 14+ API, old API only on older OS); explicit count of available calendars | Read selected calendars, bounded date window, stable IDs and conflict receipts; #143 adapter integration |
 | Reminders | EventKit separate reminders authorization, explicit count of available lists | Selected-list tasks, stable IDs and conflict receipts; #144 adapter integration |
 | Location | Nonprompting status, explicit macOS Core Location permission request, and one position for one press or one question in Home, with a yes each time ([below](#location)). Not yet tried on a real Mac | A test on the owner's Mac; a use outside Home only with a design of its own; never background tracking |
-| Mail | Explicit nonprompting read-event preflight for already-running Mail. A search in chosen mailboxes and a draft that is opened in Mail, both started only by the user, over the scripting interface ([below](#apple-mail)). Not yet tried with the real Mail app | A test on the owner's Mac; copying a mail into One DB; reading for the chat or an agent, with a grant of its own; no database reads |
+| Mail | Explicit nonprompting read-event preflight for already-running Mail. A search in chosen mailboxes and a draft or a reply that is opened in Mail, all started only by the user, over the scripting interface ([below](#apple-mail)). Not yet tried with the real Mail app | A test on the owner's Mac; copying a mail into One DB; reading for the chat or an agent, with a grant of its own; no database reads |
 | Messages | Not connected, and not planned as it is: macOS has a supported scripting way to send with Messages, and none to read | A supported way to read, should Apple make one. Until then iMessage goes over BlueBubbles, under Messaging Channels. No direct Messages database or blanket Full Disk Access |
 | Notes | Read-only connection to chosen folders, started only by the user ([below](#apple-notes)). Not yet tried with the real Notes app | A test on the owner's Mac; reading for the chat or an agent, with a grant of its own |
 | Photos | Nonprompting Photos authorization status, explicit read/write permission request; no asset query or count | Explicit separately scoped photo asset selection/read-only adapter, never infer access from permission alone |
@@ -33,7 +33,7 @@ Connections, Apple Notes. Part of [#491](https://github.com/hyungchulc/solum/iss
 
 **How it is read.** solumd starts `/usr/bin/osascript` with one fixed script in JavaScript for Automation (`packages/core/src/connectors/appleNotesScript.ts`; how it is run is in `automation.ts` and `appleApp.ts`, for Contacts and Mail too). Folder ids, note ids and search words go in as JSON over stdin, never into the script or its arguments. The script only reads: it has no word that makes, changes, moves or deletes something. The database of Notes is never opened, and Full Disk Access is neither needed nor asked for. An answer is at most 40 MB, a search or a copy waits 60 seconds, the first question 120 seconds, because a person has to read it. Stop, closing the window and closing Solum end the program.
 
-**When.** Never for showing the status, at a start, in a job or for a model. Only after Connect, Choose folders, Search, Show what would happen, and Copy. What the screen says about the permission is how Notes answered last, with the time.
+**When.** Never for showing the status, at a start or in a job. Only after Connect, Choose folders, Search, Show what would happen, and Copy, and for a question in Home once you have [let Home look here](connectors.md#home-looks-in-what-is-connected). What the screen says about the permission is how Notes answered last, with the time.
 
 **The permission.** macOS asks once whether Solum may control Notes. osascript is a child of solumd, and solumd is one of the Solum app, so macOS asks for, and keeps the answer with, the app: `NSAppleEventsUsageDescription` is in its `Info.plist`. A solumd that was started in a terminal asks for the terminal instead. A signed app with the hardened runtime needs `com.apple.security.automation.apple-events` too, which Tauri takes from `Entitlements.plist` when it signs. A local build without a signature of its own can be asked again after each new build. When the answer was no, change it in System Settings, Privacy & Security, Automation.
 
@@ -45,7 +45,9 @@ The special signing for native capture (`scripts/capture-signed-stage.mjs`) sign
 
 **Disconnect** ends what is being read and forgets the folders. The choice is the row `appleNotes.choice` of the settings. It is in no export and no sync, and every restore deletes it, so nothing is read again before the user connects.
 
-**Not there yet:** reading for the chat or for an agent. The broker and its grants are for services of a signed-in account today, and a note of the user needs a yes of its own.
+**In Home.** With the switch **Let Home look here**, the model that answers in Home can search the chosen folders and read a note it has found. No copy is made. A note with a password is only counted there too.
+
+**Not there yet:** reading for an agent. The broker and its grants are for services of a signed-in account today.
 
 ## Apple Contacts
 
@@ -55,17 +57,19 @@ Connections, Apple Contacts. Part of [#490](https://github.com/hyungchulc/solum/
 
 **How it is read.** As Apple Notes: `/usr/bin/osascript`, one fixed script (`packages/core/src/connectors/appleContactsScript.ts`), the words over stdin, the same Stop and the same waits (120 seconds for the first question, 60 for a lookup), and at most 2 MB for an answer. It has a state and a switch of its own, so Notes can be connected without Contacts and the other way round.
 
-**When.** Only after Connect and Search. Connect asks for nothing but the number of people, which is enough for macOS to ask the user. Showing the screen asks nothing.
+**When.** Only after Connect and Search, and for a question in Home once you have [let Home look here](connectors.md#home-looks-in-what-is-connected). Connect asks for nothing but the number of people, which is enough for macOS to ask the user. Showing the screen asks nothing.
 
 **What is read.** A lookup needs two characters that are no spaces. The script gets the names and the organizations of all people in one question each, compares them itself (composed or not, with or without the space in a Korean name, in any case, words in any order), and drops the rest when it ends. For the first 20 who fit it asks for the email addresses and phone numbers with their labels, at most 20 of each, and the time of the last change. The nearest names come first. More people, and more lines of one person, are said to be there. No photo, birthday, postal address, note or relation has a word in the script. Contacts does not say over this interface from which account (iCloud, Google, On My Mac) somebody is, so the source is only "Apple Contacts".
 
-**What stays.** Nothing of a person: no record, no log, no model. The row `appleContacts.connection` of the settings has whether it is connected and how Contacts answered last. It is in no export and no sync, and every restore deletes it. **Disconnect** ends a lookup and deletes that row.
+**In Home.** With the switch **Let Home look here**, a model can look somebody up to tell people apart. It gets the name and the organization of up to 8 people and that there are addresses or numbers, and an address or a number only when it asks for that kind because the question needs it.
+
+**What stays.** Nothing of a person: no record and no log. An answer of Home keeps the name as the name of its source. The row `appleContacts.connection` of the settings has whether it is connected and how Contacts answered last. It is in no export and no sync, and every restore deletes it. **Disconnect** ends a lookup and deletes that row.
 
 **The permission.** What is known: macOS keeps scripting of another app under Automation, with `NSAppleEventsUsageDescription`, once for Notes and once for Contacts, and shows the same text both times. The contacts themselves are guarded by a permission of their own, with `NSContactsUsageDescription`. Both texts are in `Info.plist` and speak of what Solum does. What is only believed, from reports of other users and not from a test: a script that controls Contacts makes macOS ask for both, one after the other. Then a no to the second one comes as an error number or as an address book with nobody in it, so the screen names both places, and says where to look when Contacts gives nobody at all.
 
 **Open for a signed app.** With the hardened runtime, Apple has an entitlement for the contacts themselves, `com.apple.security.personal-information.addressbook`. Solum does not have it, because it lets the whole app read and write contacts, and nobody has seen yet whether a script needs it. If a signed build is refused although Contacts is allowed under Automation, this is the first thing to look at. The special signing for native capture has no entitlement at all, as with Notes.
 
-**Not there yet:** picking a recipient from here for something that Solum sends, with the exact person and account shown again before it goes; a lookup by address or number; and a use by the chat or an agent, which needs a yes of its own.
+**Not there yet:** picking a recipient from here for something that Solum sends, with the exact person and account shown again before it goes; a lookup by address or number; and a use by an agent.
 
 ## Apple Mail
 
@@ -75,7 +79,7 @@ Connections, Apple Mail. Part of [#489](https://github.com/hyungchulc/solum/issu
 
 **How it is asked.** As Apple Notes: `/usr/bin/osascript`, one fixed script (`packages/core/src/connectors/appleMailScript.ts`), everything else over stdin, the same Stop and the same waits (120 seconds for the first question, 60 for the others), and at most 4 MB for an answer. It has a state and a switch of its own.
 
-**When.** Only after Connect, Choose mailboxes, Search, Read and Put a draft into Mail. Showing the screen asks nothing.
+**When.** Only after Connect, Choose mailboxes, Search, Read and Put a draft into Mail, and for a question in Home once you have [let Home look here](connectors.md#home-looks-in-what-is-connected). Showing the screen asks nothing.
 
 **Mailboxes.** Connect asks for the names of accounts and mailboxes, at most 500, and for those of this Mac that are in no account. None is chosen to begin with, and up to 20 can be. A mailbox within another one counts only when it is chosen too. Mail gives a mailbox no id, so Solum knows it by its account and the names from the top, and one that gets another name has to be chosen again. Mail may list a mailbox that is within another one at the top as well. It is then there twice, and a mail in it is shown once.
 
@@ -85,13 +89,17 @@ Connections, Apple Mail. Part of [#489](https://github.com/hyungchulc/solum/issu
 
 **Read or unread.** The script has no word that marks a mail. It is believed, from what others report, that asking for the text does not make Mail take a mail for read. Because nobody has tested it here, the script looks: at the first unread mail whose text it asks for, it asks before and after whether it is read. If Mail has changed that, the screen says so, and a search asks for no other text.
 
+**In Home.** With the switch **Let Home look here**, a model can search the chosen mailboxes and read a mail it has found, by the same limits as here, of which it gets at most 6 mails for a search and 6,000 characters of one. It can ask for days as well. What the script says about read and unread is told in the answer. A model has no way to a draft.
+
 **A draft.** You write addresses, a subject and a text, or take the address of the shown mail with a press. What is put into Mail is shown below the fields, made by the same function that solumd goes by. Each address has to be one whole address (up to 20). There is no Cc and no Bcc here. Then Mail comes to the front with the new mail open. Mail chooses the account and may add a signature. Solum reads back who is in it, and says when that is something else than you saw, such as a Bcc to yourself from the settings of Mail. If Mail does not answer in time, the draft may still be there, so look before you try again. Text styles and attachments are not possible, and it is a new mail and no reply in the thread.
 
-**What stays.** Nothing of a mail or of a draft: no record, no index, no log, no model. The row `appleMail.connection` of the settings has the chosen mailboxes with their accounts, and how Mail answered last. It is in no export and no sync, and every restore deletes it. **Disconnect** ends what is being asked and deletes that row. Drafts in Mail stay.
+**A reply.** **Reply in Mail** beside the shown mail has Mail open its own reply to it, with Mail's `reply` word, so the thread, the quote and the signature are as Mail makes them. It is for the sender only, never for all. You write it there, because a text that comes from outside could take the quote away without anybody seeing it. Solum reads back who gets it. It says so, and warns when that is another address than the mail came from, as a mail can ask for, or when somebody else is in it. It has not been tried with the real Mail app.
+
+**What stays.** Nothing of a mail or of a draft: no record, no index and no log. An answer of Home keeps the subject as the name of its source. The row `appleMail.connection` of the settings has the chosen mailboxes with their accounts, and how Mail answered last. It is in no export and no sync, and every restore deletes it. **Disconnect** ends what is being asked and deletes that row. Drafts in Mail stay.
 
 **The permission.** Automation, as for Notes, once for Mail. macOS shows one text for all three apps, `NSAppleEventsUsageDescription`, and it says what Solum does in each. macOS lets a program that may control Mail also send with it, and has no smaller permission. That Solum does not is a matter of its script, not of macOS.
 
-**Not there yet:** a copy of a mail in One DB, a reply in its thread, a recipient from Apple Contacts, and a use by the chat or an agent, which needs a yes of its own.
+**Not there yet:** a copy of a mail in One DB, a text of yours put into a reply, a recipient from Apple Contacts, and a use by an agent.
 
 ## Messages
 
