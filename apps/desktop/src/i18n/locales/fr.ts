@@ -4817,4 +4817,11 @@ export const fr: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "Ce choix ou le programme installé a changé depuis votre vérification ; rien n’a donc été modifié. Vérifiez à nouveau le programme.",
   "Copies of meeting sound": "Copies de l’audio des réunions",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "Une transcription interrompue a laissé des copies d’un enregistrement dans l’espace de travail, et Solum n’a pas pu les supprimer ni prouver qu’elles sont les siennes. « Préparer la suppression de Solum » en donne la liste. Quittez Solum avant de supprimer les vôtres. Les enregistrements eux-mêmes ne sont pas concernés.",
+  "Use an API key of your own": "Utiliser votre propre clé d’API",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "Pour qui a un compte de développeur auprès d’une de ces entreprises. L’entreprise vous facture chaque utilisation. La clé reste dans le stockage sécurisé de cet ordinateur et n’est envoyée qu’à sa propre entreprise.",
+  "Company of the key": "Entreprise de la clé",
+  "Choose a company": "Choisir une entreprise",
+  "Save and check the key": "Enregistrer et vérifier la clé",
+  "Model to start with": "Modèle pour commencer",
+  "Save your API key or cancel it before you go on.": "Enregistrez votre clé d’API ou annulez avant de continuer.",
 }

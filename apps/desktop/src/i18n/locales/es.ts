@@ -4817,4 +4817,11 @@ export const es: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "Esta opción o el programa instalado cambió desde que lo viste, así que no se cambió nada. Comprueba el programa de nuevo.",
   "Copies of meeting sound": "Copias del sonido de reuniones",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "Una transcripción interrumpida dejó copias de una grabación en el espacio de trabajo, y Solum no pudo eliminarlas ni demostrar que son suyas. “Preparar la eliminación de Solum” las nombra. Sal de Solum antes de eliminar las tuyas. Las grabaciones en sí no se ven afectadas.",
+  "Use an API key of your own": "Usar una clave de API propia",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "Para quien tiene una cuenta de desarrollador en una de estas empresas. La empresa te cobra cada uso. La clave se queda en el almacenamiento seguro de este equipo y solo se envía a su propia empresa.",
+  "Company of the key": "Empresa de la clave",
+  "Choose a company": "Elige una empresa",
+  "Save and check the key": "Guardar y comprobar la clave",
+  "Model to start with": "Modelo para empezar",
+  "Save your API key or cancel it before you go on.": "Guarda tu clave de API o cancela antes de continuar.",
 }

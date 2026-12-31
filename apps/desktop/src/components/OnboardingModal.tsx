@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, ArrowLeft, Check, Cloud, Cpu, Sparkles, Terminal, X } from 'lucide-react'
+import { ArrowRight, ArrowLeft, Check, Cloud, Cpu, KeyRound, Sparkles, Terminal, X } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
@@ -11,6 +11,7 @@ import type { MemoryFolderLook, OnboardingConnections } from '../api'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 import { ConnectAi } from './ConnectAi'
+import { SetupKey } from './ModelKeys'
 import { providerOfChoice } from './HomeModelControls'
 import { MemoryAbout } from './MemoryAbout'
 import { AddPlugin } from './MemoryManagement'
@@ -18,6 +19,7 @@ import { everyModel } from '../modelChoice'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
+import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 
 const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
@@ -39,9 +41,11 @@ const chosenModel = (settings: ViewProps['data']['settings']) =>
 
 /** A model in Ollama that only compares texts cannot answer. */
 const answers=(id:string)=>id.startsWith('ollama/')&&!/embed|bge-|minilm/i.test(id)
-/** The one AI that is signed in, or Auto when there are more. Without one, a model that runs on this computer. Undefined when there is none at all. */
+/** The one AI that is signed in, or Auto when there are more. Without one, a model of the user's own key, which is here only when they chose it before, and then one that runs on this computer. Undefined when there is none at all. */
 function startsWith(found:OnboardingConnections,models:ViewProps['data']['models']):string|undefined{
   const ready=found.clis.filter(cli=>cli.installed&&cli.runnable&&cli.signedIn===true)
+  const own=ready.length?undefined:models.find(model=>model.kind==='api'&&model.available)
+  if(own)return own.id
   const ids=ready.length?ready.map(({id})=>id):models.filter(model=>model.available&&answers(model.id)).map(({id})=>id)
   return ids.length>1&&models.some(model=>model.id==='auto'&&model.available)?'auto':ids[0]
 }
@@ -69,6 +73,7 @@ function ProviderMark({id}:{id:string}){
   if(id==='solum-local')return <Mark width={22}/>
   if(id==='auto')return <Sparkles/>
   if(id==='ollama'||id.startsWith('ollama/'))return <Cpu/>
+  if(apiChoice(id))return <KeyRound/>
   // Neutral monograms rather than unofficial copies of provider logos.
   const initials:Record<string,string>={claude:'Cl',codex:'Cx',grok:'G',agy:'Ag','cursor-agent':'Cu',opencode:'OC'}
   return Object.hasOwn(initials,id)?<span>{initials[id]}</span>:<Terminal/>
@@ -114,6 +119,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   /** The person has picked one. Whatever the check finds after that changes nothing. */
   const picked = useRef(false)
   const [installing,setInstalling] = useState(false)
+  /** A key that is typed and not saved would be lost with the next step. */
+  const [keyWaits,setKeyWaits] = useState<'typed'|'busy'>()
   /** The check that goes on or was the last, with the AI to start with. Undefined when there is none, or when a saved choice stays. */
   const suggested = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
   /** What is known now, also for a step that began before it was. */
@@ -261,6 +268,9 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         <div className="setup-provider-grid">{shown.map(tile)}</div>
         {ollama.length>1&&<Disclosure title={t('Ollama models ({count})',{count:ollama.length})} defaultOpen={model.startsWith('ollama/')}><div className="setup-provider-grid">{ollama.map(tile)}</div></Disclosure>}
       </fieldset>
+      <Disclosure title={t('Use an API key of your own')}><SetupKey model={model} changed={refresh} pending={setKeyWaits} pick={id=>{ picked.current=true;setModel(id) }}
+        gone={()=>{ picked.current=false;void suggested.current.then(start=>{ if(!picked.current&&alive.current)setModel(start??defaultModel) }) }}/></Disclosure>
+      {keyWaits==='typed'&&<p role="status">{t('Save your API key or cancel it before you go on.')}</p>}
       {found&&<Disclosure title={t('Cloud agents')}><div className="setup-provider-grid" aria-live="polite">
         {found.agents.map(agent=><article key={agent.id} className="setup-provider setup-cloud"><span className="setup-provider-mark" aria-hidden="true"><Cloud/></span>
           <div className="setup-provider-content"><strong>{agent.name}</strong><StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Checks in':agent.status==='seen-before'?'No check-in lately':agent.previouslySeen?'Previously seen (inbox closed)':agent.status==='no-token'?'No good token':agent.configured?'Configured, not seen':agent.available?'Not connected':'Not available yet')}</StatusPill>
@@ -317,7 +327,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       {error&&<p role="alert" className="setup-save-error">{error}</p>}
       <div className="setup-footer-actions">
         <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
-        {step<steps.length-1?<button type="button" className="btn primary" disabled={!!busy} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
+        {step<steps.length-1?<button type="button" className="btn primary" disabled={!!busy||!!keyWaits} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
           :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||looked?.is==='other'}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>

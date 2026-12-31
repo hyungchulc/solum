@@ -6115,4 +6115,11 @@ export const ko = {
   "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
+  "Use an API key of your own": "직접 넣은 API 키 쓰기",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "이 회사들의 개발자 계정이 있는 사람을 위한 방법입니다. 쓸 때마다 해당 회사가 요금을 청구합니다. 키는 이 컴퓨터의 보안 저장소에만 있고 해당 회사에만 보냅니다.",
+  "Company of the key": "키를 만든 회사",
+  "Choose a company": "회사를 고르십시오",
+  "Save and check the key": "키 저장하고 확인",
+  "Model to start with": "처음에 쓸 모델",
+  "Save your API key or cancel it before you go on.": "다음으로 가기 전에 API 키를 저장하거나 취소하십시오.",
 } satisfies Record<MessageKey, string>

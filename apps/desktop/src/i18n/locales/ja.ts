@@ -6115,4 +6115,11 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
+  "Use an API key of your own": "自分の API キーを使う",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "これらの会社の開発者アカウントがある人のための方法です。使うたびに、その会社から料金が請求されます。キーはこのコンピューターの安全な保管場所にだけあり、その会社にだけ送られます。",
+  "Company of the key": "キーの会社",
+  "Choose a company": "会社を選んでください",
+  "Save and check the key": "キーを保存して確認",
+  "Model to start with": "最初に使うモデル",
+  "Save your API key or cancel it before you go on.": "次に進む前に、API キーを保存するかキャンセルしてください。",
 } satisfies Record<MessageKey, string>

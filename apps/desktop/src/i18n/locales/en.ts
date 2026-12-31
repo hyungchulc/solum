@@ -6113,5 +6113,12 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
+  "Use an API key of your own": "Use an API key of your own",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.",
+  "Company of the key": "Company of the key",
+  "Choose a company": "Choose a company",
+  "Save and check the key": "Save and check the key",
+  "Model to start with": "Model to start with",
+  "Save your API key or cancel it before you go on.": "Save your API key or cancel it before you go on.",
 } as const
 export type MessageKey = keyof typeof en

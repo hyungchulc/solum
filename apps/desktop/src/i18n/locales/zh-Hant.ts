@@ -4817,4 +4817,11 @@ export const zhHant: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "你查看後，這個選擇或已安裝的程式有變更，因此沒有任何變更生效。請重新檢查程式。",
   "Copies of meeting sound": "會議錄音的副本",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "一次中斷的轉寫在工作區中留下了錄音副本，Solum 無法移除它們，或無法證明它們是自己的。「準備移除 Solum」會列出它們的名稱。刪除你的副本前，請先結束 Solum。錄音本身不受影響。",
+  "Use an API key of your own": "使用自己的 API 金鑰",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "適合在其中某家公司有開發者帳號的人。每次使用都由該公司向你收費。金鑰會保存在這部電腦的安全儲存空間中，只會傳給它所屬的公司。",
+  "Company of the key": "金鑰所屬的公司",
+  "Choose a company": "選擇公司",
+  "Save and check the key": "儲存並檢查金鑰",
+  "Model to start with": "開始時使用的模型",
+  "Save your API key or cancel it before you go on.": "繼續之前，請儲存 API 金鑰或取消。",
 }

@@ -4817,4 +4817,11 @@ export const ptBR: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "Esta escolha ou o programa instalado mudou desde que você viu, então nada foi alterado. Verifique o programa de novo.",
   "Copies of meeting sound": "Cópias do som de reuniões",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "Uma transcrição interrompida deixou cópias de uma gravação no espaço de trabalho, e o Solum não conseguiu removê-las nem provar que são dele. “Preparar a remoção do Solum” mostra os nomes delas. Encerre o Solum antes de apagar as suas. As gravações em si não são afetadas.",
+  "Use an API key of your own": "Usar uma chave de API própria",
+  "For somebody with an account for developers at one of these companies. The company bills you for each use. The key stays in the secure storage of this computer and goes only to its own company.": "Para quem tem uma conta de desenvolvedor em uma destas empresas. A empresa cobra de você cada uso. A chave fica no armazenamento seguro deste computador e só vai para a própria empresa.",
+  "Company of the key": "Empresa da chave",
+  "Choose a company": "Escolher uma empresa",
+  "Save and check the key": "Salvar e verificar a chave",
+  "Model to start with": "Modelo para começar",
+  "Save your API key or cancel it before you go on.": "Salve a sua chave de API ou cancele antes de continuar.",
 }
