@@ -57,6 +57,14 @@ describe.each(places)('%s during an answer',place=>{
     expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['First question','Second question'])
     expect(daemon.ask).toHaveBeenCalledTimes(2);expect(daemon.sendAgain).not.toHaveBeenCalled()
   })
+  it('says from which device a message came, while it waits, while it is answered and afterwards',async()=>{
+    mockHomeNext({active:{...activeFixture('Running'),device:'My phone',additions:[{id:'a',message:'Added',device:'My tablet'}]},next:[{...nextFixture('Later'),device:'My phone'},nextFixture('From here')]});render(view(place))
+    expect((await screen.findByText('Running',{selector:'.message-user'},soon)).textContent).toBe('RunningAsked on My phone')
+    expect(screen.getByText('Added',{selector:'.message-user'}).textContent).toBe('AddedAsked on My tablet')
+    expect([/^Later/,/^From here/].map(name=>within(screen.getByRole('group',{name})).queryByText('Asked on My phone')!==null)).toEqual([true,false])
+    cleanup();mockHomeNext({turns:[{...homeTurnFixture('Old question',{reply:'Old answer'}),device:'My phone'}]});render(view(place))
+    if(place==='Home')expect((await screen.findByText('Old question',{selector:'.message-user'},soon)).textContent).toBe('Old questionAsked on My phone')
+  })
   it('says which message Cancel stops, once more than one is there',async()=>{
     const daemon=mockHomeNext({active:activeFixture('A question that is a good deal longer than one line of a button')});render(view(place))
     const plain=place==='Home'?'Cancel':'Stop'
