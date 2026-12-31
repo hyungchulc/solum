@@ -54,7 +54,7 @@ const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), { capture } = useComputer(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? orderedName(data.models, id, t)
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
-  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
+  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'change_record' ? t('Change an event') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   // With the year, because this can be long ago.
   const time = (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' })
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
@@ -63,12 +63,13 @@ function useTexts(data: ViewProps['data']) {
       case 'mcp-server': return [t(item.level === 'off' ? 'Switched off. What its tools may do counts again when you switch it on.' : item.place && /^https?:/.test(item.place) ? 'This address gets what its tools are given.' : 'Solum starts this program with all your rights when one of its tools is used.'),
         ...(item.secrets ? [t('It gets these secrets of yours: {names}', { names: item.secrets.join(', ') })] : [])]
       case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.'),
+        ...(item.reach === 'any' ? [t('It goes without a question in every message, whatever it is given and whoever gets it, when it fits what you have just written.')] : item.reach ? [t('It goes without a question in every message to nobody but {to}, when it fits what you have just written. Anybody else asks again.', { to: item.reach.join(', ') })] : []),
         ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
       case 'agents': return [t('An agent that is connected over MCP can read records, the timeline, meetings, usage and settings. Memory pages need your yes for each agent, under “Memory Forest access”.')]
       case 'agents-write': return [t('Such an agent can also ask to add a record, run a job of Solum or change how Solum looks. Each change waits for your yes.')]
       case 'agents-http': return [t(usesManagedDaemon() ? 'In this app, no other program gets anything at this address. Agents on this computer come in by the program that you add in Connections, each with its own key.' : 'Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
       case 'local-agent': return [t(item.level === 'off' ? 'Access for agents is off. Its key counts again when that is on.' : 'An agent on this computer with a key of its own. It can read what is listed for agents over MCP. Memory pages it gets only after your yes under “Memory Forest access”.')]
-      case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
+      case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox, and what you have allowed each of them, such as pages of the memory or Gmail.')]
       case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. Memory pages it gets only after your yes under “Memory Forest access”.')]
       case 'devices': return [t('Devices that you have paired can come in on a port of their own. There is only what they are allowed.')]
       case 'device': return [...(item.may ?? []).map(right => [t(RIGHTS[right]), ...(item.maySince?.[right] ? [t('Since {time}', { time: time(item.maySince[right]) })] : [])].join(' · ')), ...(item.may?.length ? [] : [t('It may do nothing now.')]), ...(item.level === 'off' ? [t('No device is let in now. This one gets in again when you let devices in.')] : [])]

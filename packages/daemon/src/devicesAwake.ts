@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
 /**
- * Keeps this computer from falling asleep by itself, for as long as somebody has a reason for it: a phone that wants to reach it, and later
- * a Task that runs (#748). Only on a Mac, with the program that macOS has for it. `-s` holds only while the Mac is on power, so on battery
+ * Keeps this computer from falling asleep by itself while a phone can reach it (#769). A Task that runs has a reason of its own, and
+ * the program for that is `KeepAwake` in core (#748); this is a door of its own. Only on a Mac, with the program that macOS has for it. `-s` holds only while the Mac is on power, so on battery
  * it falls asleep as always. A closed lid and Sleep in the menu win over it, the screen goes off as set, and `-w` ends it with solumd.
  */
-export class KeepAwake {
+export class DevicesAwake {
   private readonly why = new Set<string>();
   private child?: ChildProcess;
 

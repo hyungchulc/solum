@@ -5,13 +5,16 @@ import { isHere, reach, type Reached } from "../adapters/mcpReach.js";
 import { decoded } from "../memory/links.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import { freeFile, linkTarget, safeName } from "./names.js";
-import { blocksHtml, emojiOf, isUnknown, listOf, notionAddress, objectOf, pageHtml, plainId, plainText, richText, tableHtml, textIn, type CellContext, type Json, type NotionBlock } from "./notionApiHtml.js";
+import type { ViewColumn } from "./notionViews.js";
+import { blocksHtml, commentHtml, commentsHtml, emojiOf, isUnknown, listOf, linkHtml, notionAddress, objectOf, pageHtml, plainId, plainText, richText, tableHtml, textIn, type CellContext, type Json, type NotionBlock } from "./notionApiHtml.js";
 import { tooMuch, TRANSFER_LIMITS, TransferError, type BundleFile } from "./zip.js";
 
 /** The only place that gets the token. */
 const NOTION_API = "https://api.notion.com/v1";
 /** The last one whose databases are asked directly for their rows. */
 const VERSION = "2022-06-28";
+/** For what the one above does not know: views, and databases with several sources. */
+const NEWER = "2026-03-11";
 /** Notion takes about three requests in a second. */
 const EVERY = 0.35;
 const TRIES = 5;
@@ -39,6 +42,15 @@ export interface NotionCopy {
   attached: BundleFile[];
   /** The paths of those that did not come. */
   missing: string[];
+  /** The views of the tables that came, as Notion says them, and the columns that they speak of. */
+  views: { id: string; table: string; data: Json }[];
+  columns: Record<string, ViewColumn[]>;
+  /** Tables of which Notion did not give all views. */
+  viewless: string[];
+  /** "pages": those on a page as a whole. "all": also those beside a text. "refused": the connection may not read them. */
+  comments: { how: "pages" | "all" | "refused"; count: number };
+  /** Pages of which it did not give all comments, although the connection may read them. */
+  uncommented: string[];
 }
 
 export interface NotionProgress {
@@ -58,6 +70,8 @@ export interface NotionReading {
   /** Only in memory, and only until the reading ends. */
   token: string;
   signal: AbortSignal;
+  /** Also the comments beside a text. Notion gives them only block by block, which takes many times as long. */
+  everyComment?: boolean;
   onProgress?(progress: NotionProgress): void;
   place?: NotionPlace;
 }
@@ -77,6 +91,12 @@ interface Found {
   body: string;
   notGiven: string[];
   rows: string[];
+  /** Of a database that has several: each is a table of its own. */
+  sources?: string[];
+  /** This table is one of those. */
+  isSource?: true;
+  /** As HTML. Nothing when they could not be read. */
+  comments?: { page: string; lines?: string };
   /** Files in the order in which they were found. `null` for one that did not come. */
   files: { name: string; bytes: Uint8Array | null; path: string }[];
   /** Which file of `files` stands where in the properties, and which one is the cover. */
@@ -84,7 +104,7 @@ interface Found {
 }
 
 const heldAt = (property: Json, index: number) => `${textIn(property.id)} ${index}`;
-const isEmptyPage = (found: Found) => !found.body && !found.notGiven.length && !emojiOf(found.data.icon) && !found.held.has("cover");
+const isEmptyPage = (found: Found) => !found.body && !found.notGiven.length && !emojiOf(found.data.icon) && !found.held.has("cover") && !found.comments?.page && !found.comments?.lines;
 const titleIn = (data: Json) => plainText(data.title) || plainText(Object.values(objectOf(data.properties)).map(objectOf).find(({ type }) => type === "title")?.title);
 
 class Reader {
@@ -99,17 +119,25 @@ class Reader {
   private bytes = 0;
   private files = 0;
   private done = 0;
+  private readonly views: NotionCopy["views"] = [];
+  private readonly viewless = new Set<string>();
+  private comments: NotionCopy["comments"];
+  /** Notion has answered for comments once, so the connection may read them. */
+  private mayComment = false;
+  /** Which database a source is of. A view says only the source. */
+  private readonly homes = new Map<string, string>();
 
   constructor(private readonly reading: NotionReading) {
     this.api = reading.place?.api ?? NOTION_API;
     this.second = reading.place?.second ?? 1000;
+    this.comments = { how: reading.everyComment ? "all" : "pages", count: 0 };
   }
 
   // Requests
 
   private wait = (seconds: number) => sleep(seconds * this.second, undefined, { signal: this.reading.signal });
 
-  private async ask(path: string, body?: Json): Promise<Json> {
+  private async ask(path: string, body?: Json, version = VERSION): Promise<Json> {
     const { token, signal } = this.reading, url = new URL(this.api + path);
     for (let tries = 1; ; tries++) {
       signal.throwIfAborted();
@@ -118,7 +146,7 @@ class Reader {
       if (at > now) await sleep(at - now, undefined, { signal });
       let answer: Reached;
       try {
-        answer = await reach(url, { ...(body && { json: body }), headers: { Authorization: `Bearer ${token}`, "Notion-Version": VERSION }, local: isHere(url), signal, most: ANSWER_BYTES, within: ANSWER_MS });
+        answer = await reach(url, { ...(body && { json: body }), headers: { Authorization: `Bearer ${token}`, "Notion-Version": version }, local: isHere(url), signal, most: ANSWER_BYTES, within: ANSWER_MS });
       } catch {
         // Its own words are not passed on: they are about a request that has the token in it.
         signal.throwIfAborted();
@@ -151,10 +179,10 @@ class Reader {
   }
 
   /** All pages of a list, one after the other. A list that breaks off is an error, and never a short list. */
-  private async *lists(path: string, body?: Json): AsyncGenerator<Json> {
+  private async *lists(path: string, body?: Json, version = VERSION): AsyncGenerator<Json> {
     for (let cursor = "", seen = new Set<string>(); ; seen.add(cursor)) {
       const from = cursor && `&start_cursor=${encodeURIComponent(cursor)}`;
-      const answer = await (body ? this.ask(path, { ...body, page_size: 100, ...(cursor && { start_cursor: cursor }) }) : this.ask(`${path}?page_size=100${from}`));
+      const answer = await (body ? this.ask(path, { ...body, page_size: 100, ...(cursor && { start_cursor: cursor }) }, version) : this.ask(`${path}${path.includes("?") ? "&" : "?"}page_size=100${from}`, undefined, version));
       yield answer;
       if (answer.has_more !== true) return;
       cursor = textIn(answer.next_cursor);
@@ -261,24 +289,65 @@ class Reader {
     return blocks;
   }
 
+  /** A database, also one that the search did not have. Nothing when Notion does not know it. */
+  private async database(id: string): Promise<Found | undefined> {
+    try {
+      return this.known.get(id) ?? this.add(id, await this.ask(`/databases/${id}`), true);
+    } catch (error) {
+      if (!(error instanceof Refused) || error.status >= 500) throw error;
+    }
+    // The older version refuses one with several sources, and its search leaves it out.
+    const data = await this.ask(`/databases/${id}`, undefined, NEWER).catch((error: unknown): Json => {
+      if (error instanceof Refused && error.status < 500) return {};
+      throw error;
+    });
+    const sources = listOf(data.data_sources).map((source) => ({ id: plainId(source.id), name: textIn(source.name) })).filter((source) => source.id);
+    if (sources.length < 2 || data.in_trash === true) return undefined;
+    const whole = this.add(id, data, false, { sources: sources.map((source) => source.id) });
+    for (const source of sources) this.add(source.id, {}, true, { title: source.name || whole.title, parent: id, isSource: true });
+    return whole;
+  }
+
+  /** The databases that only the search of the newer version has. */
+  private async searchSources(): Promise<void> {
+    try {
+      for await (const { results } of this.lists("/search", { filter: { property: "object", value: "data_source" } }, NEWER)) {
+        for (const data of listOf(results)) if (data.object === "data_source" && data.in_trash !== true) this.homes.set(plainId(data.id), plainId(objectOf(data.parent).database_id));
+      }
+    } catch (error) {
+      // What the first search has found is still there.
+      if (!(error instanceof Refused)) throw error;
+    }
+    for (const id of new Set(this.homes.values())) {
+      if (!id || this.known.has(id)) continue;
+      try {
+        await this.database(id);
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        this.add(id, {}, true, { unread: true, isRead: true });
+      }
+    }
+  }
+
   /** A page or a database that stands on a page. The search does not always have them all. */
   private async child(on: Found, { id, type, data }: NotionBlock): Promise<void> {
     const isTable = type === "child_database";
     let found = this.known.get(id);
     try {
-      found ??= this.add(id, await this.ask(`/${isTable ? "databases" : "pages"}/${id}`), isTable);
+      found ??= isTable ? await this.database(id) : this.add(id, await this.ask(`/pages/${id}`), false);
+      // A view of a database that is elsewhere looks like one, and the API does not know it.
+      if (!found) on.notGiven.push(textIn(data.title) || type);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
-      // A view of a database that is elsewhere looks like one, and the API does not know it.
-      if (isTable && error.status < 500) on.notGiven.push(textIn(data.title) || type);
-      else found = this.add(id, {}, isTable, { title: textIn(data.title), unread: true, isRead: true });
+      found = this.add(id, {}, isTable, { title: textIn(data.title), unread: true, isRead: true });
     }
     if (found && found !== on) found.parent ||= on.id;
   }
 
   private async readTable(found: Found): Promise<void> {
-    if (!Object.keys(objectOf(found.data.properties)).length) found.data = await this.ask(`/databases/${found.id}`);
-    for await (const { results, request_status: said } of this.lists(`/databases/${found.id}/query`, {})) {
+    const [place, version] = found.isSource ? [`/data_sources/${found.id}`, NEWER] : [`/databases/${found.id}`, VERSION];
+    if (!Object.keys(objectOf(found.data.properties)).length) found.data = await this.ask(place, undefined, version);
+    for await (const { results, request_status: said } of this.lists(`${place}/query`, {}, version)) {
       for (const data of listOf(results)) {
         const id = plainId(data.id);
         if (!id || data.object !== "page") continue;
@@ -292,6 +361,91 @@ class Reader {
     }
   }
 
+  /** Each view is asked for by itself, because the list has only their ids. */
+  private async readViews(database: Found): Promise<void> {
+    const tables = database.sources ?? [database.id];
+    const orLess = (error: unknown) => {
+      if (!(error instanceof Refused)) throw error;
+      for (const id of tables) this.viewless.add(id);
+    };
+    const ids: string[] = [];
+    try {
+      for await (const { results } of this.lists(`/views?database_id=${database.id}`, undefined, NEWER)) ids.push(...listOf(results).flatMap(({ id }) => plainId(id) || []));
+    } catch (error) {
+      orLess(error);
+    }
+    for (const id of ids) {
+      try {
+        const data = await this.ask(`/views/${id}`, undefined, NEWER), table = plainId(data.data_source_id);
+        // It can show the rows of another database.
+        // A dashboard is of no source. One of rows that this token cannot see is named with the database that it stands in.
+        const isOwn = !table || (!database.sources && ![...this.homes.values()].includes(database.id));
+        const of = isOwn ? tables[0]! : this.known.get(table)?.isSource ? table : this.homes.get(table) ?? "";
+        if (this.known.get(of)?.isTable) this.views.push({ id, table: of, data });
+        else this.viewless.add(tables[0]!);
+      } catch (error) {
+        orLess(error);
+      }
+    }
+  }
+
+  /** Of a page, or of one block. Nothing when Notion does not give them. The first answer tells whether the connection may read any. */
+  private async commentsOf(found: Found, id: string, seen: Set<string>): Promise<Json[] | undefined> {
+    if (this.comments.how === "refused") return undefined;
+    const all: Json[] = [];
+    try {
+      for await (const { results } of this.lists(`/comments?block_id=${id}`, undefined, NEWER)) all.push(...listOf(results).filter((comment) => comment.object === "comment" && !seen.has(textIn(comment.id))));
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      if (error.status === 403 && !this.mayComment) this.comments.how = "refused";
+      return undefined;
+    }
+    this.mayComment = true;
+    for (const comment of all) {
+      seen.add(textIn(comment.id));
+      const files: string[] = [];
+      for (const attachment of listOf(comment.attachments)) {
+        const at = await this.take(found, attachment);
+        if (at !== undefined) files.push(`${this.mark}/${at}`, found.files[at]!.name);
+      }
+      comment.files = files;
+    }
+    this.comments.count += all.length;
+    return all;
+  }
+  private async readComments(found: Found, blocks: NotionBlock[]): Promise<void> {
+    const seen = new Set<string>(), texts = new Map<string, string>(), order: string[] = [];
+    const walk = (list: NotionBlock[]) => {
+      for (const { id, type, data, children } of list) {
+        if (type === "child_page" || type === "child_database") continue;
+        order.push(id);
+        texts.set(id, (plainText(data.rich_text) || plainText(data.caption) || (Array.isArray(data.cells) ? data.cells.map(plainText).join(" | ") : "")).replace(/\s+/g, " ").trim());
+        walk(children);
+      }
+    };
+    walk(blocks);
+    const write = (comments: Json[]) => {
+      let place = "";
+      return comments.map((comment) => {
+        const at = plainId(objectOf(comment.parent).block_id), isNew = at !== place;
+        place = at;
+        return commentHtml(comment, isNew ? texts.get(at) : undefined);
+      }).join("");
+    };
+    const page = await this.commentsOf(found, found.id, seen);
+    if (!page) return;
+    found.comments = { page: write(page) };
+    if (this.comments.how !== "all") return;
+    const lines: Json[] = [];
+    for (const id of order) {
+      const own = await this.commentsOf(found, id, seen);
+      // Without one of them, all of them stay as they were.
+      if (!own) return;
+      lines.push(...own);
+    }
+    found.comments.lines = write(lines);
+  }
+
   private async readPage(found: Found): Promise<void> {
     const isRow = this.known.get(found.parent)?.isTable;
     if (!isRow && Date.now() - found.at > FRESH_MS) Object.assign(found, { data: await this.ask(`/pages/${found.id}`), at: Date.now() });
@@ -300,7 +454,8 @@ class Reader {
     const blocks = await this.tree(found, found.id);
     // A row that was only opened once has an empty line, and is still no page.
     if (blocks.some(({ type, data, children }) => type !== "paragraph" || children.length || plainText(data.rich_text).trim())) found.body = blocksHtml(blocks, (id) => this.titleOf(id));
-    this.bytes += found.body.length;
+    await this.readComments(found, blocks);
+    this.bytes += found.body.length + (found.comments?.page.length ?? 0) + (found.comments?.lines?.length ?? 0);
   }
 
   private titleOf(id: string): string {
@@ -320,6 +475,7 @@ class Reader {
       if (!(error instanceof Refused)) throw error;
       throw told(NotionError, "Notion does not let this token read. Allow it to read content in the settings of the connection.");
     }
+    await this.searchSources();
     if (!this.known.size) throw told(NotionError, "This token cannot see any page. In Notion, open a page and add the connection in its menu under Connections. Then read again.");
     // The tables first: they say which pages are rows, and what is in their columns.
     for (;;) {
@@ -327,7 +483,8 @@ class Reader {
       if (!found) break;
       if (!found.isRead) {
         try {
-          await (found.isTable ? this.readTable(found) : this.readPage(found));
+          await (found.sources ? this.takeHeld(found) : found.isTable ? this.readTable(found) : this.readPage(found));
+          if (found.sources || (found.isTable && !found.isSource)) await this.readViews(found);
         } catch (error) {
           if (!(error instanceof Refused)) throw error;
           found.unread = true;
@@ -343,7 +500,7 @@ class Reader {
   // The form of an export
 
   private written(): NotionCopy {
-    const all = [...this.known.values()].sort((a, b) => (a.id < b.id ? -1 : 1)), pages: BundleFile[] = [], attached: BundleFile[] = [], missing: string[] = [], taken = new Map<string, Set<string>>();
+    const all = [...this.known.values()].sort((a, b) => (a.id < b.id ? -1 : 1)), columns: NotionCopy["columns"] = {}, uncommented: string[] = [], pages: BundleFile[] = [], attached: BundleFile[] = [], missing: string[] = [], taken = new Map<string, Set<string>>();
     // Without its table, a row would lose what the table says about it. So it waits for the next time too.
     for (const found of all) found.unread ||= this.known.get(found.parent)?.isTable === true && this.known.get(found.parent)!.unread;
     const places = new Map<Found, string>(), placeOf = (found: Found): string => {
@@ -374,17 +531,23 @@ class Reader {
     });
     for (const found of all) {
       const { id, data, unread } = found, path = posix.join(placeOf(found), this.nameOf(found) + ".html"), above = this.known.get(found.parent), isRow = above?.isTable && !above.unread;
+      if (!found.isTable && !found.sources && !unread && this.comments.how !== "refused" && (!found.comments || (this.comments.how === "all" && found.comments.lines === undefined))) uncommented.push(id);
       if (isRow && !unread && isEmptyPage(found)) continue;
       const properties = Object.entries(objectOf(data.properties)).map(([name, property]): [string, Json] => [name, objectOf(property)]);
       const rows = found.rows.map((row) => this.known.get(row)!), cover = found.held.get("cover");
       const unknown = found.isTable ? properties.filter(([name]) => rows.some((row) => isUnknown(objectOf(objectOf(row.data.properties)[name])))) : isRow ? [] : properties.filter(([, property]) => isUnknown(property));
-      const body = found.isTable ? this.tableOf(found, properties, rows, contextOf) : found.body.replaceAll(new RegExp(`${this.mark}/(\\d+)`, "g"), (_, at: string) => linkTarget(posix.relative(posix.dirname(path), found.files[Number(at)]!.path)));
+      const placed = (html: string) => html.replaceAll(new RegExp(`${this.mark}/(\\d+)`, "g"), (_, at: string) => linkTarget(posix.relative(posix.dirname(path), found.files[Number(at)]!.path)));
+      const sources = found.sources?.map((source) => this.known.get(source)!);
+      const body = found.isTable ? this.tableOf(found, properties, rows, contextOf) : sources ? sources.map((source) => `<p>${linkHtml(source.id, this.titleOf(source.id))}</p>`).join("") : placed(found.body);
+      if (found.isTable && !unread) columns[id] = properties.map(([name, property]) => columnOf(name, property));
       pages.push({ path, bytes: Buffer.from(pageHtml({
         id, title: found.title, unread, icon: emojiOf(data.icon), cover: cover === undefined ? "" : "/" + linkTarget(found.files[cover]!.path), description: richText(data.description),
         notGiven: [...found.notGiven, ...unknown.map(([name]) => name)], body: unread ? "" : body, ...(!found.isTable && { properties }),
+        ...(sources && { sources: sources.map((source) => `${this.titleOf(source.id)}: ${source.unread ? "?" : source.rows.length}`) }),
+        comments: found.comments ? commentsHtml(placed(found.comments.page), found.comments.lines === undefined ? undefined : placed(found.comments.lines)) : "",
       }, contextOf(found))) });
     }
-    return { pages, attached, missing };
+    return { pages, attached, missing, views: this.views, columns, viewless: [...this.viewless], comments: this.comments, uncommented };
   }
 
   private nameOf = (found: Found) => `${safeName(found.title || "Untitled")} ${found.id}`;
@@ -393,6 +556,12 @@ class Reader {
     // Each row has files of its own.
     return tableHtml(found.id, columns.map(([name, { type }]) => [name, textIn(type)]), rows.map((row) => ({ id: row.id, properties: objectOf(row.data.properties), context: contextOf(row) })));
   }
+}
+
+/** What is said about a column where a view speaks of it. */
+function columnOf(name: string, property: Json): ViewColumn {
+  const type = textIn(property.type);
+  return { id: decoded(textIn(property.id)), name: name.replace(/\s+/g, " ").trim(), type, options: listOf(objectOf(property[type]).options).map((option) => textIn(option.name)).filter(Boolean) };
 }
 
 function parsed(text: string): Json | undefined {
@@ -412,7 +581,7 @@ export function checkNotionToken(token: string): string {
 }
 
 /**
- * Reads all that the token can see, and changes nothing in Notion: only GET, and the two requests of the API that search and that ask a
+ * Reads all that the token can see, and changes nothing in Notion: only GET, and the requests of the API that search and that ask a
  * database for its rows. When it is stopped or Notion goes away, there is nothing. When only one page does not come, that page says so.
  */
 export function readNotion(reading: NotionReading): Promise<NotionCopy> {

@@ -9,6 +9,7 @@ export * from "./localModels.js";
 export * from "./harness.js";
 export * from "./chatSources.js";
 export * from "./chatTools.js";
+export { covers, recipientsOf, type ToolReach } from "./toolFit.js";
 export * from "./chatQueue.js";
 export * from "./homePolicy.js";
 export * from "./modelRouter.js";

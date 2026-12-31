@@ -54,7 +54,7 @@ const reasonText=(reason:string|SolumText|undefined,locale:Parameters<typeof err
 /** Back to where the user writes, in whichever of the three this is. */
 const toField=(from:Element)=>from.closest('.home-view,[data-timeline-conversation]')?.querySelector<HTMLTextAreaElement>('[data-home-composer],.timeline-conversation-compose textarea')?.focus()
 
-/** The messages that were sent while an answer was made, in their order. */
+/** The messages that were sent while an answer was made or without a connection, in their order. */
 export function NextMessages({next,nameOf}:{next:NextMessagesOf;nameOf:(id:string)=>string}) {
   return next.items.map(item=><NextMessage key={item.id} item={item} next={next} nameOf={nameOf}/>)
 }
@@ -62,7 +62,7 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
   const {t,locale}=useI18n(),words=useId(),edit=useRef<HTMLButtonElement>(null)
   const editing=next.editing?.id===item.id?next.editing:undefined,busy=!!next.busy,held=item.state==='held'
   const reason=reasonText(item.reason,locale)
-  const said=held?reason?t('Not sent: {reason}',{reason}):t('Not sent'):t(item.state==='joining'?'Goes into the answer that is being made':'Waiting')
+  const said=held?reason?t('Not sent: {reason}',{reason}):t('Not sent'):t(item.state==='joining'?'Goes into the answer that is being made':item.state==='offline'?'Waits for a connection':'Waiting')
   // The focus goes back to where the change began, once that button works again.
   const began=useRef(false)
   useEffect(()=>{if(editing)began.current=true;else if(began.current&&!busy){began.current=false;edit.current?.focus()}},[editing,busy])
@@ -79,7 +79,7 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
     </form>}
     <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer'),item.privateMode&&t('Private mode')].filter(Boolean).join(' · ')}</span>
       {item.state!=='joining'&&<>
-        {held&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t('Send again')}</button>}
+        {(held||item.state==='offline')&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t(held?'Send again':'Try now')}</button>}
         <button ref={edit} type="button" className="btn" aria-expanded={!!editing} disabled={busy} onClick={()=>editing?next.stopEditing():next.edit(item)}>{t('Edit')}</button>
         <button type="button" className="btn" disabled={busy} onClick={event=>{const from=event.currentTarget.closest('.home-view,[data-timeline-conversation]');void next.takeBack(item).then(done=>{if(done&&from)toField(from)})}}>{t('Take back')}</button>
       </>}

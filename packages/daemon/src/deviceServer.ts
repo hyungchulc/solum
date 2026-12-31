@@ -4,7 +4,7 @@ import type { Socket } from "node:net";
 import { BRIDGE_PORT, DEVICE_KINDS, DEVICE_RIGHTS, DeviceFileRefusal, DeviceRecordRefusal, reasonOf, textOf, told, type DeviceDoor, type DeviceFileWhy, type DeviceRecordChange, type DeviceRecordWhy, type DeviceRight, type Devices, type SolumText } from "@solum/core";
 import { ChatRefused, type DeviceChat } from "./deviceChat.js";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
-import type { KeepAwake } from "./keepAwake.js";
+import type { DevicesAwake } from "./devicesAwake.js";
 import { asObject, InputError, optBoolean, optCount, optEnum, optString, optStrings, reqString, type Input } from "./validate.js";
 
 /** Connections, times and tries are those of the inbox for agents. */
@@ -91,7 +91,7 @@ export class DeviceServer {
   /** The Home chat. It needs the whole of solumd, so it comes after this. */
   chat?: DeviceChat;
 
-  constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number, private readonly awake: KeepAwake) {}
+  constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number, private readonly awake: DevicesAwake) {}
 
   status(): DeviceDoorStatus {
     const text = textOf(this.problem);

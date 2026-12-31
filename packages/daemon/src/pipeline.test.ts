@@ -97,27 +97,28 @@ it("keeps the answer of a prompt with its run, where no list and no agent has it
   hold();
   const running = call("POST", `${NIGHTLY}/run`);
   await vi.waitFor(() => expect(asked()).toHaveLength(2));
-  expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running.steps).toMatchObject([{ state: "running" }, { state: "waiting" }]);
+  expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running.steps).toMatchObject([{ state: "running" }, { state: "skipped" }]);
   expect((await call("POST", `${NIGHTLY}/stop`)).data).toEqual({ stopping: true });
   expect((await running).data.run).toMatchObject({ status: "stopped" });
   expect((await call("GET", "/api/notices")).data.notices).toEqual([]);
 }, 40_000);
 
 it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM", "interrupted"]] as const)("says which steps were done when solumd %s in the middle, and repeats nothing", async (_, signal, state) => {
-  await save(step("answer_eval"), prompt, step("old_trash"));
+  // Two programs of models work at one time in a night, so the third prompt is still waiting.
+  await save(step("answer_eval"), prompt, prompt, prompt);
   hold();
   void call("POST", `${NIGHTLY}/run`).catch(() => {});
-  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 5000 });
+  await vi.waitFor(() => expect(asked()).toHaveLength(2), { timeout: 5000 });
   await end(signal);
   rmSync(join(bin, "hold"));
   await start();
   const { data: { runs } } = await call("GET", `${NIGHTLY}/runs`);
-  expect(runs).toMatchObject([{ status: "error", steps: 3, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 3\./) }]);
-  expect((await call("GET", `${NIGHTLY}/runs/${runs[0].id}`)).data.detail.steps.map((item: { state: string }) => item.state)).toEqual(["ok", state, "not_run"]);
+  expect(runs).toMatchObject([{ status: "error", steps: 4, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 4\./) }]);
+  expect((await call("GET", `${NIGHTLY}/runs/${runs[0].id}`)).data.detail.steps.map((item: { state: string }) => item.state)).toEqual(["ok", state, state, "not_run"]);
   expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running).toBeNull();
   // One notice either way. After a kill it is the one about the stop, which names everything that this has cut off.
   expect((await call("GET", "/api/notices")).data.notices).toMatchObject([signal === "SIGKILL" ? { kind: "stopped", work: [{ kind: "job", job: { id: "nightly_maintenance" } }] } : { kind: "job_failed", id: `run:${runs[0].id}` }]);
-  expect(asked()).toHaveLength(1);
+  expect(asked()).toHaveLength(2);
 }, 40_000);
 
 it("does not start a job of an agent a second time when solumd is killed in the middle of it, and says that it is unclear", async () => {
