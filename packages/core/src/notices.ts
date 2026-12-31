@@ -282,8 +282,13 @@ export class Notices {
   /** Once for each pause, and only while the chat is switched on. */
   private pausedChats(): Fresh[] {
     return this.db.sqlite.prepare(
-      "SELECT c.channel, c.id, max(m.received_at) AS at FROM channel_connections c JOIN channel_messages m ON m.channel = c.channel AND m.state = 'halted' WHERE c.enabled = 1 GROUP BY c.channel",
-    ).all().map(({ channel, id, at }) => ({ id: `channel-pause:${id}:${at}`, kind: "channel_paused", at: at as string, name: getDefaultChannelAdapters().find((known) => known.id === channel)?.name ?? channel as string }));
+      `SELECT c.channel, c.id, c.chat, max(m.received_at) AS at, (SELECT count(*) FROM channel_connections o WHERE o.channel = c.channel) AS chats
+        FROM channel_connections c JOIN channel_messages m ON m.connection = c.id AND m.state = 'halted' WHERE c.enabled = 1 GROUP BY c.id`,
+    ).all().map(({ channel, id, chat, chats, at }) => {
+      const name = getDefaultChannelAdapters().find((known) => known.id === channel)?.name ?? channel as string;
+      // Of more than one chat, the user has to know which.
+      return { id: `channel-pause:${id}:${at}`, kind: "channel_paused", at: at as string, name: Number(chats) > 1 ? `${name}: ${(JSON.parse(chat as string) as { name: string }).name}` : name };
+    });
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
