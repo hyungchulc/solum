@@ -60,7 +60,11 @@ function useWords(memory:MemorySystemKind) {
         if (records.length!==1||!one) return {title:t(names.many,{count:formatNumber(locale,records.length)}),detail:records.map(({title})=>title).filter(Boolean).join(' · ')||t('Solum is incognito, so it does not say what they are.')}
         return {title:t(one.type==='event'&&one.due.length===10&&'day' in names?names.day:names[one.type]),detail:[one.title,dueTime(one.due,locale)].filter(Boolean).join(' · ')}
       }
-      case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
+      case 'meeting_summary': {
+        const left = [notice.todos&&t('To-dos: {count}',{count:formatNumber(locale,notice.todos)}),notice.questions&&t('Open questions: {count}',{count:formatNumber(locale,notice.questions)})].filter(Boolean)
+        // How many first, because a long name is cut off.
+        return left.length ? {title:t('A meeting has something to follow up'),detail:[...left,notice.title].join(' · ')} : {title:t('Meeting summary saved on this computer'),detail:notice.title}
+      }
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'job_failed': {

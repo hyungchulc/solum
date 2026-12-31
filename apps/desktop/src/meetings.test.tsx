@@ -87,6 +87,15 @@ it('loads the recording only to play it, from where one wants, and follows it in
   expect((await screen.findByRole('alert')).textContent).toBe('The file of this recording is missing.')
 })
 
+it('begins where the last press was, also when that came while the recording was loading', async () => {
+  let answer = (_: string) => {}
+  api.audio.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+  await show([meeting('1', { body, attachments: [sound] })])
+  fireEvent.click(button('Play from 00:01')); fireEvent.click(button('Play from 00:10')); await act(async () => answer('/api/attachments/wav/audio'))
+  const player = await screen.findByLabelText('Recording of Meeting 1') as HTMLAudioElement
+  fireEvent.loadedMetadata(player); expect([player.currentTime, api.audio.mock.calls.length]).toEqual([10, 1])
+})
+
 it('says how much of a recording is missing', async () => {
   await show([meeting('1', { properties: { kind: 'meeting', missingRecordingMs: 61_000 } })])
   expect(screen.getByRole('note').textContent).toBe('01:01 of this recording is missing.')
@@ -279,4 +288,68 @@ it('makes tasks of the to-dos that the user leaves ticked, once, and takes them 
   fireEvent.click(button('Undo')); await waitFor(() => expect(api.undoMeetingTasks).toHaveBeenCalledExactlyOnceWith('1', made)); await screen.findByText('Changed since, so they stay: 1'); expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   next(true, [one, task('t1', ana), task('t2', plan)]); expect(screen.queryByRole('button', { name: /^Make tasks/ })).toBeNull()
   cleanup(); await show([meeting('1', { body: withSummary('', '**Main points**\n\n- Late', 'Summary') })]); expect(screen.queryByRole('group', { name: 'Tasks from this summary' })).toBeNull()
+})
+
+describe('what follows from a summary', () => {
+  const said = '## Transcript\n\n- [00:01] Ana: Hello\n- [01:05] Bob: I will send it by Friday\n- [02:00] Ana: Who pays?\n'
+  const text = '**To do**\n\n- [ ] Send it · Who: Bob · Due: 2027-01-01 (inferred) · [01:05] [59:59]\n- [ ] Book a room · not found in the recording\n\n**Open questions**\n\n- [ ] Who pays? · [02:00]'
+  const whole = withSummary(said, text, 'Summary'), group = () => within(screen.getByRole('group', { name: 'Tasks from this summary' }))
+  const changed = () => summaryOf((api.update.mock.calls.at(-1)![1] as { body: string }).body)
+
+  it('is written with where each thing was said, for the user to check', async () => {
+    await show([meeting('1', { body: said })])
+    api.summarize.mockResolvedValueOnce({ summary: { decisions: [], points: [], modelsUsed: ['claude'], rules: [], withheld: 2, questions: [{ text: 'Who pays?', places: [{ ms: 120_000 }] }], todos: [
+      { text: 'Send it', places: [{ ms: 65_400 }, { ms: 3_599_000 }], who: { name: 'Bob' }, due: { day: '2027-01-01', inferred: true } }, { text: 'Book a room', places: [], unfound: true }] } })
+    fireEvent.click(button('Summarize'))
+    expect((await screen.findByRole('textbox', { name: 'Summary' }) as HTMLTextAreaElement).value).toBe(text)
+    screen.getByText('Lines that were not sent because of your excluded words: 2.')
+    fireEvent.click(button('Save the summary')); await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1)); expect(changed()).toBe(text)
+  })
+
+  it('goes to the place of an item and plays it, and only to one that the transcript has', async () => {
+    const scroll = vi.fn(); HTMLElement.prototype.scrollIntoView = scroll
+    await show([meeting('1', { body: whole, attachments: [sound] })])
+    const summary = within(screen.getByRole('region', { name: 'Summary' }))
+    expect(summary.queryByRole('button', { name: '[59:59]' })).toBeNull(); summary.getByText(/\[59:59\]/)
+    fireEvent.click(summary.getByRole('button', { name: '[01:05]' }))
+    const player = await screen.findByLabelText('Recording of Meeting 1') as HTMLAudioElement
+    fireEvent.loadedMetadata(player); expect([player.currentTime, play.mock.calls.length, scroll.mock.calls.length]).toEqual([65, 1, 1])
+    expect(document.activeElement!.textContent).toBe('01:05Bob I will send it by Friday')
+    fireEvent.click(summary.getByRole('button', { name: '[02:00]' })); expect([player.currentTime, api.audio.mock.calls.length]).toEqual([120, 1])
+    cleanup(); vi.clearAllMocks()
+    // Without the sound, and with a transcript without times, it shows the line.
+    await show([meeting('1', { body: withSummary('## Transcript\n\n- Ana: Hello\n- Bob: Bye\n', '**Decisions**\n\n- Go · [#2] · [#9]', 'Summary') })])
+    fireEvent.click(screen.getByRole('button', { name: '[#2]' })); expect([document.activeElement!.textContent, play.mock.calls.length, api.audio.mock.calls.length]).toEqual(['Bob Bye', 0, 0])
+    expect(screen.queryByRole('button', { name: '[#9]' })).toBeNull()
+  })
+
+  it('is ticked in the summary, one at a time or all that is left', async () => {
+    const task = meeting('t1', { type: 'task', partOf: ['1'], properties: { meetingTodo: todosOf(whole)[1]!.key } }), one = meeting('1', { body: whole })
+    await show([one, task]); screen.getByText('Not dealt with yet: 2')
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Who pays/ })); await waitFor(() => expect(api.update).toHaveBeenLastCalledWith('1', { body: whole.replace('[ ] Who pays', '[x] Who pays') }, { body: whole }))
+    // That which is a task already is dealt with there.
+    await waitFor(() => expect(button('Tick the rest').disabled).toBe(false)); fireEvent.click(button('Tick the rest')); await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2)); expect(changed()).toBe(text.replace('[ ] Send', '[x] Send').replace('[ ] Who', '[x] Who'))
+    cleanup(); await show([meeting('1', { body: whole.replaceAll('[ ]', '[x]') })])
+    expect([screen.queryByText(/^Not dealt with yet/), screen.queryByRole('group', { name: 'Tasks from this summary' })]).toEqual([null, null])
+  })
+
+  it('becomes a task with who and until when as they stand there, or as the user changes them first', async () => {
+    const [send, book] = todosOf(whole).map(({ key }) => key), one = meeting('1', { body: whole })
+    await show([one]); group().getByText('Bob · Jan 1, 2027 (inferred)')
+    api.makeMeetingTasks.mockResolvedValue({ made: [], there: 0 })
+    fireEvent.click(button('Make tasks: 2')); await waitFor(() => expect(api.makeMeetingTasks).toHaveBeenLastCalledWith('1', [send, book], [{ key: send, title: 'Send it', who: 'Bob', due: '2027-01-01' }]))
+    fireEvent.click(button('Change “Send it” before it becomes a task')); fireEvent.click(button('Change “Book a room” before it becomes a task'))
+    const own = (name: string) => within(group().getByRole('group', { name }))
+    fireEvent.change(own('Send it').getByLabelText('Due date'), { target: { value: '' } }); fireEvent.change(own('Book a room').getByLabelText('Who does it'), { target: { value: 'Ana' } }); fireEvent.change(own('Book a room').getByLabelText('Title'), { target: { value: 'Book the big room' } })
+    await waitFor(() => expect(button('Make tasks: 2').disabled).toBe(false)); fireEvent.click(button('Make tasks: 2'))
+    await waitFor(() => expect(api.makeMeetingTasks).toHaveBeenLastCalledWith('1', [send, book], [{ key: send, title: 'Send it', who: 'Bob', due: '' }, { key: book, title: 'Book the big room', who: 'Ana', due: '' }]))
+  })
+
+  it('is not ticked for a second task when a new summary says the same in other words', async () => {
+    const [, book] = todosOf(whole).map(({ key }) => key)
+    await show([meeting('1', { body: whole }), meeting('t1', { type: 'task', title: 'Post it', partOf: ['1'], properties: { meetingTodo: 'before', meetingAt: '01:05' } })])
+    group().getByText('There is a task from the same moment: Post it'); expect(button('Make tasks: 1').disabled).toBe(false)
+    api.makeMeetingTasks.mockResolvedValueOnce({ made: [], there: 0 }); fireEvent.click(button('Make tasks: 1')); await waitFor(() => expect(api.makeMeetingTasks).toHaveBeenCalledExactlyOnceWith('1', [book]))
+    fireEvent.click(group().getByRole('checkbox', { name: 'Send it' })); button('Make tasks: 2')
+  })
 })

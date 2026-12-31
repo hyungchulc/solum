@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { LoaderCircle, Sparkles, Square } from 'lucide-react'
-import { SUMMARY_HEADINGS, summaryOf, transcriptOf, withSummary, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ListChecks, LoaderCircle, Sparkles, Square } from 'lucide-react'
+import { lineAt, placeText, summaryItems, writtenNotes } from '../../../../packages/core/src/meetings/notes'
+import { leftOpen, tickItems } from '../../../../packages/core/src/meetings/todos'
+import { SUMMARY_HEADINGS, summaryOf, transcriptOf, withinSummary, withSummary, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
 import type { MeetingSummary as Summary } from '../../../../packages/core/src/meetings/summary'
 import type { Bootstrap, OneDbRecord } from '../api'
-import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { formatNumber, useI18n } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { everyModel, MODE_NAMES } from '../modelChoice'
+import { setTask } from '../markdown/editing'
 import { useApi } from '../workspace'
 import { Markdown } from './Markdown'
-import { MeetingTodos } from './MeetingTodos'
+import { MeetingTodos, tasksOfMeeting } from './MeetingTodos'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { useLearnChoice } from './LearnConsent'
 import { RulesUsed } from './RulesUsed'
@@ -17,7 +20,7 @@ import { errorMessage, type useAction } from './ui'
 const LOCAL = 'solum-local'
 
 /** A summary that is being made, or is made and not saved yet. `of` is the meeting as it was when it was asked for. */
-export interface SummaryWork { of: { title: string; body: string }; busy?: boolean; text?: string; from?: Pick<Summary, 'modelsUsed' | 'rules'>; problem?: string }
+export interface SummaryWork { of: { title: string; body: string }; busy?: boolean; text?: string; from?: Pick<Summary, 'modelsUsed' | 'rules' | 'withheld'>; problem?: string }
 
 /** By meeting, and beside the page of one, so nothing is lost by a look at another meeting. */
 /** Notes beside the transcript can change, but not what the summary is about, and not one that somebody else has saved. */
@@ -26,7 +29,7 @@ const sameSource = (a: SummaryWork['of'], b: SummaryWork['of']) => a.title === b
 
 export function useSummaries() {
   const api = useApi()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [work, setWork] = useState<Record<string, SummaryWork>>({})
   const running = useRef(new Map<string, AbortController>())
   useEffect(() => () => running.current.forEach(controller => controller.abort()), [])
@@ -38,10 +41,9 @@ export function useSummaries() {
     const of = { title: meeting.title, body: meeting.body }
     set(meeting.id, { of, busy: true })
     try {
-      const { summary: { decisions, todos, points, modelsUsed, rules } } = await api.summarize(meeting.id, { seen: of, modelId, onDevice }, controller.signal)
-      const list = (name: MessageKey, items: string[]) => items.length ? [`**${t(name)}**\n\n${items.map(item => '- ' + item).join('\n')}`] : []
-      const text = [...list('Decisions', decisions), ...list('To do', todos), ...list('Main points', points)].join('\n\n')
-      if (!controller.signal.aborted) set(meeting.id, text ? { of, text, from: { modelsUsed, rules } } : { of, problem: t('Nothing was found that stands out.') })
+      const { summary: { modelsUsed, rules, withheld, ...notes } } = await api.summarize(meeting.id, { seen: of, modelId, onDevice }, controller.signal)
+      const text = writtenNotes(notes, locale)
+      if (!controller.signal.aborted) set(meeting.id, text ? { of, text, from: { modelsUsed, rules, withheld } } : { of, problem: t('Nothing was found that stands out.') })
     } catch (failure) {
       set(meeting.id, controller.signal.aborted ? undefined : { of, problem: errorMessage(failure) })
     } finally { running.current.delete(meeting.id) }
@@ -49,8 +51,8 @@ export function useSummaries() {
   return { work, set, make, stop: (id: string) => running.current.get(id)?.abort() }
 }
 
-export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, busy, run }: {
-  meeting: OneDbRecord; lines: SpokenLine[]; data: Bootstrap; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']
+export function MeetingSummary({ meeting, lines, jump, data, defaultModel, summaries, busy, run }: {
+  meeting: OneDbRecord; lines: SpokenLine[]; /** Shows a line of the transcript, and plays the recording from there when there is one. */ jump: (line: number) => void; data: Bootstrap; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
@@ -72,13 +74,24 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
     await api.update(meeting.id, { body: withSummary(meeting.body, work!.text!, SUMMARY_HEADINGS[locale]) }, { title: meeting.title, body: meeting.body })
     summaries.set(meeting.id)
   })
+  // Only places that the transcript has now. Any other stays the text that it is.
+  const places = useMemo(() => new Map(summaryItems(meeting.body).flatMap(item => item.places).flatMap(place => {
+    const line = lineAt(lines, place)
+    return line === undefined ? [] : [[placeText(place), () => jump(line)] as const]
+  })), [meeting.body, lines, jump])
+  const open = leftOpen(meeting.body, new Set(tasksOfMeeting(data.records, meeting.id).map(task => task.properties.meetingTodo)))
+  const change = (body: string) => run('summary', () => api.update(meeting.id, { body }, { body: meeting.body }))
+  const tick = busy ? undefined : (line: number, done: boolean) => void change(withinSummary(meeting.body, summary => setTask(summary, line, done) ?? summary))
   if (!lines.length && !saved && !work) return null
   return <section className="space-y-3" aria-label={t('Summary')}>
     <h3>{t('Summary')}</h3>
-    {saved && work?.text === undefined && <><Markdown text={saved}/><MeetingTodos key={meeting.id} meeting={meeting} records={data.records} busy={busy} run={run}/></>}
+    {saved && work?.text === undefined && <><Markdown text={saved} citations={places} note={{ records: data.records, tick }}/><MeetingTodos key={meeting.id} meeting={meeting} records={data.records} busy={busy} run={run}/>
+      {!!open.length && <div className="flex flex-wrap items-center gap-2"><span className="muted">{t('Not dealt with yet: {count}', { count: formatNumber(locale, open.length) })}</span>
+        <button type="button" className="btn" disabled={busy} onClick={() => void change(tickItems(meeting.body, open.map(({ line }) => line), true))}><ListChecks/>{t('Tick the rest')}</button></div>}</>}
     {work?.text !== undefined ? <>
       <p className="muted">{work.from!.modelsUsed.every(id => id === LOCAL) ? t('Solum picked these sentences without a model. It can miss things. Change what you like, and save it.')
         : t('Written by {model}. Check it before you save it.', { model: work.from!.modelsUsed.map(nameOf).join(', ') })}</p>
+      {!!work.from!.withheld && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, work.from!.withheld) })}</p>}
       {!!work.from!.rules.length && <RulesUsed ids={work.from!.rules} models={data.models}/>}
       {stale && <p role="alert">{t('The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.')}</p>}
       <textarea className="field" rows={12} aria-label={t('Summary')} value={work.text} onChange={event => summaries.set(meeting.id, { ...work, text: event.target.value })}/>

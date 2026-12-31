@@ -94,10 +94,14 @@ it("refuses another workspace, no token, two sources and incognito, and takes no
   expect((await start({ workspace: "/elsewhere" })).status).toBe(409);
   for (const token of ["", "short", 1]) expect((await start({ token })).status).toBe(400);
   expect((await call("POST", "preview", { notion: "x", path: dir, ...records })).status).toBe(400);
+  expect((await call("POST", "import", { path: dir, ...records, receipt: "x", views: [1] })).status).toBe(400);
   const asked = vi.spyOn(ctx.notionImport, "start");
   await start({ api: "http://127.0.0.1:1", place: { api: "http://127.0.0.1:1" } });
-  expect(asked).toHaveBeenCalledExactlyOnceWith(TOKEN);
+  expect(asked).toHaveBeenCalledExactlyOnceWith(TOKEN, false);
   expect((await ended()).ready).toBe(true);
+  await start({ everyComment: true });
+  expect(asked).toHaveBeenLastCalledWith(TOKEN, true);
+  await ended();
   beginIncognito(ctx.db, true);
   expect((await start()).status).toBe(409);
 });
