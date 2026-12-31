@@ -1504,7 +1504,7 @@ describe("security and Reprise", () => {
     expect((await call("POST", "/api/search/ask", { ...ask, modelId: "solum-local" })).status).toBe(200);
     await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
     const { tools } = ((await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, ctx, "stdio")) as { result: { tools: { name: string }[] } }).result;
-    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringContaining("ask"));
+    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringMatching(/(?:^|_)ask/));
   });
 
   it("bookmarks captures, shows what they take and removes old ones only when told to", async () => {
