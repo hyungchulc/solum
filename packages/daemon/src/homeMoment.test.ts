@@ -1,10 +1,11 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SentLog, type AttachmentMeta } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: Server;
 beforeEach(async () => {
@@ -18,7 +19,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   ctx.db.close();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }) => {
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -84,13 +85,13 @@ it("gives nothing away while Solum is incognito", async () => {
 it("sends the text of the whole screen and where the part is when the draft is asked, and never the picture", async () => {
   // A stand-in for the program. It only writes down what it gets.
   const log = join(dir, "got");
-  vi.stubEnv("HOME", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(log)};
 fs.appendFileSync(log,JSON.stringify([process.argv.slice(2),fs.readFileSync(0,"utf8")])+"\\n");
 console.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify({answer:"Invented answer"})}));
 `);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
   const { id } = capture(`${"가나다 ".repeat(700)}THE-END-OF-THE-SCREEN`), picture = jpeg.toString("base64");
   const { data } = await call("POST", "home/moment", { id, region, picture }), attachmentIds = [data.attachment.id, data.picture!.id];
   const asked = { modelId: "claude", onDevice: false, attachmentIds };

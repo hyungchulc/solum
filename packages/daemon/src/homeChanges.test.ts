@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentAsk, type ChangeState, HOME_CHANGE_TEXTS, type RecordChange, SentLog, type ToolStep } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { plannedChange, wordsFrom } from "./homeChanges.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 async function start() {
@@ -19,7 +20,7 @@ async function stop() {
   ctx.db.close();
 }
 beforeEach(async () => { dir = mkdtempSync(join(tmpdir(), "solum-home-changes-")); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); await start(); });
-afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown, workspace = ctx.workspaceKey) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": workspace }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -28,10 +29,10 @@ async function call(method: string, route: string, body?: unknown, workspace = c
 /** A stand-in for the model. It says these one after another, and keeps what it was asked. */
 function model(...replies: unknown[]) {
   const asked = join(dir, "asked.json"); writeFileSync(asked, "[]");
-  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+  runnable(join(dir, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), asked = JSON.parse(fs.readFileSync(${JSON.stringify(asked)}, "utf8"));
 asked.push(fs.readFileSync(0, "utf8")); fs.writeFileSync(${JSON.stringify(asked)}, JSON.stringify(asked));
-console.log(JSON.stringify({ type: "result", result: ${JSON.stringify(replies.map((reply) => JSON.stringify(reply)))}[asked.length - 1] ?? "too many" }));`, { mode: 0o755 });
+console.log(JSON.stringify({ type: "result", result: ${JSON.stringify(replies.map((reply) => JSON.stringify(reply)))}[asked.length - 1] ?? "too many" }));`);
   return () => JSON.parse(readFileSync(asked, "utf8")) as string[];
 }
 const CONSIDER = { tool: "consider_change" };

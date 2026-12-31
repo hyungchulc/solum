@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { getSettings, modelFingerprint, readModelUpdatesFile, writeModelUpdatesF
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { modelSuggestions, modelSuggestionSummary, muteModelProvider } from "./modelUpdateRoutes.js";
+import { removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 interface Tag { name: string; digest: string; context: number }
 
@@ -894,9 +895,9 @@ describe("pending suggestion durability across re-open and daemon restart (#527 
   it("hides pending CLI cards under local-only or a removed CLI without deleting them, and restores them when eligible", async () => {
     await suggestions();
     const opencode = path.join(binDir, "opencode");
+    let installed = "";
     const installOpenCode = async () => {
-      await writeFile(opencode, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      await chmod(opencode, 0o755);
+      installed = runnable(opencode, `#!${process.execPath}\n`);
     };
     await installOpenCode();
 
@@ -921,7 +922,7 @@ describe("pending suggestion durability across re-open and daemon restart (#527 
     expect(restored.find((s) => s.id === one.id)).toMatchObject({ fingerprint: one.fingerprint, discoveredAt: one.discoveredAt });
 
     // Removing the CLI hides the cards and keeps them; installing it again restores them.
-    await rm(opencode);
+    removeProgram(installed);
     expect((await suggestions()).suggestions.filter((s) => s.provider !== "ollama")).toEqual([]);
     expect(readModelUpdatesFile(storeFile()).pending.filter((s) => s.provider !== "ollama")).toHaveLength(open.length);
     await installOpenCode();

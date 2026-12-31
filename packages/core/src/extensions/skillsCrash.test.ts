@@ -28,7 +28,7 @@ const md = (text: string) => `---\nname: notes\ndescription: Makes notes.\n---\n
 function put(file: string, text: string) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); }
 function filesIn(folder: string): Record<string, string> {
   if (!existsSync(folder)) return {};
-  return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => { const file = join(entry.parentPath, entry.name); return [relative(folder, file), readFileSync(file, "utf8")]; }));
+  return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => { const file = join(entry.parentPath, entry.name); return [relative(folder, file).replaceAll("\\", "/"), readFileSync(file, "utf8")]; }));
 }
 
 const CASES = ["add", "over", "update", "remove", "removeChanged"] as const;

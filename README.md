@@ -192,7 +192,7 @@ The complete list is the pull request list on GitHub.
 
 **On a Mac only, today.** On Windows and Linux, Solum is run from its source, and these are not there:
 
-- The packaged app that starts its own `solumd`.
+- A package to install. For Linux there is a build of an unsigned `.deb`, AppImage and `.rpm`, and a workflow that makes and tries them on request. It has not run yet, and nobody has installed one on a real computer ([docs/daemon-packaging.md](docs/daemon-packaging.md#packages-for-linux)). Windows has none ([#762](https://github.com/hyungchulc/solum/issues/762)).
 - Speech recognized by the system itself, for transcripts of meeting recordings and for spoken messages. Spoken messages and captions there need the speech recognition of the app window or browser. It can be missing, or send the sound to its maker, and Solum asks before that.
 - Quick write, and the timeline above other apps.
 - Apple Notes, Contacts and Mail, and the location.
@@ -320,7 +320,7 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app
 ```
 
-On Linux on x64, `pnpm build:linux:local` makes a folder with the app, its Node and its `solumd`. There is no installer yet. See [docs/daemon-packaging.md](docs/daemon-packaging.md#linux).
+On Linux on x64, `pnpm build:linux:local` makes a folder with the app, its Node and its `solumd`, and `pnpm build:linux:package` an unsigned `.deb`, AppImage and `.rpm`. See [docs/daemon-packaging.md](docs/daemon-packaging.md#linux).
 
 The native window uses a separately running `solumd`. A packaged app that starts the daemon itself is still in progress ([#20](https://github.com/hyungchulc/solum/issues/20), [docs/daemon-packaging.md](docs/daemon-packaging.md)).
 

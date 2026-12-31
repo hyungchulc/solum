@@ -9,6 +9,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { updateSettings } from "../settings/settings.js";
 import { goOnWithHistoryPages, historyMessages, historyRuns, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, type HistoryAsk } from "./pages.js";
 import { sourceIdOf } from "./sources.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, home: string, root: string, db: OneDb, hub: MemoryHub, agent: ForestAgent, computer: { home: string; env: {}; platform: "linux" };
 beforeEach(async () => {
@@ -74,7 +75,7 @@ function program() {
       if (now === "cut" && turns === 1) process.kill(process.pid, "SIGKILL");
     }
     report({ turns });`);
-  chmodSync(join(dir, "bin", "forest"), 0o755);
+  runnable(join(dir, "bin", "forest"));
 }
 const mode = (...of: unknown[]) => writeFileSync(join(dir, "mode.json"), JSON.stringify(of));
 const intakes = () => readFileSync(join(dir, "asked.txt"), "utf8").split("\n").filter((line) => line.startsWith("intake") && !line.includes("--dry-run")).length;
@@ -157,7 +158,8 @@ it("goes on after a stop, a crash in the middle and a busy forest, and brings no
   const receipt = await start({ until: "2026-09-02" }), stop = new AbortController();
   mode("busy", "cut");
   await make(receipt);
-  expect(await run()).toMatchObject({ state: "failed", done: 0, steps: 205, problem: { error: expect.stringContaining("no readable answer") }, forest: { unsure: true } });
+  expect(await run()).toMatchObject({ state: "failed", done: 0, steps: 205, // Windows has no signals, so there a program that was killed looks like one that ended with an error.
+    problem: { error: expect.stringContaining(process.platform === "win32" ? "does not take in messages" : "no readable answer") }, forest: { unsure: true } });
   expect(lanes()).toHaveLength(1);
   goOnWithHistoryPages(db, receipt);
   // Ends after the step that it is in.

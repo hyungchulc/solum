@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { SentLog } from "../models/sentLog.js";
@@ -13,18 +14,18 @@ import { cleanUpDictation, quickWrite, QuickWriteHistory } from "./quickWriteMod
 let dir: string, db: OneDb;
 const mail = { id: "com.apple.mail", name: "Mail" };
 const given = (more: Partial<QuickWriteAsk> = {}): QuickWriteAsk => ({ request: "", selection: "", editable: false, app: mail, ...more });
-const answers = (text: string, extra = "") => writeFileSync(join(dir, "claude"), `#!${process.execPath}
+const answers = (text: string, extra = "") => runnable(join(dir, "claude"), `#!${process.execPath}
   const fs = require("node:fs"), asked = fs.readFileSync(0, "utf8");
   fs.writeFileSync(${JSON.stringify(join(dir, "asked"))}, asked); fs.writeFileSync(${JSON.stringify(join(dir, "args"))}, JSON.stringify(process.argv.slice(2)));
   ${extra}
-  console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(text)}, usage: { input_tokens: 5, output_tokens: 1 } }));`, { mode: 0o755 });
+  console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(text)}, usage: { input_tokens: 5, output_tokens: 1 } }));`);
 const asked = () => (existsSync(join(dir, "asked")) ? readFileSync(join(dir, "asked"), "utf8") : undefined);
 /** The part of the prompt that is data, and the order after it. */
 const parts = () => { const [before, after] = asked()!.split("\n\n# End of the data\n\n") as [string, string]; return { data: JSON.parse(before.slice(before.indexOf("Data:\n") + 6)), order: after }; };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-quick-write-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
   vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
-  answers("Thursday works for me."); chmodSync(join(dir, "claude"), 0o755);
+  answers("Thursday works for me.");
   updateSettings(db, { general: { quickWrite: true }, models: { defaultProvider: "claude" } });
 });
 afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
