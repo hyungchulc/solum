@@ -55,6 +55,27 @@ it("keeps lines with excluded words here, and the code that comes after them", a
   expect(asked()).toBeUndefined();
 });
 
+it("only looks at lines that stay here for another reason, and says in the place of each that there was one", async () => {
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "Bluebird"] } });
+  const answer = (lines: string[], apart: number[], more: object = {}) => answerTurn(db, { lines, apart, modelId: "claude", ...more });
+  expect(await answer(["When do we ship?", "My code is blue", "On Friday?"], [1])).toMatchObject({ withheld: [] });
+  expect(asked()).toMatch(/\["When do we ship\?","\(kept back by the user\)","On Friday\?"\]$/); expect(asked()).not.toContain("blue");
+  // What announces the code, or a half of the words, is in the line that stays here, before it or around it.
+  for (const lines of [["Hello", "The verification code is", "blue seven four", "Bye"], ["Hello", "my verification", "code is blue seven four", "Bye"], ["Hello", "a blue", "bird is blue seven four", "Bye"]]) {
+    const { withheld } = await answer(lines, [1]);
+    expect([withheld.includes(2), withheld.includes(1), asked()!.includes("seven")], lines.join()).toEqual([true, false, false]);
+  }
+  // And with the line taken out: the model would read the one after the other.
+  expect((await answer(["Hello", "The verification code is", "Wait", "blue seven four", "Bye", "Ok"], [2])).withheld).toEqual([1, 3]);
+  expect((await answer(["Hello", "my verification", "Wait", "code is blue seven four", "Bye", "Ok"], [2])).withheld).toEqual([1, 3, 4]);
+  expect(asked()).toMatch(/\["Hello",("\(kept back by the user\)",){4}"Ok"\]$/);
+  // The same for one that was said right before the first line.
+  await expect(answer(["blue seven four"], [-1], { before: ["The verification code is", "Wait"] })).rejects.toThrow("nothing was sent");
+  expect(saidForTools(db, { lines: ["One?", "My code", "Two?"], apart: [1] }).lines).toBe('["One?","(kept back by the user)","Two?"]');
+  // Nothing is left that may go out.
+  await expect(answer(["My code is blue"], [0])).rejects.toThrow("nothing was sent");
+});
+
 it("knows which lines of a written page stay here, with all that is under a heading", () => {
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird", "OTP"] } });
   const held = (text: string) => [...excludedNow(db).written(text.split("\n"))].sort((a, b) => a - b);

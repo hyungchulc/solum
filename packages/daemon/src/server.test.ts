@@ -684,6 +684,11 @@ describe("records, uploads and dashboards", () => {
     expect(await help({ modelId: "claude", lines: ["482913"], before: ["Your verification", "code is"] })).toEqual([400, "What was said has words that you have excluded, so nothing was sent."]);
     // Never cut, because the excluded word can be in the part that would be left out.
     for (const ask of [help, translate]) for (const before of ["one", ["a", "b", "c"], ["x".repeat(4001)]]) expect((await ask({ modelId: "claude", before }))[0]).toBe(400);
+    // What was said beside an excluded app is only looked at, and a place that nobody knows is refused.
+    const withheld = [400, "What was said has words that you have excluded, so nothing was sent."];
+    expect([await help({ modelId: "claude", lines: ["482913"], before: ["Your verification code is", "Wait"], apart: [-1] }), await help({ modelId: "claude", lines: ["Hello", "482913"], apart: [0, 1] })]).toEqual([withheld, withheld]);
+    for (const ask of [help, translate]) for (const apart of ["0", [1], [-1], [0.5], ["0"], [null]]) expect((await ask({ modelId: "claude", apart }))[0]).toBe(400);
+    expect((await help({ modelId: "solum-local", before: ["a", "b", "c", "d"], apart: [-1, -2] }))[0]).toBe(502);
   });
 
   it("keeps a recording as it is made, and plays it", async () => {
