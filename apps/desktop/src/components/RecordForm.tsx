@@ -38,6 +38,8 @@ interface Props {
   /** Shows Home, after a project was put into its draft. */
   openHome?:()=>void
 }
+/** A date field takes a year of six digits without it, and Solum has days of four. */
+const LAST_DAY='9999-12-31'
 type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 /** As it is compared and sent. No date is null. */
 const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null,repeat=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt,repeat})
@@ -257,9 +259,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>pickType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
         <label>{t('Status')}<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
         <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
-        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
+        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" max={LAST_DAY} value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
         <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
-        {type==='event'&&<><label>{t('Ends on')}<input type="date" className="field" value={day&&span.end?dayKey(dateOf(span.end)):''} disabled={!day} onChange={e=>ends(endsOn(span,e.target.value,timeOf(span.end)))}/></label>
+        {type==='event'&&<><label>{t('Ends on')}<input type="date" className="field" max={LAST_DAY} value={day&&span.end?dayKey(dateOf(span.end)):''} disabled={!day} onChange={e=>ends(endsOn(span,e.target.value,timeOf(span.end)))}/></label>
           <label>{t('Ends at')}<input type="time" className="field" value={day?timeOf(span.end):''} disabled={!day||!time} onChange={e=>ends(endsAt(span,e.target.value))}/></label></>}
         {rings&&!!dateOn(day)&&<AlarmField value={properties.alarms} date={dateOn(day)!} own={type==='task'?!listed?.writes||!!listed.google:!facts?.writes} only={type==='task'?listed?.google&&'google-tasks':facts?.google&&'google'}
           change={value=>{const {alarms:_,...others}=properties;setProperties({...others,...(value&&{alarms:value})});change()}}/>}

@@ -330,6 +330,15 @@ describe('the record form',()=>{
     // One that has no end gets none by being moved, and a task that becomes an event gets one.
     expect(await saved({type:'event',startAt:at(29,9)},['Event date','2026-12-30'])).toEqual({startAt:at(30,9)})
     expect(await saved({dueAt:at(29,9)},['Type','event'])).toEqual({type:'event',dueAt:null,startAt:at(29,9),endAt:at(29,10)})
+    // A year is typed digit by digit, and each digit is a date of its own.
+    const year=(label:string,day:string)=>['0002','0020','0202','2027'].map(typed=>[label,`${typed}-${day}`] as [string,string]), days={type:'event' as const,startAt:'2026-12-29',endAt:'2026-12-31'}
+    expect(await saved(days,...year('Event date','12-29'))).toEqual({startAt:'2027-12-29',endAt:'2027-12-31'})
+    expect(await saved(days,...year('Ends on','12-31'))).toEqual({endAt:'2027-12-31'})
+    expect(await saved(call,...year('Event date','12-29'))).toEqual({startAt:new Date(2027,11,29,9).toISOString(),endAt:new Date(2027,11,29,10).toISOString()})
+    expect(await saved(call,...year('Ends on','12-29'))).toEqual({endAt:new Date(2027,11,29,10).toISOString()})
+    // What the field shows is the year that was typed so far. An empty one would take the rest of the digits from the user.
+    cleanup(); form(record('a',days)); for(const [label,value] of [...year('Ends on','12-31'),...year('Event date','12-29')]) {set(label,value);expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(value)}
+    expect(ends()[0]).toBe('2028-12-30')
     // An end that came wrong from elsewhere does not keep the user from changing the title.
     expect(await saved({...call,endAt:at(28,9)},['Title','New'])).toEqual({title:'New'})
   })
