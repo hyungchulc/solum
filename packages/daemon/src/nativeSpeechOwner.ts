@@ -58,7 +58,7 @@ export interface SpeechProgram extends TrustedHelper{
   readonly pieceMs:number;
   /** What it is told of the language that a recording has. */
   languageFor(id:string,language:string|undefined):string;
-  /** Somebody has pressed the button with this language. */
+  /** Somebody has chosen this language for the recording. */
   pick(id:string,language:string):void;
   /** Ends as the helper does, with `lines` in the time of the piece when it knows when something was said. `over` comes only after it is gone. */
   run(job:SpeechJob):{over:Promise<unknown>;stop():void};
@@ -435,8 +435,10 @@ export class NativeSpeechService{
   progress(id:string){return this.active?.id===id?this.owner?.progress?.(id):undefined;}
   retry(id:string,language?:string):MeetingCompletionStatus|null{
     if(this.closed||this.active)return null;
+    const before=this.completion.status(id)?.language;
     if(!this.completion.retry(id,language))return null;
-    if(language)this.owner?.pick?.(id,language);
+    // The window sends along what it shows. Only another one than before was chosen.
+    if(language&&language!==before)this.owner?.pick?.(id,language);
     return this.offer(id);
   }
   cancel(id:string):MeetingCompletionStatus|null{

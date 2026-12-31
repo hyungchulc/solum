@@ -194,7 +194,7 @@ The complete list is the pull request list on GitHub.
 **On a Mac only, today.** On Windows and Linux, Solum is run from its source, and these are not there:
 
 - A package to install. For Linux there is a build of an unsigned `.deb`, AppImage and `.rpm`, and a workflow that makes and tries them on request. It has not run yet, and nobody has installed one on a real computer ([docs/daemon-packaging.md](docs/daemon-packaging.md#packages-for-linux)). Windows has none ([#762](https://github.com/hyungchulc/solum/issues/762)).
-- Speech recognized by the system itself, for transcripts of meeting recordings and for spoken messages. Spoken messages and captions there need the speech recognition of the app window or browser. It can be missing, or send the sound to its maker, and Solum asks before that.
+- Speech recognized by the system itself. A meeting recording can be turned into text with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) instead, which you install, and a model that Solum gets after you say yes to its size ([more](docs/meeting-auto-summary.md#windows-and-linux-with-whispercpp-828)). That has not been tried with a real recording yet. Spoken messages and captions there need the speech recognition of the app window or browser. It can be missing, or send the sound to its maker, and Solum asks before that.
 - Quick write, and the timeline above other apps.
 - Apple Notes, Contacts and Mail, and the location.
 - Launch at login, fetching the AI programs in Setup (on Windows it fetches four of them), and making old capture pictures smaller.

@@ -22,16 +22,16 @@ export function whisperFolder({ platform, home, env }: WhereWhisper): string {
   return win32.join(local && win32.isAbsolute(local) ? local : win32.join(home, "AppData", "Local"), "Programs", "whisper.cpp");
 }
 
-/** Every file that could be it, the best first: `whisper-cli` in each place, and the old name only after all of these. */
-export function whisperPlaces(where: WhereWhisper): string[] {
+/** Every file that could be it, the best first: `whisper-cli` in each place, and the old name only after all of these. `unpacked` are the folders in the folder above, since an archive often brings one of its own. */
+export function whisperPlaces(where: WhereWhisper, unpacked: readonly string[] = []): string[] {
   const { platform, home, env } = where, windows = platform === "win32", { join, isAbsolute, delimiter } = windows ? win32 : posix;
   const path = (env.PATH ?? env.Path ?? "").split(delimiter).map((folder) => windows ? folder.trim().replace(/^"(.*)"$/, "$1") : folder).filter(isAbsolute);
   // As the archive of the makers and a build from the source lay it out.
   const built = (folder: string) => [folder, ...(windows ? [join(folder, "Release"), join(folder, "build", "bin", "Release")] : []), join(folder, "bin"), join(folder, "build", "bin")];
   const programs = [env.ProgramFiles, env["ProgramFiles(x86)"]].filter((folder) => folder !== undefined && isAbsolute(folder)) as string[];
   const usual = windows
-    ? [whisperFolder(where), ...programs.map((folder) => join(folder, "whisper.cpp")), join(home, "whisper.cpp")].flatMap(built)
-    : [join(home, ".local", "bin"), "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin", "/usr/bin", ...[whisperFolder(where), "/opt/whisper.cpp", join(home, "whisper.cpp")].flatMap(built)];
+    ? [whisperFolder(where), ...unpacked.map((name) => join(whisperFolder(where), name)), ...programs.map((folder) => join(folder, "whisper.cpp")), join(home, "whisper.cpp")].flatMap(built)
+    : [join(home, ".local", "bin"), "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin", "/usr/bin", ...[whisperFolder(where), ...unpacked.map((name) => join(whisperFolder(where), name)), "/opt/whisper.cpp", join(home, "whisper.cpp")].flatMap(built)];
   return [...new Set(NAMES.flatMap((name) => [...path, ...usual].map((folder) => join(folder, windows ? `${name}.exe` : name))))];
 }
 

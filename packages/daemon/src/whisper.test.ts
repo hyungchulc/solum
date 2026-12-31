@@ -24,6 +24,10 @@ describe("where whisper.cpp is", () => {
       expect(all.some((path) => /^(relative|bin)/.test(path))).toBe(false);
     }
   });
+  it("is found in the folder that an archive brings along", () => {
+    expect(whisperPlaces(WINDOWS, ["whisper-bin-x64"])).toContain("C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp\\whisper-bin-x64\\Release\\whisper-cli.exe");
+    expect(whisperPlaces({ platform: "linux", home: "/home/me", env: {} }, ["whisper.cpp-1.9.5"])).toContain("/home/me/.local/share/whisper.cpp/whisper.cpp-1.9.5/build/bin/whisper-cli");
+  });
   it("has a folder for one that somebody puts there, also without the variables of Windows", () => {
     expect(whisperFolder({ ...WINDOWS, env: {} })).toBe("C:\\Users\\홍 길동\\AppData\\Local\\Programs\\whisper.cpp");
     expect(whisperFolder({ platform: "linux", home: "/home/me", env: {} })).toBe("/home/me/.local/share/whisper.cpp");

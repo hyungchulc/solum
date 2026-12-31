@@ -65,7 +65,7 @@ describe("a recording with whisper.cpp", () => {
     };
     // The app gives every recording its own language as long as nobody has chosen one for the captions.
     expect(await languages("ko-KR")).toBe("auto");
-    expect(await languages("ko-KR", "ko-KR")).toBe("ko");
+    expect(await languages("ko-KR", "ko-KR")).toBe("auto");
     expect(await languages("ko-KR", "ja-JP")).toBe("ja");
     updateSettings(db, { appearance: { captionSpoken: "de-DE" } });
     expect(await languages("de-DE")).toBe("de");
@@ -130,6 +130,11 @@ describe("a recording with whisper.cpp", () => {
     let more = 0; const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + (more += calls().length ? 60_000 : 0));
     const record = recorded(5); service.offer(record.id); await vi.waitFor(() => expect(renew.mock.calls.length).toBeGreaterThan(3), 10_000);
     clock.mockRestore(); renew.mockRestore(); expect(now() - start).toBeLessThan(10_000); await service.running();
+  });
+  it.skipIf(process.platform === "win32")("finds one that was unpacked into the folder that the window names", async () => {
+    const home = join(dir, "집"); put(); fakeWhisper(join(home, ".local", "share", "whisper.cpp", "whisper.cpp-1.9.5", "build", "bin"));
+    speech = new LocalSpeech(db, { models: [MODEL], where: { platform: "linux", home, env: {} } });
+    expect(await speech.setup()).toMatchObject({ ready: true, program: "found", folder: join(home, ".local", "share", "whisper.cpp") });
   });
   it("does no spoken messages, which need an answer at once", async () => {
     await ready(); expect(service.available).toBe(true); expect(service.hears).toBe(false);

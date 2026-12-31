@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -87,7 +87,7 @@ export class LocalSpeech implements SpeechProgram {
   pick(id: string, language: string) { this.picked = { id, language }; }
   /**
    * The app gives every recording the language of the captions, or its own when nobody has chosen one for those. The second is a guess, and
-   * whisper.cpp hears a language better than it obeys a wrong one. So only what somebody has chosen counts, here or when they press the button.
+   * whisper.cpp hears a language better than it obeys a wrong one. So only what somebody has chosen counts: for the captions, or another one for this recording.
    */
   languageFor(id: string, language: string | undefined): string {
     return language && (this.picked?.id === id && this.picked.language === language || getSettings(this.db).appearance.captionSpoken === language) ? language : "auto";
@@ -125,7 +125,8 @@ export class LocalSpeech implements SpeechProgram {
   }
   private async lookNow() {
     if (this.closed) return;
-    const { where, places } = this.tools, found = await findWhisper(where, this.db.workspaceDir, places ?? whisperPlaces(where), this.program);
+    const { where, places } = this.tools, unpacked = places ? [] : await readdir(whisperFolder(where), { withFileTypes: true }).then((all) => all.filter((entry) => entry.isDirectory()).map(({ name }) => name).slice(0, 20), () => []);
+    const found = await findWhisper(where, this.db.workspaceDir, places ?? whisperPlaces(where, unpacked), this.program);
     this.program = found.program; this.some = found.some;
     for (const model of this.tools.models) await this.lookAt(model);
   }
@@ -156,7 +157,8 @@ export class LocalSpeech implements SpeechProgram {
   }
 
   async setup(): Promise<SpeechSetup> {
-    await this.look();
+    // A window asks every second while a model comes, and nothing else changes then.
+    if (!this.work) await this.look();
     return this.state();
   }
   /** What the last look has found, and how far a download is. */

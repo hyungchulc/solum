@@ -181,6 +181,7 @@ import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages
 import type { Language } from '../../../packages/core/src/languages'
 import type { ModelReferenceSummary } from '../../../packages/core/src/models/modelDeletionGuard'
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
+import type { SpeechSetup } from '../../../packages/core/src/models/speechModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
@@ -763,6 +764,12 @@ export const api = {
   /** With exactly what the warning has shown. */
   acceptCliBypass: (cli:CliPermissionCli,yes:{cliVersion:string;capabilityFingerprint:string;termsVersion:number;affirmative:true}) => request<{consent:object}>('cli-permissions/'+cli+'/accept-bypass','POST',yes,undefined,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  /** What a computer without a speech recognition of its own needs for a transcript. `null` where the system does it. */
+  speechSetup: async() => (await request<{setup:SpeechSetup|null}>('speech/setup','GET',undefined,undefined,ASKED)).setup,
+  /** `bytes` is the size on the button. */
+  getSpeechModel: async(model:string,bytes:number) => (await request<{setup:SpeechSetup}>('speech/models','POST',{model,bytes},undefined,ASKED)).setup,
+  stopSpeechModel: async() => (await request<{setup:SpeechSetup}>('speech/models/stop','POST',{},undefined,ASKED)).setup,
+  removeSpeechModel: async(model:string) => (await request<{setup:SpeechSetup}>('speech/models/'+id(model),'DELETE',undefined,undefined,ASKED)).setup,
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
   /** `host` is the other server that the user has allowed for this name. */

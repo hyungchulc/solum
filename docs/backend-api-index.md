@@ -208,6 +208,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
 | POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
 | POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
+| GET | `/api/speech/setup` | yes (app) | pure | — | #828 | What a computer without a speech recognition of its own needs for a transcript: `{ setup }` with `ready`, the program whisper.cpp, the models, the free space and a running download. `setup` is `null` in the Mac app. Looks for the program and starts it only for its help |
+| POST | `/api/speech/models` | yes (app) | write | ⚠ huggingface.co | #828 | Gets one of the two models: `model` and `bytes`, which has to be its exact size (409 otherwise). In the audit log. Not in incognito |
+| POST | `/api/speech/models/stop` | yes (app) | write | — | #828 | Stops that. What has come stays, and the next try goes on there |
+| DELETE | `/api/speech/models/:id` | yes (app) | write | — | #828 | Deletes a model. 409 while a recording is transcribed |
 | GET | `/api/quick-write` | yes | pure | — | #185 | What the window of Quick write needs of the settings at a press: `general`, `appearance`, the excluded apps, private mode, incognito, and whether this Mac recognizes speech |
 | POST | `/api/quick-write` | yes | write | ⚠ sent text | #185 | Has the model of the settings write a text from `request`, `selection`, `draft`, `window` and `app`: outbound, recorded in the sent log. No tools, and nothing is stored. Refused while Quick write is off and for an excluded app |
 | POST | `/api/quick-write/clean-up` | yes | write | ⚠ sent text | #185 | Has a model set the punctuation of dictated `words`: outbound, recorded in the sent log |
@@ -781,7 +785,8 @@ Beyond the 78 `startsPrograms` routes (`yes` in the tables), these handlers chec
 `POST` of `/api/connection-grants*`, and approve/reject of `/api/forest-proposals/:id`), the seven writes/evaluate/search of `/api/team/*`
 (not `GET /api/team/rbac`). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
 `completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
-`POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. In **recovery-only mode**, every non-GET route still allowed
+`POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. For the app: `retry` above, `GET /api/speech/setup` and the three `/api/speech/models*`
+routes also work in a `solumd` that is not managed, with `X-Solum-Request: 1` and the exact `X-Solum-Workspace`. In **recovery-only mode**, every non-GET route still allowed
 (`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs
 the managed credential, `X-Solum-Request: 1` and the exact `X-Solum-Workspace` (403 otherwise).
 
