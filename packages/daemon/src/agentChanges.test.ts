@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AGENT_ASK_LIMITS, type AgentAsk, beginRun, createBackup, endRun, getSettings, type NoticeList, type UnclearAsk, updateSettings, openMcp, type PermissionList, type PermissionLogEntry, prepareRestore } from "@solum/core";
+import { AGENT_ASK_LIMITS, type AgentAsk, AgentAsks, beginRun, createBackup, endRun, getSettings, type ExpiredAsk, type NoticeList, type UnclearAsk, updateSettings, openMcp, type PermissionList, type PermissionLogEntry, prepareRestore } from "@solum/core";
 import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { answerAsk, callerName, changeFor } from "./agentChanges.js";
@@ -48,6 +48,10 @@ const log = async () => ((await call("GET", "/api/permissions/log?limit=200")).d
 const list = async () => ((await call("GET", "/api/permissions")).data as PermissionList).permissions;
 
 const unclear = async () => (await call("GET", "/api/agent-asks")).data.unclear as UnclearAsk[];
+const expired = async () => { const { expired = [], moreExpired } = (await call("GET", "/api/agent-asks")).data as { expired?: ExpiredAsk[]; moreExpired?: number }; return { expired, moreExpired }; };
+/** As if all that waits had come so much earlier. */
+const age = (minutes: number) => ctx.db.sqlite.exec(`UPDATE agent_asks SET at = at - ${minutes * 60_000}, until = until - ${minutes * 60_000}`);
+const agentNotices = async () => ((await call("GET", "/api/notices")).data as NoticeList).notices.filter(({ kind }) => kind === "agent_change");
 const NIGHTLY = "nightly_maintenance";
 /** Each version of the steps has one that is on, so what ran says which version it was. */
 const saveStep = (kind: string) => { const { version } = ctx.scheduler.pipeline(NIGHTLY)!; ctx.scheduler.savePipeline(NIGHTLY, version, [{ kind, enabled: true, onFailure: "stop" }]); return version + 1; };
@@ -122,6 +126,53 @@ it("takes no yes for good, and a rule that a database has from a test allows not
   expect((await answer(first!, "always")).status).toBe(400); expect(titled("First")).toEqual([]);
   expect((await answer(first!, "once")).status).toBe(200);
   expect([await status("db_create_record", { ...note("First", "codex"), body: "Once more" }), titled("First").length, (await list()).filter(({ kind }) => kind === "rule")]).toEqual(["waiting", 1, []]);
+});
+
+it("moves, finishes and opens a task after a yes that shows what it is and what it would be, goes on with one that repeats, and takes it back", async () => {
+  const task = ctx.db.createRecord({ type: "task", title: "Pay rent", dueAt: "2030-01-31", provenance: "user_direct" }), bins = ctx.db.createRecord({ type: "task", title: "Bins", dueAt: "2030-01-04", repeat: { rule: "FREQ=WEEKLY;BYDAY=FR" }, provenance: "user_direct" });
+  const say = async (args: object) => tool("db_change_task", { agent: "codex", ...args }), yes = async () => { const { data } = await answer((await asks())[0]!, "once"); expect(data.done).toBe(true); return data.made[0] as { receiptId: string; recordId: string }; };
+  const undo = async ({ receiptId, recordId }: { receiptId: string; recordId: string }) => (await call("POST", `/api/records/${recordId}/changes/${receiptId}/undo`, {}, { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey })).data;
+  for (const [args, words] of [[{ id: "none", done: true }, "no task"], [{ id: task.id }, "Give dueAt"], [{ id: task.id, dueAt: "soon" }, "dueAt"], [{ id: bins.id, dueAt: "2030-01-05" }, "Give scope"], [{ id: bins.id, dueAt: "" }, "needs a due date"]] as const) {
+    const { data } = await call("POST", "/mcp", requestOf("db_change_task", { agent: "codex", ...args })); expect(JSON.stringify(data)).toContain(words);
+  }
+  expect(await asks()).toEqual([]);
+  const wish = { id: task.id, dueAt: "2030-02-01T09:00:00+09:00", done: true };
+  expect(await status("db_change_task", { agent: "codex", ...wish })).toBe("waiting");
+  expect((await asks())[0]).toMatchObject({ agent: "codex", change: { kind: "task", task: { id: task.id, title: "Pay rent", dueAt: "2030-01-31" }, sends: false, changes: [{ field: "dueAt", from: "2030-01-31", to: "2030-02-01T00:00:00.000Z" }, { field: "status", from: "inbox", to: "done" }] } });
+  expect(ctx.db.getRecord(task.id)).toMatchObject({ status: "inbox", dueAt: "2030-01-31" });
+  const paid = await yes();
+  expect([ctx.db.getRecord(task.id)!.status, (await say(wish)).structuredContent.status]).toEqual(["done", "done"]);
+  // It is so already, and that asks nobody.
+  expect((await say({ id: task.id, done: true })).structuredContent).toMatchObject({ record: { status: "done" } });
+  expect([await undo(paid), ctx.db.getRecord(task.id)]).toMatchObject([{ state: "undone" }, { status: "inbox", dueAt: "2030-01-31" }]);
+
+  // One that repeats says when the next one comes, and a yes makes exactly that.
+  await say({ id: bins.id, done: true });
+  expect((await asks())[0]!.change).toMatchObject({ kind: "task", next: "2030-01-11", changes: [{ field: "status" }] });
+  const done = await yes(), all = () => titled("Bins").map(({ dueAt, status }) => `${dueAt} ${status}`).sort();
+  expect(all()).toEqual(["2030-01-04 done", "2030-01-11 todo"]);
+  await say({ id: bins.id, done: false });
+  expect((await asks())[0]!.change).toMatchObject({ takesNext: true, changes: [{ field: "status", from: "done", to: "todo" }] });
+  await answer((await asks())[0]!, "refuse");
+  expect([(await undo(done)).state, all()]).toEqual(["undone", ["2030-01-04 inbox"]]);
+  // The whole row on another day, or only this one.
+  await say({ id: bins.id, dueAt: "2030-01-05", scope: "series" });
+  expect((await asks())[0]!.change).toMatchObject({ scope: "series", changes: [{ field: "dueAt", from: "2030-01-04", to: "2030-01-05" }] });
+  const moved = await yes(); expect(ctx.db.getRecord(bins.id)!.repeat).toMatchObject({ rule: "FREQ=WEEKLY;BYDAY=SA", at: "2030-01-05" });
+  await undo(moved); expect(ctx.db.getRecord(bins.id)).toMatchObject({ dueAt: "2030-01-04", repeat: { rule: "FREQ=WEEKLY;BYDAY=FR", at: "2030-01-04" } });
+  await say({ id: bins.id, dueAt: "2030-01-05", scope: "one", done: true });
+  expect((await asks())[0]!.change).toMatchObject({ scope: "one", next: "2030-01-11" }); await yes(); expect(all()).toEqual(["2030-01-05 done", "2030-01-11 todo"]);
+
+  // Another date by then is another question, nothing waits for ever, and an agent that may change nothing asks for nothing.
+  await say({ id: task.id, dueAt: "2030-03-01" }); const [old] = await asks(); ctx.db.updateRecord(task.id, { dueAt: "2030-01-30" }, "desktop_ui");
+  expect((await answer(old!, "once")).status).toBe(409);
+  age(61); expect((await expired()).expired).toMatchObject([{ change: { kind: "task", title: "Pay rent" } }]);
+  expect(await status("db_change_task", { agent: "codex", id: task.id, dueAt: "2030-03-01" })).toBe("expired");
+  await call("PUT", "/api/incognito", {});
+  expect((await call("POST", "/mcp", requestOf("db_change_task", { id: task.id, done: true }))).data.error.message).toContain("takes no changes from agents");
+  await call("DELETE", "/api/incognito", { mark: (await call("GET", "/api/incognito")).data.incognito.mark });
+  await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" } });
+  expect((await call("POST", "/mcp", requestOf("db_change_task", { id: task.id, done: true }))).data.error).toBeTruthy(); expect(await asks()).toEqual([]);
 });
 
 it("runs a job only as it was shown, and changes the looks only from what they are", async () => {
@@ -206,16 +257,16 @@ it("keeps what a stop left unclear, tells the agent and the user, and does nothi
   expect(told).toMatchObject({ isError: true, structuredContent: { status: "unclear", message: expect.stringContaining("may have been done") } });
   // The run that was cut off is in the history as that, and there is no other one.
   const cut = [expect.objectContaining({ jobId: "brief", status: "error", summary: "Solum was stopped or could not go on in the middle of this run." })];
-  expect([await asks(), await ctx.scheduler.listRuns()]).toEqual([[], cut]);
+  expect([(await asks()).map(({ change }) => change.kind), await ctx.scheduler.listRuns()]).toEqual([["record"], cut]);
   expect(await unclear()).toEqual([{ id: job.id, at: job.at, way: "mcp_http", agent: "codex", job: { id: "brief", type: "brief", name: job.change.kind === "job" && job.change.job.name } }]);
   expect(((await call("GET", "/api/notices")).data as NoticeList).notices).toContainEqual(expect.objectContaining({ kind: "agent_change", unclear: true, agent: "codex", seen: false }));
   // An old window can no longer say yes to it, and another start forgets nothing.
   expect((await answer(job, "once")).status).toBe(409); await stop(); await start(); expect(await status("scheduler_run", wanted)).toBe("unclear");
   // The user has looked. The same call is a new question then.
-  expect((await call("DELETE", `/api/agent-asks/${job.id}`)).data).toEqual({ asks: [], unclear: [] });
+  expect((await call("DELETE", `/api/agent-asks/${job.id}`)).data).toMatchObject({ asks: [{ change: { kind: "record" } }], unclear: [] });
   expect([await status("scheduler_run", wanted), await ctx.scheduler.listRuns()]).toEqual(["waiting", cut]);
   // Only what is unclear goes that way.
-  expect((await call("DELETE", `/api/agent-asks/${(await asks())[0]!.id}`)).data.asks).toHaveLength(1);
+  expect((await call("DELETE", `/api/agent-asks/${(await asks())[0]!.id}`)).data.asks).toHaveLength(2);
 });
 
 it("uses up no yes for what did not begin: a record that cannot be written, a job that runs already, or a start while Solum ends", async () => {
@@ -234,20 +285,94 @@ it("uses up no yes for what did not begin: a record that cannot be written, a jo
   expect((await answer(record!, "once")).status).toBe(200); expect(titled("Whole")).toHaveLength(1);
 });
 
-it("ends what waits when agents are switched off, also for a moment, and with a restart or a restore", async () => {
+it("ends what waits when agents are switched off, also for a moment, and with a restore", async () => {
   const wait = async (title: string) => { expect(await status("db_create_record", note(title, "codex"))).toBe("waiting"); return (await asks())[0]!; };
   for (const patch of [[{ connections: { mcpServerEnabled: false } }, { connections: { mcpServerEnabled: true } }], [{ connections: { mcpHttpEnabled: false } }, { connections: { mcpHttpEnabled: true } }], [{ privacy: { gateStrictness: "strict" } }, { privacy: { gateStrictness: "standard" } }]]) {
     const ask = await wait("Later");
     for (const step of patch) await call("PATCH", "/api/settings", step);
     expect([await asks(), (await answer(ask, "once")).status]).toEqual([[], 409]);
   }
+  // One that nobody answered, and that the agent has not heard of, comes back as little.
+  await wait("Old"); age(61); expect((await expired()).expired).toHaveLength(1);
   const ask = await wait("Later");
   const { name } = await createBackup(ctx.db, join(dir, "backups"));
-  await stop(); await start();
-  expect([await asks(), (await answer(ask, "once")).status]).toEqual([[], 409]);
   await prepareRestore(ctx.db, join(dir, "backups"), name);
   await stop(); await start();
   expect([await asks(), ctx.db.sqlite.prepare("SELECT * FROM agent_asks").all(), titled("Later")]).toEqual([[], [], []]);
+  expect((await answer(ask, "once")).status).toBe(409);
+});
+
+it("keeps what waits through a restart, and a yes then counts for exactly that", async () => {
+  const wanted = { ...note("Lunch", "codex"), body: "At noon" };
+  await tool("db_create_record", wanted); await tool("settings_update", { patch: { appearance: { theme: "dark" } }, agent: "codex" }); age(5);
+  const [ask, looks] = await asks();
+  await stop(); await start();
+  expect([await asks(), await status("db_create_record", wanted)]).toEqual([[ask, looks], "waiting"]);
+  // What it is about has changed meanwhile, so it is shown again.
+  updateSettings(ctx.db, { appearance: { theme: "light" } });
+  expect(await answer(looks!, "once")).toMatchObject({ status: 409, data: { error: "It has changed since you saw it, so nothing was done. Look at it again." } });
+  expect([(await asks())[1]!.change, getSettings(ctx.db).appearance.theme]).toEqual([{ kind: "settings", changes: [{ path: "appearance.theme", from: "light", to: "dark" }] }, "light"]);
+  expect((await answer({ ...ask!, digest: looks!.digest }, "once")).status).toBe(409);
+  expect((await answer(ask!, "once")).status).toBe(200); expect(titled("Lunch")).toMatchObject([{ body: "At noon" }]);
+  // Its time goes on while Solum is closed.
+  age(56); await stop(); await start(); expect([(await asks()).length, (await expired()).expired.length]).toEqual([0, 1]);
+});
+
+it("says after its time that nobody answered: to the user for a day, and to the agent once", async () => {
+  const wanted = { ...note("Ferns", "codex"), body: "A long text" };
+  await tool("db_create_record", wanted); await tool("scheduler_run", { jobId: "brief" });
+  const [ask, job] = await asks(); expect((await agentNotices()).length).toBe(2);
+  age(61);
+  expect(await answer(ask!, "once")).toMatchObject({ status: 409, data: { error: expect.stringContaining("This was not answered in time, so nothing was done.") } });
+  expect([await asks(), titled("Ferns")]).toEqual([[], []]);
+  const { expired: list } = await expired();
+  expect(list).toEqual(expect.arrayContaining([
+    { id: ask!.id, at: expect.any(String), way: "mcp_http", agent: "codex", change: { kind: "record", type: "note", title: "Ferns" } },
+    { id: job!.id, at: expect.any(String), way: "mcp_http", change: { kind: "job", job: { id: "brief", type: "brief", name: job!.change.kind === "job" && job!.change.job.name } } },
+  ])); expect(list).toHaveLength(2);
+  expect(JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM agent_asks").all())).not.toContain("A long text");
+  expect(await agentNotices()).toMatchObject([{ expired: 2, seen: false }]); expect((await agentNotices())[0]).not.toHaveProperty("agent");
+
+  // In incognito an agent hears what it always does then, and that uses up nothing.
+  await call("PUT", "/api/incognito", {});
+  expect((await call("POST", "/mcp", requestOf("db_create_record", wanted))).data.error.message).toBe("Solum takes no changes from agents at the moment. Try again later.");
+  await call("DELETE", "/api/incognito", { mark: (await call("GET", "/api/incognito")).data.incognito.mark });
+  const told = await tool("db_create_record", wanted);
+  expect(told).toMatchObject({ isError: true, structuredContent: { status: "expired" } }); expect(told.content[0]!.text).toMatch(/did not answer this in time.+nothing was changed.+call again with the same arguments.+your own chat/);
+  expect([await asks(), (await expired()).expired.find(({ id }) => id === ask!.id)?.told]).toEqual([[], true]);
+  // The call after that is a new question, for which the old one makes room. The old yes is good for nothing.
+  expect(await status("db_create_record", wanted)).toBe("waiting"); expect((await answer(ask!, "once")).status).toBe(409);
+  expect([(await asks()).length, (await expired()).expired.map(({ id }) => id), titled("Ferns")]).toEqual([1, [job!.id], []]);
+  // The user lets the job be asked again. That starts nothing, and the agent is not told of the time that is over.
+  expect((await call("DELETE", `/api/agent-asks/${job!.id}`)).data).not.toHaveProperty("expired"); expect((await asks()).length).toBe(1);
+  expect([await status("scheduler_run", { jobId: "brief" }), await ctx.scheduler.listRuns()]).toEqual(["waiting", []]);
+  // A day later nothing is left of what ended.
+  age(61); expect((await expired()).expired).toHaveLength(2); age(24 * 60);
+  expect([await expired(), ctx.db.sqlite.prepare("SELECT * FROM agent_asks").all(), await agentNotices()]).toEqual([{ expired: [], moreExpired: undefined }, [], []]);
+});
+
+it("has one notice for all that ended, which is news only when another one ends, and shows only the newest of one name", async () => {
+  const seen = async () => { const all = await agentNotices(); await call("POST", "/api/notices/seen", { ids: all.map(({ id }) => id) }); return all; };
+  for (const [round, count] of [[1, 5], [2, 4]] as const) { for (let one = 0; one < count; one++) await tool("db_create_record", note(`${round}.${one}`, "codex")); age(61); await call("GET", "/api/agent-asks"); }
+  await tool("db_create_record", note("Another", "pickle")); age(61);
+  const list = await expired();
+  expect([list.expired.map(({ agent }) => agent).sort(), list.moreExpired]).toEqual([["codex", "codex", "codex", "codex", "codex", "pickle"], 4]);
+  expect(await seen()).toMatchObject([{ expired: 10, seen: false }]); expect(await agentNotices()).toMatchObject([{ seen: true }]);
+  // The newest is let go, and it is still no news that the others are there.
+  await call("DELETE", `/api/agent-asks/${list.expired[0]!.id}`); expect(await agentNotices()).toMatchObject([{ expired: 9, agent: "codex", seen: true }]);
+  await tool("db_create_record", note("One more", "codex")); age(61); expect(await agentNotices()).toMatchObject([{ expired: 10, seen: false }]);
+});
+
+it("waits for as long as the user has chosen from then on, and never as long as a caller says", async () => {
+  const minutes = async (title: string) => { await tool("db_create_record", note(title, title)); const { at, until } = (await asks()).at(-1)!; return (Date.parse(until) - Date.parse(at)) / 60_000; };
+  expect(await minutes("a")).toBe(60);
+  await call("PATCH", "/api/settings", { privacy: { agentAskWait: "day" } });
+  expect([(await asks()).length, await minutes("b")]).toEqual([1, 1440]);
+  await call("PATCH", "/api/settings", { privacy: { agentAskWait: "evening" } });
+  const evening = await minutes("c"); expect(evening).toBeGreaterThanOrEqual(60); expect(evening).toBeLessThanOrEqual(21 * 60);
+  expect((await call("PATCH", "/api/settings", { privacy: { agentAskWait: "week" } })).status).toBe(400);
+  // It is no setting that an agent may ask for.
+  expect((await call("POST", "/mcp", requestOf("settings_update", { patch: { privacy: { agentAskWait: "day" } } }))).data.error.code).toBe(-32001);
 });
 
 it("asks for solum-mcp too, by the name that the program gives, and only while Solum is open", async () => {
@@ -265,6 +390,12 @@ it("asks for solum-mcp too, by the name that the program gives, and only while S
   endRun(workspace());
   expect((await say("scheduler_run", { jobId: "brief" })).structuredContent).toMatchObject({ status: "not_asked", message: expect.stringContaining("Solum is not open") });
   expect(await asks()).toHaveLength(2);
+  // Time that goes by while Solum is closed uses up nothing: the agent hears that it is closed, and then that nobody answered.
+  age(61); const another = note("Another one");
+  for (let count = 0; count < 2; count++) expect((await say("db_create_record", another)).structuredContent).toMatchObject({ status: "not_asked", message: expect.stringContaining("Solum is not open") });
+  expect(new AgentAsks(ctx.db).expired()).toEqual([]);
+  beginRun(workspace());
+  expect([(await say("db_create_record", another)).structuredContent.status, (await other("db_create_record", another)).structuredContent.status]).toEqual(["expired", "waiting"]);
 }, 30_000);
 
 it("knows a client of 2026-07-28 by the name in its request, and never asks twice about a memory", async () => {

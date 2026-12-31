@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
+import type { RepeatScope } from "../calendar/repeat.js";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
 
-/** Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, or a paired device of the user. */
-export type ChangeSource = { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string } | { by: "device"; name: string };
+/** Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, a paired device of the user, the user's own click in a widget, or the user in the app where one change goes to several records. */
+export type ChangeSource = { by: "user" } | { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string } | { by: "device"; name: string } | { by: "widget" };
 
 /** In `record_changes.receipt`, next to what the changed columns were before. */
 interface Stored {
@@ -56,11 +57,11 @@ export class ChangeReceipts {
     return this.write(recordId, id, from, NAMES);
   }
 
-  /** Changes a record. Undefined when it is so already, and then nothing is written. */
-  edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource): string | undefined {
+  /** Changes a record. Undefined when it is so already, and then nothing is written. `scope` is whom a change of a task that repeats is for, as in `OneDb.updateRecord`. */
+  edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope?: RepeatScope): string | undefined {
     return this.db.transaction(() => {
       const last = this.last(recordId)?.id ?? 0;
-      this.db.editRecord(recordId, patch, actor);
+      this.db.editRecord(recordId, patch, actor, scope);
       const row = this.last(recordId);
       return row && Number(row.id) > Number(last) ? this.write(recordId, randomUUID(), from, Object.keys(JSON.parse(row.before as string) as Row)) : undefined;
     });
@@ -70,6 +71,11 @@ export class ChangeReceipts {
   bindTurn(recordId: string, receiptId: string, turn: number): void {
     const { changes } = this.db.sqlite.prepare("UPDATE record_changes SET receipt = json_set(receipt, '$.from.turn', ?) WHERE record_id = ? AND json_extract(receipt, '$.id') = ?").run(turn, recordId, receiptId);
     if (Number(changes) !== 1) throw new Error("The receipt of this change is missing.");
+  }
+
+  /** It was taken back in another way than `undo`, such as at a calendar that then gave the record what it had before. The caller holds the transaction. */
+  undone(recordId: string, receiptId: string): void {
+    this.db.sqlite.prepare("UPDATE record_changes SET receipt = json_set(receipt, '$.undone', ?) WHERE record_id = ? AND json_extract(receipt, '$.id') = ?").run(this.last(recordId)?.id ?? 0, recordId, receiptId);
   }
 
   private last(recordId: string): Row | undefined {

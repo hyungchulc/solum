@@ -26,6 +26,7 @@ The staged tree contains:
 
 - `daemon/dist/server.js`, the daemon entry point;
 - `daemon/dist/mcpStdio.js` and `daemon/dist/solum.js`, the other CLI entries;
+- `daemon/package.json` with `solumInstalled`, by which `solum-mcp` knows that it lets in only agents with a key;
 - `node_modules/@solum/core/dist/` and minimal runtime package metadata;
 - `LICENSE`.
 
@@ -54,14 +55,18 @@ process so a plugin timer or watcher cannot outlive the OS-released lock. The pr
 disposable workspaces and verify port refusal, concurrent starts, aliases,
 crash recovery, pending restore preservation, and shutdown with a live plugin timer.
 
+Agents on this computer do not start these files by their place. They start `agents/solum-mcp` in the workspace, a
+small script that solumd writes again at each start with the Node and the `mcpStdio.js` of that moment
+([why](research/local-agents.md#why-a-launcher)). `scripts/stage-daemon.test.mjs` moves the staged tree in between.
+
 ## Pinned Node runtime
 
 Do not copy Node from Homebrew or depend on the user's PATH: those executables
 may refer to other files in a developer's installation. The staging tool takes
 a locally supplied, official Node.js 24 LTS archive for `darwin-arm64`,
-`darwin-x64` or `linux-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
+`darwin-x64`, `linux-x64` or `win-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
 It checks the exact archive size and SHA-256 before unpacking only the
-`bin/node` executable and `LICENSE` into a new resource directory. It also
+`bin/node` executable (`bin/node.exe` for Windows) and `LICENSE` into a new resource directory. It also
 writes `runtime.json` with the pinned release, target, source URL and archive
 digest. The resource does not contain npm, a package manager, a shell script,
 or a path to the build machine. There is no download at app startup.
@@ -87,12 +92,14 @@ node scripts/stage-node.mjs darwin-arm64 \
   /absolute/path/to/node-v24.24.0-darwin-arm64.tar.gz \
   /absolute/path/to/new-node-resource
 # For Intel, use darwin-x64 and the corresponding signed archive. Linux has linux-x64.
+# Windows has win-x64, with the .zip file. It can be staged on every system.
 node --test scripts/stage-node.test.mjs
 ```
 
 All output paths must be new. The input must be a regular file, not a symlink,
 and its bytes must match the pinned archive. Extraction uses the host's
-`/usr/bin/tar` and fixed member names, not arbitrary archive paths. The
+`/usr/bin/tar` and fixed member names, not arbitrary archive paths. The zip for
+Windows is read by the script itself, in the same way. The
 script reads a bounded archive snapshot (at most 128 MiB), hashes that same
 snapshot, and never extracts unverified bytes. It is a build-host tool, not a
 sandbox against somebody who can concurrently replace build directories.
@@ -127,7 +134,9 @@ A native launcher can opt into an attributed startup receipt by setting
 redirected to pipes. Generate 32 fresh random bytes for each launch, and send their
 64-character lowercase hex representation plus LF through stdin. With
 `SOLUM_MANAGED_LIFELINE=1`, as the app does it, keep the pipe's write end open
-for as long as the launcher lives and write nothing more: its end tells the
+for as long as the launcher lives. The line `quit` asks the daemon to end in order,
+as SIGTERM does, and is the only thing that it takes after the challenge. The app
+writes it on Windows, which has no such signal. The end of the pipe tells the
 daemon that the launcher is gone, and the daemon ends as with SIGTERM
 ([recovery](recovery.md#when-the-app-is-gone-and-solumd-is-not)). Without that
 variable, close the write end. The daemon requires this exact frame (and EOF
@@ -318,6 +327,17 @@ prints a local path, byte count and SHA-256; it never publishes a release,
 installs the app or drives Finder. This script's fake-command regression tests
 are not proof of a usable native installer or packaged daemon lifecycle.
 
+## Windows
+
+There is no package for Windows yet. What starts and ends solumd in the app is there, with the same
+receipt, proof and requests as on a Mac, and has only been compiled and tested by CI
+([#757](https://github.com/hyungchulc/solum/issues/757)). A package has to put `node.exe` into
+`runtime/bin` and the daemon into `daemon` beside the app. Differences to the other systems, with
+their reasons, are in [security.md](security.md#its-start-and-its-end-on-windows). Not there yet: a
+second start shows no window of the first one and ends in "another service still uses the
+workspace", and links, saved files and the sound of a recording do nothing
+([#759](https://github.com/hyungchulc/solum/issues/759)).
+
 ## Linux
 
 A packaged window on Linux starts and owns its solumd in the same way as on a Mac: the same
@@ -333,7 +353,58 @@ pnpm build:linux:local --output /absolute/path/to/new-folder \
 This needs Rust and the packages that Tauri names for Linux, but no Tauri CLI. The folder has the
 places of a Linux package: the app looks for `runtime` and `daemon` in `../lib/Solum` beside its own
 folder. It can be moved. The computer that runs it needs `libwebkit2gtk-4.1-0` and `libgtk-3-0`.
-Installers are [#762](https://github.com/hyungchulc/solum/issues/762).
+
+### Packages for Linux
+
+```sh
+cargo install tauri-cli --version 2.13.1 --locked
+pnpm build:linux:package --tauri-cli-version 2.13.1 \
+  --node-archive /absolute/path/to/node-v24.24.0-linux-x64.tar.gz \
+  --kinds deb,appimage,rpm --output /absolute/path/to/new-folder
+```
+
+This makes unsigned packages with Tauri's own bundler ([#762](https://github.com/hyungchulc/solum/issues/762)): the `.deb` and
+the AppImage, and the `.rpm` when it is named. At the end it prints for each file its kind, size and SHA-256, as
+[the feed](updates.md#linux) needs them. It publishes nothing.
+
+- **Build on the oldest Ubuntu that Solum supports, 22.04.** A program that was built on a newer one asks for a newer
+  glibc and does not start on the older. It needs what CI installs
+  (`.github/workflows/linux-packages.yml`), and `rpm` and `cpio` to look into a `.rpm`.
+- **One place for all systems.** `scripts/package-parts.mjs` has what the builds for a Mac and for Linux share: the check of
+  the Tauri CLI, the archive of Node, the staging, the comparison of every file, the lock, and the search for traces. A build
+  for Windows can use the same. It needs `win-x64` in `stage-node.mjs`, which comes with #757.
+- **Each finished file is opened again.** Every file of `runtime` and `daemon` has to be there with the same bytes and nothing
+  more, Node has to start, the `.deb` has to ask for the packages below and to have no script of its own, and everybody
+  has to be able to read what is in it. In the AppImage, Node may differ from the staged one, because the tool that makes the
+  AppImage may write into programs. It has to start there too.
+- **Nothing of the computer that built it** ([release checklist](release-checklist.md)): no path of its home folder, of the
+  checkout or of Cargo and no name of the computer is anywhere in a package, and no other home folder and no key in
+  what is Solum's own. Rust would write such paths into the program, so the build gives them other names
+  (`--remap-path-prefix`). The page is searched before it is packed, because it is compressed in the program.
+- **What the build downloads:** the bundler gets its tools for the AppImage from the internet, and nobody here checks them
+  against a checksum. That is good enough for a test, and has to be settled before an AppImage is released.
+- When two builds run in one checkout, the second one stops.
+
+**What a computer needs to run Solum:**
+
+| | On Ubuntu | Without it |
+| --- | --- | --- |
+| WebKitGTK and GTK | `libwebkit2gtk-4.1-0` (2.38 or newer), `libgtk-3-0` | Solum does not start. The `.deb` brings them, the AppImage has them in it |
+| The library of the tray | `libayatana-appindicator3-1` | No icon ([below](#linux-tray)). The `.deb` brings it. GNOME needs an extension as well, which Ubuntu has |
+| The program that reaches the keyring | `libsecret-tools` (`secret-tool`) | Solum keeps passwords in a file that only you can read. The `.deb` brings it. With the AppImage you install it yourself |
+| A keyring | GNOME Keyring, KWallet or KeePassXC. A desktop has one already, so the `.deb` does not ask for one | As above |
+| FUSE 2, only for the AppImage | `libfuse2`, since 24.04 `libfuse2t64` | It does not start. `--appimage-extract-and-run` does without |
+
+**Test packages from CI.** On GitHub under Actions, *Linux test packages*, **Run workflow** builds all three and keeps them for five
+days. Then it tries the `.deb` and the AppImage on Ubuntu 22.04 and 24.04, with a virtual screen and a home folder with a
+space and Korean letters (`scripts/try-linux-package.mjs`): install, start, wait until the service is ready, close the
+window, see that no process is left, start again with a record there. The `.deb` is put over an older one while Solum runs, and
+is removed at the end. `~/.solum` has to be there after that. The service of the app answers nobody but the app, so the
+solumd of the package writes the record and reads it while the app is closed. The `.rpm` is only built and opened.
+The workflow is new and **has not run yet**, so no package was started before this was written.
+
+**An update while Solum runs** changes nothing in the running one. The next start is the new version, with the same
+workspace. There is no script in the package that ends anything.
 
 **What solumd gets of the session.** It starts with an empty environment, as on a Mac, and gets in
 addition the settings that `linux_session.rs` lists: the bus of the session (without it the keyring
@@ -348,12 +419,53 @@ home folder asks it to show its window and ends. While the first is ending, the 
 `kill -9`. On Wayland the window comes to the front only when the desktop gave the second start a
 token for that, which starts from a terminal do not have.
 
-**The tray.** Solum asks for the library of the icons (`libayatana-appindicator3` or
+<a id="linux-tray"></a>**The tray.** Solum asks for the library of the icons (`libayatana-appindicator3` or
 `libappindicator3`) before it makes one, because the crate for them ends the program when it is
 missing. Without it Solum runs without an icon. When the window is closed, Solum asks the desktop
 whether anything shows such icons (`IsStatusNotifierHostRegistered`). If so, the window hides. If
 not, as on GNOME without the extension, closing it quits. Linux shows no text beside the pointer
 for these icons, so the state is the first line of their menu.
 
+**The microphone** (`linux_media.rs`, [#829](https://github.com/hyungchulc/solum/issues/829)). WebKitGTK
+has no question of its own and refuses what nobody answers. So the first press that needs the
+microphone, such as **Record a meeting**, opens a question of Solum: what it is for, and that the sound
+stays on this computer unless you send it.
+
+| | |
+| --- | --- |
+| Yes | Counts until Solum is quit. It is written nowhere. WebKitGTK remembers it for the page of this window too and does not come back to Solum, also not after a reload. |
+| No, `Esc`, or two minutes without an answer | Nothing is recorded, and the page says how to try again. The next press asks again, because no settings have a place where a no could be taken back. |
+| Who can get it | Only the main window, only with Solum's own page (`tauri://localhost`), and the window has to be in front for the question. This is the rule of the Mac (`media_permissions.rs`). |
+| Always refused, without a question | Camera, camera and microphone at once, the screen, the location, notifications of the page, a locked pointer, every other window and every other address. The page gets no list of the devices before the yes. |
+| Frames | The page may load none from anywhere (`frame-src 'none'`). WebKitGTK does not say which frame asks, so a frame that Solum's own script wrote into its page would count as the page. Solum has none. |
+| WebRTC | Stays off. |
+| No microphone | "No microphone was found." There is no question then. |
+| In development (`tauri dev`) | Refused as before, because the page comes from a server. |
+
+Tried on Ubuntu 24.04 with WebKitGTK 2.52.6, a virtual screen and made-up microphones: before this change
+**Record a meeting** failed with `NotAllowedError`. With it, a recording of more than ten minutes was kept with sound
+all the way, and no, `Esc`, a reload during the question, another window and no microphone at all did what the table says. A real
+microphone, PulseAudio or PipeWire, GNOME, KDE and Wayland were not tried.
+
+A debug build with `SOLUM_MOCK_MICROPHONE=1` has made-up microphones that beep, for a computer that has
+none. A release build does not contain this.
+
 **Links and files.** A link opens in the browser of the desktop, and a file is saved in Downloads,
 each after the same question as on a Mac.
+
+## The microphone on Windows
+
+Nothing of this is built or was tried. It is what the documents and the code of `wry` say:
+
+- WebView2 [has a question of its own](https://v3.wails.io/features/windows/permissions) when the app does not
+  answer, and Solum answers only on a Mac and on Linux. So a press on **Record a meeting** should open it.
+- The answer is [saved in the profile by default](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2permissionrequestedeventargs3).
+  It lasts beyond the next start and becomes the answer to later requests. An app can switch that off for a request
+  (`SavesInProfile`), but the handler that `wry` offers cannot. So a no may also stay, and Solum has no
+  place to take it back.
+- Windows has [switches of its own](https://support.microsoft.com/en-US/Windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows)
+  under Settings → Privacy & security → Microphone, with one for desktop apps.
+
+To be looked at on Windows: whether the question comes and what it calls Solum, what a no does after
+the next start, whether camera and location are asked for too (on Linux and on a Mac they are refused), and which
+error comes without a microphone.

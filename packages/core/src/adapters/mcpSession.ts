@@ -60,10 +60,11 @@ const asObject = (value: unknown): JsonObject | undefined =>
 
 /** Signs the requests with what a sign-in of the user has given, when none of the headers does that. Every McpError in it is for the user. */
 export interface McpAuth {
-  /** Gets a new token when the one that is there ends soon. */
-  ready(signal: AbortSignal): Promise<void>;
-  /** The one for a request that goes out at this moment. Nothing when there was never a sign-in. Throws when there is none any more. */
-  token(): string | undefined;
+  /**
+   * The one for a request that goes out right after this, and a new one when it ends soon. `again` takes the one that is there. Nothing
+   * when there was never a sign-in. Throws when there is none any more.
+   */
+  token(signal: AbortSignal, again: boolean): Promise<string | undefined>;
   /** The server did not take a request with this token. True when it is worth one more try. `again` when this was that. */
   refused(status: 401 | 403, challenge: McpChallenge | undefined, token: string | undefined, again: boolean, signal: AbortSignal): Promise<boolean>;
   /** Everything that the server must not repeat. */
@@ -470,13 +471,13 @@ function errorObject(text: string, wantId: unknown): JsonObject | undefined {
 
 /** Streamable HTTP, with plain JSON or server-sent events as answers. */
 function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, fetchImpl: typeof fetch = fetch): Transport {
-  let sessionId: string | undefined, negotiated: string | undefined;
+  let sessionId: string | undefined, negotiated: string | undefined, last: string | undefined;
   const signed = (token: string | undefined): Record<string, string> => (token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` });
 
   async function send(message: JsonObject, signal: AbortSignal, check?: () => void, extra: Record<string, string> = {}, again = false): Promise<unknown> {
-    if (!again) await auth?.ready(signal);
+    const token = last = await auth?.token(signal, again), modern = negotiated === MCP_CLIENT_MODERN_VERSION;
+    signal.throwIfAborted();
     check?.();
-    const token = auth?.token(), modern = negotiated === MCP_CLIENT_MODERN_VERSION;
     // Nothing from here to the request may wait.
     const all: Record<string, string> = {
       ...signed(token),
@@ -571,11 +572,9 @@ function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, 
     agreed: (version) => { negotiated = version || undefined; },
     close: () => {
       if (!sessionId || negotiated === MCP_CLIENT_MODERN_VERSION) return;
-      let token: string | undefined;
-      try { token = auth?.token(); } catch { return; }
       // A server may refuse it, or not know it.
       void fetchImpl(url.href, { method: "DELETE", redirect: "manual", signal: AbortSignal.timeout(2000),
-        headers: { ...signed(token), "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
+        headers: { ...signed(last), "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
         .then((res) => res.body?.cancel(), () => undefined);
     },
   };

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { taskRoutingEnvironmentOf } from "../db/taskRoutingEnvironment.js";
 import { updateSettings } from "../settings/settings.js";
 import { AiInstaller } from "../onboarding/install.js";
 import { ACCOUNT_PROGRAMS, accountIn, withoutAccount, type AccountProgram } from "./accountIds.js";
@@ -12,7 +13,9 @@ import { accountStatus, signOutAccount } from "./accountStatus.js";
 import { isCliPermissionCli } from "./cliPermissions.js";
 import { CliPermissionStore } from "./cliPermissionStore.js";
 import { mayAct } from "./cliStart.js";
+import { LimitChecks } from "./limitChecks.js";
 import { LimitLog } from "./limits.js";
+import { lookAtLimits } from "./limitWatch.js";
 import { ledgerOf } from "./namedChoices.js";
 import { askModel, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
 import { refreshQuotaStatus } from "./quotaStatus.js";
@@ -25,7 +28,7 @@ import { taskWorkerProvider } from "../scheduler/taskWorkerRoute.js";
 let base: string, bin: string, home: string, store: string, db: OneDb;
 const starts = (program?: string) => (existsSync(join(bin, "starts.jsonl")) ? readFileSync(join(bin, "starts.jsonl"), "utf8").trim().split("\n") : [])
   .map((line) => JSON.parse(line) as { program: string; args: string[]; home: string; env: string[] }).filter((start) => !program || start.program === program);
-const messages = (program: string) => starts(program).filter(({ args }) => args.includes("-p") || args.includes("exec"));
+const messages = (program: string) => starts(program).filter(({ args }) => args.includes("-p") && !args.includes("--input-format") || args.includes("exec"));
 const signedIn = (folder: string, who: object) => { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "who.json"), JSON.stringify(who)); };
 const flag = (name: string, on = true) => on ? writeFileSync(join(bin, name), "") : rmSync(join(bin, name));
 const add = (program: AccountProgram, name: string, who?: object): AiAccount => { const made = addAccount(program, name); if (who) signedIn(accountHome(made.id)!, who); return made; };
@@ -230,7 +233,7 @@ describe("Auto and limits", () => {
     expect(new LimitLog(db).list()).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 5));
     signedIn(join(home, ".claude"), { email: "new@example.com" });
-    const [status] = (await refreshQuotaStatus(undefined, { supportedOnly: true, watch: ["claude"] })).filter(({ model }) => model === "claude");
+    const [status] = (await refreshQuotaStatus(undefined, { only: ["claude"] }));
     expect(status).toMatchObject({ signedIn: true, since: expect.any(String) });
     expect(new LimitLog(db).list()).toEqual([]);
     expect((await chat("auto")).reply).toBe("From new@example.com");
@@ -242,13 +245,115 @@ describe("Auto and limits", () => {
   it("asks each account of Codex for its own quota, and drops numbers when the account changes in between", async () => {
     const work = add("codex", "Work", { email: "work@example.com", used: 70 }), read = async () => new Map((await refreshQuotaStatus()).map(({ model, readings, signedIn }) => [model, [signedIn, readings.map(({ model, usedPct }) => [model, usedPct])]]));
     let all = await read();
-    expect([all.get("codex"), all.get(work.id)]).toEqual([[true, [["codex", 5]]], [true, [[work.id, 70]]]].map(([a, b]) => [a, (b as [string, number][])]).map((row, index) => index ? [true, [["codex", 70]]] : row));
+    expect([all.get("codex"), all.get(work.id)]).toEqual([[true, [["codex", 5]]], [true, [[work.id, 70]]]]);
     flag("codex-swap");
     all = await read();
     expect([all.get("codex"), all.get(work.id)]).toEqual([[true, []], [true, []]]);
     flag("codex-swap", false); flag("old-codex");
     expect((await read()).get("codex")).toEqual([true, [["codex", 5]]]);
     expect(JSON.stringify(await refreshQuotaStatus())).not.toContain("example.com");
+  });
+  it("asks each account of Claude for its own usage in its own folder, and drops numbers when the account changes in between", async () => {
+    const work = add("claude", "Work", { email: "work@example.com", used: 70 }), read = async () => (await refreshQuotaStatus()).filter(({ model }) => model.startsWith("claude"));
+    vi.stubEnv("ANTHROPIC_API_KEY", "key");
+    expect((await read()).map(({ model, name, whole, readings }) => [model, name, whole, readings.map((one) => [one.model, one.usedPct])])).toEqual([["claude", undefined, true, [["claude", 1], ["claude", 10]]], [work.id, "Work", true, [[work.id, 1], [work.id, 70]]]]);
+    expect(starts("claude").filter(({ args }) => args.includes("--input-format")).map((start) => [start.home, start.env.includes("ANTHROPIC_API_KEY")]).sort()).toEqual([[accountHome(work.id), false], [join(home, ".claude"), true]].sort());
+    // A folder that the program does not name is not sure to be its own, so nothing is asked there.
+    flag("old-claude");
+    expect((await refreshQuotaStatus(undefined, { only: [work.id] }))[0]).toMatchObject({ signedIn: null, readings: [] });
+    expect(starts("claude").filter(({ args }) => args.includes("--input-format"))).toHaveLength(2);
+    flag("old-claude", false); flag("claude-swap");
+    for (const status of await read()) { expect(status).toMatchObject({ failed: true, readings: [], since: expect.any(String) }); expect(status.whole).toBeUndefined(); }
+    expect(JSON.stringify(await read())).not.toContain("example.com");
+    // Neither the other name of this login, nor a model, nor an account that is gone, is one that could be asked.
+    expect(await refreshQuotaStatus(undefined, { only: ["claude@login", "claude/opus", `${work.id}/opus`, "claude@00000000", "ollama"] })).toEqual([]);
+  });
+  it("is not removed while it is asked, because its program could write into its folder again", async () => {
+    const work = add("claude", "Work", { email: "work@example.com" }), asking = refreshQuotaStatus(undefined, { only: [work.id] });
+    await vi.waitFor(() => expect(accountInUse(work.id)).toBe(true));
+    await expect(removeAccount(work.id, signOutAccount)).rejects.toThrow("answering or signing in now");
+    expect(await asking).toMatchObject([{ model: work.id, whole: true }]);
+    await removeAccount(work.id, signOutAccount);
+    expect([accounts(), await refreshQuotaStatus(undefined, { only: [work.id] })]).toEqual([[], []]);
+  });
+  it("ends the limit of an account by what that account says later, and never by what another one says", async () => {
+    updateSettings(db, { general: { onboardingCompleted: true } });
+    const work = add("claude", "Work", { email: "work@example.com", used: 100 }), asked = () => starts("claude").filter(({ args }) => args.includes("--input-format")).map((start) => start.home);
+    const read = async (...only: string[]) => new LimitChecks(db).read(await refreshQuotaStatus(undefined, { only }));
+    chooseAccount(work.id); order("claude", "codex");
+    const skips = async () => { const { modelUsed, routing } = await chat("auto"); return [modelUsed, routing!.skipped.map(({ model }) => model)]; };
+    expect(await skips()).toEqual(["codex", [work.id]]);
+    expect(new LimitChecks(db).atLimit()).toEqual([work.id]);
+    // The login of this computer has all its room, and that says nothing about this account.
+    await read("claude");
+    expect(await skips()).toEqual(["codex", [work.id]]);
+    await lookAtLimits(db, new AbortController().signal);
+    expect(asked()).toEqual([join(home, ".claude"), accountHome(work.id)]);
+    expect(await skips()).toEqual(["codex", [work.id]]);
+    // Its week began anew before the time that it had given.
+    signedIn(accountHome(work.id)!, { email: "work@example.com", used: 5 });
+    await lookAtLimits(db, new AbortController().signal);
+    expect(new LimitChecks(db).atLimit()).toEqual([]);
+    expect(await skips()).toEqual([work.id, []]);
+    await lookAtLimits(db, new AbortController().signal);
+    expect(asked()).toHaveLength(3);
+  });
+  it("ranks each account by its own number, keeps the reserve of each, and never counts one that is used up for another", async () => {
+    const me = join(home, ".codex"), work = add("codex", "Work", { email: "work@example.com", used: 97, hours: 96 }), ranks = () => quotaOrder(db).map(({ model, why }) => [model, why.params?.left ?? why.key]);
+    const read = async () => new LimitChecks(db).read(await refreshQuotaStatus()), room = (...ids: string[]) => { order(...ids); return taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom; };
+    signedIn(me, { email: "me@example.com", used: 10, hours: 36 }); signedIn(join(home, ".claude"), { email: "me@example.com", used: 40, hours: 120 });
+    order(work.id, "claude", "codex"); await read();
+    expect(ranks()).toEqual([["codex", 90], ["claude", 60], [work.id, "Only the {reserve}% that you keep is left."]]);
+    expect((await chat("quota")).routing).toMatchObject({ reason: expect.stringMatching(/^90% of its weekly limit is left/) });
+    // The choice says who is meant by the plain name. It moves no number from one to the other.
+    chooseAccount(work.id); order("codex", "claude", "codex@login");
+    expect(ranks()).toEqual([["codex", 90], ["claude", 60], [work.id, "Only the {reserve}% that you keep is left."]]);
+    expect([room("codex"), room("codex@login")]).toEqual([false, true]);
+    updateSettings(db, { models: { reserves: { [work.id]: 0 } } });
+    expect([room("codex"), room("codex@login")]).toEqual([true, true]);
+
+    signedIn(accountHome(work.id)!, { email: "work@example.com", used: 100, hours: 96 });
+    order("codex", "claude", "codex@login"); await read();
+    expect(ranks().slice(0, 2)).toEqual([["codex", 90], ["claude", 60]]);
+    expect([room("codex"), room("codex@login")]).toEqual([false, true]);
+    // And the other way round.
+    signedIn(accountHome(work.id)!, { email: "work@example.com", used: 20, hours: 96 }); signedIn(me, { email: "me@example.com", used: 100, hours: 36 });
+    order("codex", "claude", "codex@login"); await read();
+    expect(ranks().slice(0, 2)).toEqual([[work.id, 80], ["claude", 60]]);
+    expect([room("codex"), room("codex@login")]).toEqual([true, false]);
+    order("codex", "claude", "codex@login");
+    expect((await chat("quota")).modelUsed).toBe(work.id);
+  });
+  it("uses no number of the one who was signed in before, and that of the new one at once", async () => {
+    const me = join(home, ".codex"), read = async () => new LimitChecks(db).read(await refreshQuotaStatus()), left = (model: string) => new LimitLog(db).list().filter((one) => one.model === model && one.window === "seven_day").map(({ usedPct }) => usedPct);
+    const work = add("codex", "Work", { email: "work@example.com", used: 60, hours: 90 }), pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+    signedIn(me, { email: "me@example.com", used: 30, hours: 90 });
+    await read(); await pause();
+    expect([left("codex"), left(work.id), left("claude")]).toEqual([[30], [60], [10]]);
+    signedIn(me, { email: "new@example.com", used: 7, hours: 90 });
+    await read(); await pause();
+    expect([left("codex"), left(work.id)]).toEqual([[7], [60]]);
+    // Only looked at, and not asked for a number yet.
+    signedIn(accountHome(work.id)!, { email: "other@example.com", used: 1, hours: 90 }); signedIn(join(home, ".claude"), { email: "new@example.com" });
+    await accountStatus(work.id); await accountStatus("claude");
+    expect([left("codex"), left(work.id), left("claude")]).toEqual([[7], [], []]);
+    await pause(); await read();
+    expect([left("codex"), left(work.id), left("claude")]).toEqual([[7], [1], [10]]);
+    rmSync(join(me, "who.json")); await read();
+    expect([left("codex"), left(work.id)]).toEqual([[], [1]]);
+  });
+  it("does not hold against the next one who signs in that the last one was refused although there was room", async () => {
+    const checks = new LimitChecks(db), at = (minutes: number) => new Date(Date.now() + minutes * 60_000), wait = () => checks.waits("claude", undefined, false, new Date());
+    checks.read(await refreshQuotaStatus(undefined, { only: ["claude"] }));
+    checks.refused("claude", {}, { began: new Date(), now: new Date() });
+    expect(wait()).toBeDefined();
+    const old = await refreshQuotaStatus(undefined, { only: ["claude"] });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    signedIn(join(home, ".claude"), { email: "new@example.com", used: 100 });
+    const next = await refreshQuotaStatus(undefined, { only: ["claude"] });
+    expect(wait()).toBeUndefined();
+    checks.read(next); checks.read(old, at(0.1));
+    expect(checks.ended("claude", { at: at(-60).toISOString() }, undefined, at(0.1))).toBe(false);
   });
 });
 
@@ -363,7 +468,7 @@ describe("each program that can keep several logins", () => {
     expect((await removeAccount(work.id, signOutAccount)).signedOut).toBe(false);
     expect(starts("grok").map(({ args }) => args)).toEqual([["--help"], ["--help"]]);
   });
-  it("answers with none of its accounts while Solum sends nothing to it, and nothing about them is asked beside the button", async () => {
+  it("answers with none of its accounts while Solum sends no message to it, and is asked for nothing but the usage of each", async () => {
     installPrograms(bin, { grok: true });
     const work = add("grok", "Work", { email: "work@example.com" });
     expect(() => chooseAccount(work.id)).toThrow("Solum sends nothing to Grok CLI yet");
@@ -371,7 +476,15 @@ describe("each program that can keep several logins", () => {
     expect(atAccount("grok")).toBe("grok");
     expect(withAccounts(await detectAvailableModels()).map(({ id }) => id)).not.toContain(work.id);
     await expect(askModel(work.id, { system: "s", prompt: "p" })).rejects.toMatchObject({ unsent: true });
-    expect((await refreshQuotaStatus()).map(({ model }) => model)).not.toContain(work.id);
-    expect(starts("grok").filter(({ home }) => home === accountHome(work.id))).toEqual([]);
+    const theirs = () => starts("grok").filter(({ home }) => home === accountHome(work.id));
+    expect(theirs()).toEqual([]);
+    signedIn(join(home, ".grok"), { email: "me@example.com", used: 30 });
+    vi.stubEnv("XAI_API_KEY", "key"); vi.stubEnv("GROK_HOME", join(home, ".grok"));
+    const usage = async () => (await refreshQuotaStatus()).filter(({ model }) => model.startsWith("grok")).map(({ model, name, signedIn, readings }) => [model, name, signedIn, readings.map(({ usedPct }) => usedPct)]);
+    expect(await usage()).toEqual([["grok", undefined, true, [30]], [work.id, "Work", true, [5]]]);
+    signedIn(accountHome(work.id)!, { email: "work@example.com", used: 60 }); rmSync(join(home, ".grok", "who.json"));
+    expect(await usage()).toEqual([["grok", undefined, false, []], [work.id, "Work", true, [60]]]);
+    expect(theirs().filter(({ args }) => args.join() !== "--help").map(({ args, env }) => [args.join(" "), env])).toEqual(Array(2).fill(["agent --no-leader stdio", ["GROK_DISABLE_AUTOUPDATER", "GROK_HOME", "GROK_MEMORY"]]));
+    expect(new LimitChecks(db).atLimit()).toEqual([]);
   });
 });

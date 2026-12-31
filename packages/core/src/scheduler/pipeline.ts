@@ -6,6 +6,8 @@ import { classifyTask, roleOf } from "../models/routing.js";
 import { AUTO_MODEL, LOCAL_MODEL } from "../models/modelRouter.js";
 import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isChoosing, settingsIn, TIERS } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText } from "../texts.js";
+import type { LiveWait } from "../activity/liveActivity.js";
+import { planSteps, waitsFor, type PlannedStep } from "./lanes.js";
 import type { ModelRole, SchedulerJob, SchedulerRunRecord, SolumSettings } from "../types.js";
 import { defaultSteps, readSteps, STEPS, stepWarnings, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
 
@@ -43,6 +45,8 @@ CREATE TABLE IF NOT EXISTS scheduler_run_steps (
   log TEXT,
   -- Of a pass in a forest: what became of each page, as JSON.
   pages TEXT,
+  -- The steps that it waits for, as a JSON list of their positions.
+  waits_for TEXT,
   PRIMARY KEY (run_id, position)
 );
 CREATE INDEX IF NOT EXISTS idx_scheduler_run_steps ON scheduler_run_steps(job_id, step_id);
@@ -74,6 +78,8 @@ export interface StepRun {
   problem?: SolumText;
   metrics: SchedulerRunRecord["metrics"];
   hasLog: boolean;
+  /** Why it has not begun yet, while the run goes on. */
+  waits?: LiveWait;
 }
 
 export interface RunDetail {
@@ -123,6 +129,7 @@ export class Pipelines {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
     addColumn(db, "scheduler_run_steps", "pages", "TEXT");
+    addColumn(db, "scheduler_run_steps", "waits_for", "TEXT");
   }
 
   /** Writes the default down, so that it stays what it is now when a later version has another one. */
@@ -195,11 +202,19 @@ export class Pipelines {
     });
   }
 
+  private rows(runId: string): Row[] { return this.db.sqlite.prepare("SELECT * FROM scheduler_run_steps WHERE run_id = ? ORDER BY position").all(runId); }
+
+  /** What may begin now in this run, and why the others wait. */
+  plan(runId: string, rows = this.rows(runId)) {
+    return planSteps(this.db, rows.map((row): PlannedStep => ({ step: JSON.parse(row.step as string) as PipelineStep, state: row.state as StepState, waitsFor: row.waits_for === null ? [] : JSON.parse(row.waits_for as string) as number[] })));
+  }
+
   /** With the logs. */
   stepsOf(runId: string): RunDetail["steps"] {
-    return this.db.sqlite.prepare("SELECT * FROM scheduler_run_steps WHERE run_id = ? ORDER BY position").all(runId).map((row) => {
-      const { prompt } = JSON.parse(row.step as string) as PipelineStep;
-      return { ...toStepRun(row), ...(row.log !== null && { log: row.log as string }), ...(prompt && { prompt }), ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as PageChange[] }) };
+    const rows = this.rows(runId), waits = rows.some(({ state }) => state === "waiting") ? this.plan(runId, rows).waits : undefined;
+    return rows.map((row, index) => {
+      const { prompt } = JSON.parse(row.step as string) as PipelineStep, wait = waits?.get(index);
+      return { ...toStepRun(row), ...(wait && { waits: wait }), ...(row.log !== null && { log: row.log as string }), ...(prompt && { prompt }), ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as PageChange[] }) };
     });
   }
 
@@ -209,13 +224,13 @@ export class Pipelines {
   }
 
   /** The caller holds the job's lock. `own` are the steps of a job that has none of its own here. */
-  begin(jobId: string, startedAt: string, own?: PipelineStep[]): { runId: string; steps: PipelineStep[] } {
+  begin(jobId: string, startedAt: string, own?: PipelineStep[], memoryIsForest = false): { runId: string; steps: PipelineStep[] } {
     const runId = randomUUID();
     return this.db.transaction(() => {
-      const steps = own ?? this.read(jobId).steps;
+      const steps = own ?? this.read(jobId).steps, waits = waitsFor(steps, memoryIsForest);
       this.db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES (?, ?, ?)").run(jobId, runId, startedAt);
-      const add = this.db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state) VALUES (?, ?, ?, ?, ?, ?)");
-      for (const [position, step] of steps.entries()) add.run(runId, position, jobId, step.id, JSON.stringify(step), step.enabled ? "waiting" : "off");
+      const add = this.db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state, waits_for) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      for (const [position, step] of steps.entries()) add.run(runId, position, jobId, step.id, JSON.stringify(step), step.enabled ? "waiting" : "off", JSON.stringify(waits[position]));
       return { runId, steps };
     });
   }
@@ -296,7 +311,7 @@ export function pipelinesIn(sqlite: DatabaseSync): PipelinesThen {
   };
 }
 
-const DAYS = { old_captures: ["dataRetentionDays"], old_pictures: ["shrinkCapturePicturesDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays"] } as const;
+const DAYS = { old_captures: ["dataRetentionDays"], old_pictures: ["shrinkCapturePicturesDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays", "versionRetentionDays"] } as const;
 
 /**
  * Whether a step could do more with the settings in `to` than with those in `from`: ask another model, spend more, or delete what

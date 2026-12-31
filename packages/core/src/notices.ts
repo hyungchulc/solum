@@ -2,10 +2,11 @@ import { join } from "node:path";
 import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
-import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
+import { workspaceKey } from "./db/workspaceKey.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
@@ -14,10 +15,14 @@ import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
+import { homePolicy } from "./models/homePolicy.js";
+import { isSafeMode } from "./recovery/recovery.js";
+import { taskPolicyRevision } from "./scheduler/taskLifecycleSchema.js";
 import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
-import { AgentAsks } from "./security/agentAsks.js";
+import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
 import { outages, type JobState, type Outage as JobOutage } from "./scheduler/outages.js";
+import { passwordGate } from "./security/passwordGate.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -37,7 +42,8 @@ export type Notice = {
 } & (
   /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
   | { kind: "brief"; day: string; count: number }
-  | {kind:"meeting_summary"; recordId:string; title:string}
+  /** `todos` and `questions` are how many of them nobody has dealt with yet, when there are any. */
+  | ({ kind: "meeting_summary" } & Pick<MeetingNotice, "recordId" | "title" | "todos" | "questions">)
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
   /**
@@ -48,13 +54,17 @@ export type Notice = {
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; run: string; job: JobName; noteId?: string }
+  | { kind: "job_done"; run: string; job: JobName; noteId?: string; /** It put down this Task, which waits for the user. */ taskId?: string; /** It still waits for a yes, so it has no notice of its own. */ waits?: true; /** The model has said that the condition of the user is true, so it was the last run. */ ended?: true }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
-  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
-  | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
+  | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
+  /** A Task that Solum has proposed. Nothing of it begins before the user has seen what goes to whom and says yes. */
+  | { kind: "task_waiting"; recordId: string; title: string }
+  | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true; /** Of this computer, with its key. */ onThisComputer?: true }
+  /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
+  | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
   /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
   | { kind: "channel_paused"; name: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
@@ -99,11 +109,13 @@ export class Notices {
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
+    const meetings=new MeetingCompletion(this.db).notices(now).map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
     const { notices: jobs, held } = this.jobs(now, told);
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const waiting = this.proposedTasks();
+    for (const job of jobs) if (job.kind === "job_done" && waiting.some(({ recordId }) => recordId === job.taskId)) job.waits = true;
+    const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
@@ -183,7 +195,7 @@ export class Notices {
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
-      if (wanted.has(job.id) && row.status === "ok") return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (wanted.has(job.id) && row.status === "ok" && !(wanted.get(job.id) === "task" && !metrics.taskId)) return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }), ...(metrics.taskId && { taskId: metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
       if (off) {
         held.add(`cases:${run}`);
         return [];
@@ -216,6 +228,18 @@ export class Notices {
     return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
   }
 
+  /** Those that could begin with a yes. One that a change of the settings holds needs a new proposal, so nothing waits for the user there. */
+  private proposedTasks(): Extract<Fresh, { kind: "task_waiting" }>[] {
+    const { sqlite } = this.db;
+    if (!["task_api_policy", "task_admissions"].every((name) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name))) return [];
+    // As the start of one asks: nothing begins in safe mode, and only what stays on this computer while nothing may leave it.
+    if (isSafeMode(this.db.workspaceDir)) return [];
+    return sqlite.prepare(
+      `SELECT a.id, a.created_at, r.id AS record_id, r.title FROM task_admissions a JOIN records r ON r.id = a.record_id AND r.type = 'task'
+       WHERE a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND a.policy_revision = ? AND (? = 0 OR json_extract(a.plan, '$.localOnly') = 1) AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
+    ).all(workspaceKey(this.db), taskPolicyRevision(this.db), Number(homePolicy(this.db).localOnly)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
+  }
+
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */
   private tasks(now: Date): Fresh[] {
     const { sqlite } = this.db;
@@ -239,11 +263,18 @@ export class Notices {
     return [{ id: `stop:${stop.id}`, kind: "stopped", at: stop.at, work: stop.work, ...(stop.reason && { reason: stop.reason }) }];
   }
 
-  /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
+  /**
+   * What an agent over MCP wants to change, which ends by itself after a time, and what a stop has left unclear. That is news also to who
+   * has seen the question. So is that nobody answered in time, but in one notice for all, because an agent can ask all night. It is new
+   * again only when another one has ended.
+   */
   private agentChanges(now: Date): Fresh[] {
     const asks = new AgentAsks(this.db, () => now.getTime());
-    return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
-      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
+    asks.settle();
+    const [last, ...more] = asks.expired(), same = last?.agent && more.every(({ agent }) => agent === last.agent);
+    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), ...(same && last.known && more.every(({ known }) => known) && { known: true as const }), tool: last.tool, expired: 1 + more.length }] : [];
+    return [...expired, ...[...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, known, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), ...(known && { known }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
   }
 
   /**
@@ -254,9 +285,15 @@ export class Notices {
     const asks = new ForestReadGrants(this.db).listPrompts().filter(({ state }) => state === "asked");
     if (!asks.length) return [];
     const { sqlite } = this.db;
-    const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
+    const idsOf = (table: "inbox_agents" | "local_agents") => new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table) ? sqlite.prepare(`SELECT id FROM ${table}`).all().map(({ id }) => id as string) : []);
+    const inbox = idsOf("inbox_agents"), local = idsOf("local_agents");
     // With the time, because one that asks again after its permission has expired is news again.
-    return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
+    return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) ? { viaInbox: true as const } : local.has(agentId) && { onThisComputer: true as const }) }));
+  }
+
+  private passwords(now: Date): Fresh[] {
+    const trouble = passwordGate(this.db.workspaceDir).trouble(now.getTime());
+    return trouble ? [{ id: `passwords:${trouble.id}`, kind: "passwords_locked", at: trouble.at, ...(process.platform === "win32" && { windows: true }) }] : [];
   }
 
   /** One for each outage. Its id stays over a restart, and goes when the connection works again, is switched off or is removed. */
@@ -267,8 +304,13 @@ export class Notices {
   /** Once for each pause, and only while the chat is switched on. */
   private pausedChats(): Fresh[] {
     return this.db.sqlite.prepare(
-      "SELECT c.channel, c.id, max(m.received_at) AS at FROM channel_connections c JOIN channel_messages m ON m.channel = c.channel AND m.state = 'halted' WHERE c.enabled = 1 GROUP BY c.channel",
-    ).all().map(({ channel, id, at }) => ({ id: `channel-pause:${id}:${at}`, kind: "channel_paused", at: at as string, name: getDefaultChannelAdapters().find((known) => known.id === channel)?.name ?? channel as string }));
+      `SELECT c.channel, c.id, c.chat, max(m.received_at) AS at, (SELECT count(*) FROM channel_connections o WHERE o.channel = c.channel) AS chats
+        FROM channel_connections c JOIN channel_messages m ON m.connection = c.id AND m.state = 'halted' WHERE c.enabled = 1 GROUP BY c.id`,
+    ).all().map(({ channel, id, chat, chats, at }) => {
+      const name = getDefaultChannelAdapters().find((known) => known.id === channel)?.name ?? channel as string;
+      // Of more than one chat, the user has to know which.
+      return { id: `channel-pause:${id}:${at}`, kind: "channel_paused", at: at as string, name: Number(chats) > 1 ? `${name}: ${(JSON.parse(chat as string) as { name: string }).name}` : name };
+    });
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */

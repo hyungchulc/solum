@@ -22,10 +22,10 @@ const APP = `
   const [log, challenge, ...command] = process.argv.slice(2);
   const child = spawn(process.execPath, command, { stdio: ["pipe", "pipe", "pipe"] });
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => appendFileSync(log, part));
-  child.stdin.write(challenge + "\\n");
+  child.stdin.write(challenge + "\\n" + (process.env.WITH_IT ?? ""));
   child.on("exit", (code, signal) => { appendFileSync(log, "\\nENDED " + (code ?? signal) + "\\n"); process.exit(0); });
   appendFileSync(log, "PID " + child.pid + "\\n");
-  process.on("message", (signal) => child.kill(signal));`;
+  process.on("message", (wish) => wish.startsWith("SIG") ? child.kill(wish) : child.stdin.write(wish));`;
 /** Goes before solumd in its own process: a slow disk, a slow end, and a program that solumd has started and that has all that solumd has. */
 const BEFORE = `
   import fs from "node:fs";
@@ -130,6 +130,48 @@ it.runIf(process.platform !== "win32")("counts as a clean stop when the app has 
   await kill(app);
   await until(() => !alive(pid), app);
   expect(existsSync(join(workspace, "recovery", "run.json"))).toBe(false);
+});
+
+// The one way on Windows (#757), and the same everywhere.
+it("ends in order when the app asks for it through the pipe, also if the app is gone before solumd", async () => {
+  const app = await ready(await open());
+  app.process.send("quit\n");
+  await until(() => !!ended(app), app, 10_000);
+  expect(ended(app)).toBe("0");
+  expect(existsSync(join(workspace, "recovery", "run.json"))).toBe(false);
+
+  const next = await ready(await open()), pid = next.pid();
+  // In two parts, as a pipe can bring it.
+  next.process.send("qu");
+  await new Promise((done) => setTimeout(done, 200));
+  expect(alive(pid)).toBe(true);
+  next.process.send("it\n");
+  await new Promise((done) => setTimeout(done, 50));
+  await kill(next);
+  await until(() => !alive(pid), next, 10_000);
+  expect(existsSync(join(workspace, "recovery", "run.json"))).toBe(false);
+  const db = new OneDb({ workspaceDir: workspace });
+  db.close();
+  expect(recoveryStatus(workspace, {}).crashes).toEqual([]);
+});
+
+it("takes nothing else that comes through the pipe for a wish to end", async () => {
+  const app = await ready(await open());
+  app.process.send("hello\nquit\n");
+  await new Promise((done) => setTimeout(done, 1000));
+  expect(ended(app)).toBeUndefined();
+  expect((await fetch(`http://127.0.0.1:${app.port}/api/health`)).status).toBe(401);
+  await kill(app);
+  await until(() => !alive(app.pid()), app, 10_000);
+});
+
+it("does not touch the workspace when the start is called off with the challenge, or when there is more in it", async () => {
+  const off = await open({ WITH_IT: "quit\n" }), wrong = await open({ WITH_IT: "more" });
+  await until(() => !!ended(off) && !!ended(wrong), off);
+  expect([ended(off), ended(wrong)]).toEqual(["1", "1"]);
+  expect(off.log()).not.toContain("challenge is missing");
+  expect(wrong.log()).toContain("challenge is missing, invalid, or timed out");
+  expect([isReady(off), isReady(wrong), existsSync(join(workspace, "solum.db"))]).toEqual([false, false, false]);
 });
 
 it.runIf(process.platform !== "win32")("waits at the next start for a solumd that is still ending", async () => {

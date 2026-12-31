@@ -7,10 +7,10 @@ import { initializeI18n } from './i18n'
 import { readQrCode } from './qrReader'
 import { WorkspaceApi } from './workspace'
 
-const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],wishes:[],devices:[]}
+const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0,questions:50,awake:false,asked:0},waiting:[],wishes:[],devices:[]}
 const open:DevicesState = {...closed,door:{...closed.door,enabled:true,open:true,address:'https://mac.tail1.ts.net:9443'}}
 const waiting = [{id:'w1',name:'Phone',may:['note','today'] as const,check:'012345',until:'2026-12-01T00:05:00Z'},{id:'w2',name:'Phone',may:['today'] as const,check:'999999',until:'2026-12-01T00:05:00Z'}].map(one=>({...one,may:[...one.may]}))
-const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn(),allowDeviceWish:vi.fn(),refuseDeviceWish:vi.fn(),setDeviceRight:vi.fn()}
+const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn(),allowDeviceWish:vi.fn(),refuseDeviceWish:vi.fn(),setDeviceRight:vi.fn(),setDeviceReads:vi.fn()}
 const click = async(name:string|RegExp,index=0) => act(async()=>{ fireEvent.click(screen.getAllByRole('button',{name})[index]!) })
 const show = async(state:DevicesState) => {
   api.devices.mockResolvedValue(state)
@@ -82,14 +82,14 @@ it('asks about exactly one device, with its number and what it wants, and says y
   expect(two!.queryByText(/Write quick notes/)).toBeNull()
   api.refuseDevice.mockResolvedValueOnce({...open,waiting:[waiting[1]!]})
   await click('No, not Phone'); expect(api.refuseDevice).toHaveBeenCalledExactlyOnceWith('w1'); expect(api.allowDevice).not.toHaveBeenCalled()
-  api.allowDevice.mockResolvedValueOnce({...open,devices:[{id:'w2',name:'Phone',may:['today'],mayNot:[],since:{today:'2026-12-01T00:00:00Z'},pairedAt:'2026-12-01T00:00:00Z'}]})
+  api.allowDevice.mockResolvedValueOnce({...open,devices:[{id:'w2',name:'Phone',may:['today'],mayNot:[],reads:{kinds:[],tags:null},since:{today:'2026-12-01T00:00:00Z'},pairedAt:'2026-12-01T00:00:00Z'}]})
   await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w2',['today'])
   screen.getByText(/Not used yet/)
   api.endDevice.mockRejectedValueOnce(new Error('solumd is away')); await click('End Phone'); screen.getByText('solumd is away')
   api.endDevice.mockResolvedValueOnce(open); await click('End Phone'); expect(api.endDevice).toHaveBeenLastCalledWith('w2'); screen.getByText('No device is paired.')
 })
 
-const tablet:DevicesState['devices'][number] = {id:'d1',name:'Tablet',may:['note'],mayNot:['done'],since:{note:'2026-12-01T00:00:00Z'},pairedAt:'2026-12-01T00:00:00Z'}
+const tablet:DevicesState['devices'][number] = {id:'d1',name:'Tablet',may:['note'],mayNot:['done'],reads:{kinds:[],tags:null},since:{note:'2026-12-01T00:00:00Z'},pairedAt:'2026-12-01T00:00:00Z'}
 const turn = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('switch',{name})) })
 it('has a switch for each right at the pairing, all on, and says yes to what is left on',async()=>{
   await show({...open,waiting:[{...waiting[0]!,may:['note','today','done']}]})
@@ -99,6 +99,16 @@ it('has a switch for each right at the pairing, all on, and says yes to what is 
   await turn(/Write quick/); await turn(/See the/); expect(yes.disabled).toBe(false)
   api.allowDevice.mockResolvedValueOnce(open); await click('Yes, let Phone in')
   expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','today'])
+})
+
+it('shows the two weeks and the photos as rights of their own, at the pairing and in the list',async()=>{
+  const weeks = 'Phone may: See the titles and times of the tasks and events of the next two weeks', photos = 'Phone may: Send photos, spoken notes and files'
+  await show({...open,waiting:[{...waiting[0]!,may:['note','ahead','files']}]})
+  await turn(photos); api.allowDevice.mockResolvedValueOnce({...open,devices:[{...tablet,name:'Phone',may:['note','ahead'],mayNot:['files'],since:{note:'2026-12-01T00:00:00Z',ahead:'2026-12-01T00:00:00Z'}}]})
+  await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','ahead'])
+  const row = within(screen.getByRole('list',{name:'Paired devices'}))
+  expect([weeks,photos].map(name=>row.getByRole('switch',{name}).getAttribute('aria-checked'))).toEqual(['true','false'])
+  await turn(photos); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','files',true)
 })
 
 it('asks about more for a device that is let in, with what it may already, and answers exactly that question',async()=>{
@@ -123,4 +133,44 @@ it('takes one right away or gives it back with its switch, and says since when e
   api.setDeviceRight.mockResolvedValueOnce({...open,devices:[{...tablet,may:['done'],mayNot:['note'],since:{done:'2026-12-02T00:00:00Z'}}]})
   await turn('Tablet may: Check off tasks that are due today or overdue'); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','done',true)
   expect(on()).toEqual(['false','true'])
+})
+
+it('lets the user choose the kinds and tags of records for one device, with nothing on at first',async()=>{
+  const phone = {...tablet,name:'Phone',may:['note'] as DevicesState['devices'][number]['may'],mayNot:['records','change'] as DevicesState['devices'][number]['may']}, given = (reads:typeof phone.reads) => ({...open,devices:[{...phone,may:['note','records'] as typeof phone.may,reads},{...tablet,id:'d2'}]})
+  await show({...open,devices:[phone,{...tablet,id:'d2'}]})
+  expect(screen.queryByRole('group',{name:/may read/})).toBeNull()
+  api.setDeviceRight.mockResolvedValueOnce(given({kinds:[],tags:null})); await turn('Phone may: Read the records that you choose for it')
+  const group = () => within(screen.getByRole('group',{name:'What Phone may read'})), on = () => group().getAllByRole('switch').filter(one=>one.getAttribute('aria-checked')==='true').map(one=>one.getAttribute('aria-label')!.split(': ')[1])
+  expect(on()).toEqual([]); group().getByText('It can read nothing yet.'); expect(screen.getAllByRole('group',{name:/may read/})).toHaveLength(1)
+  api.setDeviceReads.mockResolvedValueOnce(given({kinds:['note'],tags:null})); await turn('Phone may read: Notes')
+  expect(api.setDeviceReads).toHaveBeenLastCalledWith('d1',{kinds:['note'],tags:null}); expect(on()).toEqual(['Notes']); expect(group().queryByText('It can read nothing yet.')).toBeNull()
+  api.setDeviceReads.mockResolvedValueOnce(given({kinds:['note'],tags:[]})); await turn('Phone may read: Only with certain tags')
+  expect(api.setDeviceReads).toHaveBeenLastCalledWith('d1',{kinds:['note'],tags:[]}); group().getByText('It can read nothing yet.')
+  fireEvent.change(group().getByLabelText('Tags'),{target:{value:'home, , shop'}})
+  api.setDeviceReads.mockResolvedValueOnce(given({kinds:['note'],tags:['home','shop']})); await click('Save: Tags')
+  expect(api.setDeviceReads).toHaveBeenLastCalledWith('d1',{kinds:['note'],tags:['home','shop']}); expect((group().getByLabelText('Tags') as HTMLInputElement).value).toBe('home, shop')
+  api.setDeviceReads.mockRejectedValueOnce(new Error('solumd is away')); await turn('Phone may read: Screen captures'); screen.getByText('solumd is away'); expect(on()).toEqual(['Notes','Only with certain tags'])
+})
+
+it('says of the chat what it opens and that it costs, and lets the number of questions a day be changed',async()=>{
+  const chat = 'Phone may: Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.'
+  await show({...open,door:{...open.door,asked:12},waiting:[{...waiting[0]!,may:['note','chat']}]})
+  await turn(chat); api.allowDevice.mockResolvedValueOnce(open); await click('Yes, let Phone in')
+  expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note'])
+  cleanup();await show({...open,door:{...open.door,asked:12}})
+  screen.getByText('In the last 24 hours: 12. Each one uses up your plans.')
+  const field = screen.getByLabelText('Questions a day from your devices') as HTMLInputElement, save = screen.getByRole('button',{name:'Save: Questions a day from your devices'}) as HTMLButtonElement
+  expect([field.value,save.disabled]).toEqual(['50',true])
+  fireEvent.change(field,{target:{value:'20'}}); api.changeDevices.mockResolvedValueOnce({...open,door:{...open.door,questions:20}})
+  await act(async()=>{ fireEvent.click(save) })
+  expect(api.changeDevices).toHaveBeenLastCalledWith({questions:20}); expect(field.value).toBe('20')
+})
+
+it('has the switch that keeps the computer awake only where that can be done, and says so while it does it',async()=>{
+  const name = 'Keep this computer awake while devices are let in'
+  await show(open); expect(screen.queryByRole('switch',{name})).toBeNull()
+  cleanup();await show({...open,door:{...open.door,keepsAwake:false}})
+  screen.getByText(/^Only while it is on power/)
+  api.changeDevices.mockResolvedValueOnce({...open,door:{...open.door,awake:true,keepsAwake:true}}); await turn(name)
+  expect(api.changeDevices).toHaveBeenLastCalledWith({awake:true}); screen.getByText('Solum keeps this computer awake now, as long as it is on power.')
 })

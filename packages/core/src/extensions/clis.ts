@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { findExecutable } from "../models/catalogProcess.js";
 import { hasCursorCli } from "../models/programs.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
-import { askProgram } from "../startProgram.js";
+import { askInstalled } from "../startProgram.js";
 import { told } from "../texts.js";
 import { ConfigError, type ConfigFormat } from "./configFile.js";
 import { memberOf } from "./json.js";
@@ -169,7 +169,7 @@ const COMMAND_MS = 60_000;
 /** Runs a CLI in the home folder, where it finds no settings of a project. */
 export function runCli(path: string, args: string[], { home, env }: CliPlace): Promise<void> {
   return new Promise((done, fail) => {
-    askProgram(path, args, { cwd: home, env: { ...env, HOME: home }, timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    askInstalled(path, args, { cwd: home, env: { ...env, HOME: home }, timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return done();
       const words = scrubSecrets((stderr.trim() || stdout.trim() || String(error.code ?? error.signal ?? "?")).slice(0, 300));
       fail(told(ConfigError, "The command of the CLI has failed: {reason}", { reason: words }));
@@ -235,6 +235,23 @@ export function readEntry(cli: Cli, name: string, entry: Plain): SeenServer {
   else if (url !== undefined && addressHasSecret(url)) { problem = said(); address = `${new URL(url).origin}/${HIDDEN}`; }
   return { ...(address !== undefined && { url: address }), ...(command && { command: command as string[] }), settings, secrets, more: isTable(entry) ? Object.keys(entry).filter((key) => !KNOWN.has(key)) : [], ...(problem && { problem }), ...(bare && { bare: true as const }) };
 }
+
+/** The words that an entry starts, as they stand there. For a comparison only, because one of them can be a secret. */
+export function startedBy(entry: Plain): string[] {
+  const command = own(entry, "command"), args = own(entry, "args");
+  return [...(Array.isArray(command) ? command : [command]), ...(Array.isArray(args) ? args : [])].filter((word): word is string => typeof word === "string");
+}
+
+/**
+ * Solum itself, into the settings of one program, by the command that its maker documents for that and in the scope for all projects:
+ * docs/research/local-agents.md. Neither has a secret in it, because the list of processes shows both.
+ */
+export const OWN_ENTRY = {
+  claude: { add: (name: string, command: string[]) => ["mcp", "add", "--scope", "user", name, "--", ...command], remove: (name: string) => ["mcp", "remove", "--scope", "user", name] },
+  codex: { add: (name: string, command: string[]) => ["mcp", "add", name, "--", ...command], remove: (name: string) => ["mcp", "remove", name] },
+} as const satisfies Partial<Record<CliId, object>>;
+export type OwnCli = keyof typeof OWN_ENTRY;
+export const OWN_CLIS = Object.keys(OWN_ENTRY) as OwnCli[];
 
 /** For a CLI that is changed through its own command. */
 export const commandLines = (name: string, value: Table | undefined, there: boolean): string[][] => [

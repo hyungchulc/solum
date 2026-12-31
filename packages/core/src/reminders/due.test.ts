@@ -151,3 +151,20 @@ describe("the plan", () => {
     expect([of([one({ due: "soon enough" })], "2026-03-04T10:00"), of([], "2026-03-04T10:00")]).toEqual([{ messages: [] }, { messages: [] }]);
   });
 });
+
+it("goes by the alarm that an event or a task has in its calendar, and tells it once all the same", () => {
+  const from = (title: string, alarms: string, more: Partial<CreateRecordInput>) => add(title, { provenance: "web", properties: { [more.startAt ? "calendarEvent" : "calendarTask"]: title, alarms }, ...more }), records = [
+    from("Flight", "45, 1440", { type: "event", startAt: at("2026-03-04T12:00").toISOString() }), from("Fair", "900", { type: "event", startAt: "2026-03-05" }), from("Rent", "-540", { dueAt: "2026-03-06" }),
+    from("Late", "10080", { dueAt: at("2026-03-20T12:00").toISOString() }), from("Odd", "at noon", { type: "event", startAt: at("2026-03-07T12:00").toISOString() }),
+  ];
+  // They came from a calendar of which Solum tells.
+  db.sqlite.exec("CREATE TABLE calendar_events (calendar_id TEXT, uid TEXT, record_id TEXT); CREATE TABLE calendar_tasks (list_id TEXT, uid TEXT, record_id TEXT)");
+  for (const { id, type } of records) db.sqlite.exec(`INSERT INTO calendar_${type}s VALUES ('c', 'u', '${id}')`);
+  due.setTells("c", true, new Date());
+  // One of Solum's own goes by the alarm that the user has chosen for it, and by the settings without one, or with a property of that name that is none.
+  add("Plain", { type: "event", startAt: at("2026-03-04T12:00").toISOString(), properties: { alarms: "loud" } });
+  add("Own", { type: "event", startAt: at("2026-03-04T12:00").toISOString(), properties: { alarms: "45" } });
+  expect([passes("2026-03-03T12:01"), passes("2026-03-04T11:14"), passes("2026-03-04T11:15")]).toEqual([[], [["ahead", "Fair"]], [["ahead", "Flight", "Own"]]]);
+  expect([passes("2026-03-04T11:50"), passes("2026-03-04T12:00"), passes("2026-03-05T09:00")]).toEqual([[["ahead", "Plain"]], [], []]);
+  expect([passes("2026-03-06T08:59"), passes("2026-03-06T09:00"), passes("2026-03-07T11:49"), passes("2026-03-07T11:50"), passes("2026-03-13T12:00")]).toEqual([[], [["now", "Rent"]], [], [["ahead", "Odd"]], [["ahead", "Late"]]]);
+});

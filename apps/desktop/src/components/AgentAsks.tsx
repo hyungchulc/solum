@@ -1,24 +1,36 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plug } from 'lucide-react'
-import type { AgentAsk, AgentAskList, UnclearAsk } from '../api'
+import type { AgentAsk, AgentAskList, ExpiredAsk, RecordField, UnclearAsk } from '../api'
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import { jobDescription, jobName } from '../i18n/jobLabels'
 import { useApi } from '../workspace'
 import { comingUp } from '../../../../packages/core/src/calendar/repeat'
 import { ChangeReceipt } from './ChangeReceipt'
 import { DirectiveWarning } from './DirectiveWarning'
+import { fields } from './RecordHistory'
 import { repeatText, zoneHere } from './Repeats'
-import { errorMessage, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
+import { errorMessage, longDate, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
 
-const TITLES = { record: 'Add a record', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
+const TITLES = { record: 'Add a record', event: 'Change an event', task: 'Change a task', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
+/** Where a change of an event goes, before the yes to it. */
+const REACH = { one: 'It goes to the calendar “{calendar}” too, for this one time only.', following: 'It goes to the calendar “{calendar}” too, for this one and all that follow.', all: 'It goes to the calendar “{calendar}” too, for all times of this event.' } as const satisfies Record<string, MessageKey>
 /** The way in is what Solum knows. The name is only what comes with it. */
 export const AGENT_WAYS = { mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp' } as const satisfies Record<AgentAsk['way'], MessageKey>
-export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string) => `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
+export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string, known?: boolean) => known && name ? t('“{name}”, an agent on this computer that you have let in.', { name }) : `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
 const SETTINGS: Record<string, MessageKey> = {
   'appearance.theme': 'Theme', 'appearance.accent': 'Accent color', 'appearance.density': 'Interface density', 'appearance.textSize': 'Text size', 'appearance.sidebarDefaultOpen': 'Open sidebar by default',
   'appearance.inspectorDefaultOpen': 'Open inspector by default', 'appearance.reducedMotion': 'Reduce motion', 'appearance.highContrast': 'Increase contrast',
 }
 const LOOK_MS = 10_000
+
+/** What nobody answered in time, as far as that is still known: what it was about, without its content. */
+function About({ change }: { change: ExpiredAsk['change'] }) {
+  const { t } = useI18n()
+  return <p className="break-words">{change.kind === 'record' ? `${t(recordTypes[change.type])}: ${change.title}`
+    : change.kind === 'job' ? `${t('Job')}: ${jobName(change.job.id, change.job.type, change.job.name, t)}`
+      : change.kind === 'settings' ? change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')
+        : change.title ?? t('It is not there any more.')}</p>
+}
 
 function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
   const { t, locale } = useI18n()
@@ -33,6 +45,22 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
     const { id, type, name, description } = change.job
     return <dl className="space-y-2">{line(t('Job'), jobName(id, type, name, t))}{description && line(t('What it does'), jobDescription(id, type, description, t))}</dl>
   }
+  if (change.kind === 'event') {
+    const { event: { title, startAt, calendar }, sends, scope, changes } = change, shown = (field: RecordField, value: string | null) => value === null ? t('Empty') : field === 'startAt' || field === 'endAt' ? longDate(value, locale) : value
+    return <><p className="break-words"><strong>{title}</strong>{startAt && ` · ${longDate(startAt, locale)}`}</p>
+      <dl className="space-y-2">{changes.map(({ field, from, to }) => line(t(field === 'location' ? 'Place' : fields[field]), t('{from} becomes {to}', { from: shown(field === 'location' ? 'title' : field, from), to: shown(field === 'location' ? 'title' : field, to) })))}</dl>
+      <p className="muted break-words">{calendar && sends ? t(scope ? REACH[scope] : 'It goes to the calendar “{calendar}” too.', { calendar }) : t('It stays in Solum.')}</p>
+      {flag && <DirectiveWarning text={changes.map(({ to }) => to ?? '').join('\n')}/>}</>
+  }
+  if (change.kind === 'task') {
+    const { task: { title, dueAt, list }, sends, scope, next, takesNext, changes } = change, shown = (field: 'dueAt' | 'status', value: string | null) => value === null ? t('Empty') : field === 'dueAt' ? longDate(value, locale) : t(statuses[value as keyof typeof statuses])
+    return <><p className="break-words"><strong>{title}</strong>{dueAt && ` · ${longDate(dueAt, locale)}`}</p>
+      <dl className="space-y-2">{changes.map(({ field, from, to }) => line(t(fields[field]), t('{from} becomes {to}', { from: shown(field, from), to: shown(field, to) })))}</dl>
+      {scope && <p className="muted">{t(scope === 'one' ? 'This task repeats. The new date counts only for this one.' : 'This task repeats. The new date counts for this one and all that follow.')}</p>}
+      {next && <p className="muted">{t('This task repeats. The next one is due on {date}.', { date: longDate(next, locale) })}</p>}
+      {takesNext && <p className="muted">{t('This task repeats. The next one is taken away again, unless somebody has changed it.')}</p>}
+      <p className="muted break-words">{list && sends ? t('It goes to the list “{list}” too.', { list }) : t('It stays in Solum.')}</p></>
+  }
   const { type, title, body, status = 'inbox', priority = 'medium', dueAt, repeat, tags } = change.record
   return <><dl className="space-y-2">
     {line(t('Type'), t(recordTypes[type]))}{line(t('Title'), title)}{body && line(t('Text'), body)}{line(t('Status'), t(statuses[status]))}{line(t('Priority'), t(priorities[priority]))}
@@ -40,10 +68,10 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
   </dl>{flag && <DirectiveWarning text={[title, body, ...tags ?? []].join('\n')}/>}</>
 }
 
-/** What agents over MCP want to change and may not yet, and jobs of theirs that were cut off. Nothing shows while there is none. */
+/** What agents over MCP want to change and may not yet, jobs of theirs that were cut off, and what nobody answered in time. Nothing shows while there is none. */
 export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>) {
   const api = useApi(), { t, locale } = useI18n(), { run, busy, error } = useAction()
-  const [{ asks, unclear, made = [] }, setFound] = useState<AgentAskList>({ asks: [], unclear: [] }), [problem, setProblem] = useState(''), [done, setDone] = useState(''), newest = useRef(0), status = useRef<HTMLParagraphElement>(null)
+  const [{ asks, unclear, expired = [], moreExpired = 0, made = [] }, setFound] = useState<AgentAskList>({ asks: [], unclear: [] }), [problem, setProblem] = useState(''), [done, setDone] = useState(''), newest = useRef(0), status = useRef<HTMLParagraphElement>(null)
   const look = useCallback(() => {
     const mine = ++newest.current
     return api.agentAsks().then(found => { if (mine === newest.current) { setFound(found); setProblem('') } }, failure => { if (mine === newest.current) setProblem(errorMessage(failure)) })
@@ -63,31 +91,31 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
     requestAnimationFrame(() => status.current?.focus())
     void refresh()
   })
-  const looked = ({ id }: UnclearAsk) => run(id, async () => {
+  const clear = ({ id }: UnclearAsk | ExpiredAsk, words: MessageKey) => run(id, async () => {
     const found = await api.clearAgentAsk(id).catch((failure: unknown) => { void look(); throw failure })
     newest.current++
-    setFound(found); setProblem(''); setDone(t('Solum no longer shows this. The agent can ask for it again.'))
+    setFound(found); setProblem(''); setDone(t(words))
     requestAnimationFrame(() => status.current?.focus())
   })
   // The app says itself when solumd is out of reach. Here it matters only for what is shown and may be over.
-  if (!asks.length && !unclear.length && !made.length && !done && !error) return null
+  if (!asks.length && !unclear.length && !expired.length && !made.length && !done && !error) return null
   return <section className="card space-y-4" aria-labelledby="agent-asks">
-    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length ? 'What agents have added' : 'Agents want to change something')}</h2>
+    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length && !expired.length && made.some(({ changed }) => changed) ? 'What agents have done' : made.length && !expired.length ? 'What agents have added' : 'Agents want to change something')}</h2>
     <p ref={status} role="status" tabIndex={-1} className={done ? '' : 'sr-only'}>{done}</p>
     {(error || problem) && <p role="alert">{error || problem}</p>}
     {!!unclear.length && <ul className="divide-y">{unclear.map(ask => <li key={ask.id} className="py-3 space-y-3">
       <h3>{t(TITLES.job)}</h3>
-      <p className="break-words">{agentWords(t, ask.way, ask.agent)}</p>
+      <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
       <p className="break-words">{t('Job')}: {jobName(ask.job.id, ask.job.type, ask.job.name, t)}</p>
       <p className="text-warning">{t('Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.')}</p>
-      <button type="button" className="btn" disabled={!!busy} aria-label={t('I have looked: {what}', { what: jobName(ask.job.id, ask.job.type, ask.job.name, t) })} onClick={() => void looked(ask)}>{t('I have looked')}</button>
+      <button type="button" className="btn" disabled={!!busy} aria-label={t('I have looked: {what}', { what: jobName(ask.job.id, ask.job.type, ask.job.name, t) })} onClick={() => void clear(ask, 'Solum no longer shows this. The agent can ask for it again.')}>{t('I have looked')}</button>
     </li>)}</ul>}
     {asks.length ? <p className="muted">{t('Nothing of this is done before your yes. A name is only what the agent calls itself, and Solum cannot check it.')}</p> : !unclear.length && <p>{t('No change waits for you now.')}</p>}
     <ul className="divide-y">{asks.map(ask => {
       const title = t(TITLES[ask.change.kind])
       return <li key={ask.id} className="py-3 space-y-3">
         <h3>{title}</h3>
-        <p className="break-words">{agentWords(t, ask.way, ask.agent)}</p>
+        <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
         <What ask={ask} flag={data.settings.privacy.flagSuspiciousDirectives}/>
         <p className="muted text-xs">{t('Asked {time}. It waits until {until}.', { time: formatMoment(locale, ask.at), until: formatMoment(locale, ask.until) })}</p>
         <div className="actions">
@@ -96,12 +124,24 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
         </div>
       </li>
     })}</ul>
-    {!!made.length && <div className="space-y-2">
-      <h3>{t('Added in the last day, after your yes')}</h3>
-      <ul className="divide-y">{made.map(one => <li key={one.receiptId} className="py-2 space-y-1">
-        <ChangeReceipt change={one} onUndone={refresh}/>
-        <p className="muted text-xs break-words">{agentWords(t, one.way, one.agent)} · {formatMoment(locale, one.at)}</p>
+    {!!expired.length && <div className="space-y-2">
+      <h3>{t('Not answered in time')}</h3>
+      <p className="muted">{t('Nothing of this was changed, and it can no longer be allowed. After a day it is gone from here.')}</p>
+      <ul className="divide-y">{expired.map(ask => <li key={ask.id} className="py-3 space-y-3">
+        <h4>{t(TITLES[ask.change.kind])}</h4>
+        <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
+        <About change={ask.change}/>
+        <p className="muted text-xs">{t('Asked {time}.', { time: formatMoment(locale, ask.at) })} {t(ask.told ? 'The agent knows that nobody answered.' : 'The agent hears that nobody answered when it calls again.')}</p>
+        <button type="button" className="btn" disabled={!!busy} aria-label={t('Let it ask again: {what}', { what: t(TITLES[ask.change.kind]) })} onClick={() => void clear(ask, 'This allows nothing yet. When the agent asks again, the question is here at once.')}>{t('Let it ask again')}</button>
       </li>)}</ul>
+      {!!moreExpired && <p className="muted">{t('Older ones that are not shown: {count}.', { count: moreExpired })}</p>}
     </div>}
+    {([[undefined, 'Added in the last day, after your yes'], [true, 'Changed in the last day, after your yes']] as const).map(([kind, heading]) => ({ kind, heading, list: made.filter(({ changed }) => changed === kind) })).map(({ kind, heading, list }) => !!list.length && <div key={String(kind)} className="space-y-2">
+      <h3>{t(heading)}</h3>
+      <ul className="divide-y">{list.map(one => <li key={one.receiptId} className="py-2 space-y-1">
+        <ChangeReceipt change={one} onUndone={refresh}/>
+        <p className="muted text-xs break-words">{agentWords(t, one.way, one.agent, one.known)} · {formatMoment(locale, one.at)}</p>
+      </li>)}</ul>
+    </div>)}
   </section>
 }

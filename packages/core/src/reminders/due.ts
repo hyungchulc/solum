@@ -1,3 +1,4 @@
+import { alarmsIn } from "../calendar/alarms.js";
 import { dueOfAt } from "../calendar/repeat.js";
 import { localZone } from "../db/repeats.js";
 import { toMillis, type OneDb } from "../db/oneDb.js";
@@ -31,8 +32,8 @@ const MINUTE = 60_000, DAY = 86_400_000, OWN = "solum";
 const LATE = 5 * MINUTE;
 /** So long a message stays behind the bell, as long as something in it is still open. */
 const LISTED = 7 * DAY;
-/** The longest time that somebody can be told ahead is a day, and the furthest zones are a day apart. */
-const AROUND = 3 * DAY;
+/** The longest time that somebody can be told ahead is a day, or four weeks for one with an alarm of its own, and the furthest zones are a day apart. */
+const AROUND = 3 * DAY, ALARMED = 30 * DAY;
 
 /** `ahead`: it begins or is due soon. `now`: its time or its day has come. `late`: it came while nobody could tell. */
 export type DueKind = "ahead" | "now" | "late";
@@ -42,6 +43,8 @@ export interface DueCandidate {
   /** When it is due or begins: a day, or a moment. */
   due: string;
   ends?: string;
+  /** The alarms that it has in its calendar or list, or that the user has given it here, in minutes before that date, the last one first. */
+  alarms?: number[];
   /** When the date, or whether it is open, was changed last. Whoever does that knows of it. */
   changedAt: number;
   /** Nothing from before this is told. */
@@ -52,10 +55,17 @@ export interface DueMessage { kind: DueKind; items: DueCandidate[] }
 
 const isDay = (value: string) => value.length === 10;
 
-/** The moments at which one could be told, the best one first. When that has passed before the date was made, its own time is left. */
-function momentsOf({ type, due }: DueCandidate, { dueDayHour, dueTaskLeadMin, dueEventLeadMin }: DueSettings, zone: string): number[] {
-  if (isDay(due)) return [Date.parse(dueOfAt(`${due}T${String(dueDayHour).padStart(2, "0")}:00`, zone))];
+/** When it begins or is due. A day begins at midnight. */
+const beginOf = (due: string, zone: string) => Date.parse(isDay(due) ? dueOfAt(`${due}T00:00`, zone) : due);
+/**
+ * The moments at which one could be told, the best one first. When that has passed before the date was made, its own time is left. An alarm of its own
+ * goes before the settings. It is told once all the same, so of several alarms it is the last one, which is when somebody has to go.
+ */
+function momentsOf({ type, due, alarms = [] }: DueCandidate, { dueDayHour, dueTaskLeadMin, dueEventLeadMin }: DueSettings, zone: string): number[] {
+  const own = alarms.map((before) => beginOf(due, zone) - before * MINUTE);
+  if (isDay(due)) return [...own, Date.parse(dueOfAt(`${due}T${String(dueDayHour).padStart(2, "0")}:00`, zone))];
   const at = Date.parse(due);
+  if (own.length) return [...own, at];
   return [at - (type === "event" ? dueEventLeadMin : dueTaskLeadMin) * MINUTE, at];
 }
 /** An event that is over is not told any more. A task waits. */
@@ -77,7 +87,7 @@ export function planDue(items: readonly DueCandidate[], settings: DueSettings, n
     // It was past already when somebody gave it this date, or when Solum began to tell.
     if (moment === undefined || Number.isNaN(moment) || isOver(item, now, zone)) continue;
     if (moment > now) { nextAt = Math.min(nextAt ?? moment, moment); continue; }
-    if (!isDay(item.due) && Date.parse(item.due) > now) { ahead.push(item); continue; }
+    if (beginOf(item.due, zone) > now) { ahead.push(item); continue; }
     come.push(item);
     late ||= now - moment > LATE;
   }
@@ -130,18 +140,19 @@ export class DueReminders {
   private waiting(now: Date): DueCandidate[] {
     const { sqlite } = this.db, sources = new Map((sqlite.prepare("SELECT id, since FROM due_sources").all() as Row[]).map(({ id, since }) => [id as string, Date.parse(since as string)]));
     const day = (at: number) => new Date(at).toISOString().slice(0, 10), from = Math.min(...sources.values(), now.getTime());
-    const rows = sqlite.prepare(`SELECT id, type, ${FIRST} AS due, end_at, created_at, provenance, json_extract(properties, '$.answer') AS answer,
+    const rows = sqlite.prepare(`SELECT id, type, ${FIRST} AS due, end_at, created_at, provenance, json_extract(properties, '$.answer') AS answer, json_extract(properties, '$.alarms') AS alarms,
         COALESCE(json_extract(properties, '$.calendarTask'), json_extract(properties, '$.calendarEvent')) AS outside,
         (SELECT MAX(at) FROM record_changes c WHERE c.record_id = r.id AND (c.action = 'restore' OR json_type(c.before, CASE r.type WHEN 'task' THEN '$.due_at' ELSE '$.start_at' END) IS NOT NULL OR json_type(c.before, '$.status') IS NOT NULL)) AS changed_at
-      FROM records r WHERE type IN ('task', 'event') AND ${OPEN} AND substr(${FIRST}, 1, 10) BETWEEN ? AND ? AND json_extract(properties, '$.demo') IS NULL
-        AND NOT EXISTS (SELECT 1 FROM due_told t WHERE t.record_id = r.id AND t.due = ${FIRST})`).all(day(from - AROUND), day(now.getTime() + AROUND)) as Row[];
+      FROM records r WHERE type IN ('task', 'event') AND ${OPEN} AND substr(${FIRST}, 1, 10) BETWEEN ?1 AND CASE WHEN json_extract(properties, '$.alarms') IS NULL THEN ?2 ELSE ?3 END AND json_extract(properties, '$.demo') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM due_told t WHERE t.record_id = r.id AND t.due = ${FIRST})`).all(day(from - AROUND), day(now.getTime() + AROUND), day(now.getTime() + ALARMED)) as Row[];
     const placeOf = this.places();
     return rows.flatMap((row): DueCandidate[] => {
       const id = row.id as string, places = placeOf(row.type as DueCandidate["type"], id);
       // One from a calendar that is not connected any more is left to that calendar.
       const since = places.length ? places.flatMap((place) => sources.get(place) ?? []) : row.provenance === "web" && row.outside !== null ? [] : [sources.get(OWN)!];
       if (!since.length || row.answer === "declined" || Number.isNaN(toMillis(row.due as string))) return [];
-      return [{ id, type: row.type as DueCandidate["type"], due: row.due as string, ...(row.end_at && { ends: row.end_at as string }), changedAt: Math.max(Date.parse(row.created_at as string), row.changed_at ? Date.parse(row.changed_at as string) : 0), since: Math.min(...since) }];
+      const alarms = alarmsIn(row.alarms);
+      return [{ id, type: row.type as DueCandidate["type"], ...(alarms.length && { alarms }), due: row.due as string, ...(row.end_at && { ends: row.end_at as string }), changedAt: Math.max(Date.parse(row.created_at as string), row.changed_at ? Date.parse(row.changed_at as string) : 0), since: Math.min(...since) }];
     });
   }
 

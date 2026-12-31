@@ -8,7 +8,7 @@ const sameTurn=(a:ConversationTurn|undefined,b:ConversationTurn|undefined)=>a===
 /** A compact overlay is not a new conversation. Remember the first observed
  * persisted boundary, display at most the latest appended exchange, and never
  * filter or mutate the canonical snapshot supplied to the composer. */
-export function useOverlayExchange(workspaceKey:string,snapshot:HomeSnapshot|undefined):ConversationTurn|undefined {
+export function useOverlayExchange(workspaceKey:string,snapshot:HomeSnapshot|undefined):HomeSnapshot["turns"][number]|undefined {
   const observed=useRef<Observation|undefined>(undefined)
   const [shown,setShown]=useState<Observation|undefined>()
   useLayoutEffect(()=>{

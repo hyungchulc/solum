@@ -1,5 +1,5 @@
 import {
-  AgentInbox, assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, LAST_READ_NOTE, Outages, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
+  AgentInbox, assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, isLocalAgentId, LAST_READ_NOTE, LocalAgents, Outages, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type AgentWay, type ProtectedActionType,
 } from "@solum/core";
 import { AgentAnswer, callerName, changeFor, type AgentCaller } from "./agentChanges.js";
@@ -12,7 +12,7 @@ import {
 import type { McpOut } from "./mcpListen.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
-  asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optRepeat, optString, optStrings, PRIORITIES,
+  asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optRepeat, optString, optStrings, PRIORITIES,
   RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 
@@ -110,24 +110,29 @@ function assertStandard(ctx: SolumContext, action: ProtectedActionType, actor: s
 const AGENT = text("Your name as an agent, always the same, if your program does not tell it when it connects. The user sees it with what you ask for");
 const MAX_RECORDS = 20, MAX_LINES = 500, MAX_CALLS = 100;
 
-/** The agent name of a request: clientInfo in `_meta` (2026-07-28) or the clientInfo of its stdio connection. */
-function requestAgentName(params: Input, caller: AgentCaller): string | undefined {
+/** An agent on this computer that the user has let in is known by its key, whatever it calls itself. Otherwise the name of a request: clientInfo in `_meta` (2026-07-28) or the clientInfo of its stdio connection. */
+function requestAgentName({ localAgent }: Pick<SolumContext, "localAgent">, params: Input, caller: AgentCaller): string | undefined {
+  if (localAgent) return localAgent().name;
   const raw = params._meta;
   const meta = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Input : undefined;
   return callerName(meta?.[CLIENT_INFO_KEY]) ?? caller.name;
 }
 
 /** For a tool call: the client name above, or the `agent` argument of a tool that takes one. */
-function toolAgentName(params: Input, caller: AgentCaller, tool: string, args: Input): string | undefined {
-  return requestAgentName(params, caller) ?? (Object.hasOwn(TOOLS[tool]!.properties, "agent") ? callerName({ name: args.agent }) : undefined);
+function toolAgentName(ctx: SolumContext, params: Input, caller: AgentCaller, tool: string, args: Input): string | undefined {
+  return requestAgentName(ctx, params, caller) ?? (Object.hasOwn(TOOLS[tool]!.properties, "agent") ? callerName({ name: args.agent }) : undefined);
 }
 
 /**
  * The Memory Forest read gate for one MCP request (#524). The agent is what the request calls itself; with no name,
  * or with no active grant for that agent, it is refused (and the user is asked once for a new agent). Fail-closed.
  */
-export function forestGate(ctx: Pick<SolumContext, "db">, actor: AgentWay, caller: AgentCaller, tool: string): ForestGate {
-  const agent = forestAgentFrom(caller.name);
+export function forestGate(ctx: Pick<SolumContext, "db" | "localAgent">, actor: AgentWay, caller: AgentCaller, tool: string): ForestGate {
+  const known = ctx.localAgent?.(), agent = known ? { id: known.id, name: known.name } : forestAgentFrom(caller.name);
+  if (agent && !known && isLocalAgentId(agent.id.toLowerCase()) && new LocalAgents(ctx.db).get(agent.id.toLowerCase())) {
+    auditForestRead(ctx, actor, agent.id, tool, false, "no key");
+    throw new RpcError(EXECUTION_DENIED, "This name belongs to an agent that Solum knows by its key. Use another name.");
+  }
   // The id of an inbox agent stands for its token, which a name over MCP is not.
   if (agent && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(agent.id) && new AgentInbox(ctx.db).agent(agent.id.toLowerCase())) {
     auditForestRead(ctx, actor, agent.id, tool, false, "no inbox token");
@@ -162,6 +167,9 @@ export function forestDeny(ctx: Pick<SolumContext, "db">, actor: AgentWay, gate:
 /** The inbox says the same of its two. */
 export const MEMORY_SEARCH_TEXT = "Search the active memory system. With access to some of its pages, only those are searched, and an answer without hits is about those alone. A memory that cannot be searched that way refuses and says so.";
 export const MEMORY_TIMELINE_TEXT = "List dated memory entries in the order of time. With a limit, the newest ones of what you may read, and a note when there are older ones.";
+
+/** A day as it is, and anything else as a moment. */
+const optMoment = (args: Input, key: string) => { const value = optDate(args, key)?.trim(); return value && (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : new Date(value).toISOString()); };
 
 const TOOLS: Record<string, Tool> = {
   memory_search: {
@@ -240,7 +248,7 @@ const TOOLS: Record<string, Tool> = {
         mode,
         baseRevision: (await ctx.memoryHub.status()).currentRevision,
         authorModel: optString(args, "authorModel") || "unknown",
-        agent: optLabel(args, "agent"),
+        agent: ctx.localAgent?.().name ?? optLabel(args, "agent"),
         session: optLabel(args, "session"),
         provenance: MCP_PROVENANCE,
         evidenceRefs: optStrings(args, "evidenceRefs") ?? [],
@@ -269,7 +277,7 @@ const TOOLS: Record<string, Tool> = {
   },
   memory_rollback: {
     writes: true,
-    description: "Undo a memory revision. Requires the user's own action in Solum, so agent calls are denied and audited.",
+    description: "Undo a memory revision. Only the user does this, in the app under Memory, Earlier versions, so agent calls are denied and audited.",
     properties: { revisionId: text("Revision id") },
     required: ["revisionId"],
     run: async (args, ctx, actor) => {
@@ -422,6 +430,45 @@ const TOOLS: Record<string, Tool> = {
       runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own" && jobType !== "app_plugin").slice(0, 20),
     }),
   },
+  db_change_event: {
+    writes: true,
+    description: "Move or change an event in One DB. It waits for the user's yes in Solum, who sees what it is now and what it would be. Where the user lets Solum write to the calendar of the event, the change goes there too. An event with guests cannot be changed like this.",
+    properties: {
+      id: text("Record id of the event, such as from db_query"),
+      title: text("New title"),
+      startAt: text("New start: a date (YYYY-MM-DD) for whole days, or an ISO date and time with its zone. Without endAt it takes as long as before"),
+      endAt: text("New end, in the same form as the start. For whole days, the last day. Empty for none"),
+      location: text("New place. Empty for none"),
+      body: text("New notes, in place of the old ones. Empty for none"),
+      scope: { ...oneOf(["one", "following", "all"]), description: "For an event that repeats in a calendar that Solum writes to: only this one, this one and all that follow, or all of them" },
+      agent: AGENT,
+    },
+    required: ["id"],
+    run: async (args, ctx, actor, caller) => {
+      const id = reqString(args, "id"), when = (key: string) => optMoment(args, key), emptied = (key: string) => (args[key] === "" ? null : optString(args, key)), scope = optEnum(args, "scope", ["one", "following", "all"] as const);
+      assertStandard(ctx, "change_record", actor, id, "db_change_event");
+      if (args.title !== undefined && !optString(args, "title")?.trim()) throw new InputError("title must not be empty.");
+      return changeFor(ctx, "db_change_event", { id, title: optString(args, "title"), startAt: when("startAt"), endAt: args.endAt === "" ? null : when("endAt"), location: emptied("location"), body: emptied("body"), scope }, actor, caller.name ?? optLabel(args, "agent"));
+    },
+  },
+  db_change_task: {
+    writes: true,
+    description: "Move a task in One DB to another due date, finish it, or open it again. It waits for the user's yes in Solum, who sees what it is now and what it would be. A task that repeats goes on with the next one when it is finished. Where the user lets Solum write to the list of the task, the change goes there too.",
+    properties: {
+      id: text("Record id of the task, such as from db_query"),
+      dueAt: text("New due date: a date (YYYY-MM-DD), or an ISO date and time with its zone. Empty for none"),
+      done: { type: "boolean", description: "true to finish it, false to open it again" },
+      scope: { ...oneOf(["one", "series"]), description: "For a new date of a task that repeats: only this one, or this one and all that follow" },
+      agent: AGENT,
+    },
+    required: ["id"],
+    run: async (args, ctx, actor, caller) => {
+      const id = reqString(args, "id"), done = optBoolean(args, "done"), dueAt = args.dueAt === "" ? null : optMoment(args, "dueAt");
+      assertStandard(ctx, "change_record", actor, id, "db_change_task");
+      if (done === undefined && dueAt === undefined) throw new InputError("Give dueAt, done, or both.");
+      return changeFor(ctx, "db_change_task", { id, dueAt, done, scope: optEnum(args, "scope", ["one", "series"] as const) }, actor, caller.name ?? optLabel(args, "agent"));
+    },
+  },
   scheduler_run: {
     writes: true,
     description: "Run a Solum-owned job now. It waits for the user's yes in Solum.",
@@ -487,7 +534,7 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
       if (TOOLS[name]!.writes && isIncognito(ctx.db)) throw new Resting(EXECUTION_DENIED, "Solum takes no changes from agents at the moment. Try again later.");
       // Cancelled while it waited, so it does not begin. What has begun to change something is finished.
       signal?.throwIfAborted();
-      const called = toolAgentName(params, caller, name, args);
+      const called = toolAgentName(ctx, params, caller, name, args);
       const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`, { ...(called !== undefined && { name: called }) }, signal).catch((error: unknown) => {
       // It got past the switches, and may have done a part of it.
       if (!(error instanceof RpcError || error instanceof InputError || error instanceof AgentAnswer)) note(ctx, "used", "tools/call", name, transport);
@@ -511,8 +558,9 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
   }
 }
 
-/** Read for every request, because the user can switch agents off while one is connected. */
-export function assertSwitchedOn({ db }: Pick<SolumContext, "db">, transport: McpTransport) {
+/** Read for every request and after each wait, because the user can switch agents off, or take this one back, while one is connected. */
+export function assertSwitchedOn({ db, localAgent }: Pick<SolumContext, "db" | "localAgent">, transport: McpTransport) {
+  localAgent?.();
   const { mcpServerEnabled, mcpHttpEnabled } = getSettings(db).connections;
   if (!mcpServerEnabled) throw new RpcError(EXECUTION_DENIED, "The user has switched off access for agents in Solum's settings.");
   if (transport === "http" && !mcpHttpEnabled) {
@@ -672,7 +720,7 @@ async function dispatch(method: string, params: Input, ctx: SolumContext, transp
 
 async function answerTo(method: string, params: Input, ctx: SolumContext, transport: McpTransport, { id, modern }: RpcAsk, out?: McpOut, caller: AgentCaller = {}) {
   assertSwitchedOn(ctx, transport);
-  if (method === "subscriptions/listen" && modern && out) return ctx.mcpListeners.listen(params, id, transport, out, requestAgentName(params, caller));
+  if (method === "subscriptions/listen" && modern && out) return ctx.mcpListeners.listen(params, id, transport, out, requestAgentName(ctx, params, caller));
   switch (method) {
     case "server/discover":
       return discover();
@@ -691,13 +739,13 @@ async function answerTo(method: string, params: Input, ctx: SolumContext, transp
       // Before 2026-07-28, a lost connection was no wish to cancel.
       return callTool(params, ctx, transport, caller, modern || transport === "stdio" ? out?.signal : undefined);
     case "resources/list":
-      return listMemoryResources(ctx, transport, params.cursor, requestAgentName(params, caller));
+      return listMemoryResources(ctx, transport, params.cursor, requestAgentName(ctx, params, caller));
     case "resources/templates/list":
       return {
         resourceTemplates: [{ uriTemplate: `${MEMORY_RESOURCE}{instance}/{+path}`, name: "Memory page", description: "A page of Solum's memory, read-only. `instance` and the path come from resources/list.", mimeType: "text/markdown" }],
       };
     case "resources/read":
-      return readMemoryResource(ctx, transport, params.uri, requestAgentName(params, caller));
+      return readMemoryResource(ctx, transport, params.uri, requestAgentName(ctx, params, caller));
     case "prompts/list":
       return { prompts: Object.entries(PROMPTS).map(([name, { description, arguments: args }]) => ({ name, description, arguments: args })) };
     case "prompts/get":

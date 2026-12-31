@@ -2,8 +2,8 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, lookAtRights, noteQuit, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startScheduler } from "@solum/core";
-import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
+import { getSettings, isIncognito, KeepAwake, lookAtRights, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { keepErrors } from "./errorLog.js";
@@ -11,6 +11,7 @@ import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLau
 import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
+import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
@@ -43,6 +44,7 @@ let stopCalendars = async () => {};
 let stopModelLooks = async () => {};
 let stopSync = async () => {};
 let stopDiskSpace = () => {};
+let stopLimitWatch = async () => {};
 let stopAiInstaller = async () => {};
 let stopping = false;
 let ready = false;
@@ -76,19 +78,22 @@ function shutdown() {
   stopDiskSpace();
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
+  ctx?.keepAwake?.stop();
   const installerStopped = stopAiInstaller();
+  // First, because the others wait for what they are at, and that can be a question of the keychain that nobody answers.
+  const passwordsStopped = ctx && !ctx.recoveryOnly ? passwordGate(ctx.db.workspaceDir).stop() : Promise.resolve();
   const googleStopped=ctx&&!ctx.recoveryOnly?closeGoogleConnections(ctx.db):Promise.resolve();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
   deadline.unref();
   server.close(async () => {
     try {
-      await Promise.all([stopped, installerStopped, googleStopped]);
+      await Promise.all([stopped, installerStopped, googleStopped, passwordsStopped]);
       // A request that has ended since then can have asked for a new token, and the old one is used up.
       await ctx?.mcpServers.close();
       ctx?.db.close();
@@ -110,7 +115,7 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
-  managed = await readManagedLaunch(appGone);
+  managed = await readManagedLaunch(appGone, shutdown);
   const progress = managed && managedProgress(managed.digest);
   const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
   delete process.env.SOLUM_CANCEL_RESTORE;
@@ -179,9 +184,13 @@ try {
         void live.followSettings().then(()=>live.historyWork.recall()).catch((error:Error)=>console.error(error.message));
         stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopCalendars=startCalendars(live.calendars);
+        stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
+        live.keepAwake=new KeepAwake(()=>getSettings(live.db).general.awakeForTasks&&live.taskLifecycle?.works()===true).start();
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
-        // Device sync remains disabled in the grouped product; no background timer is installed.
+        resumeHome(live);
+        // It does something only in a workspace whose user has said yes to a folder. While this build does not offer sync, there is no timer.
+        if(DEVICE_SYNC)stopSync=startSync(live.sync);
         // The inbox opens again only as the user has opened it by a press, and with it the address of Tailscale Funnel that they said yes to.
         // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.
         const inboxStarted=live.inboxServer.start().catch((error:Error)=>console.error(error));

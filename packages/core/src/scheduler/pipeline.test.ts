@@ -13,6 +13,7 @@ import { changesBetween, ForestUndo, snapshot } from "../memory/forestCopy.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
+import { likeHome, searchFor } from "../models/likeHome.testProgram.js";
 import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
@@ -37,6 +38,7 @@ async function open() {
   hub = new MemoryHub(workspace);
   await engine.init();
   await hub.init();
+  engine.askLikeHome = likeHome(db, hub);
 }
 
 beforeEach(async () => {
@@ -45,6 +47,7 @@ beforeEach(async () => {
   mkdirSync(bin);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   await open();
+  await searchFor(db, hub, "01-xltm/index.md", "enduring workspace principles");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -206,11 +209,13 @@ describe("a run", () => {
 
   it("ends at a failure or goes on, as the step says, and is one notice for each cause", async () => {
     const failed = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "job_failed").map(({ id }) => id);
-    save([step("old_trash"), step("backup"), step("retrieval_eval")]);
+    save([step("old_trash"), step("backup"), step("old_captures"), step("retrieval_eval")]);
     const stopped = await run();
-    expect(stopped).toMatchObject({ status: "error", summary: "Choose a folder for backups first." });
+    expect(stopped).toMatchObject({ status: "error", summary: expect.stringMatching(/^Choose a folder for backups first\.\nTop 1 /) });
     expect(engine.runDetail(NIGHTLY, stopped.id)!.steps).toMatchObject([
       { state: "skipped" }, { state: "error", problem: { key: "Choose a folder for backups first." } }, { state: "not_run", summary: "Not run, because a step before it failed." },
+      // It works on something else, so it is nobody's fault.
+      { kind: "retrieval_eval", state: "ok" },
     ]);
     expect(await failed()).toEqual([`run:${stopped.id}`]);
     save([step("backup", { onFailure: "continue" }), mine({ name: "Words" }), step("retrieval_eval")]);
@@ -232,7 +237,7 @@ describe("a run", () => {
     const running = run();
     await vi.waitFor(() => expect(asked()).toHaveLength(1));
     const { running: now, steps: [first] } = view();
-    expect(now!.steps.map(({ state }) => state)).toEqual(["running", "waiting"]);
+    expect(now!.steps.map(({ state }) => state)).toEqual(["running", "skipped"]);
     save([step("retrieval_eval"), mine({ prompt: "Something else." }, { id: first!.id, enabled: false })]);
     await expect(run()).rejects.toThrow("already running");
     rmSync(join(bin, "hold"));
@@ -262,29 +267,29 @@ describe("a run", () => {
   it("can be stopped in the middle, says what was done, and is no failure then", async () => {
     installClaude(); writeFileSync(join(bin, "hold"), "");
     expect(() => engine.stopRun(NIGHTLY)).toThrow(/^Job is not running/);
-    save([step("retrieval_eval"), mine(), step("answer_eval")]);
+    save([step("retrieval_eval"), mine(), mine(), mine()]);
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await vi.waitFor(() => expect(asked()).toHaveLength(2));
     const other = new OneDb({ workspaceDir: workspace });
     try { expect(() => new SchedulerEngine(other).stopRun(NIGHTLY)).toThrow(/^Job is run by another program/); } finally { other.close(); }
     engine.stopRun(NIGHTLY);
     const ran = await running;
-    expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["prompt", "stopped"], ["answer_eval", "not_run"]]);
-    expect(ran).toMatchObject({ status: "stopped", summary: expect.stringMatching(/^You stopped this run\.\nFinished steps: 1 of 3\.\nTop 1 /) });
+    expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["prompt", "stopped"], ["prompt", "stopped"], ["prompt", "not_run"]]);
+    expect(ran).toMatchObject({ status: "stopped", summary: expect.stringMatching(/^You stopped this run\.\nFinished steps: 1 of 4\.\nTop 1 /) });
     expect((await engine.getJob(NIGHTLY))!.lastStatus).toBe("stopped");
     expect((await new Notices(db, hub).list()).notices).toEqual([]);
-    expect(new SentLog(db).list().entries).toMatchObject([{ usedFor: "scheduled_prompt", status: "stopped" }]);
+    expect(new SentLog(db).list().entries).toMatchObject([{ usedFor: "scheduled_prompt", status: "stopped" }, { usedFor: "scheduled_prompt", status: "stopped" }]);
   });
 
   it("begins nothing more when Solum ends", async () => {
     installClaude(); writeFileSync(join(bin, "hold"), "");
-    save([mine(), step("retrieval_eval")]);
+    save([mine(), mine(), mine()]);
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await vi.waitFor(() => expect(asked()).toHaveLength(2));
     engine.halt();
     const ran = await running;
-    expect(ran).toMatchObject({ status: "error", summary: "Solum was stopped in the middle of this run.\nFinished steps: 0 of 2." });
-    expect(states(ran.id)).toEqual([["prompt", "interrupted"], ["retrieval_eval", "not_run"]]);
+    expect(ran).toMatchObject({ status: "error", summary: "Solum was stopped in the middle of this run.\nFinished steps: 0 of 3." });
+    expect(states(ran.id)).toEqual([["prompt", "interrupted"], ["prompt", "interrupted"], ["prompt", "not_run"]]);
   });
 
   it("that nobody lived to end is told by what is known, once, and not while somebody works on it", async () => {
@@ -304,12 +309,15 @@ describe("a run", () => {
     expect((await run()).status).toBe("ok");
   });
 
-  it("proposes nothing in a memory that was switched to meanwhile", async () => {
-    save([step("collect_notes"), step("retrieval_eval"), step("propose_highlights")]);
-    const search = hub.search.bind(hub);
-    vi.spyOn(hub, "search").mockImplementation(async (...args) => { await hub.switchSystem("llm-wiki"); return search(...args); });
+  it("proposes nothing from the notes of one memory in another one that was switched to meanwhile", async () => {
+    await note("- Only in the first memory");
+    save([step("collect_notes"), step("leave_out_repeats"), step("propose_highlights")]);
+    const status = hub.status.bind(hub);
+    let looks = 0;
+    // Right before the notes are used. By itself it reads those of the memory in use then, once, and asks nobody.
+    vi.spyOn(hub, "status").mockImplementation(async () => { if (++looks === 5) await hub.switchSystem("llm-wiki"); return status(); });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "error", summary: expect.stringContaining("nothing was proposed there") });
+    expect(ran).toMatchObject({ status: "ok", summary: expect.stringMatching(/No daily notes to compact\.\nThe memory had changed since the notes were read, so they were read again\.$/) });
     expect([await hub.listProposals(), await hub.getAdapter("memory-forest").listProposals()]).toEqual([[], []]);
   });
 

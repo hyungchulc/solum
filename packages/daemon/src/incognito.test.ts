@@ -151,7 +151,7 @@ describe("an incognito session", () => {
     await ok("GET", "/api/bootstrap"); await ok("GET", "/api/notices"); await ok("GET", "/api/usage"); await ok("GET", "/api/sent"); await ok("GET", `/api/conversations?q=${SECRET}`);
     expect((await ok("GET", `/api/conversations?q=${SECRET}`)).conversations).toEqual([]);
     // What the app looks at all the time, or when a page is opened.
-    for (const route of ["activity", "permissions", "permissions/log", "skills", "extensions", "export/plan", "export", "removal", "onboarding", "inbox", "backups", "recording"]) await ok("GET", `/api/${route}`);
+    for (const route of ["activity", "permissions", "permissions/log", "skills", "extensions", "export/plan", "export", "removal", "onboarding", "inbox", "backups", "recording", "tray-status"]) await ok("GET", `/api/${route}`);
     expect(JSON.stringify(await ok("GET", "/api/activity"))).not.toContain(SECRET);
     await agentReads("memory_search", { query: SECRET }); await agentReads("usage_status");
     // What Solum takes in by itself, or from somebody else.
@@ -219,7 +219,7 @@ describe("an incognito session", () => {
     for (const row of changed.sent_requests!.added.map((item) => JSON.parse(item))) {
       expect(row).toEqual({
         id: expect.any(String), at: expect.any(String), used_for: "incognito", name: "claude", place: '{"at":"provider","name":"Claude"}', task: null, reason: null, parts: "[]", characters: 0, web: 0,
-        searched: null, status: expect.stringMatching(/^(ok|error)$/), usage_id: expect.any(String), text: null,
+        searched: null, status: expect.stringMatching(/^(ok|error)$/), usage_id: expect.any(String), text: null, effort: null, allowed: null,
       });
     }
     // An agent is not told of them either.
@@ -254,7 +254,10 @@ describe("an incognito session", () => {
     installClaude();
     await enter({ reads: false });
     const { conversation } = (await chat("Hi")).data;
+    // The menu bar reads the same row, so it says so too, before and after.
+    expect(await ok("GET", "/api/tray-status")).toMatchObject({ incognito: true });
     await shut(); await open();
+    expect(await ok("GET", "/api/tray-status")).toMatchObject({ incognito: true });
     const { incognito } = await ok("GET", "/api/incognito");
     expect(incognito).toMatchObject({ session: { reads: false, restarted: true }, chats: [] });
     // The window from before does not make a saved chat of it.
@@ -262,6 +265,7 @@ describe("an incognito session", () => {
     expect([gone.status, gone.data.text.key]).toEqual([409, "This incognito chat is over, so nothing was sent."]);
     expect((await call("POST", "/api/recording", { title: "x" })).status).toBe(409);
     expect((await leave()).discarded).toEqual({ chats: 0, turns: 0, files: 0, unanswered: 0 });
+    expect(await ok("GET", "/api/tray-status")).toMatchObject({ incognito: false });
   });
 
   it("is still on when a damaged database was replaced, by a backup from before it or by an empty one", async () => {

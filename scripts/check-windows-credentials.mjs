@@ -16,8 +16,8 @@ const { CREDENTIAL_TARGET_PREFIX, credentialManagerAvailable, findPowerShell, MA
 
 const workspace = mkdtempSync(join(tmpdir(), "solum-credential-check-")), folder = "credentials", index = join(workspace, ".solum-keyring", folder);
 const vault = new WindowsCredentialVault(workspace, folder);
-const step = (name, work) => {
-  const from = performance.now(), result = work();
+const step = async (name, work) => {
+  const from = performance.now(), result = await work();
   console.log(`${String(Math.round(performance.now() - from)).padStart(6)} ms  ${name}`);
   return result;
 };
@@ -31,7 +31,7 @@ const sealed = () => readdirSync(index).filter((name) => name.endsWith(".sealed"
 const SHORT = "made-up: pässwörd 비밀 🔑\nline two", FULL = "x".repeat(MAX_BLOB - 3), LONG = "y".repeat(6000);
 const NAMES = ["short", "full", "long", "legacy"], before = listed();
 
-if (!step("ask whether it is there", () => credentialManagerAvailable())) {
+if (!(await step("ask whether it is there", () => credentialManagerAvailable()))) {
   // Without this nobody would know why: Solum itself only says that there is none.
   const tool = findPowerShell(), said = tool && spawnSync(tool, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8" });
   console.error("Windows PowerShell:", tool ?? "not found", said ? `${said.stdout} ${said.stderr}` : "");
@@ -39,38 +39,38 @@ if (!step("ask whether it is there", () => credentialManagerAvailable())) {
   throw new Error("The Credential Manager cannot be reached.");
 }
 try {
-  assert.equal(step("read one that is not there", () => vault.get("short")), undefined);
-  step("save", () => vault.set("short", SHORT));
-  assert.equal(step("read", () => vault.get("short")), SHORT);
+  assert.equal(await step("read one that is not there", () => vault.get("short")), undefined);
+  await step("save", () => vault.set("short", SHORT));
+  assert.equal(await step("read", () => vault.get("short")), SHORT);
   assert.equal(listed().length, before.length + 1, "Windows lists the new item");
-  step("change", () => vault.set("short", SHORT + "!"));
-  assert.equal(step("read it changed", () => vault.get("short")), SHORT + "!");
+  await step("change", () => vault.set("short", SHORT + "!"));
+  assert.equal(await step("read it changed", () => vault.get("short")), SHORT + "!");
   assert.equal(listed().length, before.length + 1, "a change makes no second item");
 
-  step(`save one of ${MAX_BLOB} bytes`, () => vault.set("full", FULL));
-  assert.equal(step("read it", () => vault.get("full")), FULL);
+  await step(`save one of ${MAX_BLOB} bytes`, () => vault.set("full", FULL));
+  assert.equal(await step("read it", () => vault.get("full")), FULL);
   assert.deepEqual(sealed(), [], "it fits, so no file is needed");
-  step("save one of 6000 bytes", () => vault.set("long", LONG));
-  assert.equal(step("read it", () => vault.get("long")), LONG);
+  await step("save one of 6000 bytes", () => vault.set("long", LONG));
+  assert.equal(await step("read it", () => vault.get("long")), LONG);
   assert.equal(sealed().length, 1);
-  step("change it", () => vault.set("long", LONG + "z"));
-  assert.equal(step("read it changed", () => vault.get("long")), LONG + "z");
+  await step("change it", () => vault.set("long", LONG + "z"));
+  assert.equal(await step("read it changed", () => vault.get("long")), LONG + "z");
   assert.equal(sealed().length, 1, "the file from before is gone");
   for (const name of readdirSync(index)) assert.ok(!readFileSync(join(index, name), "latin1").includes("yyyy"), `${name} has nothing of the password`);
 
   // One that was saved as a file before moves on the first read.
   const passwords = new Credentials(workspace, folder, vault), file = join(workspace, folder, "legacy");
   mkdirSync(join(workspace, folder)); writeFileSync(file, "from a file");
-  assert.equal(step("move one from a file", () => passwords.get("legacy")), "from a file");
+  assert.equal(await step("move one from a file", () => passwords.get("legacy")), "from a file");
   assert.equal(existsSync(file), false);
-  assert.equal(vault.get("legacy"), "from a file");
+  assert.equal(await vault.get("legacy"), "from a file");
 
-  for (const name of NAMES) step(`delete ${name}`, () => vault.delete(name));
-  for (const name of NAMES) assert.equal(vault.get(name), undefined);
+  for (const name of NAMES) await step(`delete ${name}`, () => vault.delete(name));
+  for (const name of NAMES) assert.equal(await vault.get(name), undefined);
   assert.deepEqual(sealed(), []);
   assert.deepEqual(listed(), before, "Windows lists what it did before");
   console.log("Everything went as it should.");
 } finally {
-  for (const name of NAMES) try { vault.delete(name); } catch (error) { console.error(`${name} could not be removed: ${error.message}`); }
+  for (const name of NAMES) try { await vault.delete(name); } catch (error) { console.error(`${name} could not be removed: ${error.message}`); }
   rmSync(workspace, { recursive: true, force: true, maxRetries: 5 });
 }

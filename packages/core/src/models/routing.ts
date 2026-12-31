@@ -9,16 +9,17 @@ import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_T
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
-import { privateMode, type PrivateCover } from "../privacy/privateMode.js";
+import { LimitChecks } from "./limitChecks.js";
+import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
-import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
+import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
-import { hasLearnConsent } from "./openCodeTerms.js";
+import { hasLearnConsent, isLearnModel } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
 import { ApiKeys } from "./apiKeys.js";
-import { apiChoice } from "./apiVendors.js";
+import { API_BILLING_TERMS, apiChoice } from "./apiVendors.js";
 import { CliStart } from "./cliStart.js";
 import { liveThrough } from "./liveAnswer.js";
 
@@ -48,7 +49,7 @@ export interface Routing {
   why?: SolumText[];
   mode?: ModelRoutingMode;
   /** Models that were passed over or could not answer, in the order considered. */
-  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit }[];
+  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit; /** It was asked and failed. Without it, it was passed over. */ asked?: true }[];
 }
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
@@ -140,11 +141,18 @@ function candidates(db: OneDb, asked: Asked, need: Need | undefined, models: Mod
   return [...list.filter((attempt) => !usedUp(attempt)), ...list.filter(usedUp)];
 }
 
-function roomText({ state, window, left, resetsAt }: Room, reserve: number, turns: boolean): SolumText {
+/** A number older than that is shown with its time. The window asks for a new one at most this often. */
+const OLD_MS = 5 * 60_000;
+/** As the footer rounds it: something that is left is never nothing, and something that is used never all. */
+const shownLeft = (left: number) => left > 0 && left < 100 ? Math.min(99, Math.max(1, Math.round(left))) : left;
+
+function roomText({ state, window, left, resetsAt, at }: Room, reserve: number, turns: boolean, now: Date): SolumText {
   if (state === "reserve") return { key: "No other can be asked before it, so it uses the {reserve}% that you keep.", params: { reserve } };
   if (state === "used") return { key: "It says that its limit is used up. Every other one is too, or cannot be asked." };
   if (turns) return { key: "It is its turn." };
-  return state === "room" ? { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: { left: left!, window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! } }
+  const number = state === "room" && { left: shownLeft(left!), window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! };
+  return number ? now.getTime() - Date.parse(at!) > OLD_MS ? { key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { ...number, readAt: at! } }
+    : { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: number }
     : { key: "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly." };
 }
 
@@ -154,14 +162,14 @@ const NEED_TEXTS = {
 } as const satisfies Record<Need["why"], SolumText["key"]>;
 
 /** Why an attempt is made, in the order in which it was decided. */
-function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined, models: ModelProviderInfo[]): SolumText[] {
+function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date): SolumText[] {
   const { settings, picked, range } = listed(db, asked, models), task = (asked.role ?? asked.task).replace("_", " ");
   const wanted = within(need?.tier ?? "standard", range), tier = TIER_TEXTS[wanted];
   return [
     ...(need ? [{ key: NEED_TEXTS[need.why], params: { task, tier: TIER_TEXTS[need.tier] } }] : []),
     ...(wanted !== (need?.tier ?? "standard") ? [{ key: "Your limits for {task} make it a {tier}." as const, params: { task, tier } }] : []),
     attempt.picked ? asked.onDevice ? { key: "Your choice for messages that stay on this computer." } : { key: "Your choice for {task}.", params: { task: (picked ?? asked.task).replace("_", " ") } }
-      : attempt.room ? roomText(attempt.room, settings.reserves[ledgerOf(attempt.id)] ?? DEFAULT_RESERVE, settings.quotaTurns)
+      : attempt.room ? roomText(attempt.room, settings.reserves[ledgerOf(attempt.id)] ?? DEFAULT_RESERVE, settings.quotaTurns, now)
         : attempt.later ? { key: asked.quota ? "It runs on this computer and uses up no subscription." : "The others in your list come first for this kind of task." }
           : attempt.model && wanted !== "standard" && attempt.tier === wanted ? { key: "First available in your list for {task} with a {tier}.", params: { task, tier } }
             : { key: "First available in your list for {task}.", params: { task } },
@@ -209,15 +217,19 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   const room = asked.quota && !here ? byQuota([{ id, model }], quotaState(db, [], now))[0]!.room : undefined;
   if (asked.paced && room?.state === "reserve") return { reason: { key: "Only the part of its limit that you keep is left, and nothing that runs by itself uses that." } };
   if (!settings.autoFallbackOnRateLimit && !(asked.paced && room?.state === "used")) return undefined;
-  const last = new UsageLog(db).lastOutcome(ledgerOf(id));
-  // Only as long as the program itself said. Without a time, asking it is the only way to know. An answer in between ends it, too.
+  const ledger = ledgerOf(id), last = new UsageLog(db).lastOutcome(ledger);
+  // Its number shows room and it refused all the same, so the number says nothing here.
+  const checks = new LimitChecks(db), wait = checks.waits(ledger, model, !model && last?.status === "limit" && !last.named, now);
+  if (wait) return { reason: { key: "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.", params: { resetsAt: wait.until } }, limit: last?.limit ?? {}, ...(wait.only && { only: true }) };
+  // At most as long as the program itself said, and less when it has shown room since. Without a time, asking it is the only way to know. An answer in between ends it, too.
   // One that is for some of its models does not stand in the way of the others that the user has named. It does for the program's own
   // choice, when that is what met it.
-  if (last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString() && (!tier || countsFor(last.limit.window, model) || (!model && !last.named))) {
+  if (last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString() && (!tier || countsFor(last.limit.window, model) || (!model && !last.named))
+    && !checks.ended(ledger, last, model, now)) {
     return { reason: limitText(last.limit), limit: last.limit, ...(last.limit.window && !countsFor(last.limit.window) && { only: true }) };
   }
   // An answer of another model of the same program says nothing about a limit that is only for this one.
-  const special = model ? new LimitLog(db).list(now).find((one) => one.model === ledgerOf(id) && one.reached && one.resetsAt && !countsFor(one.window) && countsFor(one.window, model)) : undefined;
+  const special = model ? new LimitLog(db).list(now).find((one) => one.model === ledger && one.reached && one.resetsAt && !countsFor(one.window) && countsFor(one.window, model)) : undefined;
   // Quota keeps away from one that has reported all of it as used, also when the program would still go on.
   const hit = special ?? (room?.state === "used" ? room : undefined);
   if (hit) {
@@ -277,7 +289,7 @@ export function quotaOrder(db: OneDb, now = new Date()): { model: string; why: S
   const rows = byQuota(ids.map((id) => ({ id })), quotaState(db, ids, now)).map(({ id, room }) => {
     const reserve = reserves[ledgerOf(id)] ?? DEFAULT_RESERVE, over = overLimit(db, id, false, now);
     return { over: !!over, model: ledgerOf(id), reserve, why: over ?? (room.state === "used" ? limitText(room) : room.state === "reserve" ? { key: "Only the {reserve}% that you keep is left.", params: { reserve } }
-      : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false)) };
+      : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false, now)) };
   });
   // Quota passes over one at a limit of the user, so it comes last here.
   return rows.sort((a, b) => Number(a.over) - Number(b.over)).map(({ over: _, ...row }) => row);
@@ -370,6 +382,12 @@ export async function runRouted(
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
     let why = [...because, ...(account && account.account !== OWN_LOGIN ? [{ key: "Account: {name}." as const, params: { name: accountLabel(modelId) } }] : []), ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
+    // Looked up right after the check that let it through, so it is this yes and not a later one.
+    const { learnsConsent } = getSettings(db).models, key = apiChoice(modelId) && new ApiKeys(db).list().find(({ slot }) => slot === apiChoice(modelId)!.slot);
+    const yes: SentYes[] = [{ yes: mode === "manual" ? "model" : "list" },
+      ...(!isLearnModel(modelId) ? [] : [hasLearnConsent(learnsConsent, modelId) ? { yes: "terms" as const, version: learnsConsent[modelId]! } : { yes: "terms_once" as const }]),
+      ...(key ? [{ yes: "billing" as const, version: API_BILLING_TERMS, at: key.savedAt! }] : [])];
+    const levels = providerOfChoice(modelId) === "opencode" ? [] : key ? key.models.find(({ id }) => `${key.slot}/${id}` === modelId)?.efforts ?? [] : models.find(({ id }) => id === modelId)?.efforts ?? effortsOf(modelId);
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
@@ -385,15 +403,16 @@ export async function runRouted(
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
       // Only a place that askModel proves to be this computer gets the words as they are.
-      const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
+      const privateNow = privateMode(db), cover = localOnly ? undefined : outgoingCover(db);
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
       // What another request or another model has written is not this answer.
       shown?.text(undefined);
       // The words of a service are covered in private mode until the end of a placeholder is there.
       const live = shown && cover ? liveThrough(shown, (text) => cover.showPart(text)) : shown;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
-      const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, options.turn) : undefined;
-      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
+      const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, { ...options.turn, covered: !!Object.keys(cover?.counts ?? {}).length }) : undefined;
+      const level = namedChoice(modelId) ? effort : request.effort;
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, effort: level, ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -402,23 +421,25 @@ export async function runRouted(
         // A session can have begun while the request got ready.
         if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
         const latest = privateMode(db);
-        if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
+        if (!localOnly && (latest.localOnly || latest.on && !privateNow.on)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {
         start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
+        if (error instanceof ModelError && error.kind === "limit" && !secret) new LimitChecks(db).refused(accountingId, hitLimit(error.limits) ?? {}, { name: asName, began: at, now: now() });
         throw error;
       });
       start?.end("answered");
       ended = answer.ended ?? ended;
       sent.set(entry, answer.searched?.map(hide));
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
+      if (!secret) new LimitChecks(db).answered(accountingId, asName, now());
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
@@ -487,8 +508,8 @@ export async function runRouted(
   const reasons: SolumText[] = [];
   // The message may go out again only when none of those that were asked can have it.
   let offline = false, unsent = true;
-  const skip = (model: string, reason: string | SolumText, limit?: HitLimit) => {
-    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
+  const skip = (model: string, reason: string | SolumText, limit?: HitLimit, asked?: true) => {
+    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }), ...(asked && { asked }) });
     reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
   };
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
@@ -516,7 +537,7 @@ export async function runRouted(
       // What was picked as a model of this computer, or a message that may only go to one, is only sent when it still is one now:
       // askModel verifies a local-only model on its exact destination right before the call.
       const localOnly = onDevice === true || isOnDevice(id, models);
-      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now(), true), localOnly);
+      return await ask(id, model, whyOf(db, attempt, asked, need(), models, now()), models, () => refusal(db, attempt, asked, models, now(), true), localOnly);
     } catch (error) {
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.
@@ -526,11 +547,11 @@ export async function runRouted(
       if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";
       unsent &&= error.unsent === true;
-      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);
+      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined, true);
     }
   }
   throw reasons.length ? Object.assign(told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })
-    : told(ModelError, "Auto has no models to ask. Add some in Settings.");
+    : Object.assign(told(ModelError, "Auto has no models to ask. Add some in Settings."), { unsent: true as const });
 }
 
 /** Answers a chat message with the chosen model, or with Auto's pick, and records every call. */

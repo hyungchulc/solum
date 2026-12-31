@@ -109,7 +109,7 @@ export const startProgram = ((command: string, args: readonly string[], options:
 
 type Asked = (error: ExecFileException | null, stdout: string, stderr: string) => void;
 /** `execFile`, for a short question to a program of the user. On Windows it ends with all that it has started, also after its time. */
-export function askProgram(command: string, args: readonly string[], { texts, ...options }: Partial<ExecFileOptionsWithStringEncoding> & { texts?: boolean }, answer: Asked): void {
+export function askInstalled(command: string, args: readonly string[], { texts, ...options }: Partial<ExecFileOptionsWithStringEncoding> & { texts?: boolean }, answer: Asked): void {
   let start: Start;
   try { start = startOf(command, args, { env: options.env, texts }); } catch (error) { return void process.nextTick(answer, error, "", ""); }
   const { file, args: words, ...how } = start;

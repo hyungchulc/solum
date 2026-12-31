@@ -26,7 +26,7 @@ export const DASHBOARD_LIMITS = {
   id: 120,
   /** A custom card label, in code points. */
   label: 60,
-  /** The id of a One DB board a card points at, in code points. */
+  /** The id of a One DB board or a widget that a card points at, in code points. */
   boardId: 200,
   /** A dashboard is laid out on this many columns, and a card spans 1 to 4 of them (a quarter up to the full row). */
   columns: 4,
@@ -43,6 +43,7 @@ export const DASHBOARD_CARD_KINDS = [
   "notes",
   "connections",
   "usage",
+  "widget",
 ] as const;
 export type DashboardCardKind = typeof DASHBOARD_CARD_KINDS[number];
 
@@ -55,6 +56,7 @@ export const DASHBOARD_CARD_DEFAULT_SPANS: Readonly<Record<DashboardCardKind, nu
   "notes": 1,
   "connections": 1,
   "usage": 1,
+  "widget": 2,
 };
 
 /** The order the default dashboard lays its cards out in: what is running first, so the screen is alive at a glance. */
@@ -106,6 +108,8 @@ export interface DashboardCard {
   hidden?: boolean;
   /** The One DB board a `onedb-board` card shows. Omitted shows the current board. Only a `onedb-board` card has one. */
   boardId?: string;
+  /** The widget of the user's own that a `widget` card shows. Every `widget` card has one, and no other card. */
+  widgetId?: string;
 }
 
 export interface DashboardLayout {
@@ -138,6 +142,8 @@ export interface DashboardCardInput {
   hidden?: boolean;
   /** The One DB board to show. Only for `onedb-board`. */
   boardId?: string;
+  /** The widget to show. Only for `widget`, which needs it. */
+  widgetId?: string;
   /** Where to place it from 0. Appended when missing, clamped to the end when past it. */
   index?: number;
 }
@@ -165,8 +171,9 @@ function cut(text: string, limit: number): string {
 const defaultSpanOf = (kind: DashboardCardKind): number => DASHBOARD_CARD_DEFAULT_SPANS[kind];
 
 /** The stable key of a card: two cards with the same key show the same thing and are never both kept. */
-export function dashboardCardKey(card: Pick<DashboardCard, "kind" | "boardId">): string {
-  return card.boardId ? `${card.kind}:${card.boardId}` : card.kind;
+export function dashboardCardKey({ kind, boardId, widgetId }: Pick<DashboardCard, "kind" | "boardId" | "widgetId">): string {
+  const of = boardId ?? widgetId;
+  return of ? `${kind}:${of}` : kind;
 }
 
 /** Non-empty text without control characters, trimmed, at most `limit` code points. */
@@ -212,6 +219,12 @@ function readHiddenFlag(value: unknown, field: string): { hidden?: true } {
   return flag ? { hidden: true } : {};
 }
 
+function readWidgetId(kind: DashboardCardKind, value: unknown, field: string): string | undefined {
+  if (kind === "widget") return readText(value, `${field}.widgetId`, DASHBOARD_LIMITS.boardId);
+  if (value !== undefined) throw new TypeError(`${field}.widgetId is only for a widget card.`);
+  return undefined;
+}
+
 /** Reads a card of unknown origin. Anything outside the shape is refused and unknown fields are left out. */
 export function readDashboardCard(value: unknown, field = "card"): DashboardCard {
   if (!isRecord(value)) throw new TypeError(`${field} must be an object.`);
@@ -230,7 +243,8 @@ export function readDashboardCard(value: unknown, field = "card"): DashboardCard
     if (kind !== "onedb-board") throw new TypeError(`${field}.boardId is only for a onedb-board card.`);
     boardId = readText(value.boardId, `${field}.boardId`, DASHBOARD_LIMITS.boardId);
   }
-  return { id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}) };
+  const widgetId = readWidgetId(kind, value.widgetId, field);
+  return { id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}) };
 }
 
 /** Reads the chat panel state of unknown origin strictly. `lastOpenMode` belongs to a collapsed panel only. */
@@ -394,7 +408,11 @@ function restoreCard(raw: unknown, cardIds: ReadonlySet<string>, keys: ReadonlyS
       boardId = text.id;
     }
   }
-  const key = dashboardCardKey({ kind, ...(boardId ? { boardId } : {}) });
+  const widgetId = kind === "widget" ? restoreBoardId(raw.widgetId).id : undefined;
+  // It says nothing without the widget that it is about.
+  if (kind === "widget" && !widgetId) return { ignored: true, repaired: true };
+  if (raw.widgetId !== widgetId) repaired = true;
+  const key = dashboardCardKey({ kind, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}) });
   if (keys.has(key)) return { ignored: true, repaired: true };
   const id = restoreId(raw.id, DASHBOARD_LIMITS.id);
   if (id.changed) repaired = true;
@@ -411,6 +429,7 @@ function restoreCard(raw: unknown, cardIds: ReadonlySet<string>, keys: ReadonlyS
     ...(span.span !== undefined ? { span: span.span } : {}),
     ...(hidden.flag ? { hidden: true } : {}),
     ...(boardId ? { boardId } : {}),
+    ...(widgetId ? { widgetId } : {}),
   };
   return { card, ignored: false, repaired };
 }
@@ -524,7 +543,8 @@ export function addDashboardCard(layout: DashboardLayout, input: DashboardCardIn
     if (kind !== "onedb-board") throw new TypeError("boardId is only for a onedb-board card.");
     boardId = readText(input.boardId, "boardId", DASHBOARD_LIMITS.boardId);
   }
-  const key = dashboardCardKey({ kind, ...(boardId ? { boardId } : {}) });
+  const widgetId = readWidgetId(kind, input.widgetId, "card");
+  const key = dashboardCardKey({ kind, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}) });
   if (current.cards.some((card) => dashboardCardKey(card) === key)) return current;
   if (current.cards.length >= DASHBOARD_LIMITS.cards) throw new TypeError(`A dashboard layout has at most ${DASHBOARD_LIMITS.cards} cards.`);
   const usedIds = new Set(current.cards.map((card) => card.id));
@@ -538,7 +558,7 @@ export function addDashboardCard(layout: DashboardLayout, input: DashboardCardIn
   }
   const hidden = readHiddenFlag(input, "card");
   if (input.index !== undefined && (typeof input.index !== "number" || !Number.isInteger(input.index) || input.index < 0)) throw new TypeError("index must be a whole number from 0.");
-  const card: DashboardCard = { id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}) };
+  const card: DashboardCard = { id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}) };
   const at = Math.min(input.index ?? current.cards.length, current.cards.length);
   current.cards.splice(at, 0, card);
   return readDashboardLayout(current);
@@ -552,6 +572,37 @@ export function removeDashboardCard(layout: DashboardLayout, cardId: string): Da
   const card = current.cards[index]!;
   if (isDashboardAnchorCard(card)) throw new TypeError(`The ${dashboardCardKey(card)} card cannot be removed from the dashboard. Hide it instead.`);
   current.cards.splice(index, 1);
+  return readDashboardLayout(current);
+}
+
+/**
+ * A layout that has a card of every kind, because a person hides a card and never removes one: a kind that a layout does not have is
+ * one that a later version brought. It goes where it stands by default, ahead of the first card that comes later there. A layout with
+ * nothing but live activity (the `minimal` preset) leaves the others out on purpose, so they come hidden. A full layout stays as it is.
+ */
+export function completeDashboardLayout(layout: DashboardLayout): DashboardLayout {
+  const current = readDashboardLayout(layout);
+  const hidden = current.cards.every(isDashboardAnchorCard);
+  for (const [mine, kind] of DEFAULT_CARD_ORDER.entries()) {
+    if (current.cards.length >= DASHBOARD_LIMITS.cards || current.cards.some((card) => card.kind === kind)) continue;
+    const at = current.cards.findIndex((card) => DEFAULT_CARD_ORDER.indexOf(card.kind) > mine);
+    const id = derivedCardId(kind, new Set(current.cards.map((card) => card.id)));
+    current.cards.splice(at === -1 ? current.cards.length : at, 0, { id, kind, ...(hidden && { hidden }) });
+  }
+  return readDashboardLayout(current);
+}
+
+/**
+ * A layout with a card for each of these widgets and for no other one. One that has none yet, such as a new one or any after a reset, comes
+ * at the end. So whether a widget is there is said in one place only, and the layout says where it stands and whether it is hidden.
+ */
+export function withWidgetCards(layout: DashboardLayout, widgetIds: readonly string[]): DashboardLayout {
+  const current = readDashboardLayout(layout);
+  current.cards = current.cards.filter((card) => card.kind !== "widget" || widgetIds.includes(card.widgetId!));
+  for (const widgetId of widgetIds) {
+    if (current.cards.length >= DASHBOARD_LIMITS.cards || current.cards.some((card) => card.widgetId === widgetId)) continue;
+    current.cards.push({ id: derivedCardId(dashboardCardKey({ kind: "widget", widgetId }), new Set(current.cards.map((card) => card.id))), kind: "widget", widgetId });
+  }
   return readDashboardLayout(current);
 }
 

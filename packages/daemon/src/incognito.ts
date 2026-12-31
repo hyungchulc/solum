@@ -1,6 +1,7 @@
 import { beginIncognito, endIncognito, INCOGNITO_FILE_BYTES, INCOGNITO_KEY, incognitoSession, isIncognito, readSettingFromDatabase, RecordSearch, Recordings, type OneDb, type AttachmentMeta, type Discarded, type IncognitoEnded, type IncognitoState } from "@solum/core";
 import { expireCall, type SolumContext } from "./app.js";
 import { existingHomeConversation } from "./homeConversation.js";
+import { NEXT_HELD } from "./homeNext.js";
 import { refuse } from "./refuse.js";
 import { optBoolean, reqString, type Input } from "./validate.js";
 
@@ -60,6 +61,7 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   endIncognito(ctx.db);
   invalidateTaskApprovals(ctx.db);
   settleHome(ctx);
+  existingHomeConversation(ctx)?.free?.();
   ctx.taskLifecycle?.settleAnswers();
   return { incognito: incognitoState(ctx), discarded };
 }
@@ -67,6 +69,8 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
 /** A turn of the shared conversation that the session stopped is settled now that its row may be written again. */
 function settleHome(ctx: SolumContext): void {
   const home = existingHomeConversation(ctx), attempt = home?.attempt;
+  // They were sent before the session, and time has passed since.
+  home?.store.next.holdAll(NEXT_HELD.incognito);
   if (!home || !attempt) return;
   home.attempt = undefined;
   if (attempt.waiting) expireCall(ctx, attempt.waiting.id);

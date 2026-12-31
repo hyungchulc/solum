@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { openPlainSync, READ_NOW } from "../openPlain.js";
 import type { OneDb } from "./oneDb.js";
 
 /**
@@ -8,7 +9,8 @@ import type { OneDb } from "./oneDb.js";
  * it, and only that one is named by the message.
  */
 const NAMED = `SELECT json_extract(value, '$.id') AS id FROM conversation_turns, json_each(files)
-  UNION SELECT json_extract(value, '$.id') FROM chat_queue, json_each(files)`;
+  UNION SELECT json_extract(value, '$.id') FROM chat_queue, json_each(files)
+  UNION SELECT json_extract(value, '$.id') FROM home_next, json_each(files)`;
 const NAMED_BY_HOME = "SELECT value AS id FROM home_conversation, json_each(draft_files) UNION SELECT value FROM home_conversation, json_each(active_files)";
 /** A list of a hundred thousand files is smaller than this. */
 const LIST_BYTES = 32 * 1024 * 1024;
@@ -20,9 +22,7 @@ function filesIn(db: OneDb, relativePath: string): string[] | null {
   let file: number | undefined;
   try {
     const path = join(db.workspaceDir, relativePath);
-    // Windows cannot be told to open no link.
-    if (lstatSync(path).isSymbolicLink()) return null;
-    file = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    file = openPlainSync(path, READ_NOW);
     const info = fstatSync(file);
     if (!info.isFile() || info.size > LIST_BYTES) return null;
     const list: unknown = JSON.parse(readFileSync(file, "utf8"));

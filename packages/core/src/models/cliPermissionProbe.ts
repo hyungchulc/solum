@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { askProgram } from "../startProgram.js";
+import { askInstalled } from "../startProgram.js";
 import { findExecutable } from "./catalogProcess.js";
 import { buildProbeArgs, parseCliCapabilities } from "./cliCapabilityProbe.js";
 import {
@@ -115,12 +115,12 @@ export async function findCliOnPath(command: string, env: NodeJS.ProcessEnv): Pr
 }
 
 /**
- * Runs one probe command with `askProgram`: absolute path, the constant arguments, no shell, a fixed timeout and
+ * Runs one probe command with `askInstalled`: absolute path, the constant arguments, no shell, a fixed timeout and
  * a bounded buffer. A failure, a timeout or a signal is null; what the command printed is never logged here.
  */
 export function runProbeCommand(file: string, args: readonly string[], options: CliProbeCommandOptions): Promise<string | null> {
   return new Promise((resolve) => {
-    askProgram(file, args, {
+    askInstalled(file, args, {
       cwd: options.cwd,
       env: { ...options.env, HOME: options.env.HOME ?? options.cwd },
       timeout: options.timeoutMs,

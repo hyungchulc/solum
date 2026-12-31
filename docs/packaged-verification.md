@@ -111,6 +111,11 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] Timeline opens (full-screen where implemented); meeting recording, live captions and playback work
   where the platform supports them, and unsupported platforms say so instead of crashing.
 - [ ] A workspace backup is written and restore lists it; the logged-in keychain items work after a restart.
+- [ ] With a messenger or calendar connected and the login keychain locked (**Keychain Access → File → Lock Keychain
+  "login"**, or `security lock-keychain`), a fresh launch shows one question of macOS at most and one notice, "Solum
+  cannot read its saved passwords". The window goes on answering meanwhile, the dashboard opens, and a chat with a
+  signed-in CLI gets its answer. After **Cancel** no second question comes within ten minutes. **Try again** brings it
+  back once, and after the right password the notice goes and the messenger works without connecting it anew (#749).
 
 ## Required CI stays necessary
 

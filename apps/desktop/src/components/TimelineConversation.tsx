@@ -6,6 +6,7 @@ import type {Mark} from '../timelineDraw'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {MODE_NAMES} from '../modelChoice'
 import {HomeModelControls,availabilityOfChoice} from './HomeModelControls'
+import {PrivateModeButton,PrivateModeNote} from './PrivateModeChoice'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {useCanonicalHome} from '../useCanonicalHome'
@@ -15,7 +16,7 @@ import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
-import {HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
+import {AskedOn,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
 import {useMyTools} from './ChatTools'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
 import type {SourceDoor} from './ContextSources'
@@ -155,7 +156,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const exchange=<div {...scroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+snapshot?.turns.length} className="timeline-conversation-turn">
-        {!!(currentExchange.message||currentExchange.files.length)&&<div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}</div>}
+        {!!(currentExchange.message||currentExchange.files.length)&&<div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></div>}
         <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
@@ -174,10 +175,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       <textarea ref={field} className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
       <div className="actions">
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
+        <PrivateModeButton canonical={canonical} disabled={!ready||pending||sending||conflict}/>
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
         <button type="submit" className="btn primary" disabled={!!why||pending||sending||!draft.value.trim()} title={why&&t(why.key)}>{t('Ask')}</button>
       </div>
       <WhyNotSent why={why} tried={tried} words={!!draft.value.trim()}/>
+      {snapshot?.privateMode!=='settings'&&<PrivateModeNote canonical={canonical}/>}
       {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
       {model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
       {(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}

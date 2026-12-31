@@ -5,6 +5,7 @@ import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
 import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
+import type { Forgotten, MemoryVersions } from "./memory/versions.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -40,6 +41,7 @@ export type ProtectedActionType =
   | "agent_service_call"
   | "settings_change"
   | "create_record"
+  | "change_record"
   | "run_job"
   | "team_search_preview";
 
@@ -144,6 +146,53 @@ export interface DashboardWidgetSpec {
   metric?: "count" | "overdue" | "completed_pct";
 }
 
+/** Which records a part of a widget is about. Each list says "any of these", and one that is left out leaves nothing out. */
+export interface WidgetQuery extends Pick<DashboardWidgetSpec["query"], "limit"> {
+  types?: RecordType[];
+  statuses?: RecordStatus[];
+  priorities?: OneDbRecord["priority"][];
+  tags?: string[];
+  /** Each of them is in the title. */
+  words?: string;
+  when?: WidgetWhen;
+  sort?: "due" | "start" | "done" | "created" | "changed" | "title" | "priority";
+}
+/** Days of the calendar of this computer, counted from the day on which the widget is looked at. A week begins on Monday. */
+export interface WidgetWhen {
+  /** "due" is the day that something is for: its due date, or when it begins if it has none. */
+  by: "due" | "start" | "done" | "created" | "changed";
+  in: "overdue" | "today" | "tomorrow" | "this_week" | "this_month" | "next_days" | "last_days";
+  /** Of next_days and last_days, today included. */
+  days?: number;
+}
+export type WidgetButton = { do: "check_off" | "write_note"; label?: string } | { do: "ask_home"; question: string; label?: string };
+
+/**
+ * One part of a widget of the user's own: a `DashboardWidgetSpec` that knows more kinds and can say more in its query. What it may have
+ * is in widgets/description.ts, and docs/widgets.md describes it. It never has code, HTML or an address of the web.
+ */
+export interface WidgetPart extends Partial<Pick<DashboardWidgetSpec, "title">> {
+  kind: "kpi" | "record_list" | "check_list" | "progress" | "chart" | "clock" | "countdown" | "text" | "buttons";
+  query?: WidgetQuery;
+  tone?: "neutral" | "info" | "success" | "warning" | "destructive";
+  /** Of a chart. */
+  style?: "bar" | "line";
+  /** Of a countdown: a day, or a local time with hour and minute. */
+  to?: string;
+  /** Of a clock: a name such as "Asia/Tokyo". Without it, the time of this computer. */
+  zone?: string;
+  /** The user's own words. */
+  text?: string;
+  buttons?: WidgetButton[];
+}
+
+export interface WidgetSpec {
+  version: 1;
+  title: string;
+  size: "small" | "medium" | "large";
+  parts: WidgetPart[];
+}
+
 export interface LiveDashboardSpec {
   id: string;
   /** Solum chose the titles itself. Nothing from outside can set this. */
@@ -223,6 +272,7 @@ export interface MemoryProposal {
   status: "pending" | "committed" | "rejected";
   createdAt: string;
   committedAt?: string;
+  rejectedAt?: string;
   revisionId?: string;
   /** Set by listProposals on a pending proposal whose page has changed, so it can only be rejected. */
   stale?: boolean;
@@ -350,6 +400,11 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /**
+   * The names of the pages, where the memory gives out no list with titles. To read one can still be refused, because only its own
+   * program knows who may.
+   */
+  paths?(): Promise<string[]>;
   /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
   unreadable?(): string[];
   commitWrite(
@@ -361,7 +416,15 @@ export interface MemoryAdapter {
     review?: ReviewedChange,
   ): Promise<{ revisionId: string; path: string }>;
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
-  rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
+  /**
+   * Gives a page the text from before a change. `seen` is the `pageHash` of the page as somebody has looked at it beside that text.
+   * Without it, a page that has changed since that change is refused.
+   */
+  rollback(revisionId: string, actor: string, provenance: ProvenanceTag, seen?: string): Promise<{ restoredRevision: string }>;
+  /** Missing for a memory that somebody else looks after: Solum neither keeps its earlier texts nor deletes its pages. */
+  readonly versions?: MemoryVersions;
+  /** Removes for good what is older. 0 days is never. A page counts from when it was deleted, a version from when it was replaced. `versions` are those of other pages than `pages`. */
+  forgetOld?(days: { versionDays: number; trashDays: number }, now?: Date): Promise<Forgotten & { pages: number }>;
   listProposals(): Promise<MemoryProposal[]>;
   /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
   damagedStates?(): Promise<{ file: string; at: string }[]>;
@@ -460,6 +523,24 @@ export interface ModelProviderInfo {
   account?: AccountRow;
 }
 
+/** One chat of a messenger that the user connected. */
+export interface ConnectedChat {
+  id: string;
+  name: string;
+  people: string[];
+  /** When there are any, only messages that start with one of them are for Solum. */
+  names: string[];
+  /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+  records: boolean;
+  enabled: boolean;
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
+}
+
 export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
@@ -468,13 +549,13 @@ export interface ChannelAdapterInfo {
   available: boolean;
   configured: boolean;
   enabled: boolean;
-  /** The one chat that Solum answers in. */
-  chat?: {
-    name: string; people: string[]; names: string[];
-    /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
-    records: boolean;
-  };
-  /** Why the last check or answer failed. */
+  /** Every chat that Solum answers in, the first one first. */
+  chats?: ConnectedChat[];
+  /** The first of them. */
+  chat?: { name: string; people: string[]; names: string[]; records: boolean };
+  /** Chats where somebody wrote whom Solum does not answer, and about which the user has not decided. Without anything of what was written. */
+  others?: { id: string; chat: { id: string; name: string; people: string[] } }[];
+  /** Why the last check or answer failed, of the first chat where one did. */
   problem?: string;
   /** For the app, to show the problem in its language. */
   problemText?: SolumText;
@@ -612,6 +693,10 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** The icon of the app shows how many of them nobody has seen yet, or a dot where the system takes no number. */
+    noticeBadge: boolean;
+    /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
+    awakeForTasks: boolean;
     /** Tell when a task is due and before an event begins. */
     dueReminders: boolean;
     /** The hour at which a task or an event of a whole day is told. */
@@ -722,6 +807,8 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** The model that writes the questions of the retrieval eval, and gets the text of the pages for that. Empty for none. */
+    questionModel: string;
     /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
     briefModel: string;
   };
@@ -732,6 +819,8 @@ export interface SolumSettings {
     /** Automatic post-meeting summary is off unless the local-only method was chosen. */
     meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
+    /** How long a change that an agent over MCP asks for waits for a yes: an hour, until nine in the evening, or a day. */
+    agentAskWait: "hour" | "evening" | "day";
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
@@ -769,6 +858,8 @@ export interface SolumSettings {
     soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
+    /** Days until an earlier version of a memory page is removed for good. 0 keeps them all. */
+    versionRetentionDays: number;
     /** Where backups go. Empty until the user has chosen a folder. */
     backupDir: string;
     /** How many of the backups that the scheduler makes stay. */

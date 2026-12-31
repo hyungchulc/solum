@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { AppleLocation, coarse, positionText, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { TurnLive } from "./homeLive.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -78,8 +79,11 @@ it("answers a message in the chat with the choice, once, and plans it in Manual 
   expect((await ask("Tidy my folder")).reply).toBe("Written by the plan.");
   expect(modes()).toEqual([`plan: ${LOCKED}`]);
 
+  // From the start of a program that may do more, the turn is not simply asked again when something is added to it.
+  const acts = vi.spyOn(TurnLive.prototype, "acts");
   await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
   const answer = await ask("Tidy my folder");
+  expect(acts).toHaveBeenCalledTimes(1);
   expect(answer.reply).toBe("Did it.");
   expect(said(answer)).toContain("Auto (approve for me)");
   expect(modes().slice(1)).toEqual([`plan: ${LOCKED}`, "answer: auto"]);
@@ -90,6 +94,8 @@ it("answers a message in the chat with the choice, once, and plans it in Manual 
   await call("PUT", "/api/cli-permissions/claude/preset", { preset: "manual" });
   expect((await ask("Tidy my folder")).reply).toBe("Written by the plan.");
   expect(modes().slice(3)).toEqual([`plan: ${LOCKED}`]);
+  expect(acts).toHaveBeenCalledTimes(1);
+  acts.mockRestore();
 });
 
 it("gives nothing of it to an answer that has waited for the yes to where the user is", async () => {
@@ -104,10 +110,24 @@ it("gives nothing of it to an answer that has waited for the yes to where the us
   expect(runs().length).toBeGreaterThan(1);
 });
 
+it("gives nothing of it to a message from a paired phone, which is asked in the chat all the same", async () => {
+  await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+  const { devices } = ctx;
+  devices.setDoor({ enabled: true, address: "https://my-mac.tail1234.ts.net" });
+  const { id } = devices.ask(new URL(devices.newCode().text).searchParams.get("secret")!, { name: "Phone", may: ["chat"] })!, phone = devices.allow(id)!;
+  updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
+  const send = (method: string, path: string, body = {}) => ctx.deviceServer.chat!.answer({ method, path, query: {}, body, still: () => phone, gone: new AbortController().signal }) as Promise<any>;
+  const { who } = await send("GET", "/v1/chat"), asked = await send("POST", "/v1/chat", { text: "Tidy my folder", key: "k", to: who.id });
+  await vi.waitFor(async () => expect((await send("GET", `/v1/chat/${asked.id}`)).state).toBe("done"), { timeout: 10_000 });
+  expect(modes()).toEqual([`plan: ${LOCKED}`]);
+});
+
 it("runs with Bypass only where the user has chosen the program, and writes each run down", async () => {
   const { results: [{ version, offers }] } = await call("POST", "/api/cli-permissions/probe", { agentId: "claude" });
   await call("POST", "/api/cli-permissions/claude/accept-bypass", { cliVersion: version, capabilityFingerprint: offers.bypass.capabilityFingerprint, termsVersion: 1, affirmative: true });
   expect(said(await ask("Tidy my folder"))).toContain("Bypass permissions");
+  // The plan before the answer ran without that.
+  expect((await call("GET", "/api/sent")).entries.map(({ allowed }: { allowed: object[] }) => allowed)).toEqual([[{ yes: "model" }, { yes: "cli_bypass", version }], [{ yes: "model" }]]);
   updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: ["claude"] } });
   const routed = await ask("Tidy my folder", "auto");
   expect(routed.modelUsed).toBe("claude");

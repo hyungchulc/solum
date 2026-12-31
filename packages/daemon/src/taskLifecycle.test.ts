@@ -4,7 +4,8 @@ import { existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { MemoryHub,Notices,OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ChannelRuntime,MemoryHub,Notices,OneDb,SchedulerEngine,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ownJobReach } from "./ownJobReach.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createSolumServer,type SolumContext } from "./app.js";
@@ -159,7 +160,8 @@ it("projects actual heterogeneous workers and linked parallel projects; tray is 
     install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"PRIVATE RESULT B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))',true);
     const pending=api.start(one.id,approve(api,one.id),signal());
     await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
-    const active=liveActivity(context);
+    const active=liveActivity(context);expect(active.awake).toBeUndefined();
+    expect(liveActivity({...context,keepAwake:{on:true}} as unknown as typeof context).awake).toBe(true);
     expect(active.running).toBe(2);expect(active.waiting).toBe(1);
     expect(active.items.filter(item=>item.status==="running").map(item=>[item.kind,item.model,item.projectId,item.taskPhase])).toEqual([
       ["task_worker","claude",p2.id,"sending"],["task_worker","codex",p2.id,"sending"]
@@ -212,9 +214,9 @@ it("reserved but unsent is waiting, not running; cancelled in-flight model retai
   // Claims are committed before process execution; inspect synchronously before the fake adapter's first final check.
   expect(api.activity([]).live.filter(item=>item.taskRunId===run.id).every(item=>item.status==="waiting")).toBe(true);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
-  expect(api.hasRunningWorkers()).toBe(true);
+  expect(api.hasRunningWorkers()).toBe(true);expect(api.works()).toBe(true);
   api.cancel(run.id);await pending;
-  expect(api.hasRunningWorkers()).toBe(false);
+  expect(api.hasRunningWorkers()).toBe(false);expect(api.works()).toBe(false);
   const activity=api.activity([]);expect(activity.live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
   expect(activity.live.some(item=>item.status==="running")).toBe(false);
   expect(activity.recent.some(item=>item.taskRunId===run.id&&item.status==="done")).toBe(false);
@@ -429,4 +431,61 @@ it("stops at the per-worker dispatch boundary when Solum goes incognito in the m
   // Nothing is sent afterwards by itself: no replay, no retry of the worker that never went out.
   expect(sent).toHaveLength(1);
   expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts WHERE state='running'").get()!.n).toBe(0);
+});
+it("says what each queued worker waits for, and what waits for a yes is in the bell until the yes, a no or another setting",async()=>{
+  const bell=async()=>(await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices.filter(notice=>notice.kind==="task_waiting");
+  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+  await api.close();
+  api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);if(worker.id==="0")await held;return {text:"done",status:"succeeded"};}}));
+  const request="Synthetic direct task",ref={kind:"direct_request" as const,id:"chain",digest:createHash("sha256").update(request).digest("hex")};
+  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});
+  const worker=(id:string,role:string,destination:Destination,dependsOn:string[]=[])=>({id,role,instruction:"Synthetic instruction",dependsOn,deadlineMs:15_000,...route(destination)});
+  const run=api.admit({submissionId:"chain",title:"Chain",request,plan:{main:route(claude),workers:[worker("0","Research",claude),worker("1","Write",codex,["0"]),worker("2","Check",codex)],maxConcurrent:1,budget:{maxTokens:400,maxCostMicros:4000},localOnly:false}});
+  expect(await bell()).toMatchObject([{id:`task-waits:${run.id}`,recordId:run.recordId,title:"Chain",seen:false}]);
+  const other=api.admit(fixture("other"));expect(await bell()).toHaveLength(2);
+  api.cancel(other.id);expect(await bell()).toHaveLength(1);
+  const pending=api.start(run.id,approve(api,run.id),signal());
+  await vi.waitFor(()=>expect(api.activity([]).live.map(({task,status,waits})=>[task,status,waits])).toEqual([
+    ["Chain · Research","running",undefined],["Chain · Write","waiting",{why:"after",names:["Research"]}],["Chain · Check","waiting",{why:"room",most:1}]]));
+  expect(await bell()).toEqual([]);
+  release();expect((await pending).start).toBe("finished");
+  // With a change of who may get it, it needs a new proposal, so nothing waits for a yes there.
+  api.admit(fixture("stale"));expect(await bell()).toHaveLength(1);
+  db.setSetting("privacy.homeLocalOnly",true);db.setSetting("privacy.homeLocalOnly",false);expect(await bell()).toEqual([]);
+});
+
+it("puts down the Task of a job of the user, which waits for its exact approval, and no second one while it does",async()=>{
+  install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"The report",usage:{input_tokens:2,output_tokens:1},total_cost_usd:0.000002}))');
+  // The stand-in waits for the other one, which has no part in this.
+  writeFileSync(join(dir,"codex.started"),"");
+  updateSettings(db,{models:{monthlyBudgetUsd:1}});
+  const engine=new SchedulerEngine(db),hub=new MemoryHub(db.workspaceDir);
+  await Promise.all([engine.init(),hub.init()]);
+  engine.reachFor(ownJobReach({db,taskLifecycle:api,channels:new ChannelRuntime(db,async()=>({reply:""}))}));
+  const job=(more:object={})=>({name:"Report",prompt:"Write the weekly report.",modelId:"claude",onDevice:false,schedule:"0 8 * * 5",timeZone:"",reads:{records:false,memory:false},result:{note:false,notice:false,task:true},...more});
+  for(const modelId of ["auto","agy"])expect(()=>engine.previewOwnJob(job({modelId}))).toThrow("by name");
+  expect(()=>engine.previewOwnJob(job({prompt:"x".repeat(8001)}))).toThrow("8000");
+  const {id}=engine.createOwnJob(job(),engine.previewOwnJob(job()).yes),run=await engine.runJobNow(id,hub);
+  const recordId=run.metrics.taskId as string,of=()=>db.sqlite.prepare("SELECT id FROM task_admissions ORDER BY rowid").all().map(row=>row.id as string);
+  expect(db.getRecord(recordId)).toMatchObject({type:"task",title:expect.stringMatching(/^Report · /),body:"Write the weekly report."});
+  expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  const [first]=of(),shown=api.inspect(first!);
+  expect(shown).toMatchObject({start:"not_started",run:{state:"admitted",recordId},payloads:[{destination:claude,prompt:JSON.stringify({instruction:"Do what the request says.",inputs:[{kind:"direct_request",text:"Write the weekly report."}]})}]});
+  expect(shown.startBlocker).toBeUndefined();
+  expect(await engine.runJobNow(id,hub)).toMatchObject({status:"ok",metrics:{},summary:expect.stringContaining("still waits")});
+  expect(of()).toHaveLength(1);
+  expect((await api.start(first!,approve(api,first!),signal())).dispatch.workers).toMatchObject([{state:"succeeded",result:"The report"}]);
+  await engine.runJobNow(id,hub);
+  expect(of()).toHaveLength(2);
+  // The settings are other ones since, so that one can never start, and holds up nothing.
+  db.setSetting("privacy.homeLocalOnly",true);
+  expect(await engine.runJobNow(id,hub)).toMatchObject({status:"error",summary:expect.stringContaining("no Task can be put down")});
+  db.setSetting("privacy.homeLocalOnly",false);
+  await engine.runJobNow(id,hub);
+  expect(of()).toHaveLength(3);
+  // The notice of the job stands for the last one, which waits. Until the yes it has no second one, and after it the job has only told of it.
+  const last=api.inspect(of()[2]!).run,bell=async()=>(await new Notices(db,hub).list()).notices.flatMap((notice):unknown[]=>notice.kind==="job_done"?[[notice.taskId,notice.waits]]:notice.kind==="task_waiting"?[notice.recordId]:[]);
+  expect(await bell()).toEqual([[last.recordId,true]]);
+  await api.start(last.id,approve(api,last.id),signal());
+  expect(await bell()).toEqual([[last.recordId,undefined]]);
 });

@@ -18,7 +18,7 @@ The store has no automatic retry, scheduling, external cancellation guarantee or
 
 ## Adapter-injected dispatcher (second slice)
 
-`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, not a workspace-global or provider-wide hard quota; a future shared scheduler must add those reservations. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
+`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, and `taskRoom` (`lanes.ts`) takes off the models that the nightly run has at work, so that both together stay within what the memory of the computer allows. One worker may always run. It is not a provider-wide hard quota. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
 
 A **trusted** adapter receives only the one canonical worker plan, with abort signal and `check(actualDestination)`. The adapter must call this exactly once immediately before the actual request bytes, after positive local verification where required, and obey the result. The gate transaction checks current workspace generation, immutable Task digest, direct-user policy revision, exact current recipient/input authorization, lease, claim ownership and budget; it commits `sending` before a call can go out. The gate is not a sandbox for arbitrary adapters. Real adapters must also validate actual payload digests/data classes, use #351/#353's final Home/local checks and existing SentLog/UsageLog for provider receipts, and independently authorize any external action. No actual provider adapter is wired here.
 
@@ -195,9 +195,38 @@ A worker that needs one that did not succeed is `held` with `dependency_failed` 
 nothing else runs. When it is certain that the one before it was never sent, the run is
 `finished` and not `uncertain`, so nobody has to review it.
 
-Not there: workers of other providers or on this computer, a worker that gets the result
+Not there: workers of other providers, or on this computer in a plan of the chat, a worker that gets the result
 of another one, a yes for more than one Task, and a request that is made up for after a
 restart. The tests use stand-in programs and no real account.
+
+### The start of a task that the user has
+
+**Start** in a One DB task (`packages/daemon/src/recordStart.ts`) leads from the choice who does it to one of the ways above. It is for
+the managed app only, like every route of a Task.
+
+- `GET /api/task-runs/for/:record` says what has come of it: a plan that waits, the last run or the last task of an agent. It asks nobody.
+- `POST /api/task-runs/for/:record/plan` resolves the choice as things are now and starts nothing. "Only on this computer" for Home counts here too.
+  - **This computer**: only a model of Ollama on this computer. Claude and Codex run here too, but what they are told leaves it.
+  - **Auto**: the user's Claude and Codex, those with room first, then the models of Ollama. When the task may not leave (private mode with
+    models on this computer only, no network), only the latter. Auto takes a cloud agent only when it knows that there is quota left.
+  - **Cloud agent**: the exact text and the agents that can take it. Not in private mode, because nothing would be taken out of the text.
+  - **A person**: nothing. It is a note for the user.
+- For a model the plan is an admission as above, with one worker, no main request and no last step. Its input has the kind `record`: the
+  title and the text of the task as JSON data beside a fixed instruction. Files, links and other records do not go along. It has 8,000
+  tokens, and USD 0.025 or nothing for a model on this computer, which also uses up no limit. `POST /api/task-runs/:id/start` with the
+  digest of the payload is the yes.
+- `POST /api/task-runs/for/:record/agent` with the agent and the digest that were shown is the yes for an agent. In the transaction that
+  leaves the task in the inbox, everything is worked out again and compared.
+- `DELETE /api/task-runs/for/:record/plan` ends a plan that waits. It never stops a run.
+
+A task can have several runs, one after the other (`own_task`), and one plan that waits. A second window gets the same plan, and another
+model takes its place. Any change of the title, text, type, status or choice before the start makes it stale, as does a setting that counts.
+From the start on (`begun`) the user can go on writing in their task: the worker has what was approved. While a run or an agent is at work,
+or its end is unclear and not looked at, there is no new plan. The status of the task is never changed, also not when a run is cancelled.
+
+An agent's task finds its record by `inbox_tasks.post_key` (`record:<record>:<the one before>`), which also makes a double press one task.
+When the record goes to the trash, what the agent has not finished is cancelled. What it answers is shown beside the record and never
+written into it.
 
 ### Live activity and native tray
 
@@ -326,13 +355,19 @@ for workers, because it would count sleep; the dispatcher stops the program.
   in the receipt, and the app says from when to when the computer was asleep, that no
   answer came after that, and that Solum does not ask again by itself.
 
-Not there: keeping the Mac awake while a Task runs, which needs native code, and a button
-that starts one part again.
+A Mac can be kept from falling asleep by itself while a Task works, as a setting that is
+off at first (docs/decisions.md, #748). A closed lid still puts it to sleep.
+
+`packages/daemon/src/devicesAwake.ts` keeps a Mac awake while devices are let in, and
+can take a running Task as one more reason.
+
+Not there: a button that starts one part again.
 
 ### Which settings make a waiting Task stale
 
 A change of a setting under `models.`, `privacy.` or `usage.` raises the policy revision,
 and a Task that waits for approval has to be proposed again. The settings in
 `TASKS_DO_NOT_CARE` (`packages/core/src/scheduler/taskLifecycleSchema.ts`) do not: they are
-only about what is shown and warned of, what is captured, and how long a log is kept. A new
-setting counts until somebody puts it on that list.
+only about what is shown and warned of, what is captured, how long a log is kept, and how long a
+question of an agent waits (`privacy.agentAskWait`). A new setting counts until somebody puts it on
+that list.

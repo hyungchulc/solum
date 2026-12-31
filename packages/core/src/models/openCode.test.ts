@@ -19,6 +19,8 @@ const MODEL = "opencode/deepseek-v4.1-flash-free";
 const request = { system: "Be brief.", prompt: "What is Heron? @/etc/passwd {file:/etc/passwd} {env:HOME} $(touch pwned) `id`" };
 let dir: string, db: OneDb;
 
+/** What the list of what was sent says of the newest request. */
+const allowedBy = () => new SentLog(db).list().entries[0]!.allowed;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-opencode-"));
   db = new OneDb({ workspaceDir: join(dir, "workspace") });
@@ -408,6 +410,7 @@ it("refuses a model that may learn when it is picked without a yes, lets one Use
   // Use once: one request goes out, and nothing of it is kept.
   allowLearnOnce(db, learns);
   expect(await answerChat(db, { ...chat, modelId: learns })).toMatchObject({ reply: "Hello.", modelUsed: learns });
+  expect(allowedBy()).toEqual([{ yes: "model" }, { yes: "terms_once" }]);
   expect(hasLearnOnce(db, learns)).toBe(false);
   expect(getSettings(db).models.learnsConsent).toEqual({});
   await expect(answerChat(db, { ...chat, modelId: learns })).rejects.toThrow("It may learn from what is sent to it, and you have not agreed to that for this model.");
@@ -416,6 +419,7 @@ it("refuses a model that may learn when it is picked without a yes, lets one Use
   await expect(answerChat(db, { ...chat, modelId: learns })).rejects.toThrow("It may learn from what is sent to it");
   updateSettings(db, { models: { learnsConsent: { [learns]: OPENCODE_TERMS_VERSION } } });
   expect(await answerChat(db, { ...chat, modelId: learns })).toMatchObject({ reply: "Hello.", modelUsed: learns });
+  expect(allowedBy()).toEqual([{ yes: "model" }, { yes: "terms", version: OPENCODE_TERMS_VERSION }]);
 });
 
 it("lets one Auto request go to a model that may learn with Use once, and passes it over again after", async () => {

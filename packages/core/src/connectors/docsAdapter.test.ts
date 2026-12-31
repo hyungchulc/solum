@@ -25,7 +25,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const docsRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/docs"));
 
 async function connectDocs(): Promise<void> {
@@ -196,7 +196,7 @@ describe("connection broker Docs reads and audit (#521)", () => {
     });
     expect((full.result as DocsDocumentResult).textLength).toBe("Heading One\n".length + INJECTED.length);
     const docCall = docsRequests().find((request) => request.url.pathname === "/docs/v1/documents/doc1")!;
-    expect(docCall.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(docCall.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const outline = await broker.connectionsCall(call({ capability: undefined, action: "getOutline", input: { documentId: "doc1" } }));
     expect(outline.allowed).toBe(true);
@@ -220,7 +220,7 @@ describe("connection broker Docs reads and audit (#521)", () => {
     const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_grants").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["DOCS-SECRET-7c2e", "Team Doc", "Heading One", "owner@example.com", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET, "attacker@example.com"]) {
       expect(stored).not.toContain(secret);
     }
@@ -237,6 +237,6 @@ describe("connection broker Docs reads and audit (#521)", () => {
     expect(pickle.available).toEqual([expect.objectContaining({ serviceId: "docs", capabilities: ["read"], scopes: [DOCS_READONLY_SCOPE] })]);
     const everything = JSON.stringify(pickle);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
+    expect(everything).not.toContain((await tokensOf())!.access);
   });
 });

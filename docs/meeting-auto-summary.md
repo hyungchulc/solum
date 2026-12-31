@@ -32,7 +32,7 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   or fabricated window evidence is treated as a transcript.
 - The owner submits validated, bounded timed pieces from one immutable source. The helper returns plain on-device speech text, not diarization. Isolated missing pieces are explicitly marked and excluded from sentence extraction; three consecutive failures abort. The stored “Speech” label is a source label, not an identified speaker.
   The existing `pickedNotes` method extracts actual sentences into decisions,
-  todos and key points without an AI call. If nothing stands out, the verified
+  todos, open questions and key points without an AI call. If nothing stands out, the verified
   transcript is kept, but no summary-success notification is made.
 - The verified transcript, local summary (if present), record change history
   and durable completion status commit in one SQLite transaction. Replaying a
@@ -64,6 +64,37 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   are not reannounced.
 - Export includes completion state and timestamps only; internal claims,
   source fingerprint/digest and notification bookkeeping stay behind.
+
+## What follows from a summary (#493)
+
+Everything is in the text of the record, so the user can edit it, and the search, the history, the export, sync and the
+citations of Home have it without a table or a column of its own:
+
+```
+**To do**
+
+- [ ] Send the offer · Who: Bob · Due: 2027-01-01 (inferred) · [01:05] [02:00]
+- [ ] Book a room · not found in the recording
+```
+
+- `meetings/notes.ts` writes and reads these lines, with the words in each language of the app. `[01:05]` is a line of the
+  transcript by its time, and `[#12]` one by its number when the transcript has no times. The app makes a button of a place
+  only while the transcript has that line. Summaries from before have none of it and are shown and used as they were.
+- A model gets the lines with their numbers and answers with the numbers. A number that is not in the part it read is dropped,
+  and an item without any is written as "not found in the recording". A model can still name a line that has little to do with
+  the item; the press on it is how a user finds that out.
+- A person is kept only when the transcript or its speakers have the name, and marked as inferred when the named lines do not
+  have it. A deadline is kept only in words that were said. `meetings/spokenDay.ts` works out the day from them and from the day of the
+  meeting in the time zone of the schedule, so no model is told when the meeting was. "Friday" and the like are marked as inferred;
+  "next week", two days at once or a day that was over give no date.
+- An answer of texts alone, as smaller models give it, is taken as before, without places.
+- Lines with words that the user excludes go to no model, as in the live captions, and the app says how many those were.
+- A tick in the summary, a task, or "Tick the rest" deals with an item. The `meeting_summary` notice says how many to-dos and
+  questions are left, and is over when none is. A summary that the user has saved has the same notice, only behind the bell,
+  while an item with a box is open and the record was changed in the last 30 days.
+- A task gets the person as a property and the date as its due date, as they stand in the summary or as the user has changed
+  them before. Its key is made of the words of the to-do alone, so another date or place makes no second task. A to-do of a new
+  summary in other words, from the same moment as a task, is not ticked by itself.
 
 ## Verification boundary
 

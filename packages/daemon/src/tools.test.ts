@@ -87,7 +87,7 @@ it("asks before the call, makes it once, and keeps what it did with the chat", a
   expect((await ask({ modelId: undefined })).status).toBe(409);
 
   const { data: { waiting, tools } } = await ask();
-  expect([waiting, tools, log()]).toEqual([{ id: expect.any(String), server: { id, name: "Mail" }, tool: "send", readOnly: false, input: { to: "Kim" } }, [], []]);
+  expect([waiting, tools, log()]).toEqual([{ id: expect.any(String), server: { id, name: "Mail" }, tool: "send", readOnly: false, input: { to: "Kim" }, to: ["Kim"] }, [], []]);
   expect((await call("GET", "/api/conversations")).data.conversations).toEqual([]);
   // Two answers at the same time, as from two windows.
   const decide = () => call("POST", `/api/chat/calls/${waiting.id}`, { approved: true });
@@ -229,7 +229,10 @@ it("gives a tool the real values in private mode, and the model elsewhere none o
   const { id, tools: [send] } = await add(true);
   await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "free" });
   await call("PATCH", "/api/settings", { privacy: { privateMode: true, privateNames: ["Kim Fern"] } });
-  expect((await call("POST", "/api/chat", { message: "Tell Kim Fern at kim@example.com", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat })).data.reply).toBe("Sent to kim@example.com for Kim Fern.");
+  // The tool may run without asking, but this call has a real address in it. So nothing goes to the tool before a yes to exactly that.
+  const { data: { waiting, reply } } = await call("POST", "/api/chat", { message: "Tell Kim Fern at kim@example.com", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat });
+  expect(waiting).toMatchObject({ tool: "send", input: { to: "kim@example.com" }, personal: ["email"] }); expect(reply).toBeUndefined(); expect(log().join()).not.toContain("kim@example.com");
+  expect((await call("POST", `/api/chat/calls/${waiting.id}`, { approved: true })).data.reply).toBe("Sent to kim@example.com for Kim Fern.");
   expect(log().join()).toContain('"to":"kim@example.com"'); expect(readFileSync(join(dir, "got"), "utf8")).not.toMatch(/kim@example|Kim Fern/);
   const { entries } = (await call("GET", "/api/sent")).data as { entries: { usedFor: string; parts: { kind: string; kinds?: object }[] }[] };
   expect(entries.filter(({ usedFor }) => usedFor !== "tool").every(({ parts }) => parts.at(-1)!.kind === "hidden")).toBe(true);

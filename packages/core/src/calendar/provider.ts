@@ -7,10 +7,14 @@ import type { Feed } from "./feed.js";
 export class CalendarError extends McpError {
   /** It wants another name or password, so asking again with the same ones helps nobody and can lock an account. */
   signIn = false;
+  /** The keychain did not give out the password, so the server was not asked at all. */
+  locked?: true;
   /** How long it wants to be left alone. */
   waitMs?: number;
   /** What the server answered, when it did. */
   status?: number;
+  /** Nothing was begun, because the server's own form of this change would lose something. */
+  cannot?: true;
 }
 
 export interface FoundCalendar {
@@ -23,7 +27,8 @@ export interface FoundCalendar {
   tasks?: { readonly?: boolean };
 }
 export type Change =
-  | { href: string; etag: string | null; text: string }
+  /** `fixed`: it can only be read there, whatever the user says. */
+  | { href: string; etag: string | null; text: string; fixed?: true }
   /** A whole subscription, read already while it came. */
   | { href: string; etag: string | null; feed: Feed }
   /** It is not there any more. */
@@ -42,6 +47,19 @@ export interface CalendarProvider {
   /** Drops what is over, so what is missing in the past was not deleted. */
   readonly dropsPast: boolean;
 }
+
+/** One that Solum can write to where the user lets it: a CalDAV account, or one of Google that is dressed as such. */
+export interface CalendarServer extends CalendarProvider {
+  files(calendar: string, asked: readonly string[], signal: AbortSignal): Promise<Map<string, { etag?: string; text: string } | null>>;
+  standing(calendar: string, signal: AbortSignal): Promise<{ mark?: string; readonly?: boolean }>;
+  tasks(calendar: string, signal: AbortSignal): Promise<{ href: string; etag?: string; text?: string }[]>;
+  /** `from`: the new one is the second half of the row at that path, and is to be as that is wherever its text does not say otherwise. */
+  write(calendar: string, path: string, text: string, etag: string | null, signal: AbortSignal, from?: string): Promise<string | undefined>;
+  /** Where one change can take several requests: whether what was found is on the way from one text to the other, so that writing the second one goes on with it. */
+  halfway?(found: string, before: string | undefined, after: string): boolean;
+  erase(calendar: string, path: string, etag: string, signal: AbortSignal): Promise<void>;
+}
+export const isServer = (provider: CalendarProvider): provider is CalendarServer => "write" in provider;
 
 /** To see that something has changed without keeping what it was. */
 export const digest = (value: string | null | undefined) => createHash("sha256").update(value ?? "\0").digest("base64url").slice(0, 16);

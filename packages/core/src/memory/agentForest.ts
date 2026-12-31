@@ -8,7 +8,7 @@ import { isBy, NOBODY } from "./authors.js";
 import { datesOf, isNewer } from "./lineDates.js";
 import { isDay, Newest } from "./newest.js";
 import { plain } from "./ranking.js";
-import { askProgram } from "../startProgram.js";
+import { askInstalled } from "../startProgram.js";
 import { told } from "../texts.js";
 
 /** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
@@ -24,7 +24,10 @@ export interface AgentForestOptions {
 }
 
 /** The forest refused something or could not be asked. The message is for the user. */
-export class ForestError extends Error {}
+export class ForestError extends Error {
+  /** The word of the forest for this refusal. `missing` when there is no such program, `unreadable` when it said nothing that Solum can read. */
+  code?: string;
+}
 
 /** Of anything that took its time to use a folder. */
 export const superseded = () => told(Error, "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.");
@@ -59,18 +62,19 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
 
 export function runForest(args: string[], signal?: AbortSignal, timeout = 60_000): Promise<unknown> {
   return new Promise((done, fail) => {
-    askProgram("forest", args, { texts: true, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
+    askInstalled("forest", args, { texts: true, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-        fail(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
+        fail(Object.assign(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."), { code: "missing" }));
         return;
       }
       try {
         // A refusal exits with a non-zero code and still explains itself in JSON.
-        const answer = JSON.parse(stdout) as { error?: { message?: string } };
-        if (answer.error) fail(new ForestError("Memory Forest: " + (answer.error.message ?? "request refused")));
+        const answer = JSON.parse(stdout) as { error?: { message?: string; code?: string } };
+        if (answer.error) fail(Object.assign(new ForestError("Memory Forest: " + (answer.error.message ?? "request refused")), { code: answer.error.code }));
         else done(answer);
       } catch {
-        fail(new ForestError("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")));
+        // One that was ended, such as for taking too long, has said nothing about itself.
+        fail(Object.assign(new ForestError("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")), error?.killed || error?.signal ? {} : { code: "unreadable" }));
       }
     });
   });
@@ -159,18 +163,21 @@ export class AgentForestAdapter implements MemoryAdapter {
     }
   }
 
-  async status(): Promise<MemoryAdapterStatus> {
-    let fileCount = 0;
+  async paths(): Promise<string[]> {
+    const paths: string[] = [];
     for (const folder of Object.keys(layers)) {
       try {
-        const names = await readdir(join(this.rootDir, folder), { recursive: true });
-        fileCount += names.filter((name) => name.endsWith(".md")).length;
+        for (const name of await readdir(join(this.rootDir, folder), { recursive: true })) if (name.endsWith(".md")) paths.push(`${folder}/${name.replaceAll("\\", "/")}`);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
+    return paths.sort();
+  }
+
+  async status(): Promise<MemoryAdapterStatus> {
     return {
-      kind: this.kind, rootDir: this.rootDir, fileCount, pendingProposals: 0, currentRevision: revision, readOnly: true, about: AGENT_FOREST,
+      kind: this.kind, rootDir: this.rootDir, fileCount: (await this.paths()).length, pendingProposals: 0, currentRevision: revision, readOnly: true, about: AGENT_FOREST,
     };
   }
 

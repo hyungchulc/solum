@@ -518,7 +518,7 @@ it("shares one canonical Home conversation and guards local-only history across 
   expect((await call("GET","/api/home/conversation")).status).toBe(403);
 });
 
-it("canonical send continues after submitting window disconnects, rejects a concurrent send, and preserves a newer draft",async()=>{
+it("canonical send continues after submitting window disconnects, takes another send behind it, and preserves a newer draft",async()=>{
   connection("on");
   const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
@@ -531,11 +531,13 @@ it("canonical send continues after submitting window disconnects, rejects a conc
   const active=await get();expect(active.active).toMatchObject({message:"First shared turn",phase:"running",modelId:"claude"});
   const next=await call("PATCH","/api/home/draft",{value:"Newer window draft",onDevice:false,attachmentIds:[],expectedRevision:active.draft.revision},headers);
   expect(next.status).toBe(200);
-  expect((await call("POST","/api/home/ask",{message:"Newer window draft",modelId:"claude",attachmentIds:[],expectedRevision:next.data.draft.revision},headers)).status).toBe(409);
+  expect((await call("POST","/api/home/ask",{message:"Newer window draft",modelId:"claude",attachmentIds:[],expectedRevision:next.data.draft.revision},headers)).status).toBe(202);
+  const waits=await get();expect(waits.next).toMatchObject([{message:"Newer window draft",state:"waiting"}]);
+  expect((await call("PATCH","/api/home/draft",{value:"Newest window draft",onDevice:false,attachmentIds:[],expectedRevision:waits.draft.revision},headers)).status).toBe(200);
   controller.abort();await first;
   writeFileSync(release,"");
-  await vi.waitFor(async()=>{const state=await get();expect(state.turns).toHaveLength(1);expect(state.active).toBeUndefined();},5000);
-  expect((await get()).draft.value).toBe("Newer window draft");
+  await vi.waitFor(async()=>{const state=await get();expect(state.turns).toHaveLength(2);expect(state.active).toBeUndefined();},5000);
+  expect((await get()).draft.value).toBe("Newest window draft");
 });
 
 it("explicitly cancels the canonical running turn without storing a reply or discarding its draft",async()=>{
@@ -556,14 +558,14 @@ it("explicitly cancels the canonical running turn without storing a reply or dis
   expect(end.draft.value).toBe("Cancel fixture");
 });
 
-it("canonical Home never queues or replays even a provably unsent turn; only an explicit current-revision retry sends once",async()=>{
-  await choose("wait");
+it("canonical Home without the choice to wait never queues or replays even a provably unsent turn; only an explicit current-revision retry sends once",async()=>{
+  await choose("tell");
   const headers=()=>({"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey});
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers())).data;
   const first=await call("PATCH","/api/home/draft",{value:"Canonical offline fixture",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers());
   expect(first.status).toBe(200);
   const sent={message:"Canonical offline fixture",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:first.data.draft.revision};
-  expect(await call("POST","/api/home/ask",sent,headers())).toMatchObject({status:409,data:{error:expect.stringContaining("cannot wait")}});
+  expect(await call("POST","/api/home/ask",sent,headers())).toMatchObject({status:502,data:{error:expect.stringContaining("Unable to connect")}});
   const interrupted=await get();
   expect(interrupted).toMatchObject({draft:{value:sent.message,modelId:"claude",onDevice:false},active:{phase:"interrupted"},turns:[],queue:[]});
   expect(tried()).toBe(1);expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n).toBe(0);
@@ -746,7 +748,7 @@ it("gives a model that stands in on Home nothing that was said only for this com
   heard=[];await canonicalSend("And here?","ollama/small",true);expect(heard.join()).toContain("LOCAL-ONLY-FIXTURE");
 });
 
-it("keeps the words of Home in the field when no model here can stand in, when the choice changes meanwhile, and for “wait” and “only tell me”",async()=>{
+it("keeps the words of Home in the field when no model here can stand in, when the choice changes meanwhile, for “only tell me”, and for “wait” when it may have arrived",async()=>{
   const back=async(message:string,problem:string|RegExp)=>{
     const {status,data}=await canonicalSend(message,"claude");
     expect([409,502]).toContain(status);expect(data.error).toMatch(problem);
@@ -754,7 +756,7 @@ it("keeps the words of Home in the field when no model here can stand in, when t
   };
   local=[{name:"small",says:"unexpected"}];
   await choose("tell");await back("One",/Unable to connect/);
-  await choose("wait");await back("Two",/cannot wait for a connection/);
+  await choose("wait");connection("API Error: Connection error.");await back("Two",/It may have arrived, so Solum does not send it again by itself/);connection("off");
   expect(asked).toEqual([]);
   await choose("local");local=[{name:"small"}];await back("Three",/No model on this computer could answer instead/);
   local=[];await back("Four",/There is no model on this computer/);

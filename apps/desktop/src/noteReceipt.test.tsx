@@ -26,6 +26,14 @@ describe('a note saved from the chat', () => {
     expect(undo()).toBeNull()
   })
 
+  it('says of a chat that stays here that the note is an ordinary one', async () => {
+    vi.spyOn(api, 'savedNote').mockResolvedValue({ state: 'new' })
+    const { rerender } = render(<ChatAnswer answer={answer} modelName={id => id} visible stays/>)
+    expect(await screen.findByText(/an AI that may search your notes can find it/)).toBeTruthy()
+    rerender(<ChatAnswer answer={answer} modelName={id => id} visible/>)
+    expect(screen.queryByText(/an AI that may search your notes/)).toBeNull()
+  })
+
   it('says it in the language of the app', async () => {
     vi.spyOn(api, 'savedNote').mockResolvedValue({ state: 'new' })
     act(() => initializeI18n().setPreference('ko'))

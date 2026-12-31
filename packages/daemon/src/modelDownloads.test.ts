@@ -1,17 +1,18 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { installHomeConversationSchema, updateSettings, withModelUse, type ModelDownload } from "@solum/core";
+import { AnswerEvalCases, installHomeConversationSchema, updateSettings, withModelUse, type ModelDownload } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const GB = 1e9;
 let home: string, ctx: SolumContext, server: http.Server;
 /** A made-up Ollama. It keeps what has come of a model, like the real one, and sends a piece for each call of `more`. */
-let ollama: http.Server, models: any[], pulls: { model: string; host?: string; res: http.ServerResponse; open: boolean }[], done: Record<string, number>, size: Record<string, number>, deletes: string[], loaded: unknown[], part: string;
+let ollama: http.Server, models: any[], pulls: { model: string; host?: string; res: http.ServerResponse; open: boolean }[], done: Record<string, number>, size: Record<string, number>, deletes: string[], loaded: unknown[], part: string, asked: http.ServerResponse[];
 
 const row = (value: unknown) => JSON.stringify(value) + "\n";
 const tell = (index: number) => { const { model, res } = pulls[index]!; res.write(row({ status: "pulling a", digest: `${part}:${model}`, total: size[model], completed: done[model] })); };
@@ -24,7 +25,7 @@ const finish = (index: number) => {
 
 beforeEach(async () => {
   home = await realpath(await mkdtemp(path.join(os.tmpdir(), "solum-downloads-")));
-  [models, pulls, done, size, deletes, loaded, part] = [[], [], {}, {}, [], [], "sha256"];
+  [models, pulls, done, size, deletes, loaded, part, asked] = [[], [], {}, {}, [], [], "sha256", []];
   ollama = http.createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -33,6 +34,7 @@ beforeEach(async () => {
     if (req.url === "/api/version") return res.end('{"version":"0.12.0"}');
     if (req.url === "/api/ps") return res.end(JSON.stringify({ models: loaded }));
     if (req.url === "/api/delete") { deletes.push(body.model); models = models.filter(({ name }) => name !== body.model); return res.end(); }
+    if (req.url === "/api/chat") { asked.push(res); return; }
     if (req.url !== "/api/pull") return res.writeHead(404).end();
     const pull = { model: body.model, res, open: true };
     res.on("close", () => { pull.open = false; });
@@ -371,7 +373,7 @@ describe("model deletion references", () => {
     const refs = await referencesFor("chat:latest");
     expect([refs.status, refs.data.references]).toEqual([200, {
       model: "chat:latest", total: 0, complete: true, unread: [], locations: [],
-      counts: { settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0 },
+      counts: { settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0, answer_cases: 0, earlier_conversations: 0 },
     }]);
     expect((await referencesFor("https://ollama.com/library/chat")).status).toBe(400);
   });
@@ -411,6 +413,44 @@ describe("model deletion references", () => {
     });
     finish();
     expect(await inFlight).toBe("done");
+  });
+
+  it("deletes nothing while a model writes the summary of a meeting, and begins no summary while one is deleted", async () => {
+    runnable(path.join(home, "ollama"), "");
+    models = [chat];
+    const meeting = ctx.db.createRecord({ type: "event", title: "PRIVATE MEETING", body: "## Transcript\n\n- [00:00:01] Solum: Ship on Friday.", provenance: "user_direct", properties: { meeting: true } });
+    const summarize = async () => {
+      const response = await fetch(`http://127.0.0.1:${ctx.port}/api/records/${meeting.id}/summary`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: JSON.stringify({ seen: { title: meeting.title, body: meeting.body }, modelId: "ollama/chat:latest", onDevice: true }) });
+      return { status: response.status, data: await response.json() as any };
+    };
+    const running = summarize();
+    await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 5000 });
+    const blocked = await remove();
+    expect([blocked.status, blocked.data.references.locations]).toEqual([409, [{ kind: "conversations", location: "active_request", count: 1 }]]);
+    expect(JSON.stringify(blocked.data)).not.toContain("PRIVATE");
+    asked[0]!.end(JSON.stringify({ message: { content: '{"decisions":["Ship on Friday"],"todos":[],"points":[]}' } }));
+    expect((await running).data.summary).toMatchObject({ decisions: ["Ship on Friday"], modelsUsed: ["ollama/chat:latest"] });
+
+    let release!: () => void;
+    const deleting = ctx.modelDeletionGuard!.withExclusiveDelete("chat:latest", () => new Promise<void>((resolve) => { release = resolve; }));
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    const late = await summarize();
+    expect(late.status).toBe(502);
+    expect(late.data.error).toContain("deleting this model");
+    expect(asked).toHaveLength(1);
+    release();
+    await deleting;
+    expect(deletes).toEqual([]);
+  });
+
+  it("refuses a model that a saved case of Answer Eval asks, and says which kind of thing it is", async () => {
+    models = [chat];
+    void new AnswerEvalCases(ctx.db);
+    ctx.db.sqlite.prepare("INSERT INTO answer_eval_cases (id, created_at, updated_at, question, cited, model, expectation, source, run_with, on_device) VALUES ('c', '', '', 'PRIVATE', '{}', 'claude', '{}', '{}', 'ollama/chat', 1)").run();
+    const blocked = await remove();
+    expect([blocked.status, blocked.data.references.counts.answer_cases]).toEqual([409, 1]);
+    expect(blocked.data.error).toContain("1 saved case");
+    expect(deletes).toEqual([]);
   });
 
   it("refuses a model named in an admitted Task plan and keeps its request text out of the answer", async () => {

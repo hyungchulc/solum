@@ -70,7 +70,7 @@ const make = (more: NodeJS.ProcessEnv = {}, adding?: () => Promise<void>, removi
     chat.push(info);
     return info;
   },
-  remove: (id) => { removing?.(); const at = chat.findIndex((one) => one.id === id); return at >= 0 && !!chat.splice(at, 1); },
+  remove: async (id) => { removing?.(); const at = chat.findIndex((one) => one.id === id); return at >= 0 && !!chat.splice(at, 1); },
 }));
 const docs: NewExtension = { name: "docs", title: "Docs", url: "https://docs.example/mcp", settings: { "X-Region": "europe" }, secrets: [{ name: "Authorization", variable: "DOCS_AUTH", prefix: "Bearer " }] };
 const notes: NewExtension = { name: "notes", command: ["npx", "-y", "@me/notes@1.2.3", "my folder"], settings: { LOG: "info" }, secrets: [{ name: "NOTES_KEY", variable: "NOTES_KEY" }] };

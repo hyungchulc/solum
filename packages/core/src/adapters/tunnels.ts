@@ -3,7 +3,7 @@ import { access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isWindowsScript } from "../models/commandFiles.js";
 import { findExecutable } from "../models/providers.js";
-import { askProgram } from "../startProgram.js";
+import { askInstalled } from "../startProgram.js";
 
 export type TunnelProgram = "tailscale" | "cloudflared";
 export interface TunnelCheck {
@@ -40,7 +40,7 @@ export async function checkTunnels({ signal, timeoutMs = LOOK_MS }: { signal?: A
 
 function ask(path: string, args: string[], timeout: number, signal?: AbortSignal) {
   return new Promise<{ failed: boolean; stdout: string; stderr: string }>((resolve) => {
-    askProgram(path, args, { cwd: tmpdir(), env: { ...process.env, TAILSCALE_BE_CLI: "1" }, timeout, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, windowsHide: true, signal }, (error, stdout, stderr) => resolve({ failed: !!error, stdout, stderr }));
+    askInstalled(path, args, { cwd: tmpdir(), env: { ...process.env, TAILSCALE_BE_CLI: "1" }, timeout, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, windowsHide: true, signal }, (error, stdout, stderr) => resolve({ failed: !!error, stdout, stderr }));
   });
 }
 

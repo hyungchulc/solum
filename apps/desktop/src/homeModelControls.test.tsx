@@ -12,6 +12,7 @@ import {initializeI18n} from './i18n'
 import {mockHome,homeConversationFixture,homeTurnFixture} from './homeTestFixture'
 import {ChatAnswer} from './components/ChatAnswer'
 import {api} from './api'
+import {triedModel} from './triedModel'
 
 type Entry=Bootstrap['models'][number]&{provider?:string;serviceTier?:'fast'}
 const models:Entry[]=[
@@ -197,6 +198,18 @@ describe('shared exact model selector',()=>{
     expect(daemon.ask.mock.lastCall?.[0]).toMatchObject({message:'Synthetic question',modelId:'codex/fixture-one/fast',effort:'low'})
     expect(daemon.read().conversation?.id).toBe('continuous')
   })
+  it('takes no model from elsewhere into a chat that stays here, and says so',async()=>{
+    const daemon=mockHome('key',{draft:{value:'Private words',onDevice:true,attachmentIds:[],attachments:[],revision:1}})
+    const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',workspaceDir:'/synthetic',models,homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
+    render(<HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="auto" selectModel={()=>{}}/>)
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    act(()=>triedModel.set('openai-api/gpt-7'))
+    expect(await screen.findByText('This Home chat stays on this computer, so it cannot use openai-api/gpt-7.')).toBeTruthy()
+    expect(daemon.read().draft).toMatchObject({value:'Private words',onDevice:true});expect(daemon.read().draft.modelId).toBeUndefined()
+    // It is taken once.
+    expect(triedModel.get()).toBeUndefined()
+  })
+
   it('uses an exact default with Fast in Home and Timeline while nothing is chosen there, and says when it is gone',async()=>{
     const daemon=mockHome('key'),DEFAULT='codex/fixture-one/fast'
     const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap

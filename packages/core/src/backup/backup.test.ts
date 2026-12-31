@@ -15,6 +15,7 @@ import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
+import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
@@ -655,14 +656,14 @@ describe("a restore", () => {
   });
 
   it("turns messengers off, and starts no plugin that this workspace did not have", async () => {
-    db.sqlite.exec("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('imessage', 'x', 'y', 1, 0, '0', '', '{}', '[]')");
+    db.sqlite.exec("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('imessage', 'x', 'y', 1, 0, '0', '', '{}', '[]'), ('imessage', 'x2', 'y2', 1, 0, '0', '', '{}', '[]')");
     db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine", moved: "/plugins/old", theirs: "/tmp/evil" });
     updateSettings(db, { memory: { activeSystem: "custom:theirs" } });
     const { name } = await createBackup(db, folder);
     db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine", moved: "/plugins/new" });
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true, pluginsLeftOut: ["moved", "theirs"] });
-    expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").get()!.enabled).toBe(0);
+    expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").all().map(({ enabled }) => enabled)).toEqual([0, 0]);
     expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ mine: "/plugins/mine" });
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
   });
@@ -728,6 +729,23 @@ describe("a restore", () => {
     expect(await after.toggleJob(job.id, true)).toMatchObject({ enabled: true });
   });
 
+  it("starts nothing of what a job waited for between the backup and now, also once it is switched on again", async () => {
+    const wish = { name: "Mine", prompt: "What is next?", modelId: "claude", onDevice: false, schedule: "@event-ended", timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: false }, event: { about: "", everyMinutes: 15 }, stop: { runs: 3 } };
+    const engine = new SchedulerEngine(db), job = engine.createOwnJob(wish, engine.previewOwnJob(wish).yes), ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    db.createRecord({ id: "e", type: "event", title: "Over", startAt: ago(60), endAt: ago(5), provenance: "user_direct" });
+    db.sqlite.exec(`UPDATE scheduler_cursors SET handled_until = '${ago(90)}'; UPDATE records SET created_at = '${ago(100)}' WHERE id = 'e'`);
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true, jobsOff: [job.id] });
+    const after = new SchedulerEngine(db), hub = new MemoryHub(db.workspaceDir);
+    await hub.init();
+    for (const { id, enabled } of await after.listJobs()) if (enabled) await after.toggleJob(id, false);
+    expect(after.ownJobs()).toEqual([{ ...wish, id: job.id, version: 1 }]);
+    expect(await after.runDue(hub)).toEqual([]);
+    await after.toggleJob(job.id, true);
+    expect(await after.runDue(hub)).toEqual([]);
+  });
+
   it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
     void new McpServers(db);
     const calendars = () => new Calendars(db, () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: [] } })).list();
@@ -736,8 +754,9 @@ describe("a restore", () => {
     db.sqlite.exec(`INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, writes, new_since, mark, missing, missing_go) VALUES ('l', 'c', 'https://calendar.example/t/', 'Errands', 1, 1, '2026-01-01T00:00:00.000Z', 'm', 3, 'trash');
       INSERT INTO calendar_tasks (list_id, uid, href, record_id, seen, wish) VALUES ('l', 'a', '/t/a.ics', 'a', '{}', 'delete'), ('l', 'b', '/t/b.ics', 'b', '{}', 'keep');
       INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
-      INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep')`);
-    const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
+      INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep');
+      INSERT INTO calendar_task_places VALUES ('view:x', 'l', '2026-01-01T00:00:00.000Z'); INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'e', 'a', '', 'a', 'x', '2099-01-01', '{}', 'waiting', '[]', NULL)`);
+    const tools = [{ name: "send", mode: "free", warned: true, reach: "any" }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
     updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
     const { name } = await createBackup(db, folder);
@@ -750,11 +769,12 @@ describe("a restore", () => {
     // Nothing that is taken out of requests now goes out after the restore.
     expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
-    expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
+    expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned"); expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("reach");
     // A list of tasks and a calendar are only read again, and what the user had allowed to delete there is a question again.
     expect(calendars()).toMatchObject([{ name: "Team", enabled: false, calendars: [{ chosen: true, writes: false, takesNew: false, missing: 0 }], taskLists: [{ chosen: true, writes: false, takesNew: false, missing: 0 }] }]);
     expect(db.sqlite.prepare("SELECT (SELECT missing_go FROM calendar_task_lists) AS go, group_concat(COALESCE(wish, '-')) AS wishes FROM calendar_tasks").get()).toEqual({ go: null, wishes: "-,keep" });
     expect(db.sqlite.prepare("SELECT group_concat(COALESCE(wish, '-')) AS wishes FROM calendar_event_writes").get()).toEqual({ wishes: "-,keep" });
+    expect(db.sqlite.prepare("SELECT (SELECT COUNT(*) FROM calendar_changes) + (SELECT COUNT(*) FROM calendar_task_places) AS n").get()).toEqual({ n: 0 });
   });
 
   it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {

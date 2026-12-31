@@ -119,6 +119,14 @@ it('keeps chat out of Just finished and opens exact foreground receipt for a del
   fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(document.activeElement).toBe(row)
 })
 
+it('says that this Mac is kept awake only while it is',()=>{
+  const show=(awake?:true)=><WorkspaceApi value={{} as unknown as Api}><LiveActivity activity={{...emptyLiveActivity(),...(awake&&{awake})}} models={models}/></WorkspaceApi>
+  const {rerender}=render(show()),said='Solum keeps this Mac awake while a Task works. With the lid closed, it sleeps as always.'
+  expect(screen.queryByText(said)).toBeNull()
+  rerender(show(true));expect(screen.getByText(said).getAttribute('role')).toBe('status')
+  rerender(show());expect(screen.queryByText(said)).toBeNull()
+})
+
 it('goes back to work from before a restart, page by page, and opens exactly the row that was chosen',async()=>{
   const work=(n:number,extra={})=>({id:'job-'+n,kind:'job' as const,agent:'Solum',task:'Old job '+n,jobId:'j',jobRunId:'r'+n,status:'done' as const,startedAt:'2026-12-20T00:00:00Z',finishedAt:'2026-12-20T00:0'+n+':00.000Z',...extra})
   const finishedActivity=vi.fn(async(before?:string)=>before?{items:[work(1)]}:{items:[work(3,{partial:true}),work(2)],next:'2026-12-20T00:02:00.000Z'})
@@ -148,4 +156,21 @@ it('leads from the details of a Task to its record',async()=>{
   expect(await screen.findByText('Partly done')).toBeTruthy()
   fireEvent.click(await screen.findByRole('button',{name:'Open task in One DB'}))
   expect(openRecord).toHaveBeenCalledExactlyOnceWith('rec');expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('says of each thing that waits what it waits for, also of the steps of a run',async()=>{
+  const time='2026-12-29T00:00:00Z', base={kind:'job' as const,agent:'Solum',status:'waiting' as const,startedAt:time}
+  const night={...base,id:'night',status:'running' as const,task:'Nightly',jobId:'nightly_maintenance',jobRunId:'run'}
+  const activity=assembleLiveActivity([night,
+    {...base,id:'a',task:'Backup',waits:{why:'job',job:{id:'nightly_maintenance',type:'nightly_maintenance',name:'Nightly Memory Maintenance'}}},{...base,id:'b',task:'Sync',waits:{why:'no_room'}},
+    {...base,id:'c',kind:'inbox',agent:'Pickle',task:'Book a table',waits:{why:'agent',name:'Pickle'}},{...base,id:'d',kind:'task_worker',task:'Write',waits:{why:'after',names:['Research']}},{...base,id:'e',kind:'task_worker',task:'Check',waits:{why:'room',most:2}}],[],[])
+  const steps=[{stepId:'old_captures',kind:'old_captures',state:'running',metrics:{},hasLog:false},{stepId:'old_trash',kind:'old_trash',state:'waiting',metrics:{},hasLog:false,waits:{why:'after',names:['Remove old captures']}}]
+  const api={jobRun:vi.fn().mockResolvedValue({detail:{id:'run',startedAt:time,steps}})}
+  render(<WorkspaceApi value={api as unknown as Api}><LiveActivity activity={activity} models={models}/></WorkspaceApi>)
+  for(const words of ['Waits until this job is over: Nightly Memory Maintenance.','Waits until there is room on the disk.','Waits until Pickle comes for it.','Waits until this is done: Research.','Waits for a free place. So many may be at work at one time: 2.'])expect(screen.getByText(words)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Open activity: Nightly'}))
+  expect(await screen.findByText('Waits until this is done: Remove old captures.')).toBeTruthy()
+  initializeI18n().setPreference('ko')
+  const said=(await screen.findAllByText(/^이것이 끝나기를 기다립니다: /)).map(({textContent})=>textContent!)
+  expect(said).toHaveLength(2);expect(said.some(text=>text.includes('Remove'))).toBe(false)
 })

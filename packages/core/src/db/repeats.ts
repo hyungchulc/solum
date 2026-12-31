@@ -12,7 +12,7 @@ import { RecordTrash } from "./recordTrash.js";
 export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** What only this one time was about, and what another program knows it by. The next one is not that. */
-const OWN_PROPERTIES = ["calendarTask", "calendarEvent", "meetingTodo", "taskAdmissionId", "pluginKey", "device", "demo"];
+const OWN_PROPERTIES = ["calendarTask", "calendarEvent", "meetingTodo", "meetingAt", "taskAdmissionId", "pluginKey", "device", "demo"];
 const KEPT = ["title", "body", "priority", "tags", "properties"] as const satisfies readonly (keyof RepeatKept)[];
 const isWhole = (repeat: RepeatInput | TaskRepeat): repeat is TaskRepeat => "at" in repeat && "series" in repeat;
 
@@ -73,6 +73,12 @@ function makeNext(db: OneDb, record: OneDbRecord, repeat: TaskRepeat, now: Date,
   });
   for (const whole of record.partOf ?? []) linkRecords(db.sqlite, id, whole);
   return id;
+}
+
+/** When the next one will be due, once this one is done. Undefined for one after which none is made. */
+export function nextDue({ repeat }: Pick<OneDbRecord, "repeat">, now = new Date()): string | undefined {
+  const next = repeat && !repeat.elsewhere && !repeat.closed ? nextOf(repeat, now.getTime(), localZone()) : undefined;
+  return next && dueOfAt(next.at, localZone());
 }
 
 /** Nobody has done anything with it since it was made. */

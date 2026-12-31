@@ -1,14 +1,24 @@
 //! What an earlier run has left in a workspace: a service that still holds it, and a restore that waits. Reads small
 //! owned files only, and ends nothing but a process that is proved to be that service.
 use serde::{de::DeserializeOwned, Deserialize};
+#[cfg(unix)]
+use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs,
     io::Read,
-    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
+
+/// To open a link itself and not what it leads to. On Unix also not to wait for a pipe.
+#[cfg(unix)]
+const NO_LINK: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+/// FILE_FLAG_OPEN_REPARSE_POINT
+#[cfg(windows)]
+const NO_LINK: u32 = 0x0020_0000;
 
 const MAX_MARKER: u64 = 16 * 1024;
 const MAX_STATE: u64 = 4 * 1024 * 1024;
@@ -50,9 +60,9 @@ struct Process {
     user: u32,
     /// In seconds since 1970.
     started: i64,
+    /// The start as exactly as the system tells it. With the number, no other process has the same.
+    exactly: u64,
     program: PathBuf,
-    /// Its first argument.
-    script: PathBuf,
 }
 
 /// The service that the run marker names. `process` is there only when it was proved to be one that this app may end.
@@ -84,11 +94,13 @@ pub fn earlier_service(workspace: &Path, node: &Path, entry: &Path) -> Option<Ea
     // program file, the script and the account must fit too. A service whose app is still open is not an earlier one.
     let ours = marker.pid > 1
         && process.parent == 1
-        // SAFETY: no arguments, cannot fail.
-        && process.user == unsafe { libc::geteuid() }
+        && process.user == user()
         && (-ROUNDING..=MARKER_AFTER_START).contains(&(marked - process.started))
         && node.canonicalize().ok().as_ref() == Some(&process.program)
-        && process.script == entry;
+        // Asked last, and once. macOS reads the arguments from the memory of the process, and that can wait for one that is
+        // just being started, stopped or ended, and hold up everybody else who asks. A process that was running for a while
+        // answers at once. It keeps its arguments, so what is asked again later is only whether it is still the same.
+        && system::script(marker.pid).as_deref() == Some(entry);
     Some(EarlierService {
         since: marker.started_at,
         owned: ours.then_some((marker.pid, process)),
@@ -125,21 +137,42 @@ impl EarlierService {
         if !there() {
             return Ended::Gone;
         }
-        // SAFETY: a positive number above 1 that was proved just now, never a group.
-        if unsafe { libc::kill(*pid, libc::SIGTERM) } != 0 {
+        if !signal(*pid, false) {
             return if there() { Ended::Failed } else { Ended::Gone };
         }
         if gone_within(grace) {
             return Ended::AfterTerm;
         }
-        // SAFETY: as above, and it was proved again at the end of the wait.
-        unsafe { libc::kill(*pid, libc::SIGKILL) };
+        // It was proved again at the end of the wait.
+        signal(*pid, true);
         if gone_within(Duration::from_secs(5)) {
             Ended::AfterKill
         } else {
             Ended::Failed
         }
     }
+}
+
+#[cfg(unix)]
+fn user() -> u32 {
+    // SAFETY: no arguments, cannot fail.
+    unsafe { libc::geteuid() }
+}
+/// SIGTERM, or SIGKILL by force.
+#[cfg(unix)]
+fn signal(pid: i32, force: bool) -> bool {
+    let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+    // SAFETY: a positive number above 1 that was proved just now, never a group.
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+/// Windows proves no process here yet, so there is none to end.
+#[cfg(windows)]
+fn user() -> u32 {
+    0
+}
+#[cfg(windows)]
+fn signal(_: i32, _: bool) -> bool {
+    false
 }
 
 /// A restore that is prepared and has moved nothing yet, so that it can still be called off.
@@ -180,7 +213,7 @@ fn read_owned<T: DeserializeOwned>(
     }
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(NO_LINK)
         .open(folder.join(name))
         .ok()?;
     let meta = file.metadata().ok()?;
@@ -246,15 +279,20 @@ mod system {
             .trim()
             .parse()
             .ok()?;
-        let line = fs::read(dir.join("cmdline")).ok()?;
-        let script = line.split(|byte| *byte == 0).nth(1)?;
         Some(Process {
             parent: fields.get(1)?.parse().ok()?,
             user: fs::metadata(&dir).ok()?.uid(),
             started: boot + ticks.checked_div(rate)?,
+            exactly: ticks as u64,
             program: fs::read_link(dir.join("exe")).ok()?,
-            script: OsStr::from_bytes(script).into(),
         })
+    }
+
+    /// Its first argument.
+    pub fn script(pid: i32) -> Option<PathBuf> {
+        let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let script = line.split(|byte| *byte == 0).nth(1)?;
+        Some(OsStr::from_bytes(script).into())
     }
 }
 
@@ -297,13 +335,13 @@ mod system {
             parent: info.pbi_ppid as i32,
             user: info.pbi_uid,
             started: info.pbi_start_tvsec as i64,
+            exactly: info.pbi_start_tvusec,
             program: OsStr::from_bytes(&path).into(),
-            script: script(pid)?,
         })
     }
 
-    /// `KERN_PROCARGS2` gives the number of arguments, the program, some zeros and then each argument with a zero after it.
-    fn script(pid: i32) -> Option<PathBuf> {
+    /// Its first argument. `KERN_PROCARGS2` gives the number of arguments, the program, some zeros and then each argument with a zero after it.
+    pub fn script(pid: i32) -> Option<PathBuf> {
         let mut most: libc::c_int = 0;
         let mut size = mem::size_of::<libc::c_int>();
         let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
@@ -353,6 +391,9 @@ mod system {
     use super::*;
 
     pub fn process(_: i32) -> Option<Process> {
+        None
+    }
+    pub fn script(_: i32) -> Option<PathBuf> {
         None
     }
 }

@@ -55,7 +55,8 @@ afterEach(async () => {
   const gone = once(daemon, 'exit')
   daemon.kill('SIGKILL'); await gone
   vi.unstubAllGlobals()
-  rmSync(dir, { recursive: true, force: true })
+  // On Windows a stand-in that has just ended can hold its folder for a moment.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 async function show() {

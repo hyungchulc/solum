@@ -7,7 +7,7 @@ import { useApi } from '../workspace'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText, inLocale, saidLines } from '../i18n/said'
 import { jobName } from '../i18n/jobLabels'
-import { lateText, summaryText } from '../runText'
+import { lateText, summaryText, waitText } from '../runText'
 import { MODE_NAMES, modelName as nameOfModel, pickable } from '../modelChoice'
 import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
@@ -94,6 +94,7 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
         return <li key={index} className="py-3 space-y-2">
           <div className="flex flex-wrap items-center gap-2"><strong className="font-medium me-auto">{index + 1}. {step.name ?? (info ? t(info.title) : step.kind)}</strong>
             {step.startedAt && step.finishedAt && <span className="muted tabular-nums">{duration(step.startedAt, step.finishedAt, locale)}</span>}<StatePill state={step.state}/></div>
+          {step.waits && <p className="muted">{waitText(step.waits, t, locale)}</p>}
           <Outcome run={step}/>
           {info && <Counts info={info} run={step}/>}
           {step.prompt && <details><summary className="muted">{t('The prompt, for {model}', { model: modelName(step.prompt.modelId, models, t) })}</summary><pre className="pipeline-text">{step.prompt.prompt}</pre></details>}
@@ -314,9 +315,9 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   return <section className="space-y-3" aria-label={t('Steps of {job}', { job: jobName(job.id, job.type, job.name, t) })}>
     <div className="flex flex-wrap items-center gap-2"><h2 className="me-auto flex items-center gap-2"><ListTree className="text-accent"/>{t('Steps of {job}', { job: jobName(job.id, job.type, job.name, t) })} <span className="chip">{steps.length}</span></h2>
       {working && <><button className="btn" onClick={() => setShownRun(working.id)}><ScrollText/>{t('Watch this run')}</button>
-        <button className="btn" onClick={() => void run('stop', async () => { await api.stopRun(job.id); setSaid(t('The run ends after the step that is at work.')); await load() })}><Square/>{t('Stop')}</button></>}
+        <button className="btn" onClick={() => void run('stop', async () => { await api.stopRun(job.id); setSaid(t('The run ends after the steps that are at work.')); await load() })}><Square/>{t('Stop')}</button></>}
       {!working && actions}</div>
-    <p className="muted">{t('These steps run one after another, from top to bottom: {when}. Drag one to another place, or use its arrows.', { when: describeSchedule(job.schedule, locale, t) })}
+    <p className="muted">{t('These steps run by themselves: {when}. Those that have nothing to do with each other run at the same time, and one that works on the same as a step above it waits for that. Drag one to another place, or use its arrows.', { when: describeSchedule(job.schedule, locale, t) })}
       {!job.enabled && ' ' + t('The job is off, so none of them runs.')}</p>
     {working && <p className="muted">{t('It runs right now, with the steps that it began with. What you change counts from the next run on.')}</p>}
     {(failure || error && !writing && !allowing) && <p role="alert">{failure || error}</p>}
@@ -336,16 +337,17 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
           <Toggle label={t('Run {step}', { step: name })} checked={step.enabled} onChange={enabled => void patch(step, { enabled }, t(enabled ? '{step} is on.' : '{step} is off.', { step: name }))}/>
         </div>
         <p>{t(info.does)}</p>
+        {now?.waits && <p className="muted">{waitText(now.waits, t, locale)}</p>}
         {step.prompt && <pre className="pipeline-text line-clamp-3">{step.prompt.prompt}</pre>}
         {alsoRuns(info)}
         {isStale(step) && <p className="warning rounded-lg p-3">{t('This step does nothing now: Solum does not keep the forest, or it is not the one that you said yes to. Look at it again.')}</p>}
         <dl className="pipeline-facts">
           <div><dt>{t('Goes in')}</dt>{info.reads.map(text => <dd key={text}>{t(text)}</dd>)}</div>
           <div><dt>{t('Comes out')}</dt>{info.writes.map(text => <dd key={text}>{t(text)}</dd>)}</div>
-          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(step.pass.modelId, models, t) : step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'local' ? 'Solum Local. Nothing is sent.' : 'No model')}</dd></div>
+          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(step.pass.modelId, models, t) : step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'own' ? 'What you picked for this eval' : 'No model')}</dd></div>
           <div><dt><label htmlFor={'failure-' + step.id}>{t('If it fails')}</label></dt><dd><select id={'failure-' + step.id} className="field" value={step.onFailure}
             onChange={event => void patch(step, { onFailure: event.target.value as PipelineStep['onFailure'] }, t('{step} was changed.', { step: name }))}>
-            <option value="stop">{t('The run ends there')}</option><option value="continue">{t('The run goes on')}</option></select></dd></div>
+            <option value="stop">{t('Steps that wait for it do not run')}</option><option value="continue">{t('All other steps go on')}</option></select></dd></div>
         </dl>
         <div className="space-y-2">
           <p className="muted flex flex-wrap items-center gap-2">{!shown ? t('This step has not run yet.') : <>{shown === now ? t('Right now') : t('Last run: {date}', { date: shown.startedAt ? stamp(shown.startedAt, locale) : '—' })}

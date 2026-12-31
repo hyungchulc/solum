@@ -154,6 +154,10 @@ pub async fn open(window:&WebviewWindow,url:String,current:impl FnOnce()->bool+S
     if !opened{return Err("Desktop action unavailable.".into())} Ok(())
 }
 pub fn save(folder:&Path,name:&str,bytes:&[u8])->Result<String,String>{
+    // On Linux the home folder or Downloads is often a link to another drive, which its owner made. It is followed once,
+    // here. From there on no part of the path may be a link, as on a Mac.
+    #[cfg(target_os = "linux")]
+    let folder=&folder.canonicalize().map_err(|_|"Unsafe Downloads folder.")?;
     let folder=CString::new(folder.as_os_str().as_bytes()).map_err(|_|"Unsafe Downloads folder.")?;
     let name=CString::new(name).map_err(|_|"Invalid download name.")?;
     let mut out=[0 as c_char;256];
@@ -175,6 +179,25 @@ mod tests{
         }}
         assert_eq!(review_copy("de",true),("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"));
         assert_eq!(review_copy("sv",false),review_copy("en",false));
+    }
+    #[cfg(target_os = "linux")]
+    #[test] fn a_file_goes_into_a_linked_downloads_folder_and_never_over_another(){
+        use std::{fs,os::unix::fs::{symlink,PermissionsExt}};
+        let root=std::env::temp_dir().join(format!("solum-save-{}",std::process::id()));
+        let _=fs::remove_dir_all(&root);
+        let (drive,downloads)=(root.join("drive"),root.join("Downloads"));
+        fs::create_dir_all(&drive).unwrap();
+        fs::set_permissions(&drive,fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&drive,&downloads).unwrap();
+        assert_eq!(save(&downloads,"solum-sent.csv",b"one").as_deref(),Ok("solum-sent.csv"));
+        assert_eq!(save(&downloads,"solum-sent.csv",b"two").as_deref(),Ok("solum-sent 2.csv"));
+        assert_eq!(fs::read(drive.join("solum-sent.csv")).unwrap(),b"one");
+        assert_eq!(fs::read_dir(&drive).unwrap().count(),2);
+        // Everybody may write there.
+        fs::set_permissions(&drive,fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(save(&downloads,"solum-sent.csv",b"three").is_err());
+        assert!(save(&root.join("none"),"solum-sent.csv",b"three").is_err());
+        fs::remove_dir_all(&root).unwrap();
     }
     #[test] fn exact_link_and_bare_mailto_only(){
         for url in ["https://example.invalid/path?q=%20","http://127.0.0.1:3000/","mailto:fixture+qa@example.invalid"]{assert!(safe_link(url).is_some(),"{url}");}

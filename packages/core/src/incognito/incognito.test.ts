@@ -107,14 +107,14 @@ it("begins no job, ends one in the middle, and catches up once afterwards", asyn
   runnable(join(bin, "claude"));
   await hub.init(); await engine.init();
   const prompt = { kind: "prompt", enabled: true, onFailure: "continue", prompt: { name: "Mine", prompt: "One kind sentence.", modelId: "claude", onDevice: false } };
-  engine.savePipeline(NIGHTLY, engine.pipeline(NIGHTLY)!.version, [prompt, { kind: "old_trash", enabled: true, onFailure: "stop" }]);
+  engine.savePipeline(NIGHTLY, engine.pipeline(NIGHTLY)!.version, [prompt, prompt, prompt]);
   const running = engine.runJobNow(NIGHTLY, hub);
   await vi.waitFor(() => { if (!existsSync(join(bin, "asked"))) throw new Error("not yet"); }, { timeout: 5000 });
   beginIncognito(db, true);
   expect(engine.rest()).toBe(1);
   const run = await running;
-  expect(run).toMatchObject({ status: "stopped", summary: "Solum went incognito in the middle of this run.\nFinished steps: 0 of 2." });
-  expect(engine.runDetail(NIGHTLY, run.id)!.steps.map(({ state }) => state)).toEqual(["stopped", "not_run"]);
+  expect(run).toMatchObject({ status: "stopped", summary: "Solum went incognito in the middle of this run.\nFinished steps: 0 of 3." });
+  expect(engine.runDetail(NIGHTLY, run.id)!.steps.map(({ state }) => state)).toEqual(["stopped", "stopped", "not_run"]);
   const later = new Date(Date.now() + 2 * 86_400_000);
   expect(await engine.runDue(hub, later)).toEqual([]);
   await expect(engine.runJobNow("brief", hub)).rejects.toThrow(IncognitoError);
@@ -233,7 +233,7 @@ it("takes no rating, save and run of an answer eval case while it is on", async 
   expect(() => feedback.remove("c", 1)).toThrow(IncognitoError);
   expect(() => cases.remove("any")).toThrow(IncognitoError);
   expect(cases.note({ id: "any", updatedAt: "x" } as never, { at: "", outcome: "pass", model: "m", answer: "a" })).toBe(false);
-  expect(await runEvalCases({ db, hub: {} as never })).toEqual(empty);
+  expect(await runEvalCases({ db, ask: () => { throw new Error("asked"); } })).toEqual(empty);
   expect(db.sqlite.prepare("SELECT * FROM answer_eval_results").all()).toEqual([]);
   endIncognito(db);
 });

@@ -281,7 +281,7 @@ describe("MCP Memory Forest reads with a grant (#524)", () => {
     await grant("pickle", { kind: "folders", folders: ["02 ltm/open"] });
     const { result, error } = await tool("pickle", "memory_search", { query: "heron" });
     expect(result).toBeUndefined();
-    expect(error).toMatchObject({ code: -32001, message: expect.stringMatching(/cannot be searched with access to some folders only.*Read a page by its path.*ask the user/) });
+    expect(error).toMatchObject({ code: -32001, message: expect.stringMatching(/cannot be searched with access to some of its pages only.*Read a page by its path.*ask the user/) });
     expect(error!.message).not.toContain("HIDDEN");
     expect(asked).toEqual([]);
     await grant("pickle", { kind: "all" });
@@ -344,5 +344,46 @@ describe("MCP Memory Forest reads with a grant (#524)", () => {
       expect(answer.error).toMatchObject({ code: -32001, message: expect.stringContaining("switched off") });
       expect(JSON.stringify(answer)).not.toContain(SECRET);
     } finally { adapter.read = original; }
+  });
+});
+
+describe("layers as a scope (#524)", () => {
+  it("keeps every kind of read to the pages of the chosen layers", async () => {
+    await grant("pickle", { kind: "layers", layers: ["daily"] });
+    const { result } = await tool("pickle", "memory_search", { query: "heron" });
+    expect(result.structuredContent.hits.map(({ path }: { path: string }) => path)).toEqual([DAILY]);
+    expect((await tool("pickle", "memory_read", { path: DAILY })).result.structuredContent.content).toContain(SECRET);
+    for (const answer of [await tool("pickle", "memory_read", { path: TAG_PAGE }), await rpc("pickle", "resources/read", { uri: uriOf(SIBLING) })]) expect(answer.error).toMatchObject({ code: -32001, message: expect.stringContaining("outside the granted layers") });
+    const listed = (await rpc("pickle", "resources/list")).result.resources.map(({ uri }: { uri: string }) => uri);
+    expect(listed).toContain(uriOf(DAILY)); expect(listed.every((uri: string) => uri.includes("/05-daily/"))).toBe(true);
+    const timeline = (await tool("pickle", "memory_timeline")).result.structuredContent.entries as { path: string }[];
+    expect(timeline.every(({ path }) => path.startsWith("05-daily/"))).toBe(true);
+  });
+
+  it("lets an agent propose a change only in its layers", async () => {
+    await ok("PUT", "/api/forest-grants/pickle", { scope: { kind: "layers", layers: ["ltm"] }, mode: "propose" });
+    const write = (path: string) => tool("pickle", "memory_propose_write", { path, layer: "ltm", content: "2026-12-31 A line." });
+    expect((await write("05-daily/2026-12-31.md")).error).toMatchObject({ code: -32001 });
+    expect((await write(TAG_PAGE)).result.structuredContent.proposal).toMatchObject({ path: TAG_PAGE });
+  });
+});
+
+describe("what the user can choose from (#524)", () => {
+  it("lists the folders, tags and layers that the memory has now", async () => {
+    const choices = await ok("GET", "/api/forest-grants/choices");
+    expect(choices.folders).toEqual(expect.arrayContaining(["01-xltm", "02-ltm", "02-ltm/projects", "02-ltm/projects-archive", "05-daily"]));
+    expect(choices).toMatchObject({ tags: ["solum", "work"], layers: ["xltm", "ltm", "daily"] });
+    expect(choices.more).toBeUndefined();
+    // Names of folders only. Nothing of a page is in it.
+    expect(JSON.stringify(choices)).not.toMatch(/heron|\.md/);
+  });
+
+  it("offers only the layers of a connected forest, which gives out no list", async () => {
+    const { AgentForestAdapter } = await import("@solum/core");
+    ctx.memoryHub.registerAdapter(new AgentForestAdapter(workspaceDir, { run: async () => ({ agents: [] }) }));
+    expect(await ok("GET", "/api/forest-grants/choices")).toEqual({ folders: [], tags: [], layers: ["xltm", "ltm", "mtm", "stm", "daily"], unlisted: true });
+    // The path of such a page tells its layer too.
+    await grant("pickle", { kind: "layers", layers: ["daily"] });
+    expect((await tool("pickle", "memory_read", { path: "02 ltm/a.md" })).error!.message).toContain("outside the granted layers");
   });
 });

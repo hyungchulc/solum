@@ -1,10 +1,11 @@
 import { createHash, createHmac, hkdfSync, randomUUID, timingSafeEqual } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { collect, decrypt, encrypt, lockTo, lockWithPassphrase, newIdentity, recipientOf, unlockWithIdentity, unlockWithPassphrase } from "../backup/age.js";
 import { newPassphrase } from "../backup/encryption.js";
 import { normalPassphrase } from "../backup/passphrase.js";
 import { told } from "../texts.js";
+import { replaceFile } from "../replaceFile.js";
 import type { SyncDoc, SyncKind } from "./contents.js";
 import type { Version } from "./versions.js";
 
@@ -120,14 +121,16 @@ export class SyncFolder {
     return collect(encrypt([body, Buffer.from(macOf(key, body).toString("hex") + "\n")], lockTo(recipientOf(key.identity))));
   }
 
-  async write(device: string, number: number, file: Buffer): Promise<void> {
+  /** `may` throws once it may not go out any more. It is asked before anything is made, and right before the file gets its name. */
+  async write(device: string, number: number, file: Buffer, may: () => void = () => {}): Promise<void> {
+    may();
     // Not the folder above: when that is not there, this is not the sync folder now, such as on a drive that is not connected.
     for (const path of [join(this.root, DEVICES), this.of(device)]) await mkdir(path, { mode: 0o700 }).catch(unlessThere);
-    await put(this.of(device), fileName(number), file);
+    await put(this.of(device), fileName(number), file, may);
   }
 
-  async remove(device: string, numbers: readonly number[]): Promise<void> {
-    for (const number of numbers) for (const name of [fileName(number), `.${fileName(number)}.icloud`]) await rm(join(this.of(device), name), { force: true });
+  async remove(device: string, numbers: readonly number[], may: () => void = () => {}): Promise<void> {
+    for (const number of numbers) for (const name of [fileName(number), `.${fileName(number)}.icloud`]) may(), await rm(join(this.of(device), name), { force: true });
   }
 
   /** Everything of one device. What Solum did not write there stays, and its folder with it. */
@@ -145,7 +148,7 @@ const macOf = ({ identity, folder }: SyncKey, body: Uint8Array) =>
   createHmac("sha256", Buffer.from(hkdfSync("sha256", identity, folder, "solum/sync/v1/file", 32))).update(body).digest();
 
 /** Under its name only when it is whole and on the disk, and never in the place of another one. */
-async function put(folder: string, name: string, bytes: Buffer): Promise<void> {
+async function put(folder: string, name: string, bytes: Buffer, may: () => void = () => {}): Promise<void> {
   const half = join(folder, `.solum-${randomUUID()}.tmp`), whole = join(folder, name);
   try {
     const file = await open(half, "wx", 0o600);
@@ -157,7 +160,8 @@ async function put(folder: string, name: string, bytes: Buffer): Promise<void> {
       await file.close();
     }
     if (await infoOf(whole)) throw new Error(`${name} is there already.`);
-    await rename(half, whole);
+    may();
+    await replaceFile(half, whole);
   } finally {
     await rm(half, { force: true });
   }

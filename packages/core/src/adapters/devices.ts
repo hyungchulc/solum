@@ -4,10 +4,13 @@ import { buildQuickCaptureRecord } from "../capture/quickCapture.js";
 import { Outages } from "../connectors/outages.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
-import { applyView, DEFAULT_VIEW } from "../db/recordViews.js";
+import { applyView, beginsAt, DEFAULT_VIEW, isWithinDays } from "../db/recordViews.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus } from "../types.js";
+import { DEVICE_FILE_LIMITS, deviceNoteId, DeviceFiles, type DeviceFileState, type NewDeviceFile } from "./deviceFiles.js";
+import { DeviceQuestions } from "./deviceQuestions.js";
+import { DeviceRecords, NO_READS, readsOf, type DeviceReads, type DeviceRecord } from "./deviceRecords.js";
 
 /**
  * The user's own phones and other devices, and how one is let in:
@@ -49,21 +52,37 @@ export const DEVICE_LIMITS = {
   note: 20_000, key: 200,
   /** Of the list of what is due. */
   due: 200,
+  /** Of the list of the next days, today included. */
+  days: 14, ahead: 500,
   /** How many requests of one device are known again. */
   requests: 1_000,
+  /** Of a question, in characters, and how many of one device can wait at a time. */
+  question: 20_000, open: 5,
+  /** In 24 hours, of all devices together: what it is until the user changes it, and the most. */
+  questions: 50, mostQuestions: 1_000,
 } as const;
 
 /** All that a device can be allowed. Nothing else has a route on its port. */
-export const DEVICE_RIGHTS = ["note", "today", "done"] as const;
+export const DEVICE_RIGHTS = ["note", "today", "done", "ahead", "files", "chat", "records", "change"] as const;
 export type DeviceRight = typeof DEVICE_RIGHTS[number];
 
-export interface DeviceDoor { enabled: boolean; port: number; /** The https address that leads to the port, such as from Tailscale Serve. */ address: string }
+export interface DeviceDoor {
+  enabled: boolean; port: number;
+  /** The https address that leads to the port, such as from Tailscale Serve. */
+  address: string;
+  /** How many questions all devices together can ask in 24 hours. */
+  questions: number;
+  /** Whether this computer is kept from falling asleep while devices are let in. */
+  awake: boolean;
+}
 export interface Device {
   id: string; name: string; may: DeviceRight[];
   /** Of each right that it has. */
   since: Partial<Record<DeviceRight, string>>;
   /** What it has asked for and may not do. The user can allow it at any time. */
   mayNot: DeviceRight[];
+  /** Which records it may see, once it has the right `records`. */
+  reads: DeviceReads;
   pairedAt: string; lastSeenAt?: string;
 }
 /** `name` is what the device calls itself, so anybody can choose it. `check` is shown on the device too. */
@@ -73,6 +92,19 @@ export interface DeviceWish { id: string; device: string; name: string; may: Dev
 /** What is true of a task now. `missing` is also something that is no task. */
 export type DeviceTaskState = "open" | "done" | "archived" | "trash" | "missing";
 export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean; /** Its calendar or task list cannot be read since then, so it can have changed there. */ lastRead?: string }
+/**
+ * One of the next two weeks. A whole day has its date only, `YYYY-MM-DD`, wherever the device is. Everything else is a moment, and `timeZone`
+ * is the one that its calendar has for it.
+ */
+export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; timeZone?: string; done: boolean; /** As with `DueItem`. */ lastRead?: string }
+export interface Ahead {
+  day: string; timeZone: string;
+  /** Everything from today on that begins before this moment is in the list, and nothing is said about what comes later. */
+  until: string;
+  items: AheadItem[];
+  /** The list was too long, so it ends earlier than after two weeks. */
+  more: boolean;
+}
 
 /** Of one device, for the log of permissions. */
 export const devicePermission = (id: string) => `device:${id}`;
@@ -87,6 +119,12 @@ const nameOf = (text: string) => text.replace(/[\p{C}\p{Z}\s]+/gu, " ").trim();
 export class Devices {
   private code?: { hash: Buffer; from: number };
   private readonly asked = new Map<string, WaitingDevice & { hash: Buffer; from: number }>();
+  /** What devices send with a note. */
+  readonly files: DeviceFiles;
+  /** What devices ask in the Home chat. */
+  readonly questions: DeviceQuestions;
+  /** What devices may read in One DB, and change there. */
+  readonly records: DeviceRecords;
   /** One for each device, by its id. */
   private readonly wished = new Map<string, { id: string; more: DeviceRight[]; from: number }>();
   /** Since when the user is not asked, by the device and the right. */
@@ -96,16 +134,24 @@ export class Devices {
     db.sqlite.exec(TABLES);
     // Since when it has each right, as JSON, and null for one that it only has asked for. A device of before has none, and has had all since it was paired.
     addColumn(db, "devices", "rights", "TEXT");
+    // Which kinds and tags of records the user has chosen for it, as JSON. Null is none.
+    addColumn(db, "devices", "reads", "TEXT");
+    this.files = new DeviceFiles(db, now, (device) => this.used(device));
+    this.questions = new DeviceQuestions(db, now);
+    this.records = new DeviceRecords(db, {
+      reads: (id) => this.get(id)?.reads ?? NO_READS, deciding: () => this.list().flatMap(({ reads }) => reads.tags ?? []),
+      once: (id, request) => this.once(id, request), used: (device) => this.used(device),
+    });
   }
 
   // The user, in the app
 
-  door(): DeviceDoor { return { enabled: false, port: DEVICES_PORT, address: "", ...this.db.getSetting<Partial<DeviceDoor>>(DOOR_KEY) }; }
+  door(): DeviceDoor { return { enabled: false, port: DEVICES_PORT, address: "", questions: DEVICE_LIMITS.questions, awake: false, ...this.db.getSetting<Partial<DeviceDoor>>(DOOR_KEY) }; }
 
-  /** Whatever changes, a code of before is worth nothing, and who waits has to ask again. */
+  /** When the way in changes, a code of before is worth nothing, and who waits has to ask again. */
   setDoor(change: Partial<DeviceDoor>): void {
     const door = { ...this.door(), ...change };
-    this.forget();
+    if ("enabled" in change || "port" in change || "address" in change) this.forget();
     this.db.setSetting(DOOR_KEY, door);
   }
 
@@ -146,7 +192,12 @@ export class Devices {
   refuse(id: string): boolean { return this.asked.delete(id); }
 
   /** Its token is worth nothing from this moment on. */
-  end(id: string): boolean { this.wished.delete(id); return this.db.sqlite.prepare("DELETE FROM devices WHERE id = ?").run(id).changes > 0; }
+  end(id: string): boolean {
+    this.wished.delete(id);
+    const ended = this.db.transaction(() => { this.questions.hold(id); return this.db.sqlite.prepare("DELETE FROM devices WHERE id = ?").run(id).changes > 0; });
+    this.files.sweep();
+    return ended;
+  }
 
   /** What devices that are let in ask for. */
   wishes(): DeviceWish[] {
@@ -180,7 +231,15 @@ export class Devices {
     const device = this.get(id);
     if (!device) return null;
     if (on && !device.may.includes(right) && !device.mayNot.includes(right)) throw new TypeError("This device has not asked for that.");
-    return this.change(id, [right], on);
+    const changed = this.change(id, [right], on);
+    if (!on && right === "files") this.files.sweep();
+    return changed;
+  }
+
+  /** Which records a device may see. It counts at once, and it has to have the right too. Null when there is no such device. */
+  setReads(id: string, reads: { kinds: readonly string[]; tags: readonly string[] | null }): Device | null {
+    this.db.sqlite.prepare("UPDATE devices SET reads = ? WHERE id = ?").run(JSON.stringify(readsOf(reads)), id);
+    return this.get(id);
   }
 
   private change(id: string, rights: readonly DeviceRight[], on: boolean): Device | null {
@@ -192,6 +251,7 @@ export class Devices {
       const since = Object.fromEntries([...device.may, ...device.mayNot, ...changed].map((right) => [right, !may.includes(right) ? null : changed.includes(right) ? at : Date.parse(device.since[right]!)]));
       this.db.sqlite.prepare("UPDATE devices SET may = ?, rights = ? WHERE id = ?").run(JSON.stringify(may), JSON.stringify(since), id);
       for (const right of changed) log.noteDeviceRight(on, { id, name: device.name }, right);
+      if (!on && changed.includes("chat")) this.questions.hold(id);
       // What the switch has answered is no question any more, and what was taken away is not asked for at once again.
       const wish = this.wished.get(id);
       if (wish && on) {
@@ -254,7 +314,10 @@ export class Devices {
     return found;
   }
 
-  seen(id: string): void { this.db.sqlite.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(this.now(), id); }
+  /** `every` is for a device that asks again and again, so that not each time is written down. */
+  seen(id: string, every = 0): void {
+    this.db.sqlite.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR abs(?1 - last_seen_at) >= ?3)").run(this.now(), id, every);
+  }
 
   /**
    * A note, as from the quick note of the app. `key` stands for this one note: the same request again, such as from a queue that has
@@ -265,7 +328,7 @@ export class Devices {
     if (text.length > DEVICE_LIMITS.note) throw new TypeError(`A note can have at most ${DEVICE_LIMITS.note} characters.`);
     const note = buildQuickCaptureRecord({ type: "note", text: text.replaceAll("\0", "") });
     if (!note) throw new TypeError("text must not be empty.");
-    const id = `device-${hash(JSON.stringify([device, key, text])).toString("hex").slice(0, 32)}`;
+    const id = deviceNoteId(device, key, text);
     this.db.transaction(() => {
       const { sqlite } = this.db;
       if (sqlite.prepare("SELECT 1 FROM records WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE json_extract(record, '$.id') = ?1").get(id)) return;
@@ -275,9 +338,32 @@ export class Devices {
     return { saved: id };
   }
 
+  /** The words of a question, as they go into the chat. */
+  readQuestion({ text, key }: { text: string; key: string }): string {
+    checkKey(key);
+    const words = text.replaceAll("\0", "").trim();
+    if (!words || words.length > DEVICE_LIMITS.question) throw new TypeError(`text must have 1 to ${DEVICE_LIMITS.question} characters.`);
+    return words;
+  }
+
+  /** The beginning of a file, see `DeviceFiles`. Its note is like the one of `writeNote`, and the same one when key and text are the same. */
+  startFile(device: Pick<Device, "id" | "name">, file: NewDeviceFile): DeviceFileState {
+    checkKey(file.key);
+    if (file.note !== undefined) checkKey(file.note);
+    if ((file.text?.length ?? 0) > DEVICE_LIMITS.note) throw new TypeError(`A note can have at most ${DEVICE_LIMITS.note} characters.`);
+    if (!file.name.trim() || file.name.length > DEVICE_FILE_LIMITS.name) throw new TypeError(`name must have 1 to ${DEVICE_FILE_LIMITS.name} characters.`);
+    return this.files.start(device, file);
+  }
+
+  /** See `DeviceRecords`. */
+  changeRecord(device: Pick<Device, "id" | "name">, wanted: Parameters<DeviceRecords["change"]>[1]): DeviceRecord {
+    checkKey(wanted.key);
+    return this.records.change(device, wanted);
+  }
+
   /** Open tasks and events up to the end of this day, by the clock of this computer. Titles and times only. */
   dueToday(device: Pick<Device, "id" | "name">): { day: string; timeZone: string; items: DueItem[]; more: boolean } {
-    const now = new Date(this.now()), two = (part: number) => String(part).padStart(2, "0");
+    const now = new Date(this.now());
     const records = (["task", "event"] as const).flatMap((type) => this.db.listRecords({ type }));
     const all = (["overdue", "today"] as const).flatMap((due) => applyView(records, { ...DEFAULT_VIEW, due, sort: { field: "dueAt", direction: 1 } }, now)
       .filter(({ status }) => status !== "done" && status !== "archived")
@@ -285,7 +371,32 @@ export class Devices {
     const items = all.slice(0, DEVICE_LIMITS.due), lastReads = new Outages(this.db, this.now).lastReads(items.map(({ id }) => id));
     for (const item of items) if (lastReads.has(item.id)) item.lastRead = lastReads.get(item.id)!;
     this.used(device);
-    return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, items, more: all.length > DEVICE_LIMITS.due };
+    return { ...clockOf(now), items, more: all.length > DEVICE_LIMITS.due };
+  }
+
+  /**
+   * Tasks and events of today and the thirteen days after it, done or not, by the clock of this computer. Each time of a row that repeats is
+   * a record of its own, up to half a year ahead, so it is here as the app shows it. Nothing of a text, a place or a person is even read.
+   */
+  ahead(device: Pick<Device, "id" | "name">): Ahead {
+    const now = new Date(this.now()), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + DEVICE_LIMITS.days), around = (at: Date, days: number) => new Date(at.getTime() + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
+    // Two days more on both sides, because a time can be written in any zone. What is exactly in it is decided below.
+    const rows = this.db.sqlite.prepare(`SELECT id, type, title, status, due_at AS dueAt, start_at AS startAt, end_at AS endAt, json_extract(properties, '$.timeZone') AS timeZone FROM records
+      WHERE type IN ('task', 'event') AND status <> 'archived' AND substr(COALESCE(due_at, start_at), 1, 10) <= ? AND substr(COALESCE(due_at, MAX(start_at, COALESCE(end_at, start_at))), 1, 10) >= ?`)
+      .all(around(end, 2), around(now, -2)) as { [name: string]: string | null }[];
+    const all = rows.map((row) => ({ ...row, dueAt: row.dueAt ?? undefined, startAt: row.startAt ?? undefined, endAt: row.endAt ?? undefined }) as Partial<OneDbRecord> & { timeZone: unknown })
+      .filter((row) => isWithinDays(row, DEVICE_LIMITS.days, now)).map((row) => ({ at: beginsAt(row), row })).sort((a, b) => a.at - b.at || (a.row.id! < b.row.id! ? -1 : 1));
+    // Of those that begin at the same moment, all are there or none, so that `until` is true.
+    const next = all[DEVICE_LIMITS.ahead], shown = next ? all.slice(0, DEVICE_LIMITS.ahead).filter(({ at }) => at < next.at) : all;
+    const lastReads = new Outages(this.db, this.now).lastReads(shown.map(({ row }) => row.id!));
+    this.used(device);
+    return {
+      ...clockOf(now), until: iso(next ? next.at : end.getTime()),
+      items: shown.map(({ row: { id, type, title, status, dueAt, startAt, endAt, timeZone } }) => ({
+        id: id!, type: type as AheadItem["type"], title: title!, allDay: (dueAt ?? startAt)!.length === 10, ...(dueAt && { dueAt }), ...(startAt && { startAt }), ...(endAt && { endAt }),
+        ...(isZone(timeZone) && { timeZone }), done: status === "done", ...(lastReads.has(id!) && { lastRead: lastReads.get(id!)! }),
+      })), more: !!next,
+    };
   }
 
   /**
@@ -297,15 +408,21 @@ export class Devices {
     checkKey(key);
     if (id.length > DEVICE_LIMITS.key) throw new TypeError(`id can have at most ${DEVICE_LIMITS.key} characters.`);
     return this.db.transaction(() => {
-      const { sqlite } = this.db, request = hash(JSON.stringify([device, key, id, done])).toString("hex");
-      const isNew = sqlite.prepare("INSERT OR IGNORE INTO device_requests (id, device_id) VALUES (?, ?)").run(request, device).changes > 0;
-      if (isNew) sqlite.prepare("DELETE FROM device_requests WHERE device_id = ?1 AND rowid <= (SELECT rowid FROM device_requests WHERE device_id = ?1 ORDER BY rowid DESC LIMIT 1 OFFSET ?2)").run(device, DEVICE_LIMITS.requests);
+      const isNew = this.once(device, [key, id, done]);
       const state = this.taskState(id), task = isNew && (state === "open" || state === "done") && (state === "done") !== done && this.db.getRecord(id);
       this.used({ id: device, name });
       if (!task || !this.isDueByToday(task)) return { id, state };
       new ChangeReceipts(this.db).edit(id, { status: done ? "done" : this.statusBefore(id) }, "device", { by: "device", name });
       return { id, state: this.taskState(id) };
     });
+  }
+
+  /** Whether this very request comes for the first time. The caller holds the transaction, so that it is only known when what it wanted was done. */
+  private once(device: string, request: readonly unknown[]): boolean {
+    const { sqlite } = this.db, id = hash(JSON.stringify([device, ...request])).toString("hex");
+    const isNew = sqlite.prepare("INSERT OR IGNORE INTO device_requests (id, device_id) VALUES (?, ?)").run(id, device).changes > 0;
+    if (isNew) sqlite.prepare("DELETE FROM device_requests WHERE device_id = ?1 AND rowid <= (SELECT rowid FROM device_requests WHERE device_id = ?1 ORDER BY rowid DESC LIMIT 1 OFFSET ?2)").run(device, DEVICE_LIMITS.requests);
+    return isNew;
   }
 
   private taskState(id: string): DeviceTaskState {
@@ -326,7 +443,8 @@ export class Devices {
     return was === "inbox" || was === "in_progress" ? was : "todo";
   }
 
-  private used({ id, name }: Pick<Device, "id" | "name">) { new PermissionStore(this.db).noteFeature("used", { id: devicePermission(id), name }, "device"); }
+  /** For the log. */
+  used({ id, name }: Pick<Device, "id" | "name">) { new PermissionStore(this.db).noteFeature("used", { id: devicePermission(id), name }, "device"); }
 
   private roomFor() {
     if (this.list().length >= DEVICE_LIMITS.devices) throw told(TypeError, "These are {count} devices already. End one first.", { count: DEVICE_LIMITS.devices });
@@ -348,7 +466,7 @@ export class Devices {
 /** In a database that a restore has put in place. A device of then can have been ended since, so none is let in, and the door is closed. */
 export function endRestoredDevices(sqlite: DatabaseSync): void {
   sqlite.prepare("DELETE FROM settings WHERE key = ?").run(DOOR_KEY);
-  for (const table of ["device_requests", "devices"]) if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table)) sqlite.exec(`DELETE FROM ${table}`);
+  for (const table of ["device_uploads", "device_requests", "devices"]) if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table)) sqlite.exec(`DELETE FROM ${table}`);
 }
 
 /** Without a path, because the routes of the device are put behind it. */
@@ -365,6 +483,17 @@ function checkKey(key: string) {
   if (!key.trim() || key.length > DEVICE_LIMITS.key) throw new TypeError(`key must have 1 to ${DEVICE_LIMITS.key} characters.`);
 }
 
+/** This day and the zone of this computer. */
+function clockOf(now: Date): { day: string; timeZone: string } {
+  const two = (part: number) => String(part).padStart(2, "0");
+  return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+
+/** The user can give a record any property, so only the name of a zone goes out. */
+function isZone(name: unknown): name is string {
+  try { return typeof name === "string" && !!new Intl.DateTimeFormat("en", { timeZone: name }); } catch { return false; }
+}
+
 /** What the user has chosen of what was shown. Never more, and never nothing. */
 function partOf(shown: readonly DeviceRight[], chosen: readonly DeviceRight[] = shown): DeviceRight[] {
   if (!chosen.length || chosen.some((right) => !shown.includes(right))) throw new TypeError("Choose at least one of the rights that were shown, and no other.");
@@ -378,6 +507,7 @@ function toDevice(row: Record<string, unknown>): Device {
   return {
     id: row.id as string, name: row.name as string, may, since: Object.fromEntries(may.map((right) => [right, iso(rights[right] ?? row.paired_at)])),
     mayNot: DEVICE_RIGHTS.filter((right) => right in rights && !may.includes(right)),
+    reads: typeof row.reads === "string" ? JSON.parse(row.reads) as DeviceReads : NO_READS,
     pairedAt: iso(row.paired_at), ...(row.last_seen_at !== null && { lastSeenAt: iso(row.last_seen_at) }),
   };
 }

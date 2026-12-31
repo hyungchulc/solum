@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -32,6 +32,7 @@ import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recovery
 import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { clearRestoredLocalAgents } from "../adapters/localAgents.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
@@ -43,6 +44,7 @@ import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
+import { replaceFileSync } from "../replaceFile.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -72,7 +74,7 @@ interface RestoreState {
   serversOff?: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chatsKept?: string[];
-  /** The ids of saved answer eval cases that ask Solum on this computer now, because this workspace did not have the same ones with that model. */
+  /** The ids of saved answer eval cases that nobody answers now, because this workspace did not have the same ones with that model. */
   casesHere?: string[];
   /** The previous database could not establish current consent. No backed-up authorization is revived. */
   consentReset?: boolean;
@@ -127,7 +129,7 @@ const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
   ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
   ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
   ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
-  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0],
+  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
 ];
 
 /** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */
@@ -173,7 +175,7 @@ function writeState(workspaceDir: string, state: RestoreState): void {
   try {
     writeFileSync(tmp, JSON.stringify(state, null, 2), { flag: "wx", mode: 0o600 });
     flush(tmp, "r+");
-    renameSync(tmp, path);
+    replaceFileSync(tmp, path);
     flush(home(workspaceDir), "r");
   } catch (error) {
     try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
@@ -416,11 +418,11 @@ async function exchange(workspaceDir: string, progress?: OnStart): Promise<Resto
       requireReadable(at(ready, DATABASE), at(workspaceDir, DATABASE));
       mkdirSync(aside, { recursive: true, mode: 0o700 });
       for (const item of ITEMS) {
-        if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
+        if (there(at(workspaceDir, item)) && !there(at(aside, item))) replaceFileSync(at(workspaceDir, item), at(aside, item));
       }
     } catch (error) {
       if (state.step === "setting_aside") {
-        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
+        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) replaceFileSync(at(aside, item), at(workspaceDir, item));
         try {
           // Only when it is empty. Anything still in it has no other copy.
           rmdirSync(aside);
@@ -434,7 +436,7 @@ async function exchange(workspaceDir: string, progress?: OnStart): Promise<Resto
     writeState(workspaceDir, state);
   }
   // The old workspace is safe and the way back is closed, so from here on a restart only goes on.
-  for (const item of ITEMS) if (existsSync(at(ready, item))) renameSync(at(ready, item), at(workspaceDir, item));
+  for (const item of ITEMS) if (existsSync(at(ready, item))) replaceFileSync(at(ready, item), at(workspaceDir, item));
   // In place first: a changed copy would not pass its check after a crash.
   prepareDatabase(workspaceDir, at(aside, DATABASE), state);
   flush(workspaceDir, "r");
@@ -588,7 +590,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
       for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
         const all = JSON.parse(tools as string) as McpToolChoice[];
-        save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
+        save.run(JSON.stringify(all.map(({ warned: _, targets: __, reach: ___, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
       }
     }
     // Neither are calendars. Their passwords are not in the backup either.
@@ -599,10 +601,13 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_lists'").get()) {
       sqlite.exec("UPDATE calendar_task_lists SET writes = 0, new_since = NULL, mark = NULL, missing = 0, missing_go = NULL; UPDATE calendar_tasks SET wish = NULL WHERE wish = 'delete'");
     }
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_places'").get()) sqlite.exec("DELETE FROM calendar_task_places");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_writes'").get()) sqlite.exec("DELETE FROM calendar_writes; UPDATE calendar_event_writes SET wish = NULL WHERE wish = 'delete'");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_changes'").get()) sqlite.exec("DELETE FROM calendar_changes");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);
+    clearRestoredLocalAgents(sqlite);
     clearRestoredForestGrants(sqlite);
     clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);
@@ -637,7 +642,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       + " active_model = NULL, active_effort = NULL, active_phase = NULL, active_started = NULL, active_call = NULL, active_owner = NULL, active_workspace = NULL,"
       + " active_clear_revision = NULL, active_turn_count = NULL");
     // A backup from before Solum kept a partial answer has none of these.
-    for (const column of ["active_partial", "active_end", "active_restored"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
+    for (const column of ["active_partial", "active_end", "active_restored", "active_additions"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
     // What a meeting's completion has done comes back. A claim of the backup is over, and its lane counts from a new generation.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion'").get()) sqlite.exec("UPDATE meeting_completion SET claim = NULL, claim_at = NULL, claim_expires_at = NULL WHERE claim IS NOT NULL");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion_policy'").get()) sqlite.exec("UPDATE meeting_completion_policy SET generation = generation + 1 WHERE lane = 1");

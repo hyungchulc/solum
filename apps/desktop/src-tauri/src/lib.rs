@@ -2,6 +2,8 @@
 mod apple_connections;
 #[cfg(target_os = "macos")]
 mod apple_location;
+#[cfg(target_os = "linux")]
+mod autostart;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod desktop_actions;
 #[cfg(target_os = "linux")]
@@ -9,12 +11,14 @@ mod linux_dialog;
 #[cfg(target_os = "linux")]
 mod linux_instance;
 #[cfg(target_os = "linux")]
+mod linux_media;
+#[cfg(target_os = "linux")]
 mod linux_session;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod login_item;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(desktop)]
 mod managed_daemon;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(desktop)]
 mod managed_transport;
 #[cfg(target_os = "macos")]
 mod media_permissions;
@@ -32,8 +36,8 @@ mod native_captions;
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
 mod native_timeline;
-// The Timeline and Quick Ask windows are only on a Mac. No window of Linux is ever one of them.
-#[cfg(target_os = "linux")]
+// The Timeline and Quick Ask windows are only on a Mac. No window elsewhere is ever one of them.
+#[cfg(all(desktop, not(target_os = "macos")))]
 #[path = "no_native_timeline.rs"]
 mod native_timeline;
 #[cfg(target_os = "macos")]
@@ -47,8 +51,11 @@ mod quick_ask_apps;
 mod quick_write;
 #[cfg(desktop)]
 mod tray;
+// What it decides is tested on every system.
+#[cfg(any(windows, test))]
+mod windows_session;
 use serde::Serialize;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(desktop)]
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
 
@@ -184,9 +191,11 @@ pub fn run() {
         }
     };
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(desktop)]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(linux_media::plugin());
     #[cfg(target_os = "macos")]
     let builder = if tauri::is_dev() {
         builder
@@ -207,7 +216,6 @@ pub fn run() {
                 });
                 app.manage(instance);
             }
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::start_for_app(app);
             if let Err(error) = tray::setup(app) {
                 eprintln!("Tray icon could not start: {error}");
@@ -216,27 +224,27 @@ pub fn run() {
         })
         .on_window_event(native_shortcuts::on_window_event);
     // The state starts empty; setup may admit only a verified, directly owned child.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(desktop)]
     let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
     builder
         .invoke_handler(tauri::generate_handler![
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_status,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_retry,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_end_earlier,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_cancel_restore,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_last_error,
             #[cfg(target_os = "macos")]
             managed_daemon::native_capture_host_identity_status,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_request,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_cancel,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(desktop)]
             managed_daemon::managed_daemon_media_ready,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::desktop_open_link,
@@ -254,9 +262,9 @@ pub fn run() {
             apple_connections::open_apple_permission_settings,
             #[cfg(target_os = "macos")]
             apple_connections::verify_apple_connection_access,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             login_item::login_item_status,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             login_item::set_login_item,
             #[cfg(target_os = "macos")]
             apple_location::apple_location_state,
@@ -342,7 +350,7 @@ pub fn run() {
                 if let Some(instance) = app.try_state::<linux_instance::Instance>() {
                     instance.close();
                 }
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                #[cfg(desktop)]
                 // ExitRequested may be cancelled; close admission only at final exit.
                 if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
                     if let Some(Err(error)) = host.close() {

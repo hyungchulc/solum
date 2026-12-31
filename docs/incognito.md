@@ -4,7 +4,7 @@ Part of #293. Incognito is one session for all of Solum. There is no incognito f
 
 ## A session
 
-Switch it on in **Settings → Privacy & Security** or with *Go incognito* in the command palette. A bar stands at the top of every page until you leave it. `solumd` owns the session, so every window and every program on the workspace is in it. It is a row in One DB (`incognito.session`), not a setting: a reset of the settings, a change of settings and an agent cannot reach it.
+Switch it on in **Settings → Privacy & Security**, with *Go incognito* in the command palette, or in the menu of the icon in the menu bar or tray. A bar stands at the top of every page until you leave it, and on a Mac and on Linux desktops that show it, *Incognito* stands beside the icon. The menu says it in its first line everywhere. `solumd` owns the session, so every window and every program on the workspace is in it. It is a row in One DB (`incognito.session`), not a setting: a reset of the settings, a change of settings and an agent cannot reach it.
 
 It stays on until you leave it, also after a crash, a restart, a restore of a backup or the recovery of a damaged database. What it held in memory is gone then, and the bar says so. Only when a database is so damaged that this row cannot be read any more does Solum start without the session.
 
@@ -21,6 +21,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Scheduled jobs | None starts, also not by hand. One with steps ends early, also a pass in a Memory Forest, of which nothing gets there then. One of an app plugin is stopped at once. Any other one ends its present work. Both runs are noted. What was missed is caught up once afterwards. |
 | Calendars | Solum does not read them by itself. One that is being read is stopped: the events that are in stay, and the rest comes afterwards. **Read now**, and a calendar that you add or choose, still read it. |
 | Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. What Solum remembered of a chat there is forgotten when a session begins. |
+| A paired phone | Everything of the Home chat and of the records answers it with “not now”, and that is all that it hears. It gets nothing of an incognito chat, also not later. A note, a photo or a spoken note that you send from it is kept, and no text is written of what was spoken. |
 | Messages that wait for a connection | They wait on, and Solum sends them afterwards. One that was already on its way when the session began may have arrived, so it is held for you. A message of an incognito chat never waits: when its model cannot be reached, a model on this computer answers if you have chosen that, and else Solum says so. |
 | Feedback on answers, ratings and saved answer eval cases (#230, #390) | Not taken: a rating is not saved, changed or removed, an eval case is not saved, changed or removed, and a run of the saved cases asks no case and keeps no result. The list of rated answers can still be read. |
 | Live activity on the Dashboard | A chat is shown only as "Incognito" with its model while it is answered, and is not among what has just finished. It is only in memory in any case. |
@@ -31,7 +32,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Imports | Refused: chats, notes and captures from Reprise. A running import from Reprise is stopped and can go on later. |
 | Tools of MCP servers | Off, because Solum cannot see what a tool or its server keeps. A call that waited for your yes is dropped. |
 | Plugins of the app | They run, but they can make no record and change nothing in their storage, and are told no reason. What one prints when it fails is not noted. |
-| Dashboards from a chat | None, because they are saved in One DB. |
+| Dashboards and widgets from a chat | None, because they are saved in One DB. The model is told so, no tool for them is offered, and `solumd` refuses to add or change a widget that comes from a chat. What you add, change or remove by hand on the first screen is kept, like other things that you do yourself. |
 | The Memory Forest | Gets no chats. The ones from before wait. |
 | Vectors for the search by meaning | None are made or removed. New pages are found by their words. |
 
@@ -68,8 +69,10 @@ Besides that, in a session:
 - **Memory of the computer.** The system can put the memory of a program into its swap file.
 - **Backups, snapshots and other programs.** What was saved before stays where it is, and another program can watch the screen or the network.
 - **A crash** can leave the temporary folder of a request behind (`solum-model-…`). For an incognito request, it has your rules, never the message.
-- **Native capture** is not connected in this build. Its owner has to ask before each capture and must end what it does when it is refused, see [native capture](native-capture-ingest.md). The icon in the menu bar of macOS and in the tray of Windows does not show the session yet: it says "Idle", or that agents are running.
+- **Native capture** is not connected in this build. Its owner has to ask before each capture and must end what it does when it is refused, see [native capture](native-capture-ingest.md).
 
 ## For developers
+
+The menu bar has no state of its own. It asks `GET /api/tray-status` every two seconds, which reads the same row, and while solumd does not answer it keeps showing what was on last. A click only tells the window what was asked for. The window asks solumd what is on now, and then begins the session or asks the question before leaving, by the way that the palette takes. When a click has begun no session after six seconds, such as in Setup, the window comes to the front. When the menu sees a session begin or end that the window has not seen, it wakes the window.
 
 `GET /api/incognito` says what is on, which chats are held and how much, with a `mark`. `PUT` begins a session or changes `reads`. `DELETE` leaves it and needs the `mark`. While a session is on, `POST /api/chat` is the chat in memory (`incognito: true` in the body is not needed and does not make one outside a session); the routes of the shared Home conversation answer `409`. New code that writes by itself, or for somebody else than the user, has to call `isIncognito(db)` or `assertNotIncognito(db)` in the transaction of the write.

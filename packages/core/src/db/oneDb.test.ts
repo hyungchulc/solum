@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type { DashboardWidgetSpec } from "../types.js";
@@ -581,6 +582,51 @@ it("rejects normalized impossible dates and honors a genuinely newer zoned leap-
       finally { db.close(); }
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
+});
+
+describe("the chats of messengers", () => {
+  /** As a version before #753 left it, with one chat for each messenger. */
+  const before = () => {
+    db.sqlite.exec(`DROP TABLE channel_connections; DROP TABLE channel_messages; DROP TABLE channel_sent; DROP TABLE channel_others;
+      CREATE TABLE channel_connections (channel TEXT PRIMARY KEY, id TEXT NOT NULL, consent TEXT NOT NULL, enabled INTEGER NOT NULL, since INTEGER NOT NULL, cursor TEXT NOT NULL, url TEXT NOT NULL, chat TEXT NOT NULL, names TEXT NOT NULL);
+      CREATE TABLE channel_messages (channel TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (channel, message_id));
+      CREATE TABLE channel_sent (id INTEGER PRIMARY KEY, channel TEXT NOT NULL, digest TEXT NOT NULL, began_at INTEGER NOT NULL, ended_at INTEGER);
+      INSERT INTO channel_connections VALUES ('telegram', 'c1', 'yes', 1, 5, '7@8', '', '{"id":"7","records":true}', '[]'), ('imessage', 'c2', 'no', 0, 6, '9', 'http://127.0.0.1:1', '{"id":"x"}', '["Solum"]');
+      INSERT INTO channel_messages VALUES ('telegram', 'm1', '2026-01-01', 'halted'), ('imessage', 'm2', '2026-01-01', 'answered'), ('slack', 'left', '2026-01-01', 'answered'), ('telegram', 'm3', '2026-01-01', 'held');
+      INSERT INTO channel_sent VALUES (3, 'imessage', 'd', 1, 2);`);
+  };
+  const rows = (table: string) => db.sqlite.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map((row) => ({ ...row }));
+  const again = () => { db.close(); db = new OneDb({ workspaceDir: dir }); };
+
+  it("keep their yes, place and state when a messenger may have more than one, also when it is done twice", () => {
+    before();
+    const chats = rows("channel_connections");
+    for (let i = 0; i < 2; i++) {
+      again();
+      expect(rows("channel_connections")).toEqual(chats);
+      expect(rows("channel_messages").map(({ message_id, state, connection }) => [message_id, state, connection])).toEqual([["m1", "halted", "c1"], ["m2", "answered", "c2"], ["left", "answered", ""], ["m3", "held", "c1"]]);
+      expect(rows("channel_sent")).toEqual([{ id: 3, channel: "imessage", digest: "d", began_at: 1, ended_at: 2, connection: "c2" }]);
+    }
+    db.sqlite.exec("INSERT INTO channel_connections VALUES ('telegram', 'c3', 'yes', 1, 5, '', '', '{}', '[]')");
+    // What a version from before writes, which knows nothing of the new column, is of the chat that it answers in: the first one.
+    db.sqlite.exec("INSERT INTO channel_messages (channel, message_id, received_at, state) VALUES ('telegram', 'later', '2026-01-02', 'answered')");
+    expect(db.sqlite.prepare("SELECT id FROM channel_connections WHERE channel = 'telegram'").get()!.id).toBe("c1");
+    again();
+    expect(rows("channel_messages").at(-1)).toMatchObject({ message_id: "later", connection: "c1" });
+    expect(db.sqlite.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'channel_connections%'").all()).toHaveLength(1);
+  });
+
+  it("stay as they were when it cannot be finished", () => {
+    before();
+    db.sqlite.exec("CREATE TABLE channel_connections_before (x)");
+    const chats = rows("channel_connections");
+    db.close();
+    expect(() => new OneDb({ workspaceDir: dir })).toThrow();
+    db = new OneDb({ workspaceDir: mkdtempSync(join(dir, "other-")) });
+    const raw = new DatabaseSync(join(dir, "solum.db"));
+    expect(raw.prepare("SELECT * FROM channel_connections ORDER BY rowid").all().map((row) => ({ ...row }))).toEqual(chats);
+    raw.close();
+  });
 });
 
 it("takes back only the inner of two steps when that one fails, and both when the outer one does", () => {

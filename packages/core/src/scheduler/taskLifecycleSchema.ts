@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import { isSafeMode } from "../recovery/recovery.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS task_api_starts (
@@ -22,10 +24,13 @@ INSERT OR IGNORE INTO task_api_policy VALUES(1,0);
 export const TASKS_DO_NOT_CARE = [
   "models.limitWarnings", "models.limitWarningPct", "models.newModelNotices",
   "privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
-  "privacy.keepSentText", "privacy.sentRetentionDays", "privacy.telemetryAsked",
+  "privacy.keepSentText", "privacy.sentRetentionDays", "privacy.telemetryAsked", "privacy.agentAskWait",
   "usage.showCompactIndicator", "usage.showEstimatedBadges", "usage.quotaWarningThresholdPct",
 ] as const;
 const SETTINGS = `((key LIKE 'models.%' OR key LIKE 'privacy.%' OR key LIKE 'usage.%') AND key NOT IN (${TASKS_DO_NOT_CARE.map((key) => `'${key}'`).join(",")}))`;
+/** What a proposal was made under. With another one it needs a new yes, so it can only be proposed again. */
+export const taskPolicyRevision = (db: OneDb): string =>
+  createHash("sha256").update(JSON.stringify([db.sqlite.prepare("SELECT revision FROM task_api_policy WHERE singleton=1").get()!.revision, isSafeMode(db.workspaceDir)])).digest("hex");
 /** Inert schema and policy revision trigger only; never admits or runs a Task. */
 export function installTaskLifecycleSchema(db:OneDb):void {
     db.sqlite.exec(SCHEMA);

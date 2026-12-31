@@ -10,7 +10,9 @@ import { answerFromRecords } from "../models/recordAnswers.js";
 import { answerChat, type ChatRequest } from "../models/routing.js";
 import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
-import { PrivateCover, tryPrivateMode } from "./privateMode.js";
+import { Conversations } from "../db/conversations.js";
+import { outgoingCover, PrivateCover, tryPrivateMode } from "./privateMode.js";
+import { inPrivatePlace } from "./privatePlace.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const MAIL = "minsu.kim@example.com", PHONE = "010-1234-5678", CARD = "4111 1111 1111 1111", NAME = "김민수";
@@ -159,5 +161,55 @@ describe("a request in private mode", () => {
     updateSettings(db, { privacy: { privateNames: [NAME] } });
     expect(tryPrivateMode(db, `${NAME} ${MAIL} 서울시 중구`)).toEqual({ text: "[PERSON_1] [EMAIL_1] 서울시 중구", counts: { person: 1, email: 1 } });
     expect(got()).toBe(""); expect(log.list().entries).toEqual([]);
+  });
+
+  describe("in one place", () => {
+    it("covers all that is asked there, also while the settings have it off, and nothing outside", async () => {
+      updateSettings(db, { models: { providerPriority: ["claude"] } });
+      await inPrivatePlace(() => true, async () => { await new Promise((done) => setTimeout(done, 5)); await ask({ message: `Mail ${MAIL}`, contextSnippets: [], history: [] }); });
+      expect(got()).toContain("[EMAIL_1]"); expect(got()).not.toContain(MAIL);
+      await ask({ message: `Mail ${MAIL}`, contextSnippets: [], history: [] }); expect(got()).toContain(MAIL);
+    });
+
+    it("cannot take away what the settings or a place around it say", async () => {
+      on(); await inPrivatePlace(() => false, () => ask()); expect(got()).not.toContain(MAIL);
+      updateSettings(db, { privacy: { privateMode: false } });
+      await inPrivatePlace(() => true, () => inPrivatePlace(() => false, () => ask())); expect(got()).not.toContain(MAIL);
+    });
+
+    it("sends nothing when it is switched on there while the request gets ready", async () => {
+      updateSettings(db, { models: { providerPriority: ["claude"] } });
+      let now = false;
+      await expect(inPrivatePlace(() => now, () => answerChat(db, { message: MAIL, modelId: "claude", contextSnippets: [], recordStats: stats }, { check: () => { now = true; } }))).rejects.toThrow("Private mode was switched on or made stricter just now");
+      expect(got()).toBe("");
+    });
+
+    it("keeps out of later requests what a private message had, until that is deleted", async () => {
+      updateSettings(db, { models: { providerPriority: ["claude"] } });
+      const chats = new Conversations(db), turn = { message: `My name is Sarah Connor, ${PHONE}`, reply: `Noted: ${PHONE}`, modelUsed: "claude", onDevice: false, context: [], files: [] };
+      const { id } = inPrivatePlace(() => true, () => chats.add(undefined, turn))!;
+      expect(chats.turns(id)[0]!.privateMode).toBe(true);
+      const history = chats.history(id, false);
+      install("claude", "Call [PHONE_1].");
+      // Private mode is off, so what is new goes out as it is.
+      const { reply } = await ask({ message: `And ${MAIL}? Is Sarah Connor there?`, contextSnippets: [], history });
+      expect(got()).not.toContain("1234"); expect(got()).not.toContain("Connor"); expect(got()).toContain(MAIL);
+      expect(reply).toBe(`Call ${PHONE}.`); expect(log.list().entries[0]!.parts.at(-1)).toMatchObject({ kind: "hidden", count: 2 });
+      chats.remove(id);
+      expect(outgoingCover(db)).toBeUndefined(); await ask({ message: PHONE, contextSnippets: [], history: [] }); expect(got()).toContain(PHONE);
+    });
+
+    it("says nothing of private mode in a request that has nothing of a private message", async () => {
+      updateSettings(db, { models: { providerPriority: ["claude"] } });
+      inPrivatePlace(() => true, () => new Conversations(db).add(undefined, { message: PHONE, reply: "Yes", modelUsed: "claude", onDevice: false, context: [], files: [] }));
+      await ask({ message: "Hello", contextSnippets: [], history: [] });
+      expect(got()).not.toContain("Personal data was taken out"); expect(log.list().entries[0]!.parts.some(({ kind }) => kind === "hidden")).toBe(false);
+    });
+  });
+
+  it("knows the people in the user's own events and notes by name, and forgets them with the record", () => {
+    const { id } = db.createRecord({ type: "event", title: "Lunch with Ana Silva", provenance: "user_direct" });
+    expect(tryPrivateMode(db, "What does Ana Silva like to eat?").text).toBe("What does [PERSON_1] like to eat?");
+    db.deleteRecord(id); expect(tryPrivateMode(db, "What does Ana Silva like to eat?").text).toContain("Ana Silva");
   });
 });

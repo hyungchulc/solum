@@ -15,6 +15,12 @@ import {TaskReceiptList} from './TaskReceipt'
 
 const short=(text:string)=>{const line=text.trim().replace(/\s+/g,' ');return line.length>40?line.slice(0,39).trimEnd()+'…':line}
 
+/** From which paired device a message came. */
+export function AskedOn({device}:{device?:string}) {
+  const {t}=useI18n()
+  return device===undefined?null:<div className="muted mt-1">{t('Asked on {device}',{device})}</div>
+}
+
 /** The message that is answered now, with all that is known of its answer. The same in Home, Timeline and Quick Ask. */
 export function HomeTurn({active,live,several,identity,nameOf,model,steps=active.tools,deciding,decide,stopping=false,cancel,stop,visible,onOpenRecord,onOpenModelSettings,onReviewHome}:{
   active:HomeActive;live:{partial?:string;doing?:HomeLive['doing']}
@@ -33,8 +39,8 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
     :t(partial?'Answering…':'Thinking…')
   return <>
-    <div className="message-user">{active.message}</div>
-    {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}</div>)}
+    <div className="message-user">{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></div>
+    {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}<AskedOn device={item.device}/></div>)}
     {!!active.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={active.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}
     {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):model} busy={deciding} decide={decide}/>}
@@ -48,7 +54,7 @@ const reasonText=(reason:string|SolumText|undefined,locale:Parameters<typeof err
 /** Back to where the user writes, in whichever of the three this is. */
 const toField=(from:Element)=>from.closest('.home-view,[data-timeline-conversation]')?.querySelector<HTMLTextAreaElement>('[data-home-composer],.timeline-conversation-compose textarea')?.focus()
 
-/** The messages that were sent while an answer was made, in their order. */
+/** The messages that were sent while an answer was made or without a connection, in their order. */
 export function NextMessages({next,nameOf}:{next:NextMessagesOf;nameOf:(id:string)=>string}) {
   return next.items.map(item=><NextMessage key={item.id} item={item} next={next} nameOf={nameOf}/>)
 }
@@ -56,13 +62,13 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
   const {t,locale}=useI18n(),words=useId(),edit=useRef<HTMLButtonElement>(null)
   const editing=next.editing?.id===item.id?next.editing:undefined,busy=!!next.busy,held=item.state==='held'
   const reason=reasonText(item.reason,locale)
-  const said=held?reason?t('Not sent: {reason}',{reason}):t('Not sent'):t(item.state==='joining'?'Goes into the answer that is being made':'Waiting')
+  const said=held?reason?t('Not sent: {reason}',{reason}):t('Not sent'):t(item.state==='joining'?'Goes into the answer that is being made':item.state==='offline'?'Waits for a connection':'Waiting')
   // The focus goes back to where the change began, once that button works again.
   const began=useRef(false)
   useEffect(()=>{if(editing)began.current=true;else if(began.current&&!busy){began.current=false;edit.current?.focus()}},[editing,busy])
   const save=()=>void next.save(item)
   return <div className="message-queued" role="group" aria-labelledby={words}>
-    <div id={words} className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
+    <div id={words} className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}<AskedOn device={item.device}/></div>
     {editing&&<form className="space-y-2 mt-2" onSubmit={event=>{event.preventDefault();save()}}>
       <textarea className="field" rows={3} maxLength={16000} autoFocus aria-label={t('Edit')} value={editing.text} onChange={event=>next.change(event.target.value)} onKeyDown={event=>{
         if(isImeEvent(event))return
@@ -71,9 +77,9 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
       }}/>
       <div className="actions"><button type="button" className="btn" onClick={next.stopEditing}>{t('Back')}</button><button type="submit" className="btn primary" disabled={busy||!editing.text.trim()}>{t('Save')}</button></div>
     </form>}
-    <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer')].filter(Boolean).join(' · ')}</span>
+    <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer'),item.privateMode&&t('Private mode')].filter(Boolean).join(' · ')}</span>
       {item.state!=='joining'&&<>
-        {held&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t('Send again')}</button>}
+        {(held||item.state==='offline')&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t(held?'Send again':'Try now')}</button>}
         <button ref={edit} type="button" className="btn" aria-expanded={!!editing} disabled={busy} onClick={()=>editing?next.stopEditing():next.edit(item)}>{t('Edit')}</button>
         <button type="button" className="btn" disabled={busy} onClick={event=>{const from=event.currentTarget.closest('.home-view,[data-timeline-conversation]');void next.takeBack(item).then(done=>{if(done&&from)toField(from)})}}>{t('Take back')}</button>
       </>}

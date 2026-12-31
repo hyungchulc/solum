@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityAvailable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito,
+  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityUsable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito,
   type ConnectorAccount, type ConnectorCapability, type ConnectorDefinition, type ConnectorOs, type ConnectorScope, type ConnectorService,
   type ConnectorServiceState, type ConnectorShare, type ConnectorState, type ConnectorStatus, type GoogleConnection, type OneDb,
 } from "@solum/core";
@@ -70,8 +70,9 @@ export function closeGoogleConnections(db:OneDb):Promise<void>{
 /** The user's Google OAuth client as the screen may see it: never the secret, only whether one is kept. */
 export interface GoogleClientView {
   configured: boolean;
-  /** Google does not treat the client ID as a secret. */
+  /** Google does not treat the client ID as a secret. Missing until something has needed the client since Solum started, because a look at the state reads nothing of the keychain. */
   clientId?: string;
+  /** False as well until then. */
   hasClientSecret: boolean;
 }
 
@@ -133,10 +134,7 @@ function serviceView(service: ConnectorService, state: ConnectorServiceState): C
   };
 }
 
-function googleClientView(google: GoogleConnection): GoogleClientView {
-  const client = google.client();
-  return client ? { configured: true, clientId: client.clientId, hasClientSecret: Boolean(client.clientSecret) } : { configured: false, hasClientSecret: false };
-}
+const googleClientView = (google: GoogleConnection): GoogleClientView => google.clientState();
 
 /** The catalog with the state of every connector and service. Never a token and never a client secret. */
 export function connectorsStatus({ ctx }: { ctx: SolumContext }): { connectors: ConnectorView[] } {
@@ -193,8 +191,10 @@ export async function saveGoogleClient(call: ConnectorCall) {
   const clientSecret = rawSecret === undefined ? undefined : rawSecret.trim() || undefined;
   if (clientSecret !== undefined && !CLIENT_FIELD.test(clientSecret)) throw new InputError("Write the client secret as Google gave it to you.");
   const google = googleConnectionOf(ctx.db);
-  if (body.initialOnly === true && (google.client() || ["authenticated", "connected", "error", "needs_reauth"].includes(google.store.account("google")?.state ?? "")))
+  if (body.initialOnly === true && (await google.client() || ["authenticated", "connected", "error", "needs_reauth"].includes(google.store.account("google")?.state ?? "")))
     throw new HttpError(409, "A Google OAuth client or connection already exists. Nothing was changed.");
+  // The keychain can have taken its time.
+  requireCurrentConnector(call);
   authorize(ctx, "save the Google OAuth client for Google Workspace");
   await google.saveClient({ clientId, ...(clientSecret && { clientSecret }) });
   return { client: googleClientView(google), ...connectorsStatus({ ctx }) };
@@ -217,13 +217,14 @@ export async function connectGoogleService(call: ConnectorCall) {
     if (!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)) {
       throw new InputError(`The capability must be one of: ${CONNECTOR_CAPABILITIES.join(", ")}.`);
     }
-    if (!isCapabilityAvailable("google", serviceId, capability as ConnectorCapability)) {
+    if (!isCapabilityUsable("google", serviceId, capability as ConnectorCapability)) {
       throw new InputError(`${service.name} ${capability} is not available in this build.`);
     }
   }
   const capabilities = CONNECTOR_CAPABILITIES.filter((capability) => raw.includes(capability));
   const google = googleConnectionOf(ctx.db);
-  if (!google.client()) throw new HttpError(409, "Save your Google OAuth client ID first.");
+  if (!await google.client()) throw new HttpError(409, "Save your Google OAuth client ID first.");
+  requireCurrentConnector(call);
   authorize(ctx, `connect ${service.name} to Google Workspace for ${capabilities.join(" and ")}`);
   const signIn = await google.beginSignIn({ serviceId, capabilities, signal });
   return { signIn, ...connectorsStatus({ ctx }) };
@@ -240,7 +241,8 @@ export async function disconnectGoogle({ ctx }: ConnectorCall) {
  * Turns one capability of a Google service on or off. On needs a connected service and a capability this build
  * uses; off always works. Turning off stops Solum from using the scope; Google ends the grant only on disconnect.
  */
-export function setGoogleServiceCapability({ ctx, params, body }: ConnectorCall) {
+export async function setGoogleServiceCapability(call: ConnectorCall) {
+  const { ctx, params, body } = call;
   const serviceId = params[0] ?? "";
   const service = connectorService("google", serviceId);
   if (!service) throw new HttpError(404, "Google Workspace has no such service.");
@@ -249,7 +251,9 @@ export function setGoogleServiceCapability({ ctx, params, body }: ConnectorCall)
   if (enabled === undefined) throw new InputError("enabled must be true or false.");
   const google = googleConnectionOf(ctx.db);
   if (enabled) {
-    if (!isCapabilityAvailable("google", serviceId, capability)) throw new InputError(`${service.name} ${capability} is not available in this build.`);
+    if (!isCapabilityUsable("google", serviceId, capability)) throw new InputError(`${service.name} ${capability} is not available in this build.`);
+    await google.look();
+    requireCurrentConnector(call);
     const state = google.currentService(serviceId)!;
     if (!ACTIVE_STATES.includes(state.state)) throw new HttpError(409, `Connect ${service.name} first.`);
   }
@@ -305,7 +309,7 @@ function accountView(google:GoogleConnection):GoogleAccountView {
 }
 function viewsOf(db:OneDb):GoogleAccountView[] {
   const legacy=googleConnectionOf(db),ids=new Set(legacy.store.accounts("google").map(row=>row.accountId));
-  if(legacy.client()||legacy.accountEvidence().needsReview)ids.add(LEGACY_CONNECTOR_ACCOUNT_ID);
+  if(legacy.clientState().configured||legacy.accountEvidence().needsReview)ids.add(LEGACY_CONNECTOR_ACCOUNT_ID);
   return [...ids].map(id=>accountView(googleConnectionOf(db,id)));
 }
 export function listGoogleAccounts(call:GoogleAccountCall){requireAccountOwner(call);return {accounts:viewsOf(call.ctx.db)};}
@@ -328,23 +332,25 @@ export async function connectGoogleAccountService(call:GoogleAccountCall){
   const serviceId=reqString(call.body,"serviceId").trim(),service=connectorService("google",serviceId);
   if(!service)throw new InputError("Google Workspace has no such service.");
   const raw=optStrings(call.body,"capabilities")??["read"];
-  if(!raw.length||raw.some(capability=>!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)||!isCapabilityAvailable("google",serviceId,capability as ConnectorCapability)))throw new InputError("Choose supported capabilities for this Google service.");
+  if(!raw.length||raw.some(capability=>!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)||!isCapabilityUsable("google",serviceId,capability as ConnectorCapability)))throw new InputError("Choose supported capabilities for this Google service.");
   const capabilities=CONNECTOR_CAPABILITIES.filter(capability=>raw.includes(capability));
-  if(!google.client())throw new HttpError(409,"Save this account's Google OAuth client ID first.");
-  authorize(call.ctx,`connect ${service.name} for Google account ${google.accountId}`);
+  if(!await google.client())throw new HttpError(409,"Save this account's Google OAuth client ID first.");
+  assertOwnerAccountCurrent(call,current);
+  authorize(call.ctx,`connect ${service.name} for ${capabilities.join(" and ")} for Google account ${google.accountId}`);
   const signIn=await google.beginSignIn({serviceId,capabilities,signal:call.signal,current});assertOwnerAccountCurrent(call,current);return {account:accountView(google),signIn};
 }
 export async function disconnectGoogleAccount(call:GoogleAccountCall){
   const google=chosenAccount(call),current=ownerAccountCurrent(call);accountBody(call.body,[]);authorize(call.ctx,`disconnect Google account ${google.accountId}`);
   const {revoked}=await google.disconnect();assertOwnerAccountCurrent(call,current);return {account:accountView(google),revoked};
 }
-export function setGoogleAccountCapability(call:GoogleAccountCall){
+export async function setGoogleAccountCapability(call:GoogleAccountCall){
   const google=chosenAccount(call);accountBody(call.body,["capability","enabled"]);
   const serviceId=call.params[1]??"",service=connectorService("google",serviceId);
   if(!service)throw new HttpError(404,"Google Workspace has no such service.");
   const capability=reqEnum(call.body,"capability",CONNECTOR_CAPABILITIES),enabled=optBoolean(call.body,"enabled");
   if(enabled===undefined)throw new InputError("enabled must be true or false.");
-  if(enabled){if(!isCapabilityAvailable("google",serviceId,capability))throw new InputError("This service capability is not available.");
+  if(enabled){if(!isCapabilityUsable("google",serviceId,capability))throw new InputError("This service capability is not available.");
+    await google.look();requireAccountOwner(call);
     const state=google.currentService(serviceId)!;
     if(!ACTIVE_STATES.includes(state.state)||!scopeStringsFor("google",serviceId,capability).every(scope=>state.scopes.includes(scope)))throw new HttpError(409,"Connect this capability first.");}
   authorize(call.ctx,`turn ${enabled?"on":"off"} ${service.name} ${capability} for Google account ${google.accountId}`);

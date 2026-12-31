@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { searchFor } from "../models/likeHome.testProgram.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { Notices } from "../notices.js";
@@ -296,9 +297,10 @@ describe("runJobNow", () => {
       "02-ltm/a.md": "# Birds\n\nHeron nesting season\n",
       "02-ltm/b.md": "# Metals\n\nTungsten melting point\n",
     });
+    await searchFor(db, hub, "02-ltm/a.md", "When do herons nest?"); await searchFor(db, hub, "02-ltm/b.md", "At what point is tungsten melting?");
     const run = await engine.runJobNow("retrieval_eval", hub);
     expect(run).toMatchObject({
-      status: "ok", jobType: "retrieval_eval", metrics: { cases: 4, top1Pct: 100, top3Pct: 100, hit5Pct: 100 },
+      status: "ok", jobType: "retrieval_eval", metrics: { cases: 2, top1Pct: 100, top3Pct: 100, hit5Pct: 100 },
     });
   });
 
@@ -306,12 +308,12 @@ describe("runJobNow", () => {
     // Identical pages tie and rank by path, so they land at ranks 1 to 6.
     await addPages("ltm", Object.fromEntries(
       ["a", "b", "c", "d", "e", "f"].map(name => ["02-ltm/" + name + ".md", "# Birds\n\nHeron nesting season\n"])));
+    for (const name of ["a", "b", "c", "d", "e", "f"]) await searchFor(db, hub, `02-ltm/${name}.md`, "heron nesting season");
     const run = await engine.runJobNow("retrieval_eval", hub);
-    // The two seeded pages rank first: 3/8, 5/8 and 7/8.
     expect(run).toMatchObject({
-      status: "ok", metrics: { cases: 8, top1Pct: 37.5, top3Pct: 62.5, hit5Pct: 87.5 },
+      status: "ok", metrics: { cases: 6, top1Pct: 16.67, top3Pct: 50, hit5Pct: 83.33 },
     });
-    expect(run.summary).toContain("37.5%");
+    expect(run.summary).toContain("16.67%");
   });
 
   it("checks answer evidence and untrusted sources", async () => {
@@ -1003,7 +1005,7 @@ describe("startScheduler", () => {
     await stopping;
   });
 
-  // On Windows Node looks up the zone only once, and nothing makes it look again.
+  // On Windows Node looks up the zone only once, and Solum asks Windows for it. That is tried in windowsZone.test.ts and scripts/windows-time-zone.test.mjs.
   it.skipIf(process.platform === "win32")("follows this computer into another time zone without a restart", async () => {
     const zone = process.env.TZ, brief = async () => (await engine.nextRuns()).brief;
     const { TZ: _, ...env } = process.env;

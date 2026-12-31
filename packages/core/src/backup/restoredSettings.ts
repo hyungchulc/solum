@@ -4,7 +4,7 @@ import type { McpAccount } from "../adapters/mcpAccounts.js";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import { MODEL_TASKS } from "../models/routing.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
-import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
+import { AGENT_ASK_WAITS, DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
 import type { ModelRole, RoleSettings, SettingsSection, SolumSettings, Tier } from "../types.js";
 
 /** Of what this workspace has now and what the backup has, the one that allows less. */
@@ -78,7 +78,7 @@ export const RESTORED: {
   settings: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
-      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
+      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", noticeBadge: "back", awakeForTasks: offWins,
       // When Solum tells of a task or an event. It is a notice on this computer.
       dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
@@ -156,6 +156,8 @@ export const RESTORED: {
       enabled: offWins, timeZone: "back", evalAlertPct: "back",
       // Each morning it gets what the day has, so only one that both name goes on.
       briefModel: { pick: (now, backup) => (now === backup ? now : ""), narrowest: "" },
+      // It gets pages of the memory by itself. Only the same choice on both sides is one.
+      questionModel: { pick: (now, backup) => (now === backup ? now : ""), narrowest: "" },
     },
     privacy: {
       // What leaves this computer for Home, and how much of it. More local, and less web, is less.
@@ -163,6 +165,8 @@ export const RESTORED: {
       // A restore never turns it on: an explicit Off is written after every restore, and on a new computer the question is asked again.
       meetingAutoSummary: "now",
       gateStrictness: { pick: (now, backup) => now === "strict" ? now : backup, narrowest: "strict" },
+      // No question comes back. How long a new one waits is the shorter time of both.
+      agentAskWait: { pick: (now, backup) => AGENT_ASK_WAITS[Math.min(AGENT_ASK_WAITS.indexOf(now), AGENT_ASK_WAITS.indexOf(backup))]!, narrowest: "hour" },
       flagSuspiciousDirectives: onWins,
       excludeApps: both(privacy.excludeApps), excludeNotificationApps: both(privacy.excludeNotificationApps), excludeNotificationKeywords: both(privacy.excludeNotificationKeywords),
       // What is captured less, or cleaned of secrets, in one of them.
@@ -175,7 +179,7 @@ export const RESTORED: {
     },
     usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
     advanced: {
-      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger,
+      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger, versionRetentionDays: keepsLonger,
       // Older backups in that folder are deleted by the number.
       backupDir: "now", backupsKept: "now",
     },
@@ -219,7 +223,9 @@ export const RESTORED: {
   tables: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
-    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
+    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_files: "back", inbox_notes: "back",
+    // No agent on this computer is let in by a backup. The key that each one needs is in none either.
+    local_agents: "narrower",
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
     channel_connections: "narrower", mcp_servers: "narrower",
     // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.
@@ -234,6 +240,8 @@ export const RESTORED: {
     conversations: "narrower",
     // They come back and stay in their chats, but none goes out by itself. The yes to waiting was for the workspace before the restore, see `ChatQueue.consent`.
     chat_queue: "back",
+    // The same for a message that was sent on Home during an answer: it comes back and is held, because its settings were of the workspace before the restore.
+    home_next: "back",
     // The window that recorded has to begin anew.
     recordings: "narrower",
     // What an agent, a server or a skill may do: every no of both, and no yes, see `restorePermissions`.
@@ -247,17 +255,19 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
-    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", harness_versions: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", imported_views: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
-    // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
+    // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
     brief_items: "back",
-    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
+    channel_messages: "back", channel_sent: "back", channel_others: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
-    devices: "narrower", device_requests: "narrower",
+    devices: "narrower", device_requests: "narrower", device_uploads: "narrower",
+    // Which messages of the chat came from a device. It lets nobody ask: a message that waited comes back held, as every other one.
+    device_questions: "back",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.
@@ -267,7 +277,11 @@ export const RESTORED: {
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
-    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_task_places: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // No change of an event waits for its calendar after a restore, and none is taken back there: what the calendar has by now is not known.
+    calendar_changes: "narrower", calendar_event_facts: "back",
+    // Which task at Google is which one here. Without it, those that were made here would come in a second time.
+    calendar_google_tasks: "back",
     // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
     due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
@@ -294,7 +308,7 @@ export const RESTORED: {
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
-    // Device sync is not in this build. What it wrote comes back, and it runs nothing.
+    // What device sync knows of versions comes back. The workspace is another one after a restore, so it runs nothing before a new yes.
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
     // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
     // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).
@@ -347,7 +361,7 @@ export interface NarrowerThanBackup {
   servers: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chats: string[];
-  /** The ids of saved answer eval cases that ask Solum on this computer and not the model of the backup. */
+  /** The ids of saved answer eval cases that are set to Solum Local and not to the model of the backup. */
   cases: string[];
   /** Belongs into a transaction. */
   write(): void;
@@ -362,6 +376,7 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes), cases = narrowerEvalCases(sqlite, old, writes);
     usageOfBoth(sqlite, old, writes);
     narrowerProfiles(sqlite, old, writes);
+    privateHome(sqlite, old, writes);
     extensionsOfBoth(sqlite, old, writes);
     replaceRows(sqlite, old, "model_limits", rowsOf(old, "model_limits"), writes);
     return { settings: narrowerSettings(sqlite, old, writes), servers, chats, cases, write: () => { for (const write of writes) write(); } };
@@ -432,7 +447,7 @@ function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =>
   if (!columnsOf(sqlite, "mcp_servers").has("account")) writes.push(() => sqlite.exec("ALTER TABLE mcp_servers ADD COLUMN account TEXT"));
   return sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
     const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
-    const tools = backup.map(({ warned: _, targets: __, ...tool }) => {
+    const tools = backup.map(({ warned: _, targets: __, reach: ___, ...tool }) => {
       const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
       return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode), rank("ask"))]! };
     });
@@ -505,6 +520,19 @@ function usageOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => voi
   const calls = new Map([...rowsOf(sqlite, "model_usage"), ...rowsOf(old, "model_usage")].map((row) => [row.id, row]));
   // The last one in the table counts as the newest.
   replaceRows(sqlite, old, "model_usage", [...calls.values()].sort((a, b) => a.at! < b.at! ? -1 : Number(a.at! > b.at!)), writes);
+}
+
+/** A backup from before private mode was on for the conversation, or for a message, does not switch it off. It can be older than the columns. */
+function privateHome(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const column = (table: string) => { if (!columnsOf(sqlite, table).has("private_mode")) sqlite.exec(`ALTER TABLE ${table} ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0`); };
+  const on = (table: string) => columnsOf(old, table).has("private_mode") && has(sqlite, table);
+  if (on("home_conversation") && rowsOf(old, "home_conversation")[0]?.private_mode === 1) writes.push(() => { column("home_conversation"); sqlite.exec("UPDATE home_conversation SET private_mode = 1"); });
+  if (!on("conversation_turns")) return;
+  const turns = old.prepare("SELECT id, message FROM conversation_turns WHERE private_mode = 1").all();
+  if (turns.length) writes.push(() => {
+    column("conversation_turns");
+    for (const { id, message } of turns) sqlite.prepare("UPDATE conversation_turns SET private_mode = 1 WHERE id = ? AND message = ?").run(id!, message!);
+  });
 }
 
 function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {

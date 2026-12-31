@@ -24,12 +24,15 @@ const STATUS: &str = "tray-status";
 const OPEN: &str = "tray-open";
 const TIMELINE: &str = "tray-timeline";
 const CAPTURE: &str = "tray-capture";
+const INCOGNITO: &str = "tray-incognito";
 /// Where no key works in every app, as under Wayland, this is the way to a quick note.
 #[cfg(not(target_os = "macos"))]
 const NOTE: &str = "tray-note";
 #[cfg(target_os = "macos")]
 const CAPTURE_ONCE: &str = "tray-capture-one-window";
 const QUIT: &str = "tray-quit";
+/// So many seconds a click on "Go incognito" has, until the window is shown.
+const INCOGNITO_LOOKS: usize = 6;
 const POLL: Duration = Duration::from_secs(2);
 const HTTP_TIMEOUT: Duration = Duration::from_millis(800);
 const DAEMON: &str = "127.0.0.1:47821";
@@ -46,6 +49,9 @@ pub struct TrayLabels {
     pub note: String,
     pub pause: String,
     pub resume: String,
+    pub incognito: String,
+    pub enter_incognito: String,
+    pub leave_incognito: String,
     pub quit: String,
 }
 
@@ -56,11 +62,36 @@ pub enum LiveState {
     Agents,
 }
 
+/// What the mole in the menu bar does. While agents work it is under the ground and looks for something. Its eyes are closed while capture is paused, in incognito, or while the service does not answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Idle,
+    Recording,
+    Agents,
+    Asleep,
+}
+
+pub fn face(snapshot: &Snapshot) -> Face {
+    match snapshot.live {
+        LiveState::Recording => Face::Recording,
+        LiveState::Agents => Face::Agents,
+        LiveState::Idle
+            if snapshot.reachable && snapshot.capture_enabled && !snapshot.incognito =>
+        {
+            Face::Idle
+        }
+        LiveState::Idle => Face::Asleep,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub live: LiveState,
     pub capture_enabled: bool,
     pub reachable: bool,
+    pub incognito: bool,
+    /// How many notices nobody has seen yet. None while the service does not know it.
+    pub waiting: Option<i64>,
     workspace: Option<String>,
 }
 
@@ -70,9 +101,38 @@ impl Snapshot {
             live: LiveState::Idle,
             capture_enabled: false,
             reachable: false,
+            incognito: false,
+            waiting: None,
             workspace: None,
         }
     }
+
+    /// A service that does not answer has not left incognito, and what waited still waits.
+    fn after(mut self, before: &Self) -> Self {
+        if !self.reachable {
+            self.incognito = before.incognito;
+            self.workspace = before.workspace.clone();
+        }
+        self.waiting = self.waiting.or(before.waiting);
+        self
+    }
+}
+
+/// Whether the window is behind what the menu shows. A window that nobody looks at hardly looks by itself, and after the
+/// service was away it waits longer and longer before it does.
+pub fn page_behind(before: &Snapshot, now: &Snapshot) -> bool {
+    now.reachable
+        && before.workspace.is_some()
+        && (!before.reachable
+            || before.incognito != now.incognito
+            || before.waiting.is_some() && before.waiting != now.waiting)
+}
+
+/// What to put on the icon in the Dock, if it has to change. `Some(None)` takes the number away.
+pub fn badge_change(shown: Option<i64>, waiting: Option<i64>) -> Option<Option<i64>> {
+    waiting
+        .filter(|_| shown != waiting)
+        .map(|count| (count > 0).then_some(count))
 }
 
 pub struct TrayHost {
@@ -80,7 +140,11 @@ pub struct TrayHost {
     stop: AtomicBool,
     labels: Mutex<TrayLabels>,
     snapshot: Mutex<Snapshot>,
-    shown_live: Mutex<Option<LiveState>>,
+    shown_face: Mutex<Option<Face>>,
+    shown_badge: Mutex<Option<i64>>,
+    shown_title: Mutex<Option<String>>,
+    /// One look at a time, so that an earlier answer is never painted over a later one.
+    reading: Mutex<()>,
 }
 
 impl Default for TrayHost {
@@ -90,13 +154,16 @@ impl Default for TrayHost {
             stop: AtomicBool::new(false),
             labels: Mutex::new(TrayLabels::fallback(&system_locale())),
             snapshot: Mutex::new(Snapshot::unknown()),
-            shown_live: Mutex::new(None),
+            shown_face: Mutex::new(None),
+            shown_badge: Mutex::new(None),
+            shown_title: Mutex::new(None),
+            reading: Mutex::new(()),
         }
     }
 }
 
-/// The menu bar icon is decoded and replaced only when the live state changes.
-pub fn icon_changed(shown: Option<LiveState>, next: LiveState) -> bool {
+/// The menu bar icon is decoded and replaced only when the face changes.
+pub fn icon_changed(shown: Option<Face>, next: Face) -> bool {
     shown != Some(next)
 }
 
@@ -113,6 +180,9 @@ pub struct TrayLabelInput {
     note: String,
     pause: String,
     resume: String,
+    incognito: String,
+    enter_incognito: String,
+    leave_incognito: String,
     quit: String,
 }
 
@@ -273,6 +343,39 @@ impl TrayLabels {
                 "Reprendre la capture",
                 "Aufnahme fortsetzen",
             ]),
+            incognito: text([
+                "Incognito",
+                "시크릿",
+                "シークレット",
+                "无痕",
+                "無痕",
+                "Incógnito",
+                "Anônimo",
+                "Incognito",
+                "Inkognito",
+            ]),
+            enter_incognito: text([
+                "Go incognito",
+                "시크릿 시작",
+                "シークレットを開始",
+                "进入无痕模式",
+                "進入無痕模式",
+                "Entrar en modo incógnito",
+                "Entrar no modo anônimo",
+                "Passer en mode incognito",
+                "Inkognito-Modus starten",
+            ]),
+            leave_incognito: text([
+                "Leave incognito",
+                "시크릿 끝내기",
+                "シークレットを終了",
+                "退出无痕模式",
+                "離開無痕模式",
+                "Salir del modo incógnito",
+                "Sair do modo anônimo",
+                "Quitter le mode incognito",
+                "Inkognito-Modus beenden",
+            ]),
             quit: text([
                 "Quit Solum",
                 "Solum 종료",
@@ -299,6 +402,9 @@ impl TrayLabels {
             note: input.note,
             pause: input.pause,
             resume: input.resume,
+            incognito: input.incognito,
+            enter_incognito: input.enter_incognito,
+            leave_incognito: input.leave_incognito,
             quit: input.quit,
         };
         let fields = [
@@ -312,6 +418,9 @@ impl TrayLabels {
             &labels.note,
             &labels.pause,
             &labels.resume,
+            &labels.incognito,
+            &labels.enter_incognito,
+            &labels.leave_incognito,
             &labels.quit,
         ];
         fields
@@ -321,13 +430,33 @@ impl TrayLabels {
     }
 
     fn status_text(&self, snapshot: &Snapshot) -> String {
-        match snapshot.live {
-            LiveState::Recording => self.status_recording.clone(),
-            LiveState::Agents => self.status_agents.clone(),
+        let live = match snapshot.live {
+            LiveState::Recording => &self.status_recording,
+            LiveState::Agents => &self.status_agents,
             // The service did not answer, so nobody can say that it only has nothing to do.
-            LiveState::Idle if !snapshot.reachable => self.status_offline.clone(),
-            LiveState::Idle if !snapshot.capture_enabled => self.status_paused.clone(),
-            LiveState::Idle => self.status_idle.clone(),
+            LiveState::Idle if !snapshot.reachable => &self.status_offline,
+            // Nothing is captured in incognito, whatever the switch for it says.
+            LiveState::Idle if snapshot.incognito => return self.incognito.clone(),
+            LiveState::Idle if !snapshot.capture_enabled => &self.status_paused,
+            LiveState::Idle => &self.status_idle,
+        };
+        if snapshot.incognito {
+            format!("{} · {live}", self.incognito)
+        } else {
+            live.clone()
+        }
+    }
+
+    /// Beside the icon for as long as it is on, so that nobody has to open the menu to see it.
+    fn title(&self, snapshot: &Snapshot) -> Option<String> {
+        snapshot.incognito.then(|| self.incognito.clone())
+    }
+
+    fn incognito_text(&self, snapshot: &Snapshot) -> &str {
+        if snapshot.incognito {
+            &self.leave_incognito
+        } else {
+            &self.enter_incognito
         }
     }
 
@@ -461,35 +590,27 @@ fn daemon_request(
     workspace: Option<&str>,
 ) -> Option<String> {
     if !tauri::is_dev() {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            use crate::managed_transport::TrayRequest;
-            let endpoint = match (method, path, body, workspace) {
-                ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
-                ("POST", "/api/reprise/toggle", Some(payload), Some(key))
-                    if valid_workspace(key) =>
-                {
-                    let enabled = match payload {
-                        r#"{"enabled":true}"# => true,
-                        r#"{"enabled":false}"# => false,
-                        _ => return None,
-                    };
-                    TrayRequest::Capture {
-                        workspace: key.into(),
-                        enabled,
-                    }
+        use crate::managed_transport::TrayRequest;
+        let endpoint = match (method, path, body, workspace) {
+            ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
+            ("POST", "/api/reprise/toggle", Some(payload), Some(key))
+                if valid_workspace(key) =>
+            {
+                let enabled = match payload {
+                    r#"{"enabled":true}"# => true,
+                    r#"{"enabled":false}"# => false,
+                    _ => return None,
+                };
+                TrayRequest::Capture {
+                    workspace: key.into(),
+                    enabled,
                 }
-                _ => return None,
-            };
-            return app
-                .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
-                .tray_request(endpoint);
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            let _ = (app, method, path, body, workspace);
-            return None;
-        }
+            }
+            _ => return None,
+        };
+        return app
+            .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
+            .tray_request(endpoint);
     }
     // Only explicit Tauri development uses the manually started dev daemon.
     plain_request(method, path, body, workspace)
@@ -545,6 +666,11 @@ fn snapshot_from_body(body: &str) -> Option<Snapshot> {
         // Only a Mac captures, so nothing is paused elsewhere, whatever the workspace brings along.
         capture_enabled: value.get("captureEnabled")?.as_bool()? || cfg!(not(target_os = "macos")),
         reachable: true,
+        incognito: value.get("incognito")?.as_bool()?,
+        waiting: value
+            .get("waiting")
+            .and_then(Value::as_i64)
+            .filter(|count| *count >= 0),
         workspace: Some(workspace.into()),
     })
 }
@@ -555,29 +681,30 @@ fn read_snapshot(app: &tauri::AppHandle) -> Snapshot {
         .unwrap_or_else(Snapshot::unknown)
 }
 
-fn icon_bytes(live: LiveState) -> &'static [u8] {
+fn icon_bytes(face: Face) -> &'static [u8] {
+    // A Mac colors a template itself. Elsewhere the bar can be light or dark, so there the mole brings its own ground.
     #[cfg(target_os = "macos")]
     {
-        match live {
-            LiveState::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
-            LiveState::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
-            LiveState::Idle => include_bytes!("../icons/tray-template@2x.png"),
+        match face {
+            Face::Idle => include_bytes!("../icons/tray-template@2x.png"),
+            Face::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
+            Face::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
+            Face::Asleep => include_bytes!("../icons/tray-template-paused@2x.png"),
         }
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "macos"))]
     {
-        let _ = live;
-        include_bytes!("../icons/tray-windows.png")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        let _ = live;
-        include_bytes!("../icons/32x32.png")
+        match face {
+            Face::Idle => include_bytes!("../icons/tray-color.png"),
+            Face::Recording => include_bytes!("../icons/tray-color-recording.png"),
+            Face::Agents => include_bytes!("../icons/tray-color-agents.png"),
+            Face::Asleep => include_bytes!("../icons/tray-color-paused.png"),
+        }
     }
 }
 
-fn load_icon(live: LiveState) -> Result<Image<'static>, String> {
-    Image::from_bytes(icon_bytes(live)).map_err(|error| error.to_string())
+fn load_icon(face: Face) -> Result<Image<'static>, String> {
+    Image::from_bytes(icon_bytes(face)).map_err(|error| error.to_string())
 }
 
 struct TrayMenu {
@@ -589,7 +716,32 @@ struct TrayMenu {
     capture: MenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
     capture_once: Option<MenuItem<tauri::Wry>>,
+    incognito: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
+}
+
+/// A round dot in the blue of the bell, for a taskbar that takes no number.
+#[cfg(any(target_os = "windows", test))]
+fn dot() -> Image<'static> {
+    const SIZE: i32 = 32;
+    let from_middle =
+        |at: i32| (2 * (at % SIZE) + 1 - SIZE).pow(2) + (2 * (at / SIZE) + 1 - SIZE).pow(2);
+    let rgba = (0..SIZE * SIZE)
+        .flat_map(|at| {
+            if from_middle(at) <= SIZE * SIZE {
+                [0x25, 0x63, 0xeb, 0xff]
+            } else {
+                [0; 4]
+            }
+        })
+        .collect();
+    Image::new_owned(rgba, SIZE as u32, SIZE as u32)
+}
+
+/// The service refuses it in incognito as well.
+#[cfg(any(target_os = "macos", test))]
+fn may_capture_once(snapshot: &Snapshot) -> bool {
+    snapshot.reachable && snapshot.capture_enabled && !snapshot.incognito
 }
 
 fn build_menu(
@@ -617,6 +769,14 @@ fn build_menu(
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let incognito = MenuItem::with_id(
+        app,
+        INCOGNITO,
+        labels.incognito_text(snapshot),
+        snapshot.reachable,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
     let quit = MenuItem::with_id(app, QUIT, &labels.quit, true, None::<&str>)
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
@@ -630,14 +790,14 @@ fn build_menu(
             _ => "Capture screen text once…",
         };
         Some(MenuItem::with_id(app, CAPTURE_ONCE, label,
-            snapshot.reachable && snapshot.capture_enabled, None::<&str>)
+            may_capture_once(snapshot), None::<&str>)
             .map_err(|error| error.to_string())?)
     } else { None };
     #[cfg(target_os = "macos")]
     let menu = if let Some(once) = &capture_once {
-        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, once, &separator, &quit])
+        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, once, &incognito, &separator, &quit])
     } else {
-        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
+        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &incognito, &separator, &quit])
     }.map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
     let note = MenuItem::with_id(app, NOTE, &labels.note, true, None::<&str>)
@@ -647,7 +807,7 @@ fn build_menu(
     let menu = Menu::with_items(
         app,
         &[
-            &status, &separator, &open, &timeline, &note, &separator, &quit,
+            &status, &separator, &open, &timeline, &note, &incognito, &separator, &quit,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -662,6 +822,7 @@ fn build_menu(
             capture,
             #[cfg(target_os = "macos")]
             capture_once,
+            incognito,
             quit,
         },
     ))
@@ -677,13 +838,15 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.capture.set_enabled(snapshot.reachable);
     #[cfg(target_os = "macos")]
     if let Some(once) = &menu.capture_once {
-        let _ = once.set_enabled(snapshot.reachable && snapshot.capture_enabled);
+        let _ = once.set_enabled(may_capture_once(snapshot));
     }
+    let _ = menu.incognito.set_text(labels.incognito_text(snapshot));
+    let _ = menu.incognito.set_enabled(snapshot.reachable);
     let _ = menu.quit.set_text(&labels.quit);
 }
 
-/// Apply an already-read snapshot. Callers must not do daemon I/O here.
-fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
+/// Apply an already-read snapshot, or show the last one again. Callers must not do daemon I/O here.
+fn apply_tray(app: &tauri::AppHandle, read: Option<Snapshot>) {
     let Some(host) = app.try_state::<TrayHost>() else {
         return;
     };
@@ -695,22 +858,59 @@ fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    *host
-        .snapshot
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
-    if let Some(tray) = app.tray_by_id(TRAY) {
-        let _ = tray.set_tooltip(Some(format!("Solum — {}", labels.status_text(&snapshot))));
+    let (before, snapshot) = {
         let mut shown = host
-            .shown_live
+            .snapshot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if icon_changed(*shown, snapshot.live) {
-            if let Ok(icon) = load_icon(snapshot.live) {
+        let before = shown.clone();
+        if let Some(read) = read {
+            *shown = read.after(&before);
+        }
+        (before, shown.clone())
+    };
+    if let Some(main) = app.get_webview_window("main") {
+        let mut shown = host
+            .shown_badge
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A window that was hidden comes back to the taskbar of Windows without it, so there it is set each time.
+        let known = shown.filter(|_| cfg!(not(target_os = "windows")));
+        if let Some(badge) = badge_change(known, snapshot.waiting) {
+            #[cfg(not(target_os = "windows"))]
+            let painted = main.set_badge_count(badge);
+            // The taskbar takes no number, only a small picture.
+            #[cfg(target_os = "windows")]
+            let painted = main.set_overlay_icon(badge.map(|_| dot()));
+            if painted.is_ok() {
+                *shown = snapshot.waiting;
+            }
+        }
+        if page_behind(&before, &snapshot) {
+            let _ = main.eval("window.dispatchEvent(new Event('solum:tray-refresh'))");
+        }
+    }
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.set_tooltip(Some(format!("Solum — {}", labels.status_text(&snapshot))));
+        let title = labels.title(&snapshot);
+        let mut shown_title = host
+            .shown_title
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *shown_title != title && tray.set_title(title.as_deref()).is_ok() {
+            *shown_title = title;
+        }
+        let mut shown = host
+            .shown_face
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let next = face(&snapshot);
+        if icon_changed(*shown, next) {
+            if let Ok(icon) = load_icon(next) {
                 let _ = tray.set_icon(Some(icon));
                 #[cfg(target_os = "macos")]
                 let _ = tray.set_icon_as_template(true);
-                *shown = Some(snapshot.live);
+                *shown = Some(next);
             }
         }
     }
@@ -721,10 +921,48 @@ fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
 }
 
 /// Read daemon state on the calling thread, then update the tray on the UI thread.
-fn publish_snapshot(app: &tauri::AppHandle) {
+fn publish_snapshot(app: &tauri::AppHandle) -> Option<Snapshot> {
+    let host = app.try_state::<TrayHost>()?;
+    let _reading = host
+        .reading
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let snapshot = read_snapshot(app);
+    let (handle, read) = (app.clone(), snapshot.clone());
+    let _ = app.run_on_main_thread(move || apply_tray(&handle, Some(read)));
+    Some(snapshot)
+}
+
+/// The window does it, by the same way as its own switches: there somebody is asked before anything is discarded, and is told what
+/// had to end. What it is asked for goes along, because it can be behind the menu.
+fn switch_incognito(app: &tauri::AppHandle, snapshot: &Snapshot) {
+    if !snapshot.reachable {
+        return;
+    }
+    let on = !snapshot.incognito;
+    if !on {
+        show_main(app);
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.eval(format!(
+            "window.dispatchEvent(new CustomEvent('solum:tray-incognito',{{detail:{on}}}))"
+        ));
+    }
+    if !on {
+        return;
+    }
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || apply_tray(&handle, snapshot));
+    thread::spawn(move || {
+        // A window that is not ready does not answer, as in Setup. Then it has to be seen that nothing was switched on.
+        for _ in 0..INCOGNITO_LOOKS {
+            thread::sleep(Duration::from_secs(1));
+            if publish_snapshot(&handle).is_none_or(|now| now.reachable && now.incognito) {
+                return;
+            }
+        }
+        let target = handle.clone();
+        let _ = handle.run_on_main_thread(move || show_main(&target));
+    });
 }
 
 fn toggle_capture(app: &tauri::AppHandle, snapshot: Snapshot) {
@@ -797,6 +1035,15 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             let handle = app.clone();
             thread::spawn(move || toggle_capture(&handle, snapshot));
         }
+        INCOGNITO => {
+            // What the menu said at the click counts, as for the capture.
+            let shown = app
+                .try_state::<TrayHost>()
+                .and_then(|host| host.snapshot.lock().ok().map(|snapshot| snapshot.clone()));
+            if let Some(snapshot) = shown {
+                switch_incognito(app, &snapshot);
+            }
+        }
         #[cfg(target_os = "macos")]
         CAPTURE_ONCE => {
             // Distinct direct native menu event: never issued by the Pause/Resume
@@ -806,7 +1053,7 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             }
             let snapshot = app.try_state::<TrayHost>()
                 .and_then(|host| host.snapshot.lock().ok().map(|snapshot| snapshot.clone()));
-            let Some(snapshot) = snapshot.filter(|s| s.reachable && s.capture_enabled) else { return; };
+            let Some(snapshot) = snapshot.filter(may_capture_once) else { return; };
             let Some(workspace) = snapshot.workspace else { return; };
             // Explicitly bring up the main app for its native consent dialog.
             // The review explains switching to the intended app afterward.
@@ -819,12 +1066,30 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
 }
 
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    app.manage(TrayHost::default());
+    let poll = app.handle().clone();
+    // Also without an icon here: the number in the Dock and the window follow it too.
+    thread::spawn(move || loop {
+        let stop = poll
+            .try_state::<TrayHost>()
+            .is_none_or(|host| host.stop.load(Ordering::SeqCst));
+        if stop {
+            break;
+        }
+        // Daemon reads stay on this thread. The UI thread only paints the result.
+        publish_snapshot(&poll);
+        thread::sleep(POLL);
+    });
+    show_icon(app)
+}
+
+fn show_icon(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     if !crate::linux_session::tray_library() {
         return Err("the library for tray icons is missing".into());
     }
     let handle = app.handle().clone();
-    let host = TrayHost::default();
+    let host = app.state::<TrayHost>();
     let labels = host
         .labels
         .lock()
@@ -832,7 +1097,8 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .clone();
     let snapshot = Snapshot::unknown();
     let (menu, items) = build_menu(&handle, &labels, &snapshot)?;
-    let icon = load_icon(LiveState::Idle)?;
+    let shown = face(&snapshot);
+    let icon = load_icon(shown)?;
     let builder = TrayIconBuilder::with_id(TRAY)
         .menu(&menu)
         .tooltip("Solum")
@@ -845,27 +1111,11 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .autosave_name("dev.solum.app.tray");
     builder.build(app)?;
     *host
-        .shown_live
+        .shown_face
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(LiveState::Idle);
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(shown);
     host.active.store(true, Ordering::SeqCst);
-    app.manage(host);
     app.manage(Mutex::new(items));
-
-    let poll = handle.clone();
-    thread::spawn(move || loop {
-        let stop = poll
-            .try_state::<TrayHost>()
-            .is_none_or(|host| host.stop.load(Ordering::SeqCst));
-        if stop {
-            break;
-        }
-        // Daemon reads stay on this thread. The UI thread only paints the result.
-        let snapshot = read_snapshot(&poll);
-        let target = poll.clone();
-        let _ = poll.run_on_main_thread(move || apply_tray(&target, snapshot));
-        thread::sleep(POLL);
-    });
     Ok(())
 }
 
@@ -895,19 +1145,25 @@ pub fn set_tray_labels(
         .labels
         .lock()
         .map_err(|_| "Tray labels are unavailable".to_string())? = next;
-    let snapshot = host
-        .snapshot
-        .lock()
-        .map_err(|_| "Tray state unavailable".to_string())?
-        .clone();
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || apply_tray(&handle, snapshot));
+    let _ = app.run_on_main_thread(move || apply_tray(&handle, None));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            live: LiveState::Idle,
+            capture_enabled: true,
+            reachable: true,
+            incognito: false,
+            waiting: Some(0),
+            workspace: Some("fixture".into()),
+        }
+    }
 
     #[test]
     fn recording_wins_over_running_agents() {
@@ -942,8 +1198,7 @@ mod tests {
         let paused = Snapshot {
             live: LiveState::Idle,
             capture_enabled: false,
-            reachable: true,
-            workspace: Some("fixture".into()),
+            ..snapshot()
         };
         assert_eq!(labels.status_text(&paused), "Capture paused");
         assert_eq!(labels.capture_text(&paused), "Resume capture");
@@ -952,22 +1207,134 @@ mod tests {
         let recording = Snapshot {
             live: LiveState::Recording,
             capture_enabled: true,
-            reachable: true,
-            workspace: Some("fixture".into()),
+            ..snapshot()
         };
         assert_eq!(labels.status_text(&recording), "Recording");
         assert_eq!(labels.capture_text(&recording), "Pause capture");
         let agents = Snapshot {
             live: LiveState::Agents,
             capture_enabled: true,
-            reachable: true,
-            workspace: Some("fixture".into()),
+            ..snapshot()
         };
         assert_eq!(labels.status_text(&agents), "Running agents");
     }
 
     #[test]
+    fn incognito_is_seen_beside_the_icon_and_in_the_menu() {
+        let labels = TrayLabels::fallback("en");
+        let off = snapshot();
+        assert_eq!(labels.title(&off), None);
+        assert_eq!(labels.incognito_text(&off), "Go incognito");
+        assert!(may_capture_once(&off));
+        let on = Snapshot {
+            incognito: true,
+            ..off.clone()
+        };
+        assert_eq!(labels.title(&on).as_deref(), Some("Incognito"));
+        assert_eq!(labels.incognito_text(&on), "Leave incognito");
+        assert_eq!(labels.status_text(&on), "Incognito");
+        assert_eq!((face(&off), face(&on)), (Face::Idle, Face::Asleep));
+        assert!(!may_capture_once(&on));
+        let paused = Snapshot {
+            capture_enabled: false,
+            ..on.clone()
+        };
+        assert_eq!(labels.status_text(&paused), "Incognito");
+        let agents = Snapshot {
+            live: LiveState::Agents,
+            ..on
+        };
+        assert_eq!(labels.status_text(&agents), "Incognito · Running agents");
+    }
+
+    #[test]
+    fn a_service_that_is_away_changes_neither_incognito_nor_the_number() {
+        let labels = TrayLabels::fallback("en");
+        let on = Snapshot {
+            incognito: true,
+            waiting: Some(4),
+            ..snapshot()
+        };
+        let away = Snapshot::unknown().after(&on);
+        assert!(away.incognito && !away.reachable);
+        assert_eq!(away.waiting, Some(4));
+        assert_eq!(labels.status_text(&away), "Incognito · Not connected");
+        // It has just started again and has not counted yet.
+        let back = Snapshot {
+            waiting: None,
+            ..on.clone()
+        }
+        .after(&away);
+        assert_eq!(back.waiting, Some(4));
+        // What it says itself always counts.
+        let left = snapshot().after(&away);
+        assert!(!left.incognito);
+        assert_eq!(left.waiting, Some(0));
+        assert!(!Snapshot::unknown().after(&Snapshot::unknown()).incognito);
+    }
+
+    #[test]
+    fn the_number_is_set_only_when_it_changes_and_goes_at_zero() {
+        assert_eq!(badge_change(None, None), None);
+        assert_eq!(badge_change(None, Some(0)), Some(None));
+        assert_eq!(badge_change(Some(0), Some(2)), Some(Some(2)));
+        assert_eq!(badge_change(Some(2), Some(2)), None);
+        assert_eq!(badge_change(Some(2), None), None);
+        assert_eq!(badge_change(Some(2), Some(0)), Some(None));
+        assert_eq!(badge_change(Some(0), Some(0)), None);
+    }
+
+    #[test]
+    fn the_dot_is_round() {
+        let dot = dot();
+        let alpha = |x: usize, y: usize| dot.rgba()[(y * 32 + x) * 4 + 3];
+        assert_eq!((dot.width(), dot.height()), (32, 32));
+        assert_eq!(dot.rgba().len(), 4096);
+        for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+            assert_eq!(alpha(x, y), 0);
+        }
+        for (x, y) in [(16, 16), (16, 0), (0, 16), (31, 16)] {
+            assert_eq!(alpha(x, y), 255);
+        }
+    }
+
+    #[test]
+    fn the_window_looks_again_when_the_menu_knows_more() {
+        let start = Snapshot::unknown();
+        let known = snapshot();
+        // The window has just read everything itself.
+        assert!(!page_behind(&start, &known));
+        assert!(!page_behind(&known, &known));
+        let away = Snapshot::unknown().after(&known);
+        assert!(!page_behind(&known, &away));
+        assert!(page_behind(&away, &known));
+        let on = Snapshot {
+            incognito: true,
+            ..known.clone()
+        };
+        assert!(page_behind(&known, &on));
+        assert!(page_behind(&on, &known));
+        let more = Snapshot {
+            waiting: Some(1),
+            ..known.clone()
+        };
+        assert!(page_behind(&known, &more));
+        let uncounted = Snapshot {
+            waiting: None,
+            ..known.clone()
+        };
+        assert!(!page_behind(&uncounted, &known));
+        let agents = Snapshot {
+            live: LiveState::Agents,
+            ..known.clone()
+        };
+        assert!(!page_behind(&known, &agents));
+    }
+
+    #[test]
     fn fallback_labels_are_localized() {
+        assert_eq!(TrayLabels::fallback("ko").leave_incognito, "시크릿 끝내기");
+        assert_eq!(TrayLabels::fallback("de").incognito, "Inkognito");
         assert_eq!(TrayLabels::fallback("ko").open, "Solum 열기");
         assert_eq!(TrayLabels::fallback("ja").quit, "Solum を終了");
         assert_eq!(TrayLabels::fallback("zh-Hans").open, "打开 Solum");
@@ -1016,6 +1383,9 @@ mod tests {
             note: "Write a note or a task".into(),
             pause: "Pause capture".into(),
             resume: "Resume capture".into(),
+            incognito: "Incognito".into(),
+            enter_incognito: "Go incognito".into(),
+            leave_incognito: "Leave incognito".into(),
             quit: "Quit Solum".into(),
         };
         assert!(TrayLabels::from_input(blank).is_none());
@@ -1024,14 +1394,26 @@ mod tests {
     #[test]
     fn scoped_snapshot_requires_complete_state() {
         let snapshot = snapshot_from_body(
-            r#"{"workspace":"key-1","recording":true,"agents":false,"captureEnabled":true}"#,
+            r#"{"workspace":"key-1","recording":true,"agents":false,"captureEnabled":true,"incognito":true,"waiting":3}"#,
         )
         .unwrap();
         assert_eq!(snapshot.workspace.as_deref(), Some("key-1"));
         assert!(snapshot.reachable && snapshot.capture_enabled);
         assert_eq!(snapshot.live, LiveState::Recording);
+        assert!(snapshot.incognito);
+        assert_eq!(snapshot.waiting, Some(3));
+        let unknown = snapshot_from_body(
+            r#"{"workspace":"key-1","recording":false,"agents":false,"captureEnabled":true,"incognito":false}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown.waiting, None);
+        // Never "not incognito" because an answer says nothing of it.
         assert!(snapshot_from_body(
-            r#"{"workspace":"../wrong","recording":false,"agents":false,"captureEnabled":true}"#
+            r#"{"workspace":"key-1","recording":false,"agents":false,"captureEnabled":true}"#
+        )
+        .is_none());
+        assert!(snapshot_from_body(
+            r#"{"workspace":"../wrong","recording":false,"agents":false,"captureEnabled":true,"incognito":false}"#
         )
         .is_none());
         assert!(snapshot_from_body(r#"{"workspace":"key-1","captureEnabled":true}"#).is_none());
@@ -1050,43 +1432,50 @@ mod tests {
     }
 
     #[test]
-    fn template_icons_are_png_with_visible_marks() {
-        for bytes in [
-            include_bytes!("../icons/tray-template.png").as_slice(),
-            include_bytes!("../icons/tray-template-recording.png").as_slice(),
-            include_bytes!("../icons/tray-template-agents.png").as_slice(),
-            include_bytes!("../icons/tray-windows.png").as_slice(),
-            include_bytes!("../icons/32x32.png").as_slice(),
-        ] {
-            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-            assert!(bytes.len() > 80);
-        }
+    fn icon_is_replaced_only_when_the_face_changes() {
+        assert!(icon_changed(None, Face::Idle));
+        assert!(!icon_changed(Some(Face::Idle), Face::Idle));
+        assert!(icon_changed(Some(Face::Idle), Face::Recording));
+        assert!(icon_changed(Some(Face::Idle), Face::Asleep));
+        assert!(!icon_changed(Some(Face::Agents), Face::Agents));
     }
 
     #[test]
-    fn icon_is_replaced_only_when_live_state_changes() {
-        assert!(icon_changed(None, LiveState::Idle));
-        assert!(!icon_changed(Some(LiveState::Idle), LiveState::Idle));
-        assert!(icon_changed(Some(LiveState::Idle), LiveState::Recording));
-        assert!(icon_changed(Some(LiveState::Recording), LiveState::Agents));
-        assert!(!icon_changed(Some(LiveState::Agents), LiveState::Agents));
+    fn the_mole_sleeps_only_when_nothing_runs_and_nothing_is_seen() {
+        let at = |live, capture_enabled, reachable| {
+            face(&Snapshot {
+                live,
+                capture_enabled,
+                reachable,
+                ..snapshot()
+            })
+        };
+        assert_eq!(at(LiveState::Idle, true, true), Face::Idle);
+        assert_eq!(at(LiveState::Idle, false, true), Face::Asleep);
+        assert_eq!(face(&Snapshot::unknown()), Face::Asleep);
+        // A recording goes on while capture of the screen is paused.
+        assert_eq!(at(LiveState::Recording, false, true), Face::Recording);
+        assert_eq!(at(LiveState::Agents, false, true), Face::Agents);
     }
 
     #[test]
-    fn tray_icon_bytes_follow_the_platform() {
-        let idle = icon_bytes(LiveState::Idle);
-        assert!(idle.starts_with(b"\x89PNG\r\n\x1a\n"));
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            idle,
-            include_bytes!("../icons/tray-template@2x.png").as_slice()
-        );
-        #[cfg(target_os = "windows")]
-        assert_eq!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            assert_eq!(idle, include_bytes!("../icons/32x32.png").as_slice());
-            assert_ne!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
+    fn every_face_has_a_picture_of_its_own() {
+        let faces = [Face::Idle, Face::Recording, Face::Agents, Face::Asleep];
+        for (index, face) in faces.iter().enumerate() {
+            let icon = load_icon(*face).unwrap();
+            let size = if cfg!(target_os = "macos") { 44 } else { 32 };
+            assert_eq!((icon.width(), icon.height()), (size, size));
+            // The eyes of a template are holes: something in the middle of the head is see-through.
+            if cfg!(target_os = "macos") {
+                let head: Vec<u8> = (16..28)
+                    .flat_map(|y| (14..31).map(move |x| (y * 44 + x) * 4 + 3))
+                    .map(|at| icon.rgba()[at])
+                    .collect();
+                assert!(head.contains(&0) && head.contains(&255));
+            }
+            for other in &faces[index + 1..] {
+                assert_ne!(icon_bytes(*face), icon_bytes(*other));
+            }
         }
     }
 }

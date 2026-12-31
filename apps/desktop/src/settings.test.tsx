@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
+import { ComputerHere } from './computer'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { mockHome, homeSnapshot } from './homeTestFixture'
@@ -123,6 +125,28 @@ describe('Settings window integration',()=>{
     expect(use).toHaveBeenCalledExactlyOnceWith({provider:'codex',modelId:'codex/gpt-6',fingerprint:'0123456789abcdef'},{from:'codex',to:'codex/gpt-6',places:['default']})
     expect(await settings.findByText('“GPT-6” is used now. Default model: Codex → GPT-6')).toBeTruthy()
     expect(api.updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('tries a new model in Home by one press: it is picked for what is written there next, and no setting changes',async()=>{
+    const facts={name:'GPT-7',version:null,contextLength:null,efforts:[],fast:null,learns:false,pricingNote:null,releasedAt:null}
+    const card={id:'model-update:openai-api:openai-api/gpt-7:0123456789abcdef',provider:'openai-api',providerName:'OpenAI API',providerKind:'api' as const,modelId:'openai-api/gpt-7',fingerprint:'0123456789abcdef',discoveredAt:'2026-12-30T03:00:00Z',facts,
+      options:{reasoning:false,fast:false},autoSwitched:false as const,requiresConsent:false,consent:null,actions:[],comparison:{defaultModel:'codex',comparison:null,unavailable:'default-not-in-catalog' as const}}
+    vi.spyOn(api,'modelSuggestions').mockResolvedValue({suggestions:[card],baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,stored:true,mutedProviders:[],unanswered:['xAI API']})
+    vi.spyOn(api,'modelSuggestionState').mockResolvedValue({entries:[],mutedProviders:[],counts:{ignored:0,dismissed:0,snoozed:0,expiredSnoozes:0}})
+    const tryIt=vi.spyOn(api,'tryModelSuggestion').mockResolvedValue({modelId:'openai-api/gpt-7'})
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
+    const settings=within(await screen.findByRole('dialog'))
+    fireEvent.click(settings.getByRole('tab',{name:'Models'}))
+    fireEvent.click(await settings.findByRole('button',{name:/^(Check for|Review) new models/}))
+    // It is another bill, and the card says so before the press.
+    expect(await settings.findByText(/The company bills you for each use/)).toBeTruthy()
+    expect(settings.getByText('Did not answer now: xAI API. What they listed last is shown.')).toBeTruthy()
+    fireEvent.click(settings.getByRole('button',{name:'Try openai-api/gpt-7 in this chat'}))
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+    expect(tryIt).toHaveBeenCalledExactlyOnceWith({provider:'openai-api',modelId:'openai-api/gpt-7',fingerprint:'0123456789abcdef'})
+    await waitFor(()=>expect(home.read().draft.modelId).toBe('openai-api/gpt-7'))
+    expect(home.ask).not.toHaveBeenCalled();expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
   it.each([['ko','새 모델 알림','새 모델'],['ja','新しいモデルの通知','新しいモデル']] as const)('localizes the mounted model review in %s',async (locale,label,heading)=>{
@@ -272,6 +296,15 @@ describe('Settings window integration',()=>{
     const hour=screen.getByLabelText('Hour for a whole day');fireEvent.change(hour,{target:{value:'7'}});fireEvent.blur(hour);await saved();expect(stored.general.dueDayHour).toBe(7)
     fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
     expect(values()).toEqual([undefined,undefined,undefined])
+  })
+  it('switches the number on the app icon, only in the app',async()=>{
+    const {unmount}=modal(), name={name:'New notices on the app icon'}
+    expect(screen.queryByRole('switch',name)).toBeNull();unmount()
+    Object.assign(window,{__TAURI_INTERNALS__:{}})
+    try{
+      modal();const badge=screen.getByRole('switch',name);expect(badge.getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(badge);await saved();expect(stored.general.noticeBadge).toBe(false)
+    }finally{Reflect.deleteProperty(window,'__TAURI_INTERNALS__')}
   })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
@@ -607,16 +640,25 @@ describe('Settings window integration',()=>{
     expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
     expect(screen.getByRole('switch',{name:'Reprise capture enabled'})).toBeTruthy()
   })
+  it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{
+    const {unmount}=modal('general'),choice=screen.getByRole('switch',{name:'Keep this Mac awake while a Task works'})
+    expect(choice.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(choice);await saved();expect(stored.general.awakeForTasks).toBe(true);unmount()
+    for(const system of ['linux','win32']){
+      const {unmount}=render(<ComputerHere value={computerAbilities(system)}><SettingsModal data={fixture()} initialTab="general" close={vi.fn()} onSettings={vi.fn()}/></ComputerHere>)
+      expect(screen.getByRole('combobox',{name:'Language'})).toBeTruthy()
+      expect(screen.queryByRole('switch',{name:'Keep this Mac awake while a Task works'})).toBeNull();unmount()
+    }
+  })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Only tell me']])
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
     fireEvent.change(choice,{target:{value:'local'}});await saved();expect(stored.models.whenOffline).toBe('local')
   })
-  it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
-    stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
-    expect(screen.getByText(/Home does not wait for a connection: nothing is sent later by itself\.$/)).toBeTruthy()
-    fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
+  it('says what waiting for a connection does on Home, and when it does not',async()=>{
+    modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect(screen.getByText(/goes out once when there is a connection\. Solum does that only when it is certain that the message has not arrived\./)).toBeTruthy()
+    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')

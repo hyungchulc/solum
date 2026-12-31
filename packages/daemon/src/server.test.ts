@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS, pageHash, RetrievalQuestions } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
@@ -16,6 +16,7 @@ let workspaceDir: string;
 let testHome: string;
 let ctx: SolumContext;
 let server: http.Server;
+let keptOpen = false;
 
 /** The agent these tests speak as over MCP, and the Memory Forest grant it reads and proposes with (#524). */
 const TEST_AGENT = "test-agent", CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
@@ -54,8 +55,9 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   vi.unstubAllEnvs();vi.unstubAllGlobals();
-  // A memory plugin has no way to close what it keeps open, and Windows deletes no such file before the tests have ended.
-  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 }).catch((error) => { if (process.platform !== "win32") throw error; });
+  // A memory plugin has no way to close what it keeps open. Windows deletes no such file before the tests have ended, and to try is only slow.
+  if (!keptOpen || process.platform !== "win32") await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
+  keptOpen = false;
   await rm(testHome, { recursive: true, force: true, maxRetries: 10 });
 });
 
@@ -344,10 +346,11 @@ describe("server basics", () => {
     } finally { await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: false } }); }
   });
 
-  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+  it("limits tray status to what is on and a number, and rejects a stale workspace capture toggle", async () => {
     const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
+    await ok("GET", "/api/notices");
     const snapshot = await ok("GET", "/api/tray-status");
-    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before, incognito: false, waiting: expect.any(Number)});
     expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
     expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
       {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
@@ -374,6 +377,34 @@ describe("server basics", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("ends a limit that was to last until tomorrow when the program says that there is room, and Auto asks it with the next message", async () => {
+    const bin=path.join(workspaceDir,"limit-ends-bin"); await mkdir(bin);
+    const asked=path.join(workspaceDir,"limit-ends-asked"), free=path.join(workspaceDir,"limit-ends-free");
+    runnable(path.join(bin,"claude"), `#!${process.execPath}
+const fs=require("node:fs"),args=process.argv.slice(2),say=(line)=>console.log(JSON.stringify(line));
+if(args[0]==="auth")process.exit(0);
+if(args.includes("--input-format"))require("node:readline").createInterface({input:process.stdin}).on("line",(line)=>say({type:"control_response",response:{subtype:"success",request_id:JSON.parse(line).request_id,response:{rate_limits:{five_hour:{utilization:2},seven_day:{utilization:9}}}}}));
+else{fs.appendFileSync(${JSON.stringify(asked)},"x");fs.readFileSync(0);
+if(fs.existsSync(${JSON.stringify(free)}))say({type:"result",is_error:false,result:"From Claude"});
+else{say({type:"rate_limit_event",rate_limit_info:{status:"rejected",rateLimitType:"seven_day",resetsAt:Math.floor(Date.now()/1000)+86400}});say({type:"result",is_error:true,result:"You've hit your weekly limit"});process.exitCode=1;}}`);
+    runnable(path.join(bin,"codex"), `#!${process.execPath}
+if(process.argv[2]!=="exec")process.exit(1);
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"From Codex"}}));console.log(JSON.stringify({type:"turn.completed"}));`);
+    vi.stubEnv("PATH",bin); vi.stubEnv("OLLAMA_HOST","127.0.0.1:1"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC","");
+    const {general:{onboardingCompleted},models:{routingMode,providerPriority}}=getSettings(ctx.db);
+    try {
+      await ok("PATCH","/api/settings",{general:{onboardingCompleted:true},models:{routingMode:"auto",providerPriority:["claude","codex"]}});
+      const say=async()=>(await ok("POST","/api/chat",{message:"What is new?",modelId:"auto"})).modelUsed;
+      expect([await say(),await say(),await readFile(asked,"utf8")]).toEqual(["codex","codex","x"]);
+      await writeFile(free,"");
+      expect(await say()).toBe("codex");
+      const reading=(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).find(({model}:{model:string})=>model==="claude");
+      expect(reading).toMatchObject({whole:true,readings:[{window:"five_hour",usedPct:2},{window:"seven_day",usedPct:9}]});
+      expect([await say(),await readFile(asked,"utf8")]).toEqual(["claude","xx"]);
+      expect((await ok("GET","/api/bootstrap")).limits).toMatchObject([{model:"claude",window:"five_hour",usedPct:2,reached:false,asked:true},{model:"claude",window:"seven_day",usedPct:9,reached:false,asked:true}]);
+    } finally { vi.unstubAllEnvs(); updateSettings(ctx.db,{general:{onboardingCompleted},models:{routingMode,providerPriority}}); }
+  });
+
   it("guards explicit subscription quota checks before launching a CLI", async () => {
     const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
     const started=path.join(workspaceDir,"quota-status-started");
@@ -385,16 +416,18 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`);
       expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
       expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
       expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
-      // Automatic startup is still protected, is unavailable before setup, and never invokes Claude.
+      // Automatic startup is still protected and is unavailable before setup.
       expect((await call("POST","/api/usage/subscription-quotas",{automatic:true})).status).toBe(403);
       expect((await call("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).status).toBe(409);
       expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
       await ok("PATCH","/api/settings",{general:{onboardingCompleted:true}});
-      expect(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).toEqual([]);
-      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
-      const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
-      expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
-      expect(await readFile(started,"utf8")).toBe("auth status");
+      const usage="-p --input-format stream-json --output-format stream-json --verbose --tools  --strict-mcp-config --setting-sources  --disable-slash-commands --no-session-persistence";
+      for(const body of [{automatic:true},{}]){
+        // This one knows nothing about its usage, so what is known from its answers stays.
+        expect(await ok("POST","/api/usage/subscription-quotas",body,ASKED)).toMatchObject([{model:"claude",signedIn:true,supported:false,failed:true,readings:[]}]);
+        expect(await readFile(started,"utf8")).toBe(`auth status${usage}`);
+        await rm(started);
+      }
     } finally { vi.unstubAllEnvs(); }
   });
 
@@ -623,7 +656,7 @@ describe("records, uploads and dashboards", () => {
     const body = "## Transcript\n\n- [00:01] Ana: We agreed on Monday.\n";
     const { record } = await ok("POST", "/api/records", { type: "event", title: "Weekly", body, properties: { kind: "meeting" } });
     const ask = (more: object) => call("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local", ...more });
-    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: ["Ana: We agreed on Monday."], modelsUsed: ["solum-local"] });
+    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: [{ text: "Ana: We agreed on Monday.", places: [{ ms: 1000 }] }], modelsUsed: ["solum-local"] });
     // Nothing is saved, nothing is sent for another text, and there is no default.
     expect(ctx.db.getRecord(record.id)!.body).toBe(body);
     const statuses = [{ seen: { title: "Weekly", body: "older" } }, { seen: { title: "Another name", body } }, { seen: { body } }, { seen: body }, { modelId: undefined }];
@@ -877,10 +910,29 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       } finally { vi.unstubAllEnvs(); }
     });
 
-    it("needs an AI, and is saved once for one message", async () => {
+    it("needs no AI for a request in plain form, and shows the same receipt with Undo", async () => {
+      vi.stubEnv("PATH", path.join(workspaceDir, "nothing")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+      try {
+        const before = notes().length;
+        // Solum Local, what is chosen by itself while no AI is connected, and a turn that stays on this computer.
+        for (const [message, model, extra] of [["메모해줘: 우유 사기 #장보기\n두 개", "solum-local", {}], ["牛乳を買うってメモして", "auto", {}], ["Make a note: buy milk", "auto", { onDevice: true }]] as const) {
+          const result = await canonicalAsk(message, model, extra), { savedNote } = result.tools[0];
+          expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "solum-local" });
+          expect((await homeState()).turns.at(-1)).toMatchObject({ message, onDevice: "onDevice" in extra, tools: [{ savedNote }] });
+          const at = `/api/records/${savedNote.recordId}/saved-note`;
+          expect(await ok("GET", `${at}?receipt=${savedNote.receiptId}`, undefined, homeHeaders())).toMatchObject({ state: "new" });
+          if (model !== "solum-local") expect(await ok("POST", `${at}/undo`, { receipt: savedNote.receiptId }, homeHeaders())).toMatchObject({ state: "trash" });
+        }
+        expect(notes()).toHaveLength(before + 1);
+        expect(notes().find(({ title }) => title === "우유 사기")).toMatchObject({ body: "두 개", tags: ["장보기"], provenance: "user_direct" });
+        for (const message of ["우유 메모해줬어?", "What did I note about milk?", "우유 찾아서 메모해줘"]) expect((await canonicalAsk(message, "solum-local")).reply).not.toBe("Saved as a note.");
+        expect(notes()).toHaveLength(before + 1);
+        expect(ctx.db.sqlite.prepare("SELECT count(*) n FROM sent_requests").get()!.n).toBe(0);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("is saved once for one message", async () => {
       const before = notes().length;
-      await canonicalAsk("메모해줘: 우유 사기", "solum-local");
-      expect(notes()).toHaveLength(before);
       await fakeHomeModel([consider,keep("once")]);
       try {
         const state = await homeState(), message = "Make a note: once";
@@ -920,7 +972,7 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       expect((await prompts()).length).toBe(4);
       vi.unstubAllEnvs();
     });
-    it("does not offer or commit a searchable note from a private on-device turn",async()=>{
+    it("lets a model on this computer decide about no note of a private turn",async()=>{
       const privateText="PRIVATE_NOTE_SCOPE_FIXTURE";
       const bin=path.join(workspaceDir,"local-note-bin");await mkdir(bin);
       runnable(path.join(bin,"ollama"),`#!${process.execPath}\nconsole.log("synthetic local Ollama");`);
@@ -937,7 +989,8 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST",`127.0.0.1:${(local.address() as {port:number}).port}`);
       try{
         const before=notes().length;
-        await canonicalCall("Make a note: "+privateText,"ollama/small",{onDevice:true});
+        // In no plain form, so only a model could tell, and a small one is not asked for that.
+        await canonicalCall("Something to keep: "+privateText,"ollama/small",{onDevice:true});
         expect(notes()).toHaveLength(before);expect(calls.length).toBeGreaterThan(0);
         expect(calls[0]).toContain('saveNote');
         expect(calls[0]).toContain('false');
@@ -1402,6 +1455,9 @@ describe("scheduler", () => {
     const nightly = await ok("POST", "/api/scheduler/nightly_maintenance/run");
     expect(nightly.run).toMatchObject({ status: "ok", metrics: { duplicatesRemoved: 1, proposalsCreated: 1 } });
     expect(nightly.job.lastStatus).toBe("ok");
+    const [heron] = await ctx.memoryHub.exportEntries();
+    void new RetrievalQuestions(ctx.db);
+    ctx.db.sqlite.prepare("INSERT INTO retrieval_questions (id, created_at, system, path, page_hash, question, other_language, made_by) VALUES (?, '2030-01-01', 'memory-forest', ?, ?, ?, 0, 'claude')").run("q", heron!.path, pageHash(heron!.content), heron!.title);
     const evaluation = await ok("POST", "/api/scheduler/retrieval_eval/run");
     expect(evaluation.run).toMatchObject({ status: "ok", metrics: { hit5Pct: 100 } });
     const activity=await ok("GET","/api/activity");
@@ -1454,7 +1510,7 @@ describe("security and Reprise", () => {
     expect((await call("POST", "/api/search/ask", { ...ask, modelId: "solum-local" })).status).toBe(200);
     await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
     const { tools } = ((await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, ctx, "stdio")) as { result: { tools: { name: string }[] } }).result;
-    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringContaining("ask"));
+    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringMatching(/(?:^|_)ask/));
   });
 
   it("bookmarks captures, shows what they take and removes old ones only when told to", async () => {
@@ -1823,6 +1879,7 @@ describe("settings", () => {
   });
 
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
+    keptOpen = true;
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const moved = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
@@ -2427,6 +2484,29 @@ describe("notices", () => {
     ctx.db.deleteRecord(task.id);
   });
 
+  it("are counted for the icon of the app as the bell counts them, until somebody has seen them", async () => {
+    const icon = async () => (await ok("GET", "/api/tray-status")).waiting as number | undefined, unseen = (list: { seen: boolean }[]) => list.filter(({ seen }) => !seen).length;
+    const { onboardingCompleted } = getSettings(ctx.db).general, before = unseen((await ok("GET", "/api/notices")).notices);
+    await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true } });
+    const task = ctx.db.createRecord({ type: "task", title: "Private words", dueAt: new Date(Date.now() + 600).toISOString(), provenance: "user_direct" });
+    try {
+      await new Promise((resolve) => { setTimeout(resolve, 700); });
+      const { notices } = await ok("GET", "/api/notices"), notice = notices.find(({ records }: { records?: { id: string }[] }) => records?.some(({ id }) => id === task.id));
+      expect([await icon(), unseen(notices)]).toEqual([before + 1, before + 1]);
+      expect(JSON.stringify(await ok("GET", "/api/tray-status"))).not.toContain("Private");
+      await ok("POST", "/api/notices/seen", { ids: [notice.id] });
+      expect(await icon()).toBe(before);
+      await ok("PATCH", "/api/settings", { general: { noticeBadge: false } });
+      expect(await icon()).toBe(0);
+      // In Setup there is no bell.
+      await ok("PATCH", "/api/settings", { general: { noticeBadge: true, onboardingCompleted: false } });
+      expect(await icon()).toBe(0);
+    } finally {
+      await ok("PATCH", "/api/settings", { general: { onboardingCompleted } });
+      ctx.db.deleteRecord(task.id);
+    }
+  });
+
   it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
     await ctx.memoryHub.proposeWrite({
       path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,
@@ -2499,10 +2579,10 @@ describe("MCP", () => {
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
-      "scheduler_run",
+      "db_change_event", "db_change_task", "scheduler_run",
     ]);
     expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
-      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "scheduler_run",
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "db_change_task", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);

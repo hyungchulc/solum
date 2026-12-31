@@ -1,5 +1,5 @@
 import { told } from "../texts.js";
-import { buildEvent, limitText, parseDateTime, parseProperty, skippedOf, unescapeText, type IcsCalendar, type IcsEvent, type Prop } from "./ics.js";
+import { buildAlarm, buildEvent, MOST_ALARMS, limitText, parseDateTime, parseProperty, skippedOf, unescapeText, type IcsAlarm, type IcsCalendar, type IcsEvent, type Prop } from "./ics.js";
 import { ask, CalendarError, problemOf, type CalendarProvider, type Change, type FoundCalendar, type KnownFiles } from "./provider.js";
 import { isOver } from "./recurrence.js";
 
@@ -23,6 +23,8 @@ export type Feed = Pick<IcsCalendar, "name" | "events" | "skippedEvents" | "skip
 
 /** The properties of an event that Solum goes by. Guests, files and everything else can be long, and none of it is looked at. */
 const USED = new Set(["UID", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "DTSTART", "DTEND", "DURATION", "RRULE", "RDATE", "EXDATE", "RECURRENCE-ID", "SEQUENCE", "STATUS", "LAST-MODIFIED"]);
+/** And of its alarms. */
+const ALARM = new Set(["TRIGGER", "ACTION", "X-APPLE-PROXIMITY"]);
 /** Those that are shortened anyway. Any other one would mean something else without its end. */
 const TEXTS = new Set(["SUMMARY", "DESCRIPTION", "LOCATION", "URL"]);
 const DEEPEST = 50;
@@ -71,7 +73,7 @@ export class ContentLines {
 }
 
 /** One event while its lines come. `lost`: one of them could not be read or its end is not where it has to be, so nobody knows what is missing. */
-interface Draft { props: Record<string, Prop[]>; letters: number; lost: boolean }
+interface Draft { props: Record<string, Prop[]>; alarms: IcsAlarm[]; alarm?: Record<string, Prop[]>; letters: number; lost: boolean }
 
 const none = () => told(CalendarError, "What is at this address is not a calendar that Solum can read.");
 
@@ -119,6 +121,8 @@ export class FeedReader {
     if (!this.began) throw none();
     if (top === "VCALENDAR" && name === "X-WR-CALNAME" && this.feed.name === undefined) this.feed.name = limitText(unescapeText(parseProperty(line)?.value.trim() ?? ""), 1000) || undefined;
     const { draft } = this;
+    // A damaged line of an alarm costs that alarm.
+    if (top === "VALARM" && draft?.alarm && ALARM.has(name) && !cut) { const prop = parseProperty(line); if (prop) draft.alarm[name] ??= [prop]; }
     if (top !== "VEVENT" || !draft) return;
     if (!line.includes(":")) { draft.lost = true; return; }
     if (!USED.has(name)) return;
@@ -137,8 +141,11 @@ export class FeedReader {
       this.finish(true);
       open.splice(0, open.length, "VCALENDAR");
       this.began = true;
-      if (part === "VEVENT") { open.push(part); this.draft = { props: Object.create(null) as Draft["props"], letters: 0, lost: false }; }
-    } else if (open.length && open.length < DEEPEST) open.push(part);
+      if (part === "VEVENT") { open.push(part); this.draft = { props: Object.create(null) as Draft["props"], alarms: [], letters: 0, lost: false }; }
+      return;
+    }
+    if (part === "VALARM" && this.draft && open.at(-1) === "VEVENT") this.draft.alarm = {};
+    if (open.length && open.length < DEEPEST) open.push(part);
   }
 
   private ends(part: string): void {
@@ -148,6 +155,11 @@ export class FeedReader {
       // Its beginning could not be read.
       else if (part === "VEVENT" && open.length) this.skip({});
       return;
+    }
+    if (part === "VALARM" && this.draft?.alarm) {
+      const { alarm, alarms } = this.draft, one = buildAlarm(alarm);
+      if (one && alarms.length < MOST_ALARMS) alarms.push(one);
+      this.draft.alarm = undefined;
     }
     if (part === "VEVENT") this.finish(at !== open.length - 1); else if (part === "VCALENDAR") this.finish(true);
     open.length = at;
@@ -174,7 +186,7 @@ export class FeedReader {
     this.letters += event.summary.length + (event.description?.length ?? 0) + (event.location?.length ?? 0) + (event.url?.length ?? 0) + 20 * ((event.exceptDates?.length ?? 0) + (event.extraDates?.length ?? 0));
     if (feed.events.length >= limits.events) throw told(CalendarError, "This calendar has more than {count} events that repeat, are still to come, or were in the last three months. Solum cannot take in so many.", { count: limits.events });
     if (this.letters > limits.letters) throw told(CalendarError, "The events of this calendar have more text than Solum can take in.");
-    feed.events.push(copied(event));
+    feed.events.push(copied({ ...event, ...(draft.alarms.length > 0 && { alarms: draft.alarms }) }));
   }
 
   private skip(props: Draft["props"]): void {

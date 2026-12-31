@@ -7,12 +7,20 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 3. Take out [what Solum has added to other programs](#what-solum-has-added-to-other-programs), as long as Solum is still there.
 4. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
 
+## On Linux
+
+`sudo apt remove solum` (or `sudo dnf remove solum` for the `.rpm`) takes away the program, and an AppImage goes to the trash as the
+file that it is. **None of them touches your workspace.** It stays in `~/.solum`, or in the folder that you chose, and a Solum
+that you install later finds it there. The packages have no script that could remove it, also not with `apt purge`. So do the steps
+above first when you want it gone too.
+
 ## What Solum has added to other programs
 
-[Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:
+[Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. Solum itself stands as an MCP server in the settings of Claude Code and Codex when you have added it under Connections, Agents on this computer. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:
 
 - The yes is for the list on the screen. When you, another window or another program has changed one of the entries or files since, nothing is taken out, and you see the list as it is now.
-- An entry that was changed after Solum wrote it is yours, and stays. So does one in a file that Solum cannot read, that is gone, or that is behind another link than before. For Claude Code its own command makes the change, so without that command its entries stay too. Each is listed with the reason.
+- An entry that was changed after Solum wrote it is yours, and stays. So does one in a file that Solum cannot read, that is gone, or that is behind another link than before. For Claude Code, and for Solum itself in Codex, the command of that program makes the change, so without it the entries stay too. Each is listed with the reason.
+- An agent whose entry of Solum is taken out is let in no more, also when its program is still running.
 - The rest of a file stays as it is, with its comments. Where Solum had to make the list of servers first, an empty one stays. Claude Code writes its file in its own way.
 - Each one is a try of its own. When one fails, the app says which and why, and the next press goes on with what is left.
 - A copy of each settings file from before is in `config-copies` in the workspace. When you remove the workspace, it goes too.
@@ -39,7 +47,7 @@ What you connected wins over everything else here. A place that has a memory fol
 
 The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
 
-Beyond that, Solum is a login item only while **Launch at login** is on in Settings → General; turn it off there before you remove the app. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which go with the button above or one by one in Connections. The shortcuts that work in every app, such as those for [quick capture](native-quick-capture.md), the [captions](native-captions.md) and [Quick write](quick-write.md), are off until you turn them on, and the system has them only while Solum runs. An entry of Solum under Accessibility, Microphone or Speech Recognition in System Settings stays there after the app is gone, until you take it out. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
+Beyond that, Solum is a login item only while **Launch at login** is on in Settings → General; turn it off there before you remove the app. On Linux it is one file, `~/.config/autostart/dev.solum.app.desktop` (or in `XDG_CONFIG_HOME`), which the switch takes away. One that is left behind names a program that is gone, and starts nothing. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which go with the button above or one by one in Connections. The shortcuts that work in every app, such as those for [quick capture](native-quick-capture.md), the [captions](native-captions.md) and [Quick write](quick-write.md), are off until you turn them on, and the system has them only while Solum runs. An entry of Solum under Accessibility, Microphone or Speech Recognition in System Settings stays there after the app is gone, until you take it out. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
 
 When the [inbox for agents](integrations/agent-inbox.md) has an address of a tunnel of your own, take the address out and stop the tunnel before you quit Solum. Otherwise a small program goes on keeping the port of the inbox and refusing everybody there, until the computer is switched off.
 
@@ -47,7 +55,7 @@ When the [inbox for agents](integrations/agent-inbox.md) has an address of a tun
 
 - Exports, notes and copies that you saved elsewhere, and backups in a folder that was set before.
 - The checkpoint folder of an answer adapter run. You chose where it is, so it is never listed as Solum's, whatever its name. One that you put into a folder of Solum's, such as `uploads`, would go with that folder.
-- Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there.
+- Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there. When one of the seven programs above starts the `solum-mcp` of this workspace, its file is in the list of places.
 - An address of Tailscale Serve or another tunnel that you led to a port of Solum, for [your devices](devices.md) or the [inbox for agents](integrations/agent-inbox.md). Take it away there.
 - What programs that Solum starts keep for themselves: Claude, Codex, Ollama, the forest command and tool servers.
 - What you allowed Solum in the settings of the system, such as the microphone, notifications and the location. On a Mac, the location is under Privacy & Security, Location Services.

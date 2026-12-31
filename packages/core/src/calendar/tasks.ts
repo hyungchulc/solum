@@ -1,9 +1,9 @@
 import { told } from "../texts.js";
 import type { ReminderDraft, ReminderFields, ReminderItem, ReminderList, ReminderPriority, ReminderProvider } from "../reminders/reminders.js";
-import type { CalDav } from "./caldav.js";
+import { alarmsIn, moveAlarms, ringsOfTask, setAlarms } from "./alarms.js";
 import { parseIcs, type IcsTodo } from "./ics.js";
 import { atOf, clean, deadline, edit, escapeText, pathFor, utc, writtenLike, zoneOf } from "./icsText.js";
-import { CalendarError } from "./provider.js";
+import { CalendarError, type CalendarServer } from "./provider.js";
 import { momentOf } from "./recurrence.js";
 
 /** As much as the parser takes. A text of that length may have been cut, so it is never written back. */
@@ -34,6 +34,7 @@ export function readTask({ href, etag, text = "" }: { href: string; etag?: strin
   if (todo.due && !zone) return undefined;
   const dueAt = todo.due && deadline(todo.due.kind === "date" ? todo.due.value : new Date(momentOf(atOf(todo.due), zone!)).toISOString());
   if (todo.due && !dueAt) return undefined;
+  const alarms = ringsOfTask(todo, here);
   const title = cleanTitle(todo.summary), notes = cleanNotes(todo.description ?? ""), cancelled = status === "CANCELLED";
   // Without a status, the day on which it was done says the same.
   const completed = cancelled || status === "COMPLETED" || (!status && !!todo.completed);
@@ -45,7 +46,7 @@ export function readTask({ href, etag, text = "" }: { href: string; etag?: strin
     },
     fields: {
       title, ...(notes && { notes }), priority: PRIORITIES(todo.priority), completed,
-      ...(dueAt && { dueAt }),
+      ...(dueAt && { dueAt }), ...(alarms && { alarms }),
     },
   };
 }
@@ -86,7 +87,7 @@ export class CalDavTasks implements ReminderProvider {
   /** Where the files are that are there and could not be read. */
   readonly unread = new Set<string>();
 
-  constructor(private readonly server: CalDav, private readonly here: string, private readonly now: () => Date) {}
+  constructor(private readonly server: CalendarServer, private readonly here: string, private readonly now: () => Date) {}
 
   async listLists(signal: AbortSignal): Promise<ReminderList[]> {
     return (await this.server.calendars(signal)).filter(({ tasks }) => tasks).map(({ href, name }) => ({ provider: this.id, id: href, name }));
@@ -114,14 +115,16 @@ export class CalDavTasks implements ReminderProvider {
 
   async createItem(listId: string, draft: ReminderDraft, { clientToken: uid, signal }: { clientToken: string; signal: AbortSignal }): Promise<ReminderItem> {
     const now = this.now().getTime(), lines = linesOf(draft, undefined, {}, now, this.here);
-    const text = edit(`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Solum//Tasks//EN\nBEGIN:VTODO\nUID:${uid}\nCREATED:${utc(now)}\nEND:VTODO\nEND:VCALENDAR`, "VTODO", lines);
+    const made = edit(`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Solum//Tasks//EN\nBEGIN:VTODO\nUID:${uid}\nCREATED:${utc(now)}\nEND:VTODO\nEND:VCALENDAR`, "VTODO", lines), text = draft.alarms ? setAlarms(made, "VTODO", alarmsIn(draft.alarms), this.here) : made;
     return this.send(listId, uid, pathFor(listId, uid), draft, text, null, signal);
   }
 
   async updateItem(listId: string, uid: string, draft: ReminderDraft, { ifRevision, signal }: { ifRevision?: string; signal: AbortSignal }): Promise<ReminderItem> {
     const file = this.files.get(uid), before = file && readTask(file, this.here)?.fields;
     if (!before || file.onlyRead || ifRevision === undefined || ifRevision !== file.etag) throw cannot();
-    return this.send(listId, uid, file.href, draft, edit(file.text, "VTODO", linesOf(draft, before, file.todo, this.now().getTime(), this.here)), ifRevision, signal);
+    const at = (due: string) => (due.includes("T") ? Date.parse(due) : momentOf(Date.parse(due), this.here)), text = before.dueAt && draft.dueAt && before.dueAt !== draft.dueAt ? moveAlarms(file.text, "VTODO", at(before.dueAt), at(draft.dueAt) - at(before.dueAt)) : file.text;
+    const next = edit(text, "VTODO", linesOf(draft, before, file.todo, this.now().getTime(), this.here)), rings = draft.dueAt !== undefined && draft.alarms !== before.alarms;
+    return this.send(listId, uid, file.href, draft, rings ? setAlarms(next, "VTODO", alarmsIn(draft.alarms), this.here) : next, ifRevision, signal, rings);
   }
 
   async deleteItem(listId: string, uid: string, { ifRevision, signal }: { ifRevision?: string; signal: AbortSignal }): Promise<void> {
@@ -130,10 +133,10 @@ export class CalDavTasks implements ReminderProvider {
     await this.server.erase(listId, file.href, ifRevision, signal);
   }
 
-  private async send(listId: string, uid: string, path: string, draft: ReminderDraft, text: string, etag: string | null, signal: AbortSignal): Promise<ReminderItem> {
+  private async send(listId: string, uid: string, path: string, draft: ReminderDraft, text: string, etag: string | null, signal: AbortSignal, rings = true): Promise<ReminderItem> {
     // Read back before it goes out: what Solum would not understand itself, it does not leave at a server.
     const read = readTask({ href: path, etag: "-", text }, this.here);
-    if (read?.file.todo.uid !== uid || (["title", "notes", "dueAt", "priority", "completed"] as const).some((name) => (read.fields[name] ?? null) !== (draft[name] ?? null))) throw cannot();
+    if (read?.file.todo.uid !== uid || (["title", "notes", "dueAt", "priority", "completed", ...(rings ? ["alarms" as const] : [])] as const).some((name) => (read.fields[name] ?? null) !== (draft[name] ?? null))) throw cannot();
     const next = await this.server.write(listId, path, text, etag, signal);
     return this.itemOf(listId, uid, draft, { etag: next, changedAt: undefined });
   }

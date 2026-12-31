@@ -9,7 +9,7 @@ import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean }
+export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
 /**
  * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
@@ -39,10 +39,19 @@ if (args[0] === "--help") { console.log('Options:\\n  --permission-mode <mode>  
 if (args[0] === "auth") process.exit(0);
 const input = fs.readFileSync(0, "utf8"), system = fs.readFileSync("instructions.txt", "utf8"), plans = input.startsWith('{"question"');
 const asked = plans ? JSON.parse(input).question : input.split("The message to answer:\\n").at(-1);
+const judged = input.startsWith('{"earlier"') && JSON.parse(input);
+if (judged) {
+  const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => judged.last.includes(one.when));
+  fs.appendFileSync(dir + "/judged.jsonl", input + "\\n");
+  console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ adds_to: part?.addsTo ?? 0 }), usage: { input_tokens: 5, output_tokens: 2 } }));
+  process.exit(0);
+}
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringify(name)}, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown: args.includes("--include-partial-messages") }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when)) ?? { say: ["Fine."] };
+if (plans && JSON.parse(input).offer?.tool === "plan_task") { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(part.task ?? { done: true }), usage: { input_tokens: 5, output_tokens: 2 } })); process.exit(0); }
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
 (async () => {
+  if (part.refused) { line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }
   line({ type: "system", subtype: "init", tools: [] });
   const say = part.say ?? ["Fine."], raw = plans && part.raw, coded = plans && !raw;
   const pieces = raw ? [raw] : coded ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say;
@@ -65,6 +74,11 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     const file = path.join(this.dir, "runs.jsonl");
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { program: string; pid: number; plans: boolean; asked: string; input: string; system: string; locked: boolean; shown: boolean }) : [];
   }
+  /** What was asked about messages that wait. */
+  judged() {
+    const file = path.join(this.dir, "judged.jsonl");
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { earlier: { number: number; message: string }[]; last: string }) : [];
+  }
   /** Which messages a program has got to answer. */
   asked() { return this.runs().map(({ asked }) => asked); }
   log(text: string) { appendFileSync(path.join(this.dir, "log.txt"), text); }
@@ -73,6 +87,8 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   /** In this process. PATH has to be stubbed. */
   async open() {
     this.ctx = await createSolumContext({ workspaceDir: this.workspace, port: 0, seedDemo: false, cliPlace: { home: this.dir, env: { PATH: this.env.PATH } } });
+    // This computer may have no network where the tests run.
+    Object.assign(this.ctx.chatQueue, { network: () => "10.0.0.2" });
     this.server = createSolumServer(this.ctx);
     this.port = await new Promise((resolve) => this.server!.listen(0, "127.0.0.1", () => resolve((this.server!.address() as { port: number }).port)));
     this.key = this.ctx.workspaceKey;
@@ -80,7 +96,8 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
 
   /** A solumd of its own, that can be killed. */
   async start() {
-    this.port = 20_000 + Math.floor(Math.random() * 30_000);
+    // Below the numbers that a system gives to connections by itself. In those, another test can have the same one at that moment.
+    this.port = 12_000 + Math.floor(Math.random() * 20_000);
     const child = this.child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { ...this.env, SOLUM_PORT: String(this.port), SOLUM_WORKSPACE_DIR: this.workspace }, stdio: ["ignore", "ignore", "pipe"] });
     child.stderr!.on("data", (chunk) => this.log(String(chunk)));
     await until(async () => {
@@ -100,7 +117,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     this.ctx?.closing?.abort();
     this.go();
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) await this.kill();
-    if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); }
+    if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
     rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });

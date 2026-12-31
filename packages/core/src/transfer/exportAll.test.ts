@@ -7,6 +7,7 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
+import { LocalAgents } from "../adapters/localAgents.js";
 import { Devices } from "../adapters/devices.js";
 import { AppPlugins } from "../appPlugins/appPlugins.js";
 import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
@@ -60,6 +61,7 @@ import { exportAll, planExport, type ExportOptions, type ExportSummary } from ".
 import { AgentAsks } from "../security/agentAsks.js";
 import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
+import { MadeWidgets } from "../widgets/store.js";
 
 let base: string, workspace: string, folder: string, db: OneDb, hub: MemoryHub;
 beforeEach(async () => {
@@ -100,8 +102,8 @@ async function everything() {
   const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
-  const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
+  new AgentInbox(db); new LocalAgents(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
+  const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: async () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   const chats=new Conversations(db); installHomeConversationSchema(db); installHomeContinuitySchema(db);
   return {
@@ -110,6 +112,11 @@ async function everything() {
   };
 }
 const turn = (message: string, reply: string, more = {}) => ({ message, reply, modelUsed: "claude", onDevice: false, context: [], files: [], ...more });
+
+it("has the widgets of the user's own with their wish, version and size", async () => {
+  new MadeWidgets(db).add({ wish: "how long to the holidays", widget: { version: 1, title: "Holidays", size: "small", parts: [{ kind: "countdown", to: "2030-07-01" }] } });
+  expect(json(await run(), "data/dashboards.json")).toMatchObject([{ title: "Holidays", prompt: "how long to the holidays", version: 1, size: "small", widgets: [{ kind: "countdown", to: "2030-07-01" }] }]);
+});
 
 describe("what somebody has decided about", () => {
   it("is every table and every column of the database", async () => {
@@ -306,6 +313,7 @@ describe("an export of everything", () => {
       INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
       INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 1, 0, 'SECRET-unread'); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
       INSERT INTO calendar_writes (calendar_id, writes) VALUES ('d', 1); INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('d', 'SECRET-uid', 'SECRET-wish');
+      INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'd', 'SECRET-uid', '', 'm', 'SECRET-title', '2099-01-01', '{}', 'done', '[]', 'SECRET-file-of-an-event'); INSERT INTO calendar_event_facts VALUES ('d', 'SECRET-uid', 1, 1);
       INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, mark) VALUES ('l', 'c', 'https://calendar.example/SECRET-href', 'Errands', 1, 'SECRET-mark');
       INSERT INTO calendar_tasks (list_id, uid, href, etag, record_id, seen) VALUES ('l', 'u', '/SECRET-href', 'SECRET-etag', 'm', 'SECRET-seen');`);
     for (const target of ["add the MCP server Mail: https://tools.example/s/SECRET-path/mcp", "add the MCP server Files: npx server --token SECRET-argument"]) {

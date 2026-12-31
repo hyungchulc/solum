@@ -6,7 +6,7 @@ import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { openMcp } from "./adapters/mcpSession.js";
 import { findExecutable } from "./models/catalogProcess.js";
 import { endTree, inGroup } from "./processTree.js";
-import { askProgram, quoteForPrompt, readShim, startOf, startProgram, type Disk } from "./startProgram.js";
+import { askInstalled, quoteForPrompt, readShim, startOf, startProgram, type Disk } from "./startProgram.js";
 
 /** What npm writes beside each other for a script of Node, by the ending of the file. `to` is its place from there, with `/`. */
 function npmShims(to: string): Record<"" | ".cmd" | ".ps1", string> {
@@ -188,7 +188,7 @@ describe("a stand-in that is installed as npm does it", () => {
   beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-start-"))); });
   afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const place = () => ({ ...process.env, PATH: [dir, process.env.PATH].join(delimiter) });
-  const ask = (args: string[], options: Parameters<typeof askProgram>[2] = {}) => new Promise<{ error: Error | null; stdout: string }>((done) => askProgram("made-up", args, { env: place(), ...options }, (error, stdout) => done({ error, stdout })));
+  const ask = (args: string[], options: Parameters<typeof askInstalled>[2] = {}) => new Promise<{ error: Error | null; stdout: string }>((done) => askInstalled("made-up", args, { env: place(), ...options }, (error, stdout) => done({ error, stdout })));
 
   it("is found, answers, and gets every argument unchanged", async () => {
     install(join(dir, "made-up"), "console.log(JSON.stringify(process.argv.slice(2)))");
@@ -256,9 +256,12 @@ it("is how every program of the user is started", () => {
     // A program that a developer names for a measurement. It does not run on Windows.
     "packages/core/src/benchmarks/answerAdapter.ts",
     // Programs of macOS, Linux and Windows themselves.
-    "packages/core/src/connectors/automation.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/onboarding/windowsPath.ts", "packages/core/src/processTree.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
-    "packages/core/src/security/windowsAcl.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts",
+    "packages/core/src/connectors/automation.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/onboarding/windowsPath.ts", "packages/core/src/processTree.ts",
+    "packages/core/src/scheduler/keepAwake.ts", "packages/core/src/scheduler/windowsZone.ts", "packages/core/src/security/passwordGate.ts",
+    "packages/core/src/security/windowsAcl.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts", "packages/daemon/src/devicesAwake.ts",
     // Helpers that come with the Mac app.
     "packages/daemon/src/nativeCaptureOwner.ts", "packages/daemon/src/nativeSpeechOwner.ts",
+    // afconvert of macOS.
+    "packages/daemon/src/spokenNotes.ts",
   ]);
 });

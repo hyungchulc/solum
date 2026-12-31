@@ -78,7 +78,7 @@ it("sets one up only as it was shown, reads it as its agent, and brings chats th
 
   writeFileSync(join(dir, "busy"), "");
   await call("POST", "/api/chat", { message: "Later", modelId: "solum-local" });
-  await vi.waitFor(async () => expect((await call("GET", "/api/forest")).data).toMatchObject({ waiting: 1, problem: { error: "Memory Forest: Another writer works." } }));
+  await vi.waitFor(async () => expect((await call("GET", "/api/forest")).data).toMatchObject({ waiting: 1, problem: { error: "Something else is writing into the forest right now. Try again later." } }));
   expect((await call("POST", "/api/forest/bring", {})).status).toBe(502);
   rmSync(join(dir, "busy"));
   expect((await call("POST", "/api/forest/bring", {})).data).toEqual({ brought: 1 });

@@ -2,11 +2,11 @@ import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
-import { AT_ONCE, type CalDav } from "./caldav.js";
+import { AT_ONCE } from "./caldav.js";
 import { changedAt, eventChanges, eventFields, eventText, type EventFields } from "./events.js";
 import type { IcsEvent } from "./ics.js";
 import { nextMoment, notTaken, pathFor, tooMany } from "./icsText.js";
-import { digest, type CalendarError } from "./provider.js";
+import { digest, type CalendarError, type CalendarServer } from "./provider.js";
 
 export const EVENT_WRITING_TABLES = `
 -- What the user lets Solum do in a calendar beyond reading it. One without a line here is only read.
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS calendar_event_writes (
 /** A file is read again after this long, whatever its ETag says. */
 export const AGAIN = 7 * 86_400_000;
 
-export type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone" | "answer";
+export type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone" | "answer" | "alarms";
 /** An event as One DB has it, field by field. */
 export type Fields = Partial<Record<Field, string | null>>;
 /** `user` is the name at the server. When it is a mail address, it says which guest the user is. */
@@ -70,16 +70,18 @@ type Row = Record<string, string | number | null>;
 interface Errand { kind: "new" | "change" | "delete"; uid: string; record: string; at: string; href: string; etag: string | null }
 type Step = <T>(work: (row: Row) => T) => T | undefined;
 
-const PARTS: Record<keyof EventFields, readonly Field[]> = { title: ["title"], notes: ["body"], when: ["startAt", "endAt"], location: ["location"] };
-const rawOf = ({ title, body, startAt, endAt, properties }: OneDbRecord): Fields => ({ title, body, startAt: startAt ?? null, endAt: endAt ?? null, location: typeof properties.location === "string" ? properties.location : null });
+const PARTS: Record<keyof EventFields, readonly Field[]> = { title: ["title"], notes: ["body"], when: ["startAt", "endAt"], location: ["location"], alarms: ["alarms"] };
+const rawOf = ({ title, body, startAt, endAt, properties }: OneDbRecord): Fields => ({ title, body, startAt: startAt ?? null, endAt: endAt ?? null, location: typeof properties.location === "string" ? properties.location : null, alarms: typeof properties.alarms === "string" ? properties.alarms : null });
 /** The same after a write, when the calendar has it in the form in which both sides are compared. */
-const formOf = ({ title, notes = "", when, location }: EventFields): Fields => { const [startAt, endAt] = when.split("/"); return { title, body: notes, startAt, endAt: endAt ?? null, location: location ?? null }; };
+const formOf = ({ title, notes = "", when, location, alarms }: EventFields): Fields => { const [startAt, endAt] = when.split("/"); return { title, body: notes, startAt, endAt: endAt ?? null, location: location ?? null, alarms: alarms ?? null }; };
 /** Whether the user has changed this since the calendar had it last. */
 function touched(record: OneDbRecord, local: EventFields, seen: Fields, name: keyof EventFields): boolean {
+  // One that was read before Solum looked at alarms: what the calendar has is news, and no change of the user.
+  if (name === "alarms" && seen.alarms === undefined) return false;
   const raw = rawOf(record), form = formOf(local), other = (all: Fields) => PARTS[name].some((field) => digest(all[field]) !== seen[field]);
   return other(raw) && other(form);
 }
-const localOf = (record: OneDbRecord, calendar: string) => eventFields({ ...record, location: record.properties.location }, calendar);
+const localOf = (record: OneDbRecord, calendar: string) => eventFields({ ...record, location: record.properties.location, alarms: record.properties.alarms }, calendar);
 const remoteOf = (fields: Fields, calendar: string) => eventFields({ ...fields, title: fields.title! }, calendar);
 
 /** What goes from One DB into the calendars of an account. `Calendars` reads them, and nothing here happens in one before the user has said so for that calendar. */
@@ -135,7 +137,7 @@ export class EventWriting {
         return true;
       }
       const on = "writes" in change ? change.writes : change.takesNew;
-      if (on && (calendar.kind !== "caldav" || !calendar.chosen || row?.readonly || (!("writes" in change) && !row?.writes))) throw told(TypeError, "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.");
+      if (on && (calendar.kind === "ics" || !calendar.chosen || row?.readonly || (!("writes" in change) && !row?.writes))) throw told(TypeError, "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.");
       if ("writes" in change) {
         // A yes to delete something there ends with the yes to write there.
         if (!on) { this.set(id, "writes = 0, new_since = NULL"); sqlite.prepare("UPDATE calendar_event_writes SET wish = NULL WHERE calendar_id = ? AND wish = 'delete'").run(id); return true; }
@@ -168,7 +170,7 @@ export class EventWriting {
       const patch: UpdateRecordInput = {};
       for (const name of kept) {
         if (name === "title") patch.title = record.title; else if (name === "notes") patch.body = record.body; else if (name === "when") Object.assign(patch, { startAt: raw.startAt, endAt: raw.endAt });
-        else { const { location: _, ...properties } = this.db.getRecord(record.id)!.properties; patch.properties = { ...properties, ...(raw.location !== null && { location: raw.location }) }; }
+        else { const { [name]: _, ...properties } = patch.properties ?? this.db.getRecord(record.id)!.properties; patch.properties = { ...properties, ...(raw[name] !== null && { [name]: raw[name] }) }; }
       }
       this.db.updateRecord(record.id, patch, this.options.actor);
     };
@@ -212,7 +214,7 @@ export class EventWriting {
    * Everything that is to go to a calendar that was just read, one event at a time, each only over what was read. `check` throws when the user has
    * switched something off meanwhile.
    */
-  async push(server: CalDav, calendar: CalendarPlace & { href: string }, check: () => void, signal: AbortSignal): Promise<void> {
+  async push(server: CalendarServer, calendar: CalendarPlace & { href: string }, check: () => void, signal: AbortSignal): Promise<void> {
     const step: Step = (work) => this.db.transaction(() => {
       check();
       const row = this.row(calendar.id);
@@ -250,7 +252,7 @@ export class EventWriting {
   }
 
   /** One request to the server. False ends the pass. */
-  private async send(server: CalDav, calendar: CalendarPlace & { href: string }, { kind, uid, record: mine, at, href, etag }: Errand, file: { etag?: string; text: string } | undefined, step: Step, signal: AbortSignal): Promise<boolean> {
+  private async send(server: CalendarServer, calendar: CalendarPlace & { href: string }, { kind, uid, record: mine, at, href, etag }: Errand, file: { etag?: string; text: string } | undefined, step: Step, signal: AbortSignal): Promise<boolean> {
     const { sqlite } = this.db, { id, name } = calendar, now = this.options.now().getTime();
     const note = (sql: string, ...values: (string | number | null)[]) => sqlite.prepare(`UPDATE calendar_event_writes SET ${sql} WHERE calendar_id = ? AND uid = ?`).run(...values, id, uid);
     // Not what was read a moment ago, or not there any more. The next pass sees what it is now.
@@ -275,7 +277,9 @@ export class EventWriting {
       const text = next && (!old || before) ? eventText(next, old ? { text: file!.text, event: old.event, before: before! } : { uid }, now, this.options.zone()) : undefined;
       // Read back before it goes out: what Solum would not understand itself, it does not leave at a server.
       const after = text === undefined ? undefined : this.read(text, "-", calendar, true), again = after && "fields" in after && after.event.uid === uid ? remoteOf(after.fields, name) : undefined;
-      if (!text || !after || "held" in after || !again || eventChanges(next!, again).length) {
+      // An alarm that counts from the end is at another time before the start when the event takes longer. Nobody has asked for that, and it is no mistake.
+      const rings = !before || next?.alarms !== before.alarms;
+      if (!text || !after || "held" in after || !again || eventChanges(next!, again).some((name) => name !== "alarms" || rings)) {
         if (!known.length) this.start(id, uid, href, mine, { fields: {}, starts: 0 });
         note("held = 3, record_at = ?", at);
         return "skip";
@@ -305,7 +309,10 @@ export class EventWriting {
         return;
       }
       this.link(id, uid, href, mine, ready.after!);
-      note("record_at = ?, held = 0, sent = 0, wish = NULL", at);
+      const record = this.db.getRecord(mine), { alarms: rung, ...properties } = record?.properties ?? {}, rings = ready.after!.fields.alarms ?? undefined;
+      const same = record?.updatedAt === at && rung !== rings ? this.db.updateRecord(mine, { properties: { ...properties, ...(rings && { alarms: rings }) } }, this.options.actor)!.updatedAt : at;
+      if (same !== at) nextMoment(Date.parse(same));
+      note("record_at = ?, held = 0, sent = 0, wish = NULL", same);
       // Without an ETag, the server may have made something else of it, and it is read once more.
       sqlite.prepare("INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld) VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT DO UPDATE SET etag = excluded.etag").run(id, href, next ?? null, new Date(now + AGAIN).toISOString());
     });

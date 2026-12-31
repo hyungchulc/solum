@@ -3,7 +3,7 @@ import type http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ForestReadGrant, MemoryAdapter, PageMark } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { auditForestRead, filterForestPages, forestClosedReason, type ForestGate, type ForestOutcome } from "./forestAccess.js";
+import { auditForestRead, filterForestPages, forestClosedReason, pageAt, type ForestGate, type ForestOutcome } from "./forestAccess.js";
 import { assertSwitchedOn, forestDeny, forestGate, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, memoryResourceOf, note, RpcError, TOO_MANY_STREAMS, type McpTransport } from "./mcp.js";
 import type { Input } from "./validate.js";
 
@@ -81,8 +81,8 @@ function outcomeOf(gate: ForestGate, reason: string): ForestOutcome {
   return state.active ? "outside scope" : state.state === "missing" ? "no grant" : state.state;
 }
 
-/** A `folders` scope sees list changes of its folders only; `all` sees every page. */
-const listAllow = (gate: ForestGate) => (gate.grant.scope.kind === "folders" ? (path: string) => gate.store.authorize(gate.agent.id, { path }).allowed : undefined);
+/** A `folders` or `layers` scope sees list changes of its pages only; `all` sees every page. */
+const listAllow = (ctx: Pick<SolumContext, "memoryHub">, gate: ForestGate) => (gate.grant.scope.kind === "all" ? undefined : (path: string) => gate.store.authorize(gate.agent.id, pageAt(ctx, path)).allowed);
 
 /** A page that cannot be looked at now is left out. */
 async function marksOf(adapter: MemoryAdapter, paths: string[], known: Map<string, PageMark | null>) {
@@ -105,7 +105,7 @@ export class McpListeners {
   private watching = false;
   private closed = false;
 
-  constructor(private readonly ctx: Pick<SolumContext, "db" | "memoryHub" | "followSettings">) {}
+  constructor(private readonly ctx: Pick<SolumContext, "db" | "memoryHub" | "followSettings" | "localAgent">) {}
 
   /** Resolves to the answer when the stream has ended, whoever ended it. */
   async listen(params: Input, id: unknown, transport: McpTransport, out: McpOut, agentName?: string): Promise<object> {
@@ -126,7 +126,7 @@ export class McpListeners {
     // Only pages the grant covers: by path for all/folders, by the front matter tags for a tags scope.
     const visible = new Set((gate.grant.scope.kind === "tags"
       ? await filterForestPages(ctx, gate, asked.map(([uri, path]) => ({ uri, path }))).then((pages) => pages.map(({ uri }) => uri))
-      : asked.filter(([, path]) => gate.store.authorize(gate.agent.id, { path }).allowed).map(([uri]) => uri)));
+      : asked.filter(([, path]) => gate.store.authorize(gate.agent.id, pageAt(ctx, path)).allowed).map(([uri]) => uri)));
     let end!: () => void;
     const ended = new Promise<void>((resolve) => { end = resolve; });
     const listener: Listener = {
@@ -151,7 +151,7 @@ export class McpListeners {
         if (mark === undefined) listener.pages.delete(uri);
         else listener.seenPages.set(path, mark && mark.hash);
       }
-      if (listener.list) listener.seenList = await digestOf(adapter, listAllow(gate));
+      if (listener.list) listener.seenList = await digestOf(adapter, listAllow(ctx, gate));
       assertSwitchedOn(ctx, transport);
       if (memoryHub.instance() !== instance) throw new RpcError(INVALID_PARAMS, MOVED);
       if (this.closed) throw new RpcError(INTERNAL_ERROR, "Solum is stopping.");
@@ -230,7 +230,7 @@ export class McpListeners {
         const key = JSON.stringify(listener.gate.grant.scope);
         let list = digests.get(key);
         if (list === undefined) {
-          list = await digestOf(adapter, listAllow(listener.gate)).catch(() => null);
+          list = await digestOf(adapter, listAllow(this.ctx, listener.gate)).catch(() => null);
           digests.set(key, list);
         }
         if (!this.open.has(listener)) continue;

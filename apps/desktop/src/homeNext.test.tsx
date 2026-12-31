@@ -57,6 +57,14 @@ describe.each(places)('%s during an answer',place=>{
     expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['First question','Second question'])
     expect(daemon.ask).toHaveBeenCalledTimes(2);expect(daemon.sendAgain).not.toHaveBeenCalled()
   })
+  it('says from which device a message came, while it waits, while it is answered and afterwards',async()=>{
+    mockHomeNext({active:{...activeFixture('Running'),device:'My phone',additions:[{id:'a',message:'Added',device:'My tablet'}]},next:[{...nextFixture('Later'),device:'My phone'},nextFixture('From here')]});render(view(place))
+    expect((await screen.findByText('Running',{selector:'.message-user'},soon)).textContent).toBe('RunningAsked on My phone')
+    expect(screen.getByText('Added',{selector:'.message-user'}).textContent).toBe('AddedAsked on My tablet')
+    expect([/^Later/,/^From here/].map(name=>within(screen.getByRole('group',{name})).queryByText('Asked on My phone')!==null)).toEqual([true,false])
+    cleanup();mockHomeNext({turns:[{...homeTurnFixture('Old question',{reply:'Old answer'}),device:'My phone'}]});render(view(place))
+    if(place==='Home')expect((await screen.findByText('Old question',{selector:'.message-user'},soon)).textContent).toBe('Old questionAsked on My phone')
+  })
   it('says which message Cancel stops, once more than one is there',async()=>{
     const daemon=mockHomeNext({active:activeFixture('A question that is a good deal longer than one line of a button')});render(view(place))
     const plain=place==='Home'?'Cancel':'Stop'
@@ -125,6 +133,17 @@ describe.each(places)('%s during an answer',place=>{
     expect(item.getByText('Not sent: The model is gone. · Codex')).toBeTruthy();expect(item.getByRole('button',{name:'Edit'})).toBeTruthy();expect(item.getByRole('button',{name:'Take back'})).toBeTruthy()
     fireEvent.click(item.getByRole('button',{name:'Send again'}))
     await waitFor(()=>expect(daemon.sendAgain).toHaveBeenCalledExactlyOnceWith('next-Held words'));expect(await item.findByText('Waiting · Codex',undefined,soon)).toBeTruthy()
+  })
+  it('says that a message waits for a connection, tries it now with a press, and gives it back',async()=>{
+    const daemon=mockHomeNext({next:[nextFixture('No network',{state:'offline',modelId:'claude'}),nextFixture('Behind it',{state:'offline'})]});render(view(place))
+    const item=await screen.findByRole('group',{name:'No network'},soon)
+    expect(within(item).getByText('Waits for a connection · Claude')).toBeTruthy()
+    fireEvent.click(within(item).getByRole('button',{name:'Try now'}))
+    await waitFor(()=>expect(daemon.sendAgain).toHaveBeenCalledWith('next-No network'),soon)
+    await waitFor(()=>expect(within(screen.getByRole('group',{name:'Behind it'})).getByRole<HTMLButtonElement>('button',{name:'Take back'}).disabled).toBe(false),soon)
+    fireEvent.click(within(screen.getByRole('group',{name:'Behind it'})).getByRole('button',{name:'Take back'}))
+    await waitFor(()=>expect(field().value).toBe('Behind it'),soon)
+    expect(daemon.takeBack).toHaveBeenCalledWith('next-Behind it');expect(daemon.ask).not.toHaveBeenCalled()
   })
   it('shows what goes into the running answer without a way to change it, and then under the message',async()=>{
     const daemon=mockHomeNext({active:activeFixture('List my tasks'),next:[nextFixture('Only this week',{state:'joining'})]});render(view(place))
