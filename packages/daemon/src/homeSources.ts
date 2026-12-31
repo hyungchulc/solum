@@ -1,5 +1,5 @@
 import {
-  ChatMemoryChanged, clockOf, excerptOf, getSettings, isPluginKind, MAX_RECORD_SOURCES, mayAnswerFrom, questionDates, RecordSearch, recordReceipt, snapshotChatMemory,
+  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, recordPlaceText, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory,
   type ChatMemorySnapshot, type ChatRecordReceipt, type LookPlace, type MemoryCitation, type MemoryHub, type MemoryLayer, type MemorySearchHit, type OneDb, type RecordSearchFilters, type RecordSearchHit, type ToolStep,
 } from "@solum/core";
 import { parseConnectedCall, type ConnectedCall, type HomeConnected } from "./homeConnected.js";
@@ -41,12 +41,13 @@ export const SOURCE_RULES = `- search_everything looks in all of them at once: n
 - An [R#] shows only the lines around the place that matched, with their numbers. read_record goes on in the same record from the line that you name, for example further in a long meeting. What it returns is a source of its own.
 Every [R#] and [M#] leads the user to exactly that line, screen or second, so cite the one that says it. When sources disagree, the newer one counts: go by the dates in their labels and before their lines, or the newest correction. Say that it changed where that matters, such as "950 since November, 900 before". When the user asks about an earlier time, what held then counts. A search that found nothing and a place that could not be searched are different: say which one it was.`;
 
-const LOCAL_DAY = new Intl.DateTimeFormat("en-US", { weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" });
-/** What the computer knows better than a model does: which day it is, and which days the question means. */
-export function questionFacts(question: string, now = new Date()): string {
-  const { weekday, year, month, day } = Object.fromEntries(LOCAL_DAY.formatToParts(now).map(({ type, value }) => [type, value]));
+/** What the computer knows better than a model does: which day it is, the time and its zone, and which days the question means. */
+export function questionFacts(question: string, now = new Date(), timeZone = computerZone()): string {
+  const local = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+  const { weekday, year, month, day } = Object.fromEntries(local({ weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now).map(({ type, value }) => [type, value]));
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(now);
   const dates = questionDates(question, now).map(({ said, since, until }) => `${JSON.stringify(said)} is ${since === until ? since : `${since} to ${until}`}`);
-  return `Today is ${weekday}, ${year}-${month}-${day}, on the user's computer.${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
+  return `On the user's computer: ${weekday}, ${year}-${month}-${day}, ${time} (${timeZone}).${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
 }
 
 const NAMES: Record<LookPlace, string> = { records: "notes, tasks and events", captures: "screen history", meetings: "meetings", memory: "memory",
@@ -246,8 +247,8 @@ export class HomeSources {
           const row = this.db.getRecord(hit.recordId);
           if (!row) continue;
           if (!mayAnswerFrom(this.db, row)) { keptBack++; continue; }
-          // Before it is counted, because the number would tell of it too.
-          if (this.allow && !this.allow(row.title, recordReceipt(this.db, hit)?.text ?? "")) { keptBack++; continue; }
+          // Before it is counted, because the number would tell of it too. Checked is all of the record that would be sent: its title, its text and its place, which is in the facts.
+          if (this.allow && !this.allow(row.title, [recordReceipt(this.db, hit)?.text ?? "", recordPlaceText(row)].join("\n"))) { keptBack++; continue; }
           if (this.has(hit)) continue;
           if (this.records.length >= MAX_RECORD_SOURCES || !this.take(hit)) { full = true; break; }
           taken++;
@@ -277,9 +278,11 @@ export class HomeSources {
 
   private take(hit: Parameters<typeof recordReceipt>[1], size?: Parameters<typeof recordReceipt>[2]): boolean {
     const receipt = recordReceipt(this.db, hit, size);
-    if (!receipt || this.allow && !this.allow(receipt.source.title, receipt.text)) return true; // It changed since it was found. The others still count.
-    const { source, text, startLine, endLine, totalLines, lastRead } = receipt, app = this.db.getRecord(source.recordId)?.properties.appName;
-    const about = [source.type, source.at, ...(typeof app === "string" ? [`app: ${app}`] : []), ...(source.updatedAt !== source.at && source.type !== "capture" ? [`last changed ${source.updatedAt}`] : []),
+    const row = receipt ? this.db.getRecord(receipt.source.recordId) : undefined;
+    // The place is in the facts that go with the record, so the filter checks it too: the title, the text and the place.
+    if (!receipt || this.allow && !this.allow(receipt.source.title, [receipt.text, row ? recordPlaceText(row) : ""].join("\n"))) return true; // It changed since it was found. The others still count.
+    const { source, text, startLine, endLine, totalLines, lastRead } = receipt, app = row?.properties.appName, zone = computerZone();
+    const about = [source.type, row ? recordFacts(row, { timeZone: zone }) : localTimeText(source.at, zone), ...(typeof app === "string" ? [`app: ${app}`] : []), ...(source.updatedAt !== source.at && source.type !== "capture" ? [`last changed ${localTimeText(source.updatedAt, zone)}`] : []),
       ...(source.ms !== undefined ? [`matched at ${clockOf(source.ms)} of the recording`] : []), `lines ${startLine}-${endLine} of ${totalLines}`,
       ...(lastRead ? [`its calendar or task list was last read ${lastRead} and cannot be read since, so it can have changed: say so when you use it`] : [])];
     const snippet = `[R${this.records.length + 1}] ${source.title} (${about.join(", ")})\n${text}`;

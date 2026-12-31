@@ -5,6 +5,7 @@ import { HAPPENED_MS, RecordSearch } from "../db/recordSearch.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { snapshotChatMemory } from "../models/chatMemory.js";
+import { computerZone, recordPlaceText, recordFacts } from "../models/recordFacts.js";
 import { homePolicy } from "../models/homePolicy.js";
 import { ModelError, placeOf } from "../models/providers.js";
 import { passageOf } from "../models/recordAnswers.js";
@@ -68,7 +69,7 @@ async function read(db: OneDb, hub: MemoryHub, job: OwnJob, { now, timeZone }: W
   let keptBack = 0, noMemory = false, old = false, current = () => true;
   const withheld = (value: string) => hasExcludedWords(db, value) || scrubSecrets(value) !== value;
   const add = (heading: string, rows: object[]) => { if (rows.length) parts.push({ heading, rows }); };
-  const format = clock(timeZone), at = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(toMillis(value)) ? value : format.format(toMillis(value)));
+  const format = clock(timeZone), zone = timeZone || computerZone(), at = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(toMillis(value)) ? value : format.format(toMillis(value)));
   if (happened.length) {
     const rows: object[] = [];
     for (const { kind, id, title } of happened.slice(0, MOST.happened)) {
@@ -79,7 +80,7 @@ async function read(db: OneDb, hub: MemoryHub, job: OwnJob, { now, timeZone }: W
       if (withheld([title, place, text].join("\n"))) { keptBack++; continue; }
       if (record) { seen.add(id); records.push(id); titles.push(title); } else pages.push(title);
       rows.push({
-        ...(record ? { type: record.type, title, ...(record.startAt && { starts: at(record.startAt) }), ...(record.endAt && { ends: at(record.endAt) }), ...(record.dueAt && { due: at(record.dueAt) }), ...(place && { place }) } : { page: title, path: id }),
+        ...(record ? { type: record.type, title, facts: recordFacts(record, { timeZone: zone }) } : { page: title, path: id }),
         ...(text && { text: text.slice(0, MOST_TEXT) }), ...(text.length > MOST_TEXT && { cut: true }),
       });
     }
@@ -106,12 +107,13 @@ async function read(db: OneDb, hub: MemoryHub, job: OwnJob, { now, timeZone }: W
     const rowsOf = (found: (OneDbRecord | null)[], text: (record: OneDbRecord) => string) => found.flatMap((record) => {
       if (!record || seen.has(record.id)) return [];
       seen.add(record.id);
-      const body = text(record);
-      if (withheld(record.title + "\n" + body)) { keptBack++; return []; }
+      const body = text(record), place = recordPlaceText(record);
+      // The place is in `facts` below, so it is checked with the title and the text.
+      if (withheld([record.title, place, body].join("\n"))) { keptBack++; return []; }
       records.push(record.id); titles.push(record.title);
       const lastRead = outages.lastReads([record.id]).get(record.id);
       old ||= !!lastRead;
-      return [{ type: record.type, title: record.title, status: record.status, ...(record.startAt && { starts: at(record.startAt) }), ...(record.endAt && { ends: at(record.endAt) }), ...(record.dueAt && { due: at(record.dueAt) }), ...(lastRead && { lastRead: at(lastRead) }), ...(body && { text: body }) }];
+      return [{ type: record.type, title: record.title, facts: recordFacts(record, { timeZone: zone }), ...(lastRead && { lastRead: at(lastRead) }), ...(body && { text: body }) }];
     });
     const byIds = (sql: string, ...values: (string | number)[]) => db.sqlite.prepare(sql).all(...values).map(({ id }) => db.getRecord(id as string));
     const today = previousSlot("0 0 * * *", now, timeZone)!.getTime(), until = today + AHEAD_DAYS * DAY;

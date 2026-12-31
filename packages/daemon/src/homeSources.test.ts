@@ -3,9 +3,10 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RecordSearch, updateSettings } from "@solum/core";
+import { localTimeText, RecordSearch, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import { parseHomeReadCall } from "./homeReadTools.js";
+import { parseHomeReadCall, runHomeReadTools } from "./homeReadTools.js";
+import { mayGoToMessenger } from "./channelPlace.js";
 import { questionFacts, sourceRules } from "./homeSources.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -78,7 +79,7 @@ describe("one question over everything", () => {
     expect(data.memoryContext.sources).toEqual([expect.objectContaining({ path: "02-ltm/launch.md", line: 3 })]);
     expect(data.tools.flatMap((step: { looked: object[] }) => step.looked)).toEqual([{ place: "records", found: 1 }, { place: "meetings", found: 1 }, { place: "captures", found: 1 }, { place: "memory", found: 1 }]);
     const [first, second] = sent();
-    expect(first!.system).toContain(`Today is Wednesday, 2026-12-30, on the user's computer. In the question, "지난주 화요일" is 2026-12-22.`);
+    expect(first!.system).toMatch(/On the user's computer: Wednesday, 2026-12-30, 09:00 \(.+\)\. In the question, "지난주 화요일" is 2026-12-22\./);
     expect(first!.prompt).not.toContain("1월 27일");
     expect(second!.prompt).toContain("matched at 12:30 of the recording");
     expect(second!.prompt).toContain("app: Slack");
@@ -98,6 +99,71 @@ describe("one question over everything", () => {
     expect((await ask("Where is the heron talk?")).status).toBe(200);
     const { results } = JSON.parse(sent()[1]!.prompt) as { results: string[] };
     expect(results.map((text) => [text.includes("Heron talk"), text.includes("was last read 2026-12-28T23:00:00.000Z and cannot be read since")]).sort()).toEqual([[false, false], [true, true]]);
+  });
+
+  it("says which task is done, archived or open, and finds the open ones when more finished ones match", async () => {
+    for (let index = 0; index < 8; index++) ctx.db.createRecord({ type: "task", title: `Old dentist ${index}`, body: "dentist", status: "done", dueAt: "2026-12-01", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "task", title: "Change the dentist", body: "dentist", status: "archived", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "task", title: "Pay the dentist", body: "dentist", status: "todo", dueAt: "2026-12-31", provenance: "user_direct" });
+    script({ tool: "search_records", query: "dentist", state: "open" }, answer("Pay the dentist [R1]."));
+    const { status, data } = await ask("What is still open about the dentist?");
+    expect(status, data.error).toBe(200);
+    const prompt = sent()[1]!.prompt;
+    expect(prompt).toContain("Pay the dentist (task, status: open, due 2026-12-31");
+    expect(prompt).not.toContain("Old dentist");
+    expect(prompt).not.toContain("Change the dentist");
+  });
+
+  it("takes a state without a type as tasks only, so captures, notes and events do not fill the answer", async () => {
+    for (const { id } of ctx.db.listRecords({ type: "task" })) ctx.db.deleteRecord(id);
+    for (let index = 0; index < 60; index++) capture(new Date(Date.parse("2026-12-01T00:00:00Z") + index * 8 * 3_600_000).toISOString().slice(0, 19), "Slack", `Screen ${index}`, "still to do: send the receipt");
+    note("Rent note", "still to do: send the receipt");
+    ctx.db.createRecord({ type: "event", title: "Rent day", body: "still to do: send the receipt", startAt: "2026-12-31T10:00:00", provenance: "user_direct" });
+    for (const title of ["Pay the rent", "Send the receipt", "Check the lease"]) ctx.db.createRecord({ type: "task", title, body: "still to do: send the receipt", status: "todo", provenance: "user_direct" });
+    script({ tool: "search_records", query: "", state: "open" }, answer("Three tasks."));
+    const { status, data } = await ask("What do I still have to do?");
+    expect(status, data.error).toBe(200);
+    expect(data.tools[0].looked).toEqual([{ place: "records", found: 3 }]);
+    const prompt = sent()[1]!.prompt;
+    for (const title of ["Pay the rent", "Send the receipt", "Check the lease"]) expect(prompt).toContain(`${title} (task, status: open`);
+    expect(prompt).not.toContain("Screen 0");
+    expect(prompt).not.toContain("Rent note");
+    expect(prompt).not.toContain("Rent day");
+  });
+
+  it("tells a done, an archived and an open task apart, and gives an event its end and place in local time with the zone", async () => {
+    ctx.db.createRecord({ type: "task", title: "Book the dentist", body: "dentist", status: "done", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "task", title: "Change the dentist", body: "dentist", status: "archived", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "task", title: "Pay the dentist", body: "dentist", status: "in_progress", dueAt: "2026-12-31", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "event", title: "Dentist", body: "dentist visit", startAt: "2026-12-31T06:00:00.000Z", endAt: "2026-12-31T07:00:00.000Z", properties: { location: "Main Street 1" }, provenance: "user_direct" });
+    script({ tool: "search_records", query: "dentist" }, answer("Ok."));
+    expect((await ask("What about the dentist?")).status).toBe(200);
+    const prompt = sent()[1]!.prompt;
+    expect(prompt).toContain("Book the dentist (task, status: done, saved on 2026-12-30 (");
+    expect(prompt).toContain("Change the dentist (task, status: archived, saved on 2026-12-30 (");
+    expect(prompt).toContain("Pay the dentist (task, status: in progress, due 2026-12-31");
+    expect(prompt).toContain("Dentist (event, status: open, starts " + localTimeText("2026-12-31T06:00:00.000Z") + ", ends " + localTimeText("2026-12-31T07:00:00.000Z"));
+    expect(prompt).toMatch(/place: Main Street 1, last changed /);
+  });
+
+  it("gives the same facts to a model that reads for a messenger", async () => {
+    ctx.db.createRecord({ type: "task", title: "Pay the dentist", body: "dentist", status: "done", provenance: "user_direct" });
+    script({ tool: "search_records", query: "dentist" }, answer("Done."));
+    const run = await runHomeReadTools(ctx.db, ctx.memoryHub, { message: "What about the dentist?", modelId: "claude", directReply: true, situation: "A messenger." }, new AbortController().signal, () => {});
+    expect(run.steps.some(({ looked }) => looked?.some(({ place, found }) => place === "records" && found === 1))).toBe(true);
+    expect(sent()[1]!.prompt).toContain("Pay the dentist (task, status: done, saved on 2026-12-30 (");
+  });
+
+  it("sends nothing more when the status of a source changes while the model thinks", async () => {
+    const task = ctx.db.createRecord({ type: "task", title: "Pay the dentist", body: "dentist", status: "todo", provenance: "user_direct" });
+    script({ tool: "search_records", query: "dentist" }, { tool: "search_records", query: "pay", wait: true }, answer("no"));
+    const asking = ask("What about the dentist?");
+    await sentUntil(2);
+    ctx.db.updateRecord(task.id, { status: "done" });
+    writeFileSync(join(dir, "go"), "");
+    expect((await asking).status).toBeGreaterThanOrEqual(400);
+    expect(sent()).toHaveLength(2);
+    expect((await call("GET", "/api/home/conversation")).data.turns).toEqual([]);
   });
 
   it("goes on in a long meeting from a line that the model names, as a source with its own second", async () => {
@@ -154,6 +220,16 @@ describe("what a source may not bring", () => {
     expect(data.recordContext.sources.map(({ recordId }: { recordId: string }) => recordId)).toEqual([open.id]);
     expect(data.tools[0].keptBack).toBe(2);
     expect(JSON.stringify(sent())).not.toMatch(/HIDDEN|keptBack|kept back/);
+  });
+
+  it("keeps the place of an event back from a messenger when the user excludes a word in it", async () => {
+    ctx.db.createRecord({ type: "event", title: "Pick up the parcel", body: "The parcel is at the gate", startAt: "2026-12-31T06:00:00.000Z", properties: { location: "Gate B, the verification code is 4417" }, provenance: "user_direct" });
+    updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
+    script({ tool: "search_records", query: "parcel" }, answer("The parcel is at the gate."));
+    const run = await runHomeReadTools(ctx.db, ctx.memoryHub, { message: "Where is the parcel?", modelId: "claude", directReply: true, situation: "A messenger.", allow: mayGoToMessenger(ctx.db) }, new AbortController().signal, () => {});
+    expect(run.steps[0]).toMatchObject({ keptBack: 1, outcome: "answered" });
+    expect(run.snippets.join("\n")).not.toMatch(/4417|Gate B|verification code|Pick up the parcel/);
+    expect(sent()[1]!.prompt).not.toMatch(/4417|Gate B|verification code|Pick up the parcel/);
   });
 
   it("leaves out what was said in a meeting with a word that is excluded, and the line after it", async () => {
@@ -243,9 +319,15 @@ it("takes only the wide calls that are exactly as described", () => {
   expect(read({ tool: "read_record", source: "R12", line: 4 })).toEqual({ tool: "read_record", source: "R12", line: 4 });
   for (const wrong of [{ queries: [] }, {}, { queries: ["a", "b", "c", "d"] }, { queries: "a" }, { queries: ["a"], path: "/etc" }, { queries: ["a\nb"] }, { queries: ["a"], since: "2026-02-30" }, { queries: ["a"], since: "2026-12-22", until: "2026-12-21" }]) expect(read({ tool: "search_everything", ...wrong })).toBeNull();
   for (const wrong of [{ source: "R0" }, { source: "R13" }, { source: "M1" }, { source: "R1", line: 0 }, { source: "R1", line: "4" }, { source: "R1", id: "x" }]) expect(read({ tool: "read_record", ...wrong })).toBeNull();
+  expect(read({ tool: "search_records", query: " dentist ", state: "open" })).toEqual({ tool: "search_records", query: "dentist", filters: { type: "task", app: undefined, since: undefined, until: undefined, meeting: undefined, state: "open" } });
+  expect(read({ tool: "search_records", query: "", state: "finished" })).toEqual({ tool: "search_records", query: "", filters: { type: "task", app: undefined, since: undefined, until: undefined, meeting: undefined, state: "finished" } });
+  expect(read({ tool: "search_records", query: "dentist", type: "event", state: "open" })).toMatchObject({ filters: { type: "event", state: "open" } });
+  for (const wrong of [{ state: "done" }, { state: "open", path: "/x" }, { query: "a", state: "all" }]) expect(read({ tool: "search_records", ...wrong })).toBeNull();
 });
 
-it("says the day of the computer and the days that a question means", () => {
-  expect(questionFacts("hello", new Date(2026, 0, 4))).toBe("Today is Sunday, 2026-01-04, on the user's computer.");
+it("says the day of the computer, the time and its zone, and the days that a question means", () => {
+  expect(questionFacts("hello", new Date("2026-01-04T09:30:00.000Z"), "Asia/Seoul")).toBe("On the user's computer: Sunday, 2026-01-04, 18:30 (Asia/Seoul).");
+  expect(questionFacts("hello", new Date("2027-07-05T13:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Monday, 2027-07-05, 15:00 (Europe/Berlin).");
+  expect(questionFacts("hello", new Date("2027-01-05T14:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Tuesday, 2027-01-05, 15:00 (Europe/Berlin).");
   expect(questionFacts("昨日と先週", new Date(2026, 0, 4))).toContain('"昨日" is 2026-01-03, and "先週" is 2025-12-22 to 2025-12-28.');
 });
