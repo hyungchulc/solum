@@ -51,7 +51,7 @@ import { changeProjectRules,placeInProject,projectRulesAsFile,projectView,readPr
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
-import { removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
+import { purgeTelemetryFiles, removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -59,6 +59,7 @@ import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, ta
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
+import { TELEMETRY_ROUTES } from "./telemetryRoutes.js";
 import { chooseProgram, programs } from "./programRoutes.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
@@ -2532,6 +2533,9 @@ async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
   if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
+  // The telemetry folder (install ID, local crash summaries, send history) goes the moment the switch is anything but on,
+  // also when the Settings route moved it: the trigger already dropped the consent row, and nothing of it may stay.
+  if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
   // A job of Solum that runs goes on when the user pauses the scheduler. One of a plugin is a program of somebody else, so it does not.
   if ((body.scheduler as Input | undefined)?.enabled === false) ctx.scheduler.stopPluginJobs(undefined, "user");
   forgetVectors(ctx, settings);
@@ -2550,6 +2554,8 @@ const sentFilter = (query: Input): SentFilter => ({
 async function restoreSettings({ ctx, body }: RouteCall) {
   ctx.forest.begin();
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  // Resetting the privacy section (or everything) puts the telemetry switch back off: the folder goes with it.
+  if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
   forgetVectors(ctx, settings);
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
@@ -4278,6 +4284,7 @@ const ROUTES: Route[] = [
     }),
   }))),
   route("GET", "/api/privacy-overview", startsPrograms(privacyNow)),
+  ...TELEMETRY_ROUTES.map(([method, path, handler]) => route(method, path, handler)),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),

@@ -215,6 +215,9 @@ export const RESTORED: {
     "capture.consent": "narrower",
     // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.
     "meetings.watch": "narrower",
+    // A yes to anonymous telemetry counts only in the workspace where it was given (#170). Restore deletes it and the
+    // telemetry files under the workspace with it.
+    "telemetry.consent": "narrower",
     // And for where Home may look among what is connected here.
     "homeLooks.allowed": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
