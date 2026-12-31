@@ -26,6 +26,7 @@ The staged tree contains:
 
 - `daemon/dist/server.js`, the daemon entry point;
 - `daemon/dist/mcpStdio.js` and `daemon/dist/solum.js`, the other CLI entries;
+- `daemon/package.json` with `solumInstalled`, by which `solum-mcp` knows that it lets in only agents with a key;
 - `node_modules/@solum/core/dist/` and minimal runtime package metadata;
 - `LICENSE`.
 
@@ -53,6 +54,10 @@ shutdown drains work and closes the database, then explicitly terminates the
 process so a plugin timer or watcher cannot outlive the OS-released lock. The process tests use only
 disposable workspaces and verify port refusal, concurrent starts, aliases,
 crash recovery, pending restore preservation, and shutdown with a live plugin timer.
+
+Agents on this computer do not start these files by their place. They start `agents/solum-mcp` in the workspace, a
+small script that solumd writes again at each start with the Node and the `mcpStdio.js` of that moment
+([why](research/local-agents.md#why-a-launcher)). `scripts/stage-daemon.test.mjs` moves the staged tree in between.
 
 ## Pinned Node runtime
 

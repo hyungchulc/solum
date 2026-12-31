@@ -1,0 +1,99 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Laptop } from 'lucide-react'
+import type { AgentEntryPreview, LocalAgentsState } from '../api'
+import { useI18n } from '../i18n'
+import { errorText } from '../i18n/said'
+import { useApi } from '../workspace'
+import { CopyText, Disclosure, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
+
+type Program = LocalAgentsState['programs'][number]
+const LOOK_MS = 10_000
+
+/** Claude Code, Codex and other agents of this computer: lets each in by itself, puts Solum into its settings, and takes both back. */
+export function LocalAgents({ enabled, refresh }: { enabled: boolean } & Pick<ViewProps, 'refresh'>) {
+  const api = useApi(), { t, locale } = useI18n(), { busy, error, run } = useAction()
+  const [state, setState] = useState<LocalAgentsState>(), [lost, setLost] = useState(''), [asking, setAsking] = useState<AgentEntryPreview>(), [taking, setTaking] = useState<string>()
+  const [name, setName] = useState(''), [done, setDone] = useState(''), newest = useRef(0), status = useRef<HTMLParagraphElement>(null)
+  const show = (next: LocalAgentsState) => { newest.current++; setState(next); setLost('') }
+  const look = useCallback(() => {
+    const mine = ++newest.current
+    return api.localAgents().then(next => { if (mine === newest.current) { setState(next); setLost('') } }, failure => { if (mine === newest.current) setLost(errorMessage(failure)) })
+  }, [api])
+  useEffect(() => {
+    void look()
+    const again = () => { if (!document.hidden) void look() }, timer = setInterval(again, LOOK_MS)
+    window.addEventListener('focus', again)
+    return () => { newest.current++; clearInterval(timer); window.removeEventListener('focus', again) }
+  }, [look])
+  // The keyboard and a screen reader follow to what became of it.
+  useEffect(() => { if (done) status.current?.focus() }, [done])
+  const ask = (action: AgentEntryPreview['action'], { cli }: Program) => run(cli, async () => { setDone(''); setTaking(undefined); setAsking(undefined); setAsking((await api.previewAgentEntry(action, cli)).preview) })
+  const carryOut = (seen: AgentEntryPreview) => run(seen.cli, async () => {
+    setDone(''); setAsking(undefined)
+    // When it did not count, only a look can say what is there now.
+    const { result, state: next } = await api.applyAgentEntry(seen).catch((failure: unknown) => { void look(); throw failure })
+    show(next)
+    const why = result.problem ? ' ' + errorText(result.problem.message, result.problem.text, locale) : ''
+    setDone(seen.action === 'add' ? result.ok ? t('{name} can use Solum from its next start on.', { name: seen.name }) : t('{name} was not added.', { name: seen.name }) + why
+      : t('{name} gets nothing more from Solum.', { name: seen.name }) + (result.ok ? '' : ' ' + t('Its settings still name Solum, which has no effect.') + why))
+    void refresh()
+  })
+  const add = (event: FormEvent) => { event.preventDefault(); void run('new', async () => { setDone(''); show((await api.addLocalAgent(name)).state); setDone(t('{name} is let in. Now put the lines below into its settings.', { name: name.trim() })); setName('') }) }
+  const remove = (id: string, called: string) => run(id, async () => { setDone(''); show((await api.removeLocalAgent(id)).state); setTaking(undefined); setDone(t('{name} gets nothing more from Solum.', { name: called })); void refresh() })
+  if (!state) return lost ? <p role="alert">{lost}</p> : null
+  const seen = (at?: string) => at ? t('Last there: {time}', { time: stamp(at, locale) }) : t('Not there yet')
+
+  const question = (shown: AgentEntryPreview) => <div role="group" aria-label={t(shown.action === 'add' ? 'Add Solum to {name}?' : 'End the access of {name}?', { name: shown.name })} className="warning rounded-lg p-3 space-y-2">
+    {shown.action === 'add' ? <>
+      <p>{t('It can then read your records, meetings and screen captures in Solum, also while Solum is closed. It asks you before it changes anything, and reads your memory only after your yes under “Memory Forest access”. What it reads goes to the model that it uses.')}</p>
+      <p className="muted">{t('Its key is made for it alone and stays in a file on this computer that only your account can read. It is in no command.')}</p>
+    </> : <p>{t('It is refused from its next request on, also while it is running. Its permission for the memory ends too.')}</p>}
+    {shown.problem ? <p role="alert">{errorText(shown.problem.message, shown.problem.text, locale)}{shown.action === 'remove' && ' ' + t('Its settings still name Solum, which has no effect.')}</p>
+      : shown.commands.length > 0 && <><p>{t('Solum runs exactly this:')}</p><pre className="break-all whitespace-pre-wrap">{shown.commands.join('\n')}</pre><p className="muted break-all">{t('It changes {file}. Solum keeps a copy of the file from before.', { file: shown.file })}</p></>}
+    {shown.notes.map(note => <p key={note.message}>{errorText(note.message, note.text, locale)}</p>)}
+    <div className="actions"><button type="button" className="btn" autoFocus disabled={!!busy} onClick={() => setAsking(undefined)}>{t('Cancel')}</button>
+      {shown.action === 'add' ? <button type="button" className="btn primary" disabled={!!busy || !!shown.problem} onClick={() => void carryOut(shown)}>{t('Add Solum')}</button>
+        : <button type="button" className="btn danger" disabled={!!busy} onClick={() => void carryOut(shown)}>{t('End access')}</button>}</div>
+  </div>
+
+  const program = (one: Program) => {
+    const { cli, name: called, here, entry, agent, problem } = one, works = !!agent && entry === 'ok'
+    return <li key={cli} className="py-3 first:pt-0 last:pb-0 space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 basis-64"><strong>{called}</strong>
+          <p className="muted">{agent ? seen(agent.lastSeenAt) : here ? t('Solum is not added to it.') : t('Solum does not find it on this computer.')}</p></div>
+        <StatusPill tone={!enabled && works ? 'warning' : works ? 'success' : agent || entry === 'old' ? 'warning' : 'neutral'}>{t(!enabled && works ? 'Switched off' : works ? 'Added' : agent || entry === 'old' ? 'Needs a look' : 'Not added')}</StatusPill>
+        {!works && here && <button type="button" className="btn" disabled={!!busy || !state.supported} aria-label={t('Add Solum to {name}…', { name: called })} onClick={() => void ask('add', one)}>{t('Add…')}</button>}
+        {(agent || entry === 'old') && <button type="button" className="btn" disabled={!!busy} aria-label={t('End the access of {name}…', { name: called })} onClick={() => void ask('remove', one)}>{t('End access…')}</button>}
+      </div>
+      {agent && !works && !problem && <p className="text-warning">{t('It is let in, but its settings do not name Solum any more. Add it again, or end its access.')}</p>}
+      {!agent && entry === 'old' && <p className="text-warning">{t('Its settings name Solum, but it is not let in, such as after a restore. Add it again, or take the entry out.')}</p>}
+      {problem && <p className="text-warning break-words">{errorText(problem.message, problem.text, locale)}</p>}
+      {asking?.cli === cli && question(asking)}
+    </li>
+  }
+
+  return <article className="card space-y-3" aria-label={t('Agents on this computer')}>
+    <div className="flex items-center gap-2"><Laptop className="text-accent"/><h3>{t('Agents on this computer')}</h3></div>
+    <p>{t('Lets an agent on this computer use Solum. Each has a key of its own, so you can take back one without the others.')}</p>
+    {!state.supported && <p role="status">{t('Solum cannot add itself to agents on Windows yet.')}</p>}
+    {!enabled && <p role="status">{t('Access for agents is switched off in Settings, so none of them gets anything now.')}</p>}
+    {(error || lost) && <p role="alert">{error || lost}</p>}
+    {done && <p ref={status} tabIndex={-1} role="status" className="break-words">{done}</p>}
+    <ul className="divide-y">{state.programs.map(program)}</ul>
+    <Disclosure title={t('Another agent')}><div className="space-y-3">
+      <p className="muted">{t('Give it a name and let it in. Then put its command, or the lines for a JSON file, into the settings for MCP servers of that agent.')}</p>
+      <form className="flex gap-2" onSubmit={add}><input className="field" required maxLength={60} aria-label={t('Name of the agent')} placeholder={t('Name of the agent')} value={name} disabled={!!busy || !state.supported} onChange={event => setName(event.target.value)}/>
+        <button className="btn" disabled={!!busy || !state.supported || !name.trim()}>{t('Let it in')}</button></form>
+    </div></Disclosure>
+    {state.others.length > 0 && <ul className="divide-y" aria-label={t('Other agents that you have let in')}>{state.others.map(({ id, name: called, lastSeenAt, command, config }) => <li key={id} className="py-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-3"><div className="min-w-0 flex-1 basis-64"><strong className="break-words">{called}</strong><p className="muted">{seen(lastSeenAt)}</p></div>
+        {taking !== id && <button type="button" className="btn" disabled={!!busy} aria-label={t('End the access of {name}…', { name: called })} onClick={() => { setAsking(undefined); setTaking(id) }}>{t('End access…')}</button>}</div>
+      {taking === id && <div role="group" aria-label={t('End the access of {name}?', { name: called })} className="warning rounded-lg p-3 space-y-2">
+        <p>{t('It is refused from its next request on, also while it is running. Its permission for the memory ends too.')} {t('What you have put into its settings, you take out there yourself.')}</p>
+        <div className="actions"><button type="button" className="btn" autoFocus disabled={!!busy} onClick={() => setTaking(undefined)}>{t('Cancel')}</button><button type="button" className="btn danger" disabled={!!busy} onClick={() => void remove(id, called)}>{t('End access')}</button></div></div>}
+      <CopyText text={command}/>
+      <Disclosure title={t('Lines for a JSON file')}><CopyText text={config}/></Disclosure>
+    </li>)}</ul>}
+  </article>
+}
