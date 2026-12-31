@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plug } from 'lucide-react'
 import type { AgentAsk, AgentAskList, ExpiredAsk, RecordField, UnclearAsk } from '../api'
-import { formatMoment, useI18n, type MessageKey } from '../i18n'
+import { formatMoment, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { jobDescription, jobName } from '../i18n/jobLabels'
 import { useApi } from '../workspace'
 import { comingUp } from '../../../../packages/core/src/calendar/repeat'
@@ -11,15 +11,22 @@ import { fields } from './RecordHistory'
 import { repeatText, zoneHere } from './Repeats'
 import { errorMessage, longDate, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
 
-const TITLES = { record: 'Add a record', event: 'Change an event', task: 'Change a task', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
+const TITLES = { record: 'Add a record', event: 'Change an event', task: 'Change a task', job: 'Run a job now', settings: 'Change how Solum looks', connection: 'Use a connection' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
 /** Where a change of an event goes, before the yes to it. */
 const REACH = { one: 'It goes to the calendar “{calendar}” too, for this one time only.', following: 'It goes to the calendar “{calendar}” too, for this one and all that follow.', all: 'It goes to the calendar “{calendar}” too, for all times of this event.' } as const satisfies Record<string, MessageKey>
 /** The way in is what Solum knows. The name is only what comes with it. */
-export const AGENT_WAYS = { mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp' } as const satisfies Record<AgentAsk['way'], MessageKey>
-export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string, known?: boolean) => known && name ? t('“{name}”, an agent on this computer that you have let in.', { name }) : `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
+export const AGENT_WAYS = { mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', inbox: 'An agent of the inbox' } as const satisfies Record<AgentAsk['way'], MessageKey>
+export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string, known?: boolean) => way === 'inbox' && name ? t('“{name}” comes in through the inbox, with the token that you gave it.', { name }) : known && name ? t('“{name}”, an agent on this computer that you have let in.', { name }) : `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
 const SETTINGS: Record<string, MessageKey> = {
   'appearance.theme': 'Theme', 'appearance.accent': 'Accent color', 'appearance.density': 'Interface density', 'appearance.textSize': 'Text size', 'appearance.sidebarDefaultOpen': 'Open sidebar by default',
   'appearance.inspectorDefaultOpen': 'Open inspector by default', 'appearance.reducedMotion': 'Reduce motion', 'appearance.highContrast': 'Increase contrast',
+}
+const CAN = { read: 'Read', write: 'Write', send: 'Send' } as const satisfies Record<Extract<AgentAsk['change'], { kind: 'connection' }>['connection']['capabilities'][number], MessageKey>
+const HOUR = 3_600_000
+/** The largest unit that says it exactly, and minutes otherwise. */
+function lasts(ms: number, locale: SupportedLocale) {
+  const [unit, size] = ms % (24 * HOUR) === 0 ? ['day', 24 * HOUR] as const : ms % HOUR === 0 ? ['hour', HOUR] as const : ['minute', 60_000] as const
+  return new Intl.NumberFormat(intlLocale(locale), { style: 'unit', unit, unitDisplay: 'long' }).format(Math.ceil(ms / size))
 }
 const LOOK_MS = 10_000
 
@@ -28,7 +35,7 @@ function About({ change }: { change: ExpiredAsk['change'] }) {
   const { t } = useI18n()
   return <p className="break-words">{change.kind === 'record' ? `${t(recordTypes[change.type])}: ${change.title}`
     : change.kind === 'job' ? `${t('Job')}: ${jobName(change.job.id, change.job.type, change.job.name, t)}`
-      : change.kind === 'settings' ? change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')
+      : change.kind === 'connection' ? change.service : change.kind === 'settings' ? change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')
         : change.title ?? t('It is not there any more.')}</p>
 }
 
@@ -41,6 +48,14 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
     const known = SETTINGS[path], show = known ? said : (value: unknown) => JSON.stringify(value)
     return line(known ? t(known) : path, t('{from} becomes {to}', { from: show(from), to: show(to) }))
   })}</dl>
+  if (change.kind === 'connection') {
+    const { connection: { connector, service, account, capabilities, scopes, ttlMs }, reason } = change
+    return <><dl className="space-y-2">
+      {line(t('Connection'), service === connector ? service : `${connector} · ${service}`)}{account && line(t('Account'), account)}{line(t('It may'), [capabilities.map(can => t(CAN[can])).join(', '), ...(locale === 'en' ? scopes : [])].join(' · '))}{line(t('For how long'), t('{time} from your yes on', { time: lasts(ttlMs, locale) }))}
+      {reason && line(t('What the agent says about it'), reason)}</dl>
+      <p className="muted">{t('It gets this and nothing else. What it reads goes to where the agent runs. You can take it back in Connections at any time.')}</p>
+      {flag && reason && <DirectiveWarning text={reason}/>}</>
+  }
   if (change.kind === 'job') {
     const { id, type, name, description } = change.job
     return <dl className="space-y-2">{line(t('Job'), jobName(id, type, name, t))}{description && line(t('What it does'), jobDescription(id, type, description, t))}</dl>
@@ -100,7 +115,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
   // The app says itself when solumd is out of reach. Here it matters only for what is shown and may be over.
   if (!asks.length && !unclear.length && !expired.length && !made.length && !done && !error) return null
   return <section className="card space-y-4" aria-labelledby="agent-asks">
-    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length && !expired.length && made.some(({ changed }) => changed) ? 'What agents have done' : made.length && !expired.length ? 'What agents have added' : 'Agents want to change something')}</h2>
+    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length && asks.every(({ change }) => change.kind === 'connection') ? 'An agent wants to use a connection' : asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length && !expired.length && made.some(({ changed }) => changed) ? 'What agents have done' : made.length && !expired.length ? 'What agents have added' : 'Agents want to change something')}</h2>
     <p ref={status} role="status" tabIndex={-1} className={done ? '' : 'sr-only'}>{done}</p>
     {(error || problem) && <p role="alert">{error || problem}</p>}
     {!!unclear.length && <ul className="divide-y">{unclear.map(ask => <li key={ask.id} className="py-3 space-y-3">
@@ -110,17 +125,17 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
       <p className="text-warning">{t('Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.')}</p>
       <button type="button" className="btn" disabled={!!busy} aria-label={t('I have looked: {what}', { what: jobName(ask.job.id, ask.job.type, ask.job.name, t) })} onClick={() => void clear(ask, 'Solum no longer shows this. The agent can ask for it again.')}>{t('I have looked')}</button>
     </li>)}</ul>}
-    {asks.length ? <p className="muted">{t('Nothing of this is done before your yes. A name is only what the agent calls itself, and Solum cannot check it.')}</p> : !unclear.length && <p>{t('No change waits for you now.')}</p>}
+    {asks.length ? <p className="muted">{t(asks.every(({ way }) => way === 'inbox') ? 'It gets nothing before your yes.' : 'Nothing of this is done before your yes. A name is only what the agent calls itself, and Solum cannot check it.')}</p> : !unclear.length && <p>{t('No change waits for you now.')}</p>}
     <ul className="divide-y">{asks.map(ask => {
-      const title = t(TITLES[ask.change.kind])
+      const connection = ask.change.kind === 'connection', title = t(TITLES[ask.change.kind])
       return <li key={ask.id} className="py-3 space-y-3">
         <h3>{title}</h3>
         <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
         <What ask={ask} flag={data.settings.privacy.flagSuspiciousDirectives}/>
         <p className="muted text-xs">{t('Asked {time}. It waits until {until}.', { time: formatMoment(locale, ask.at), until: formatMoment(locale, ask.until) })}</p>
         <div className="actions">
-          <button type="button" className="btn" disabled={!!busy} aria-label={t('Refuse: {what}', { what: title })} onClick={() => void answer(ask, 'refuse')}>{t('Do not allow')}</button>
-          <button type="button" className="btn primary" disabled={!!busy} aria-label={t('Allow once: {what}', { what: title })} onClick={() => void answer(ask, 'once')}>{t(busy === ask.id ? 'Doing it…' : 'Allow once')}</button>
+          <button type="button" className="btn" disabled={!!busy} aria-label={t('Refuse: {what}', { what: title })} onClick={() => void answer(ask, 'refuse')}>{t(connection ? 'Not now' : 'Do not allow')}</button>
+          <button type="button" className="btn primary" disabled={!!busy} aria-label={t(connection ? 'Allow: {what}' : 'Allow once: {what}', { what: title })} onClick={() => void answer(ask, 'once')}>{t(busy === ask.id ? 'Doing it…' : connection ? 'Allow' : 'Allow once')}</button>
         </div>
       </li>
     })}</ul>

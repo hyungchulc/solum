@@ -758,7 +758,11 @@ over `TasksReader`, `FormsReadOnlyAdapter` over `FormsReader` and `MeetReadOnlyA
   - `connections_list` — only that agent's own grants (masked account, capabilities, scopes, expiry, state) and the
     connected services it may ask for. Never another agent's grant, never a full address, never a token.
   - `connections_request` — the broker's `needs_approval` / `already_granted` / `needs_connection` / denied decision;
-    it creates nothing, and only the user's `POST /api/connection-grants` writes a grant.
+    it creates nothing, and only the user's yes writes a grant. With `needs_approval`, the user is asked (#540): the question waits with those of
+    the agents over MCP (`agent_asks`, way `inbox`), behind the bell and in Security, with the name that the user gave the agent, the service, the
+    account, the capabilities, for how long, and the reason as words of the agent. One question for the same service however often it is tried, none in an
+    incognito session, which hides one that waits already until it is over. **Allow** writes exactly that grant, counted from the yes, and **Not now** holds for a day. It goes away with the token of the agent, with
+    the right itself and with the connection. What came of it is in `reason`.
   - `connections_call` — the grant and the connection state are read fresh before the adapter runs and again after it;
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
     range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers

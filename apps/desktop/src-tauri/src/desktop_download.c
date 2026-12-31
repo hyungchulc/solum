@@ -18,7 +18,8 @@
 #include <sys/random.h>
 #endif
 
-#define MAX_BYTES (16u*1024u*1024u)
+/* The same as DOWNLOAD_LIMIT in managed_transport.rs. What comes as text of the page has a smaller limit before this. */
+#define MAX_BYTES (256u*1024u*1024u)
 #define NAME_LIMIT 200
 #define STAGE_PREFIX ".solum-download-"
 
