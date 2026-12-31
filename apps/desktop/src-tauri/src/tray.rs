@@ -28,6 +28,7 @@ const INCOGNITO: &str = "tray-incognito";
 /// Where no key works in every app, as under Wayland, this is the way to a quick note.
 #[cfg(not(target_os = "macos"))]
 const NOTE: &str = "tray-note";
+const UPDATES: &str = "tray-updates";
 const QUIT: &str = "tray-quit";
 /// So many seconds a click on "Go incognito" has, until the window is shown.
 const INCOGNITO_LOOKS: usize = 6;
@@ -51,6 +52,7 @@ pub struct TrayLabels {
     pub incognito: String,
     pub enter_incognito: String,
     pub leave_incognito: String,
+    pub updates: String,
     pub quit: String,
 }
 
@@ -194,6 +196,7 @@ pub struct TrayLabelInput {
     incognito: String,
     enter_incognito: String,
     leave_incognito: String,
+    updates: String,
     quit: String,
 }
 
@@ -413,6 +416,18 @@ impl TrayLabels {
                 "Inkognito-Modus beenden",
                 "Lämna inkognitoläget",
             ]),
+            updates: text([
+                "Check for updates",
+                "업데이트 확인",
+                "アップデートを確認",
+                "检查更新",
+                "檢查更新",
+                "Buscar actualizaciones",
+                "Buscar atualizações",
+                "Rechercher des mises à jour",
+                "Nach Updates suchen",
+                "Sök efter uppdateringar",
+            ]),
             quit: text([
                 "Quit Solum",
                 "Solum 종료",
@@ -444,6 +459,7 @@ impl TrayLabels {
             incognito: input.incognito,
             enter_incognito: input.enter_incognito,
             leave_incognito: input.leave_incognito,
+            updates: input.updates,
             quit: input.quit,
         };
         let fields = [
@@ -461,6 +477,7 @@ impl TrayLabels {
             &labels.incognito,
             &labels.enter_incognito,
             &labels.leave_incognito,
+            &labels.updates,
             &labels.quit,
         ];
         fields
@@ -764,6 +781,7 @@ struct TrayMenu {
     note: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
     incognito: MenuItem<tauri::Wry>,
+    updates: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -818,13 +836,15 @@ fn build_menu(
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let updates = MenuItem::with_id(app, UPDATES, &labels.updates, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
     let quit = MenuItem::with_id(app, QUIT, &labels.quit, true, None::<&str>)
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &open, &timeline, &capture, &incognito, &separator, &quit],
+        &[&status, &separator, &open, &timeline, &capture, &incognito, &separator, &updates, &quit],
     )
     .map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
@@ -835,7 +855,7 @@ fn build_menu(
     let menu = Menu::with_items(
         app,
         &[
-            &status, &separator, &open, &timeline, &note, &incognito, &separator, &quit,
+            &status, &separator, &open, &timeline, &note, &incognito, &separator, &updates, &quit,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -849,6 +869,7 @@ fn build_menu(
             note,
             capture,
             incognito,
+            updates,
             quit,
         },
     ))
@@ -864,6 +885,7 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.capture.set_enabled(snapshot.can_pause());
     let _ = menu.incognito.set_text(labels.incognito_text(snapshot));
     let _ = menu.incognito.set_enabled(snapshot.reachable);
+    let _ = menu.updates.set_text(&labels.updates);
     let _ = menu.quit.set_text(&labels.quit);
 }
 
@@ -1067,8 +1089,17 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
                 switch_incognito(app, &snapshot);
             }
         }
+        UPDATES => check_for_updates(app),
         QUIT => app.exit(0),
         _ => {}
+    }
+}
+
+/// The window shows what comes of it, so the page asks as its own button does.
+fn check_for_updates(app: &tauri::AppHandle) {
+    show_main(app);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.eval("window.dispatchEvent(new Event('solum:check-updates'))");
     }
 }
 
@@ -1341,8 +1372,10 @@ mod tests {
         assert_eq!(TrayLabels::fallback("es").quit, "Salir de Solum");
         assert_eq!(TrayLabels::fallback("pt-BR").quit, "Encerrar o Solum");
         assert_eq!(TrayLabels::fallback("fr").timeline, "Ouvrir la chronologie");
+        assert_eq!(TrayLabels::fallback("ko").updates, "업데이트 확인");
         assert_eq!(TrayLabels::fallback("de").pause, "Aufnahme pausieren");
         assert_eq!(TrayLabels::fallback("sv").timeline, "Öppna Tidslinje");
+        assert_eq!(TrayLabels::fallback("sv").updates, "Sök efter uppdateringar");
         assert_eq!(TrayLabels::fallback("it").timeline, "Open Timeline");
         assert_eq!(TrayLabels::fallback("en").pause, "Pause capture");
     }
@@ -1388,6 +1421,7 @@ mod tests {
             incognito: "Incognito".into(),
             enter_incognito: "Go incognito".into(),
             leave_incognito: "Leave incognito".into(),
+            updates: "Check for updates".into(),
             quit: "Quit Solum".into(),
         };
         assert!(TrayLabels::from_input(blank).is_none());

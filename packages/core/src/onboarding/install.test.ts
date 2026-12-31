@@ -441,11 +441,11 @@ describe("an AI that is not on this Windows computer", () => {
     expect(fetched).not.toHaveBeenCalled(); expect(await readFile(join(programFolder(home), "codex.exe"), "utf8")).toBe("not from OpenAI");
   });
 
-  it.runIf(process.platform === "win32")("is fetched although npm has put a script there, which stays", async () => {
+  it.runIf(process.platform === "win32")("is not fetched beside one that npm has put there as a script, because that can be signed in to", async () => {
     const folder = join(home, "npm"); await mkdir(folder); await writeFile(join(folder, "codex.cmd"), "@echo off\r\n"); vi.stubEnv("PATH", folder);
     const fetched = codex("no program");
-    expect(await end(installer({ fetch: fetched, signature: signedBy("Somebody, LLC") }), "start", "codex")).toMatchObject({ step: "failed", problem: { key: other } });
-    expect(fetched).toHaveBeenCalledTimes(2); expect(await readdir(folder)).toEqual(["codex.cmd"]);
+    expect(await end(installer({ fetch: fetched, signature: signedBy("OpenAI OpCo, LLC") }), "start", "codex")).toMatchObject({ step: "failed", problem: { key: "{product} is on this computer already. Sign in to it." } });
+    expect(fetched).not.toHaveBeenCalled(); expect(await readdir(folder)).toEqual(["codex.cmd"]);
   });
 });
 

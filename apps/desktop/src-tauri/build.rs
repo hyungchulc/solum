@@ -7,6 +7,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/desktop_actions.m");
         println!("cargo:rerun-if-changed=src/quick_write.m");
         println!("cargo:rerun-if-changed=src/login_item.m");
+        println!("cargo:rerun-if-changed=src/app_update.m");
         println!("cargo:rerun-if-changed=src/desktop_download.c");
         cc::Build::new().file("src/desktop_download.c").compile("solum_desktop_download");
         cc::Build::new()
@@ -17,10 +18,11 @@ fn main() {
             .file("src/desktop_actions.m")
             .file("src/quick_write.m")
             .file("src/login_item.m")
+            .file("src/app_update.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("solum_apple_connections");
-        for framework in ["Foundation", "AppKit", "Contacts", "EventKit", "CoreLocation", "Photos", "CoreServices", "Speech", "CoreGraphics", "ApplicationServices", "Carbon", "ServiceManagement"] {
+        for framework in ["Foundation", "AppKit", "Contacts", "EventKit", "CoreLocation", "Photos", "CoreServices", "Speech", "CoreGraphics", "ApplicationServices", "Carbon", "ServiceManagement", "Security"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

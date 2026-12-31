@@ -1,3 +1,5 @@
+import type { InstallBlocker } from '../../../packages/core/src/updates/updateCheck'
+import type { ReadyUpdate, UpdateView } from '../../../packages/core/src/updates/updateView'
 import type { ProjectRules } from '../../../packages/core/src/profiles/projectRules'
 import type { AgentEntryPreview, AgentEntryResult, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
 export type { AgentEntryPreview, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
@@ -775,6 +777,19 @@ export const api = {
   acceptCliBypass: (cli:CliPermissionCli,yes:{cliVersion:string;capabilityFingerprint:string;termsVersion:number;affirmative:true}) => request<{consent:object}>('cli-permissions/'+cli+'/accept-bypass','POST',yes,undefined,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
+  /** What solumd knows of newer versions of Solum. Asks nobody. */
+  updates: () => request<UpdateView>('updates'),
+  /** Asks the place for updates that is part of this build. */
+  checkUpdates: () => request<UpdateView>('updates/check','POST',{},undefined,ASKED),
+  getUpdate: (version:string) => request<UpdateView>('updates/download','POST',{version},undefined,ASKED),
+  stopUpdate: () => request<UpdateView>('updates/download','DELETE',undefined,undefined,ASKED),
+  /** The slow part before an install, with a backup. `waits` when something is running. */
+  prepareUpdate: (version:string,microphone:boolean,withoutBackup:boolean) => request<{waits:InstallBlocker[]}|{needsBackupFolder:true}|{ready:ReadyUpdate}>('updates/prepare','POST',{version,microphone,withoutBackup},undefined,ASKED),
+  /** The last question before Solum closes. */
+  goUpdate: async(version:string,microphone:boolean) => (await request<{waits:InstallBlocker[]}>('updates/go','POST',{version,microphone},undefined,ASKED)).waits,
+  /** What is running now, before the way back to an earlier version. */
+  updateWaits: async(microphone:boolean) => (await request<{waits:InstallBlocker[]}>('updates/waits','POST',{microphone})).waits,
+  seenUpdate: () => request<UpdateView>('updates/seen','POST',{},undefined,ASKED),
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
   /** `host` is the other server that the user has allowed for this name. */
   getModel: async(model:string,host:string|undefined,preview:{endpoint:string;generation:string;allowInitialPull:true}) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host,...preview},undefined,ASKED)).download,

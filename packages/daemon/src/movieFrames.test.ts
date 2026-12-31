@@ -46,7 +46,7 @@ beforeEach(() => {
   writeFileSync(movie, "\0\0\0\x18ftypiso50,1,2", "latin1");
   how("");
 });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("reads frames in their order, and says which are not there", async () => {
   expect(await all([2, 9, 0])).toEqual([2, null, 0]);

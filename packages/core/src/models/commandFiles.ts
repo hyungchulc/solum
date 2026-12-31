@@ -1,7 +1,7 @@
 import { win32 } from "node:path";
 
 const SCRIPT = /\.(?:cmd|bat)$/i, PROGRAM = /\.(?:exe|com)$/i;
-/** On Windows, npm puts a script there and no program. Node does not start such a one, for security, and Solum cannot yet either (#758). */
+/** On Windows, npm puts a script there and no program. Node does not start such a one, for security. `startProgram.ts` does. */
 export const isWindowsScript = (path: string, platform: NodeJS.Platform = process.platform) => platform === "win32" && SCRIPT.test(path);
 
 /**

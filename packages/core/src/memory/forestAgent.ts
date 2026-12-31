@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -6,6 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { Conversations } from "../db/conversations.js";
 import { isIncognito } from "../incognito/session.js";
 import { PermissionStore } from "../security/permissions.js";
+import { askInstalled } from "../startProgram.js";
 import { told } from "../texts.js";
 import { ForestError, runForest, superseded, type ForestRunner } from "./agentForest.js";
 import { HANDOVERS, handToForest } from "./forestIntake.js";
@@ -87,7 +87,7 @@ interface SetupRecord { agent: string; name: string; answers: Record<string, str
 const BATCH = 200;
 
 const versionOf = () => new Promise<string | null>((done) => {
-  execFile("forest", ["--version"], { timeout: 10_000, windowsHide: true }, (error, stdout) => done(error ? null : /\d+\.\d+\S*/.exec(stdout)?.[0] ?? null));
+  askInstalled("forest", ["--version"], { timeout: 10_000, windowsHide: true }, (error, stdout) => done(error ? null : /\d+\.\d+\S*/.exec(stdout)?.[0] ?? null));
 });
 
 /** Of a message that may come in and waits, while the ones from its time do not. */

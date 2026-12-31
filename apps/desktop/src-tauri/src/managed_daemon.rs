@@ -605,7 +605,7 @@ fn configure_bundled_speech(command: &mut Command, root: &Path) {
     }
 }
 
-fn workspace(home: &Path) -> Option<PathBuf> {
+pub(crate) fn workspace(home: &Path) -> Option<PathBuf> {
     let home = home.canonicalize().ok()?;
     if !home.is_absolute() || !home.is_dir() {
         return None;
@@ -904,6 +904,10 @@ fn start_for_handle(app: &tauri::AppHandle, orders: Orders) {
                     .and_then(|(node, entry)| earlier_service(&work, &node, &entry));
                 host.left_over(earlier, waiting_restore(&work));
             }
+        }
+        #[cfg(target_os = "macos")]
+        if reason.is_none() {
+            crate::app_update::service_answered(&handle);
         }
         // Child drop/reap above completes before retry admission is reopened.
         host.finished(reason);

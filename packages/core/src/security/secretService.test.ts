@@ -90,7 +90,7 @@ const journal = (workspace: string, folder = "credentials") => {
 };
 
 let dir: string;
-afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("Linux Secret Service vault", () => {
   it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", async () => {

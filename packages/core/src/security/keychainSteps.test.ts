@@ -59,7 +59,7 @@ beforeEach(() => {
   workspace = join(dir, "workspace"); items = new Map(); hook = undefined; refuse = false;
   Object.assign(steps, { at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0 });
 });
-afterEach(() => { steps.on = false; rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { steps.on = false; rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("replacing a saved password", () => {
   const kinds = [["long by long", OLD, NEW], ["long by short", OLD, "new"], ["short by long", "old", NEW], ["short by short", "old", "new"]] as const;
