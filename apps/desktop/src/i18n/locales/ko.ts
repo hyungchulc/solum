@@ -4338,7 +4338,6 @@ export const ko = {
   "Start": "시작",
   "Start it again": "다시 시작",
   "Not now": "나중에",
-  "Who does it": "누가 할지",
   "Mark as done": "완료로 표시",
   "Give it to {name}": "{name}에게 맡기기",
   "{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.": "{name} 님이 할 일입니다. 직접 보려고 적어 둔 표시이며, Solum은 누구에게도 메시지를 보내지 않고 아무것도 시작하지 않습니다.",

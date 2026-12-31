@@ -4338,7 +4338,6 @@ export const ja = {
   "Start": "開始",
   "Start it again": "もう一度開始",
   "Not now": "あとで",
-  "Who does it": "だれが行うか",
   "Mark as done": "完了にする",
   "Give it to {name}": "{name}に任せる",
   "{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.": "{name}さんが行います。これはご自身のためのメモです。Solumはだれにもメッセージを送らず、何も開始しません。",

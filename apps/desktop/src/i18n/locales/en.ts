@@ -4336,7 +4336,6 @@ export const en = {
   "Start": "Start",
   "Start it again": "Start it again",
   "Not now": "Not now",
-  "Who does it": "Who does it",
   "Mark as done": "Mark as done",
   "Give it to {name}": "Give it to {name}",
   "{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.": "{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.",
