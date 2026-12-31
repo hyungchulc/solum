@@ -6,7 +6,7 @@ import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
-import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
+import { AllowCall, alwaysOf, isAlways, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { modelName } from '../modelChoice'
@@ -61,7 +61,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
         }) : undefined
         if (decision === undefined || running.current !== mine) { void api.dropCall(waiting.id).catch(() => {}); return }
         setDeciding(undefined)
-        changed ||= decision === 'always'
+        changed ||= isAlways(decision)
         result = await api.decideTurnCall(waiting.id, decision !== false, mine.signal, ...alwaysOf(waiting, decision))
       }
       if (running.current !== mine) return

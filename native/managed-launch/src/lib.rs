@@ -1,4 +1,4 @@
-//! Managed daemon receipt framing and Unix owned-child lifecycle primitives; no app integration.
+//! Managed daemon receipt framing and owned-child lifecycle primitives; no app integration.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -561,15 +561,16 @@ mod tests {
     }
 }
 
-#[cfg(unix)]
 mod earlier;
-#[cfg(unix)]
 mod owned;
-#[cfg(unix)]
+#[cfg(any(windows, test))]
+mod windows_text;
 pub use earlier::{earlier_service, waiting_restore, EarlierService, Ended, WaitingRestore};
+pub use owned::{
+    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable, OwnedChild,
+    ShutdownError, ShutdownOutcome, StartupError,
+};
 #[cfg(unix)]
 pub use owned::{
-    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable,
-    start_owned_authenticated_with_writer_channel, CaptureWriterLiveness,
-    OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome, StartupError,
+    start_owned_authenticated_with_writer_channel, CaptureWriterLiveness, OwnedCaptureWriterChannel,
 };

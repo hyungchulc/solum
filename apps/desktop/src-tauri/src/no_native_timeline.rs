@@ -6,6 +6,8 @@ pub const LABEL: &str = "native-timeline";
 pub fn owns(_window: &WebviewWindow) -> bool {
     false
 }
+/// Only links and files that are saved ask this, and they are not on Windows yet (#759).
+#[cfg(target_os = "linux")]
 pub fn presented(_window: &WebviewWindow) -> bool {
     false
 }

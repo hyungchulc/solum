@@ -759,7 +759,7 @@ describe("a restore", () => {
       INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
       INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep');
       INSERT INTO calendar_task_places VALUES ('view:x', 'l', '2026-01-01T00:00:00.000Z'); INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'e', 'a', '', 'a', 'x', '2099-01-01', '{}', 'waiting', '[]', NULL)`);
-    const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
+    const tools = [{ name: "send", mode: "free", warned: true, reach: "any" }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
     updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
     const { name } = await createBackup(db, folder);
@@ -772,7 +772,7 @@ describe("a restore", () => {
     // Nothing that is taken out of requests now goes out after the restore.
     expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
-    expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
+    expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned"); expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("reach");
     // A list of tasks and a calendar are only read again, and what the user had allowed to delete there is a question again.
     expect(calendars()).toMatchObject([{ name: "Team", enabled: false, calendars: [{ chosen: true, writes: false, takesNew: false, missing: 0 }], taskLists: [{ chosen: true, writes: false, takesNew: false, missing: 0 }] }]);
     expect(db.sqlite.prepare("SELECT (SELECT missing_go FROM calendar_task_lists) AS go, group_concat(COALESCE(wish, '-')) AS wishes FROM calendar_tasks").get()).toEqual({ go: null, wishes: "-,keep" });

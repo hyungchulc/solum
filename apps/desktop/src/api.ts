@@ -106,7 +106,7 @@ import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, Keeper
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { AppleLocationStatus } from '../../../packages/core/src/connectors/appleLocation'
 import type { Nowhere, Position } from '../../../packages/core/src/connectors/position'
-import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { ToolCall, ToolStep, ToolYes } from '../../../packages/core/src/models/chatTools'
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
@@ -145,8 +145,9 @@ import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNo
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
 import type { AddedList } from '../../../packages/core/src/removal/added'
-import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
-export type { SyncChoice, SyncConflict, SyncStatus }
+import type { SyncChoice, SyncConflict, SyncLook, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+import type { SyncKind } from '../../../packages/core/src/sync/contents'
+export type { SyncChoice, SyncConflict, SyncKind, SyncLook, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -409,6 +410,8 @@ interface Reply {
 }
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
+/** A yes for good. `covers` is missing for a tool that only reads. */
+export interface AlwaysAllow { warned:boolean; covers?:ToolYes }
 interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
 /** The service was not reached, and the message waits, as the user has chosen in Settings. */
 interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
@@ -664,13 +667,16 @@ export const api = {
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
   sync: () => request<{sync:SyncStatus}>('sync'),
-  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  /** What a yes would mean, without writing anything. Without a folder it is about other kinds in the one where sync is on. */
+  lookAtSync: (kinds:SyncKind[],dir?:string) => request<{look:SyncLook}>('sync/look','POST',{kinds,...(dir!==undefined&&{dir})},undefined,ASKED),
   startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  /** More than before needs `seen` of what was shown. */
+  changeSync: (kinds:SyncKind[],seen?:string) => request<{sync:SyncStatus}>('sync','PATCH',{kinds,...(seen&&{seen})},undefined,ASKED),
   syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
   stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
   forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
   /** Only for the two versions that were shown. */
-  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => request<{sync:SyncStatus}>('sync/conflicts/'+conflict,'POST',{keep,seen},undefined,ASKED),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
@@ -859,7 +865,7 @@ export const api = {
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   /** `where` belongs to a question about where the user is. */
-  decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean},where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
+  decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
   /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
   homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
@@ -873,9 +879,9 @@ export const api = {
       : post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
   /** A "Use once" for a model whose terms say that what is sent to it may learn: the next request to it may go out without a stored yes. Kept in memory of solumd only. */
   allowLearnOnce: (modelId:string) => post<{allowed:boolean}>('models/learn-once',{modelId}),
-  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
-  decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
-  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
+  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts, and `covers` what they chose there. */
+  decideCall: (call:string,approved:boolean,always?:AlwaysAllow) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:AlwaysAllow) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
   permissions: () => request<PermissionList>('permissions'),
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */

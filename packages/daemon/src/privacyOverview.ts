@@ -60,6 +60,7 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
       toolsAsk: tools.filter(({ mode }) => mode === "ask").length, toolsFree: tools.filter(({ mode }) => mode === "free").length,
     } },
     // While the agents are switched off in the settings, each request to the inbox is refused.
+    sync: { on: ctx.sync.status().on },
     inbox: { open: door.enabled && !door.agentsOff },
     homeLooks: homeLooks(db).size,
     messengers: db.sqlite.prepare("SELECT DISTINCT channel FROM channel_connections WHERE enabled = 1").all().map(({ channel }) => ({ id: String(channel), enabled: true })),
