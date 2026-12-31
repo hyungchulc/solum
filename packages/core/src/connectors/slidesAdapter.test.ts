@@ -29,7 +29,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const slidesRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/slides/"));
 
 async function connectSlides(): Promise<void> {
@@ -211,7 +211,7 @@ describe("connection broker Slides reads and audit (#521)", () => {
     expect(first).toMatchObject({ objectId: "slide_a", index: 0, text: INJECTED.slice(0, 24), textLength: INJECTED.length, notesLength: NOTES.length, provenance: "slides" });
     expect(first.notes).toBeUndefined();
     const deckCall = slidesRequests().find((request) => request.url.pathname === "/slides/v1/presentations/pres_1")!;
-    expect(deckCall.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(deckCall.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const slide = await broker.connectionsCall(call({ capability: undefined, action: "getSlide", input: { presentationId: "pres_1", slideObjectId: "slide_a", maxChars: INJECTED.length + 5 } }));
     expect(slide.allowed).toBe(true);
@@ -235,7 +235,7 @@ describe("connection broker Slides reads and audit (#521)", () => {
     const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_grants").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["SLIDE-SECRET-7c1e", "Private Deck", NOTES, "Second slide", "attacker@example.com", "owner@example.com", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET]) {
       expect(stored).not.toContain(secret);
     }
@@ -252,6 +252,6 @@ describe("connection broker Slides reads and audit (#521)", () => {
     expect(pickle.available).toEqual([expect.objectContaining({ serviceId: "slides", capabilities: ["read"], scopes: [SLIDES_READONLY_SCOPE] })]);
     const everything = JSON.stringify(pickle);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
+    expect(everything).not.toContain((await tokensOf())!.access);
   });
 });

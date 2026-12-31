@@ -63,7 +63,8 @@ describe("the privacy overview", () => {
     } as unknown as Parameters<UsageLog["record"]>[0]);
     ctx.db.createRecord({ type: "event", title: "Meeting", properties: { kind: "meeting" }, provenance: "user_direct" });
     ctx.db.createRecord({ type: "capture", title: "Screen", provenance: "user_direct" });
-    ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', ?, ?, 1, 0, '', ?, ?, ?)").run("a", "b", "c", "d", "e");
+    // Two chats of one messenger are one messenger.
+    for (const id of ["a", "a2"]) ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', ?, ?, 1, 0, '', ?, ?, ?)").run(id, "b", "c", "d", "e");
     const after = await overview();
     expect(line(after, "local.records")!.params!.count).toBe(line(before, "local.records")!.params!.count! + 2);
     expect(line(after, "local.meetings")!.params!.count).toBe(line(before, "local.meetings")!.params!.count! + 1);

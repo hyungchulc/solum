@@ -1,14 +1,15 @@
-import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { replaceFileSync } from "../replaceFile.js";
+import { setTimeout as sleep } from "node:timers/promises";
 import { keychainAccount, type SecretVault } from "./keychain.js";
+import { askProgram, StoreRefused, type StoreRun } from "./passwordGate.js";
 
 /** Runs Windows PowerShell for one Credential Manager request. Injected in tests; it never goes through a shell. */
-export type PowerShellRun = (args: string[], input?: string) => { status: number; stdout: string; stderr: string };
+export type PowerShellRun = StoreRun;
 
 /** The name of every item Solum writes in Windows Credential Manager (generic credential target name prefix). */
 export const CREDENTIAL_TARGET_PREFIX = "com.solum.credentials/";
@@ -169,16 +170,8 @@ export function findPowerShell(env: NodeJS.ProcessEnv = process.env): string | u
 export const powerShellEnvironment = (tool: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
   ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath")), PSModulePath: join(dirname(tool), "Modules") });
 
-function runPowerShell(tool: string, args: string[], input?: string): { status: number; stdout: string; stderr: string } {
-  // Both streams are read on every exit; a message on stderr beside exit 0 still means the outcome is unknown.
-  const result = spawnSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], env: powerShellEnvironment(tool), timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, shell: false, windowsHide: true });
-  const failure = result.error as NodeJS.ErrnoException | undefined;
-  if (failure && (typeof result.status !== "number" || failure.code === "ETIMEDOUT" || failure.code === "ENOBUFS")) {
-    throw new Error("Windows Credential Manager could not be reached.");
-  }
-  if (typeof result.status !== "number") throw new Error("Windows Credential Manager could not be reached.");
-  return { status: result.status, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
-}
+/** Both streams count on every exit; a message on stderr beside exit 0 still means the outcome is unknown. */
+const powerShell = (tool: string): PowerShellRun => (args, input) => askProgram(tool, args, input, "Windows Credential Manager could not be reached.", TIMEOUT_MS, powerShellEnvironment(tool));
 
 interface CredentialAnswer {
   ok: boolean;
@@ -215,11 +208,12 @@ let reached = false;
  * probe reads and changes no credential. A machine without `SystemRoot` (relative to the caller: another platform,
  * a test environment) has no Windows PowerShell and so no Credential Manager backend.
  */
-export function credentialManagerAvailable(env: NodeJS.ProcessEnv = process.env, run?: PowerShellRun): boolean {
-  if (!findPowerShell(env)) return false;
+export async function credentialManagerAvailable(env: NodeJS.ProcessEnv = process.env, run?: PowerShellRun): Promise<boolean> {
+  const tool = findPowerShell(env);
+  if (!tool) return false;
   if (reached && !run) return true;
   try {
-    const result = run ? run(PS_ARGS, JSON.stringify({ op: "ping" })) : runPowerShell(findPowerShell(env)!, PS_ARGS, JSON.stringify({ op: "ping" }));
+    const result = await (run ?? powerShell(tool))(PS_ARGS, JSON.stringify({ op: "ping" }));
     if (result.status !== 0 || result.stderr.trim() !== "") return false;
     const answer = parseAnswer(result.stdout);
     const there = answer.ok === true && answer.op === "ping";
@@ -233,6 +227,9 @@ export function credentialManagerAvailable(env: NodeJS.ProcessEnv = process.env,
 const badItem = () => new Error("The item in Windows Credential Manager is not one that Solum saved.");
 const indexError = () => new Error("The credential index cannot be read.");
 const readError = () => new Error("The saved password cannot be read from Windows Credential Manager.");
+const unreached = () => new StoreRefused("Windows Credential Manager could not be reached.");
+/** Windows asks the person nothing. What did not answer at all is not asked again by itself, and that is not a failure of the one item. */
+const unlessRefused = (error: unknown, instead: Error) => (error instanceof StoreRefused ? error : instead);
 const saveError = () => new Error("The password could not be saved in Windows Credential Manager.");
 const removeError = () => new Error("The saved password could not be removed from Windows Credential Manager.");
 const lockError = () => new Error("The credential index lock is not safe to use.");
@@ -348,8 +345,8 @@ export class WindowsCredentialVault implements SecretVault {
     private readonly folder: string,
     private readonly run: PowerShellRun = (args, input) => {
       const tool = findPowerShell(process.env);
-      if (!tool) throw new Error("Windows Credential Manager could not be reached.");
-      return runPowerShell(tool, args, input);
+      if (!tool) throw unreached();
+      return powerShell(tool)(args, input);
     },
     private readonly now: () => number = Date.now,
   ) {
@@ -379,8 +376,8 @@ export class WindowsCredentialVault implements SecretVault {
   }
 
   /** One request to the Credential Manager through the fixed PowerShell program. */
-  private call(payload: Record<string, unknown>): CredentialAnswer {
-    const result = this.run(PS_ARGS, JSON.stringify(payload));
+  private async call(payload: Record<string, unknown>): Promise<CredentialAnswer> {
+    const result = await this.run(PS_ARGS, JSON.stringify(payload));
     // A message on stderr, a failed exit, or an answer that is not Solum's JSON means the outcome is unknown.
     if (result.stderr.trim() !== "") throw new Error("Windows Credential Manager could not be reached.");
     let answer: CredentialAnswer;
@@ -397,8 +394,8 @@ export class WindowsCredentialVault implements SecretVault {
   }
 
   /** The stored text of an item (`v1:`, `v2:` or `v3:`), or undefined when the Credential Manager has none. */
-  private fetch(account: string): string | undefined {
-    const answer = this.call({ op: "get", target: this.target(account) });
+  private async fetch(account: string): Promise<string | undefined> {
+    const answer = await this.call({ op: "get", target: this.target(account) });
     if (answer.found === false) return undefined;
     if (answer.found !== true || typeof answer.data !== "string") throw unreadable();
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(answer.data) || answer.data.length % 4 !== 0) throw badItem();
@@ -449,22 +446,23 @@ export class WindowsCredentialVault implements SecretVault {
   }
 
   /** The file that the credential names now: "" when the item needs none, null without an item, undefined when nobody can say. */
-  private inUse(account: string): string | null | undefined {
+  private async inUse(account: string): Promise<string | null | undefined> {
     try {
-      const stored = this.fetch(account);
+      const stored = await this.fetch(account);
       return stored === undefined ? null : SEALED_BY.exec(stored)?.[1] ?? "";
-    } catch {
+    } catch (error) {
+      if (error instanceof StoreRefused) throw error;
       return undefined;
     }
   }
 
   /** The text the credential holds, decoded; undefined when there is no item. An unreadable answer from the store is a read error, a foreign item is not. */
-  private readStored(account: string): string | undefined {
+  private async readStored(account: string): Promise<string | undefined> {
     let stored: string | undefined;
     try {
-      stored = this.fetch(account);
-    } catch {
-      throw readError();
+      stored = await this.fetch(account);
+    } catch (error) {
+      throw unlessRefused(error, readError());
     }
     if (stored === undefined) return undefined;
     const plain = decodePlain(stored);
@@ -549,7 +547,7 @@ export class WindowsCredentialVault implements SecretVault {
    * drops the lock when the process ends, however it ends, so no lock is ever taken from a live owner or by age.
    * The index folders and lock path are checked around every step, and a replaced folder or lock fails closed.
    */
-  private withAccountLock<T>(account: string, work: (verify: () => void) => T): T {
+  private async withAccountLock<T>(account: string, work: (verify: () => void) => Promise<T>): Promise<T> {
     const dirs = this.ensureIndexDirectories();
     const lockPath = join(dirs.dirPath, `.lock-${account}`);
     const basePath = dirs.basePath, folderPath = dirs.dirPath;
@@ -600,14 +598,19 @@ export class WindowsCredentialVault implements SecretVault {
       throw lockError();
     }
     try {
-      try {
-        lock.exec(`PRAGMA busy_timeout = ${LOCK_WAIT_MS}; BEGIN IMMEDIATE`);
-      } catch (error) {
-        if ((error as { errcode?: number }).errcode === SQLITE_BUSY) throw busyError();
-        throw lockError();
+      // SQLite would wait with everything else standing still.
+      for (const until = Date.now() + LOCK_WAIT_MS; ;) {
+        try {
+          lock.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+          break;
+        } catch (error) {
+          if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw lockError();
+          if (Date.now() >= until) throw busyError();
+        }
+        await sleep(20);
       }
       verify();
-      return work(verify);
+      return await work(verify);
     } finally {
       try { lock.close(); } catch { /* The operating system releases it when the process ends. */ }
     }
@@ -646,23 +649,23 @@ export class WindowsCredentialVault implements SecretVault {
     return !!found && found.mtimeMs < cutoff.getTime();
   }
 
-  get(name: string): string | undefined {
+  async get(name: string): Promise<string | undefined> {
     const account = this.account(name);
     this.readEntry(account);
     return this.readStored(account);
   }
 
-  set(name: string, value: string): void {
+  async set(name: string, value: string): Promise<void> {
     const account = this.account(name);
     if (Buffer.byteLength(value, "utf8") > MAX_VALUE) throw new Error("This password is too long to store in Windows Credential Manager.");
     const encoded = encodeSecret(value);
     // A value that fits in the credential blob is kept as it is; a longer one is sealed and only its key goes there.
     const direct = Buffer.byteLength(encoded, "utf8") <= MAX_BLOB;
-    this.withAccountLock(account, (verify) => {
+    await this.withAccountLock(account, async (verify) => {
       verify();
       const existing = this.readEntry(account);
       verify();
-      const before = this.versionsOf(account).length ? this.inUse(account) : undefined;
+      const before = this.versionsOf(account).length ? await this.inUse(account) : undefined;
       // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable.
       this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now(), generation: newGeneration() });
       verify();
@@ -672,14 +675,15 @@ export class WindowsCredentialVault implements SecretVault {
       verify();
       let saved = false;
       try {
-        this.call({ op: "set", target: this.target(account), comment: `Solum ${this.folder}: ${name}`.slice(0, 256), data: Buffer.from(stored, "utf8").toString("base64") });
+        await this.call({ op: "set", target: this.target(account), comment: `Solum ${this.folder}: ${name}`.slice(0, 256), data: Buffer.from(stored, "utf8").toString("base64") });
         verify();
-        saved = this.fetch(account) === stored;
-      } catch {
+        saved = await this.fetch(account) === stored;
+      } catch (error) {
+        if (error instanceof StoreRefused) throw error;
         saved = false;
       }
       if (!saved) {
-        const now = version && this.inUse(account);
+        const now = version && await this.inUse(account);
         if (version && now !== undefined && now !== version) this.drop(account, version);
         throw saveError();
       }
@@ -688,24 +692,24 @@ export class WindowsCredentialVault implements SecretVault {
     });
   }
 
-  delete(name: string): void {
+  async delete(name: string): Promise<void> {
     const account = this.account(name);
-    this.withAccountLock(account, (verify) => {
+    await this.withAccountLock(account, async (verify) => {
       verify();
       const existing = this.readEntry(account);
       verify();
       try {
-        this.call({ op: "delete", target: this.target(account) });
-      } catch {
-        throw removeError();
+        await this.call({ op: "delete", target: this.target(account) });
+      } catch (error) {
+        throw unlessRefused(error, removeError());
       }
       verify();
       // Only a lookup that finds no item proves it is gone: a remaining or unreadable item keeps the index entry.
       let left: string | undefined;
       try {
-        left = this.fetch(account);
-      } catch {
-        throw removeError();
+        left = await this.fetch(account);
+      } catch (error) {
+        throw unlessRefused(error, removeError());
       }
       if (left !== undefined) throw removeError();
       verify();
@@ -722,7 +726,7 @@ export class WindowsCredentialVault implements SecretVault {
    * the credential write and the database write. Only entries in this workspace/folder's index are tried; no other
    * credential is listed or read. A failed removal stays in the index and is tried again at the next start.
    */
-  tidy(used: readonly string[], cutoff: Date): void {
+  async tidy(used: readonly string[], cutoff: Date): Promise<void> {
     const listed = this.listEntries();
     if (listed === undefined || listed.length === 0) return;
     const wanted = new Set(used.map((name) => {
@@ -731,7 +735,7 @@ export class WindowsCredentialVault implements SecretVault {
     for (const { account, item } of listed) {
       if (!item || !account.startsWith(this.scope + "-")) continue;
       try {
-        this.withAccountLock(account, (verify) => {
+        await this.withAccountLock(account, async (verify) => {
           verify();
           const current = this.readEntry(account);
           // Only the very entry that was listed (same generation) is acted on; a newer save wrote another one.
@@ -741,22 +745,24 @@ export class WindowsCredentialVault implements SecretVault {
             // Of an item that stays, the old encrypted files go that its key does not open, and only when it says so.
             const old = this.versionsOf(account).filter((version) => this.isOlder(this.sealedFile(account, version), cutoff));
             if (old.length) {
-              const inUse = this.inUse(account);
+              const inUse = await this.inUse(account);
               if (typeof inUse === "string") for (const version of old) if (version !== inUse) this.drop(account, version);
             }
             return;
           }
-          this.call({ op: "delete", target: this.target(account) });
+          await this.call({ op: "delete", target: this.target(account) });
           verify();
-          if (this.fetch(account) !== undefined) throw removeError();
+          if (await this.fetch(account) !== undefined) throw removeError();
           verify();
           const after = this.readEntry(account);
           verify();
           if (after && sameEntry(after, current)) this.removeEntry(account);
           for (const version of this.versionsOf(account)) this.drop(account, version);
         });
-      } catch {
-        // Credential Manager unreachable, or an entry that cannot be read: keep it and try again next time.
+      } catch (error) {
+        // The others would only wait as long again. All of them stay, for the next time.
+        if (error instanceof StoreRefused) throw error;
+        // An answer that makes no sense, or an entry that cannot be read: keep it and try again next time.
       }
     }
   }

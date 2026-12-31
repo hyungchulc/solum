@@ -68,3 +68,10 @@ it('StrictMode does not start a discarded mount and automatic refresh does not r
   expect(api.subscriptionQuotas).toHaveBeenCalledTimes(3)
   expect(result.current.results?.find(x=>x.model==='claude')).toMatchObject({supported:false,signedIn:false,readings:[]})
 })
+
+it('asks by itself also where only Claude Code, Grok or Cursor is there, for which no row waits',async()=>{
+  vi.mocked(api.subscriptionQuotas).mockResolvedValue([row('claude',33)])
+  const {result}=renderHook(()=>useSubscriptionQuotas('a',true,[]))
+  await waitFor(()=>expect(result.current.results?.[0]?.readings[0]?.usedPct).toBe(33))
+  expect(vi.mocked(api.subscriptionQuotas).mock.calls.map(([,automatic])=>automatic)).toEqual([true])
+})

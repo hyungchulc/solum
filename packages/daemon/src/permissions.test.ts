@@ -188,6 +188,14 @@ it("does not need a server to answer to take it back, and leaves alone what is n
 const plugin = () => { mkdirSync(join(dir, "plugin")); writeFileSync(join(dir, "plugin", "solum-memory.json"), JSON.stringify({ id: "notes", name: "Notes", main: "main.mjs" }));
   writeFileSync(join(dir, "plugin", "main.mjs"), "const pages = new Map(); export default () => ({ list: async () => [...pages.keys()], read: async (path) => pages.get(path) ?? null, write: async (path, text) => { pages.set(path, text); }, remove: async (path) => { pages.delete(path); } });"); };
 
+it("lists each chat of a messenger, and takes back only the one that was shown", async () => {
+  for (const [id, name] of [["c1", "Me"], ["c2", "Me too"]]) ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('imessage', ?, ?, 1, 5, '', '', ?, '[]')").run(id!, id!, JSON.stringify({ id, name, people: [`${id}@example.com`] }));
+  const chats = async () => (await list()).permissions.filter(({ kind }) => kind === "channel");
+  expect((await chats()).map(({ place, people }) => [place, people])).toEqual([["Me", ["c1@example.com"]], ["Me too", ["c2@example.com"]]]);
+  expect((await revoke((await chats())[0]!.id)).failed).toEqual([]);
+  expect((await chats()).map(({ place }) => place)).toEqual(["Me too"]);
+});
+
 it("takes back folders, a plugin in use, a chat, a forest, the models and the backup job by their own switches", async () => {
   mkdirSync(join(dir, "wiki")); mkdirSync(join(dir, "forest")); plugin();
   await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: join(dir, "wiki") }); await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: join(dir, "forest") });

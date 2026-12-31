@@ -37,7 +37,7 @@ afterEach(async () => {
 
 const idOf = (vendor: TestVendor) => `${vendor}/${TEST_MODELS[vendor]}`;
 async function ready(vendor: TestVendor) {
-  keys.save(vendor, TEST_KEYS[vendor], API_BILLING_TERMS);
+  await keys.save(vendor, TEST_KEYS[vendor], API_BILLING_TERMS);
   await keys.check(vendor);
   keys.choose(vendor, [TEST_MODELS[vendor]]);
   return idOf(vendor);
@@ -76,7 +76,7 @@ describe("a key of the user's own", () => {
 
   it("offers only what the company lists and what writes text, with the levels that are documented", async () => {
     const lists: Record<string, [string, Effort[] | undefined][]> = {};
-    for (const vendor of VENDORS) { keys.save(vendor, TEST_KEYS[vendor], API_BILLING_TERMS); lists[vendor] = (await keys.check(vendor)).map(({ id, efforts }) => [id, efforts]); }
+    for (const vendor of VENDORS) { await keys.save(vendor, TEST_KEYS[vendor], API_BILLING_TERMS); lists[vendor] = (await keys.check(vendor)).map(({ id, efforts }) => [id, efforts]); }
     expect(lists).toEqual({
       "openai-api": [["gpt-6.3-astra", ["low", "medium", "high"]], ["gpt-4o", undefined]],
       "anthropic-api": [["claude-opus-5-6", ["low", "medium", "high", "xhigh"]]],
@@ -90,26 +90,26 @@ describe("a key of the user's own", () => {
   });
 
   it("reads every page of a list", async () => {
-    keys.save("gemini-api", TEST_KEYS["gemini-api"], API_BILLING_TERMS);
+    await keys.save("gemini-api", TEST_KEYS["gemini-api"], API_BILLING_TERMS);
     const page = (name: string) => ({ name: `models/${name}`, supportedGenerationMethods: ["generateContent"] });
     companies.onList = (res, { path }) => void res.end(JSON.stringify(path.includes("pageToken=two") ? { models: [page("b")] } : { models: [page("a")], nextPageToken: "two" }));
     expect((await keys.check("gemini-api")).map(({ id }) => id)).toEqual(["a", "b"]);
   });
 
-  it("is refused without a yes to the bill, at another company, and when it is no key", () => {
+  it("is refused without a yes to the bill, at another company, and when it is no key", async () => {
     const save = (vendor: TestVendor, key: string, agreed = API_BILLING_TERMS) => () => keys.save(vendor, key, agreed);
-    expect(save("openai-api", TEST_KEYS["openai-api"], "")).toThrow("Agree first");
-    expect(save("openai-api", TEST_KEYS["openai-api"], "2020-01-01")).toThrow("Agree first");
-    expect(save("openai-api", TEST_KEYS["anthropic-api"])).toThrow("This looks like a key for Anthropic API, so OpenAI API does not get it.");
-    expect(save("anthropic-api", TEST_KEYS["openai-api"])).toThrow("This looks like a key for OpenAI API");
-    expect(save("anthropic-api", "sk-ant-oat01-SignInOfTheProgram0")).toThrow("sign-in of a program");
-    for (const text of ["", "short", "two words that are long enough", "with\r\nX-Header: more-than-a-key"]) expect(save("xai-api", text)).toThrow("This is not an API key");
+    await expect(save("openai-api", TEST_KEYS["openai-api"], "")).rejects.toThrow("Agree first");
+    await expect(save("openai-api", TEST_KEYS["openai-api"], "2020-01-01")).rejects.toThrow("Agree first");
+    await expect(save("openai-api", TEST_KEYS["anthropic-api"])).rejects.toThrow("This looks like a key for Anthropic API, so OpenAI API does not get it.");
+    await expect(save("anthropic-api", TEST_KEYS["openai-api"])).rejects.toThrow("This looks like a key for OpenAI API");
+    await expect(save("anthropic-api", "sk-ant-oat01-SignInOfTheProgram0")).rejects.toThrow("sign-in of a program");
+    for (const text of ["", "short", "two words that are long enough", "with\r\nX-Header: more-than-a-key"]) await expect(save("xai-api", text)).rejects.toThrow("This is not an API key");
     expect(keys.list().some(({ hasKey }) => hasKey)).toBe(false);
     expect(companies.got).toHaveLength(0);
   });
 
   it("is used for nothing until its models are checked and chosen, or when the words about the bill have changed", async () => {
-    keys.save("openai-api", TEST_KEYS["openai-api"], API_BILLING_TERMS);
+    await keys.save("openai-api", TEST_KEYS["openai-api"], API_BILLING_TERMS);
     expect(keys.models()).toEqual([]);
     expect(() => keys.choose("openai-api", ["gpt-6.3-astra"])).toThrow("Stale choice");
     await keys.check("openai-api");
@@ -125,23 +125,23 @@ describe("a key of the user's own", () => {
 
   it("takes its list and its choices with it when it is replaced or removed", async () => {
     const id = await ready("openai-api"), [before] = readdirSync(join(db.workspaceDir, API_KEYS_FOLDER));
-    keys.save("openai-api", "sk-proj-Another0Key1Of2The3User", API_BILLING_TERMS);
+    await keys.save("openai-api", "sk-proj-Another0Key1Of2The3User", API_BILLING_TERMS);
     expect(keys.list()[0]).toMatchObject({ ready: true, models: [], chosen: [] });
     expect(readdirSync(join(db.workspaceDir, API_KEYS_FOLDER))).not.toContain(before);
     await failure(chat({ modelId: id }));
-    expect(keys.remove("openai-api")).toBe(true);
+    expect(await keys.remove("openai-api")).toBe(true);
     expect(readdirSync(join(db.workspaceDir, API_KEYS_FOLDER))).toEqual([]);
     expect((await failure(chat({ modelId: id }))).message).toContain("There is no key for OpenAI API");
-    expect(keys.remove("openai-api")).toBe(false);
+    expect(await keys.remove("openai-api")).toBe(false);
     expect(companies.asks()).toHaveLength(0);
   });
 
   it("writes no list of an older key over a newer one", async () => {
-    keys.save("openai-api", TEST_KEYS["openai-api"], API_BILLING_TERMS);
+    await keys.save("openai-api", TEST_KEYS["openai-api"], API_BILLING_TERMS);
     const arrived = new Promise<void>((resolve) => { companies.onList = () => resolve(); });
     const checking = failure(keys.check("openai-api"));
     await arrived;
-    keys.save("openai-api", "sk-proj-Another0Key1Of2The3User", API_BILLING_TERMS);
+    await keys.save("openai-api", "sk-proj-Another0Key1Of2The3User", API_BILLING_TERMS);
     expect((await checking).message).toContain("was changed or removed");
     expect(keys.list()[0]).toMatchObject({ models: [] });
   });
@@ -320,10 +320,10 @@ describe("where the key is", () => {
     expect(keys.list().some(({ hasKey }) => hasKey)).toBe(false);
     // The key itself goes at the next start, once it is too old to be one that is just being saved.
     const folder = join(db.workspaceDir, API_KEYS_FOLDER), [file] = readdirSync(folder), old = new Date(Date.now() - 2 * 3_600_000);
-    keys.tidy();
+    await keys.tidy();
     expect(readdirSync(folder)).toEqual([file]);
     utimesSync(join(folder, file!), old, old);
-    keys.tidy();
+    await keys.tidy();
     expect(readdirSync(folder)).toEqual([]);
   });
 });
@@ -331,7 +331,7 @@ describe("where the key is", () => {
 describe("more than one key of a company", () => {
   const WORK_KEY = "sk-proj-Openai0Work1Key2Value3", MODEL = TEST_MODELS["openai-api"], FIRST = idOf("openai-api");
   async function work() {
-    const slot = keys.add("openai-api", "  Work\n", WORK_KEY, API_BILLING_TERMS);
+    const slot = await keys.add("openai-api", "  Work\n", WORK_KEY, API_BILLING_TERMS);
     await keys.check(slot);
     keys.choose(slot, [MODEL]);
     return { slot, id: `${slot}/${MODEL}` };
@@ -371,15 +371,15 @@ describe("more than one key of a company", () => {
     const arrived = new Promise<void>((resolve) => { companies.onAsk = (res) => { streamed(res, ANSWERS["openai-api"].slice(0, 2)); resolve(); }; });
     first = failure(chat({ modelId: id }));
     await arrived;
-    keys.remove("openai-api");
+    await keys.remove("openai-api");
     companies.onAsk = undefined;
     // The one that runs with the other key goes on until that one is changed.
-    keys.save(slot, "sk-proj-Openai0Next1Key2Value3", API_BILLING_TERMS);
+    await keys.save(slot, "sk-proj-Openai0Next1Key2Value3", API_BILLING_TERMS);
     expect((await first as ModelError).message).toContain("OpenAI API (Work)");
     expect(keys.list().slice(0, 2)).toMatchObject([{ slot: "openai-api", hasKey: false }, { slot, name: "Work", hasKey: true, chosen: [] }]);
-    keys.remove(slot);
+    await keys.remove(slot);
     expect(keys.list().map((info) => info.slot)).toEqual(VENDORS);
-    expect(() => keys.save(slot, WORK_KEY, API_BILLING_TERMS)).toThrow("Stale choice");
+    await expect(() => keys.save(slot, WORK_KEY, API_BILLING_TERMS)).rejects.toThrow("Stale choice");
     expect(await failure(chat({ modelId: id }))).toMatchObject({ message: expect.stringContaining("There is no key for OpenAI API") });
   });
 
@@ -388,7 +388,7 @@ describe("more than one key of a company", () => {
     await work();
     for (const [name, key, agreed, why] of [[" ", "sk-proj-Third0Key1Value2Long3", API_BILLING_TERMS, "at most 40 characters"], ["work", "sk-proj-Third0Key1Value2Long3", API_BILLING_TERMS, "has this name already"],
       ["Mine", WORK_KEY, API_BILLING_TERMS, "already, as OpenAI API (Work)"], ["Mine", TEST_KEYS["openai-api"], API_BILLING_TERMS, "already, as OpenAI API."], ["Mine", "sk-proj-Third0Key1Value2Long3", "yes", "Agree first"]] as const) {
-      expect(() => keys.add("openai-api", name, key, agreed)).toThrow(why);
+      await expect(() => keys.add("openai-api", name, key, agreed)).rejects.toThrow(why);
     }
     expect(keys.list().filter(({ hasKey }) => hasKey)).toHaveLength(2);
     expect(["openai-api", "openai-api@1a2b3c4d", "openai-api@x", "claude@1a2b3c4d", "constructor"].map(vendorOf)).toEqual(["openai-api", "openai-api", undefined, undefined, undefined]);
