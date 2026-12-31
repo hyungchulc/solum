@@ -8,7 +8,8 @@ import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
 import { decodeBundleBase64 } from "./base64.js";
 import { fieldsOf, TYPES, withoutNotionId } from "./fields.js";
 import { finder, leadsOut } from "./names.js";
-import { readNotionPage, type Cell, type NotionTable } from "./notionHtml.js";
+import { readNotionPage, type Cell, type Comments, type NotionTable } from "./notionHtml.js";
+import { viewOf, type FoundView, type ViewTable } from "./notionViews.js";
 import type { NotionCopy } from "./notionApi.js";
 import { arrange, draftOfPage, linkRelations, readTable } from "./notionTables.js";
 import { splitFront, type Front } from "./yaml.js";
@@ -34,7 +35,7 @@ export interface LeftOutFile {
 
 /** Something that is not in Solum as it was in Notion, with the texts or columns that it is about. */
 export interface Difference {
-  what: "status" | "relation" | "link" | "people" | "computed" | "guessed" | "view" | "place" | "columns" | "toggle" | "callout" | "color" | "bookmark" | "equation" | "unsupported";
+  what: "status" | "relation" | "link" | "people" | "computed" | "guessed" | "view" | "place" | "columns" | "toggle" | "callout" | "color" | "bookmark" | "equation" | "unsupported" | "sources" | "comments";
   names: string[];
 }
 
@@ -85,6 +86,8 @@ export interface ReadNote {
   /** The identity that it had as a row without a page. */
   formerly?: string;
   differences: Difference[];
+  /** What people have said about it. Without it, or a part of it, nobody has looked, and what is here stays. */
+  comments?: Comments;
   /** The source did not give all of it, so nothing is made or changed by it. */
   unread?: true;
   /** Over all of it, with the contents of its files. */
@@ -109,6 +112,11 @@ export interface Bundle {
   /** Pages of a memory in an export by Solum. */
   pages: ReadNote[];
   leftOut: LeftOutFile[];
+  /** The views of the databases, and the databases of which none is known. */
+  views: FoundView[];
+  viewless: ViewTable[];
+  /** How far the comments of Notion were read. Nothing for an export. */
+  comments?: NotionCopy["comments"];
   /** The note that a link in another one leads to. */
   linked(from: ReadNote, link: WrittenLink): ReadNote | undefined;
 }
@@ -368,8 +376,10 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
   };
   learn();
   const isFile = (from: string, link: string) => !leadsOut(decoded(link)) && filePath(from, decoded(link), false).path !== undefined;
+  const databases: ViewTable[] = [];
   const readOne = (found: Parameters<typeof readTable>[0]) => {
-    readTable(found, origin, drafts, isFile, draftAt);
+    const table = readTable(found, origin, drafts, isFile, draftAt), direct = table && source.notion?.columns[table.id];
+    if (table) databases.push(direct ? { ...table, columns: direct } : table);
     learn();
   };
   for (const [path, text] of contents) {
@@ -381,6 +391,21 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     readOne({ path, text, ...(shown && { table: shown.table, on: shown.path }) });
   }
   for (const { path, table } of inPages) readOne({ path, table, on: path });
+
+  const views = (source.notion?.views ?? []).flatMap(({ id, table, data }) => {
+    const of = databases.find((one) => one.id === table);
+    return of ? [viewOf(id, data, of)] : [];
+  });
+  for (const { id } of databases) {
+    if (source.notion && !source.notion.viewless.includes(id)) continue;
+    byIdentity.get("notion:" + id)?.differences.push({ what: "view", names: [] });
+  }
+  const uncommented = new Set(source.notion?.uncommented.map((id) => "notion:" + id));
+  if (source.notion && source.notion.comments.how !== "refused") for (const draft of drafts) {
+    if (uncommented.has(draft.identity)) draft.differences.push({ what: "comments", names: [] });
+    // A row that is only in its table has none.
+    else if (draft.kind === "row") draft.comments ??= { page: "", ...(source.notion.comments.how === "all" && { lines: "" }) };
+  }
 
   const linkedFrom = (draft: Draft) => {
     const found: Draft[] = [];
@@ -417,7 +442,7 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
       } else (several ? unclear : missing).add(target.replace(/^\//, ""));
     };
     for (const path of draft.attached) look(decoded(path), false);
-    if (draft.kind !== "row" && draft.recordId === undefined) mapLinks(draft.body, (link) => {
+    if (draft.kind !== "row" && draft.recordId === undefined) for (const text of [draft.body, draft.comments?.page, draft.comments?.lines]) if (text) mapLinks(text, (link) => {
       const target = link.kind === "wiki" ? linkOf(link) : decoded(linkOf(link));
       const place = source.notion && !leadsOut(target) ? posix.join(posix.dirname(draft.base), target) : "";
       if (gone.has(place)) missing.add(target);
@@ -436,11 +461,11 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
       noteFiles.push(await fileOf(path));
       used.add(path);
     }
-    const { source: _, identity: __, base, within, formerly, differences, related, attached, kinds, rows, ...said } = draft;
+    const { source: _, identity: __, base, within, formerly, differences, related, attached, kinds, rows, comments, ...said } = draft;
     const note: ReadNote = {
-      ...said, source: draft.source, identity: draft.identity, base, within, ...(formerly && { formerly }), differences, files: noteFiles, missing: [...missing].sort(), unclear: [...unclear].sort(),
+      ...said, source: draft.source, identity: draft.identity, base, within, ...(formerly && { formerly }), differences, ...(comments && { comments }), files: noteFiles, missing: [...missing].sort(), unclear: [...unclear].sort(),
       hash: sha256(JSON.stringify([
-        Object.entries(said).sort(([a], [b]) => (a < b ? -1 : 1)), noteFiles.map((file) => [file.path, file.sha256]), [...missing].sort(), [...unclear].sort(), ...(within.length ? [within] : []),
+        Object.entries(said).sort(([a], [b]) => (a < b ? -1 : 1)), noteFiles.map((file) => [file.path, file.sha256]), [...missing].sort(), [...unclear].sort(), ...(within.length ? [within] : []), ...(comments?.page || comments?.lines ? [comments] : []),
       ])),
     };
     notes.push(note);
@@ -453,7 +478,8 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     if (!isNote(path) && !isCsv(path) && !used.has(path) && !/^(?:.*\/)?index\.html$/i.test(path) && !leftOut.some((file) => file.path === path)) leftOut.push({ path, reason: "unused" });
   }
   return {
-    format: isExport ? "solum" : formatOf(all, drafts), notes, pages, leftOut,
+    format: isExport ? "solum" : formatOf(all, drafts), notes, pages, leftOut, views, viewless: databases.filter(({ id }) => !views.some(({ identity }) => source.notion?.views.some((view) => view.table === id && identity === "notion:" + view.id))),
+    ...(source.notion && { comments: source.notion.comments }),
     linked(from, link) {
       // Solum wrote its links as Markdown. A [[name]] in a record was only text, and stays that.
       if (from.recordId !== undefined && link.kind === "wiki") return undefined;
