@@ -1,9 +1,9 @@
 /* Why Solum asks for a permission, in the words of Info.plist. Machine translated. */
 "NSContactsUsageDescription" = "O Solum procura pessoas nos seus contatos somente quando você pede. Ele não altera nada ali, e não guarda nem envia nada.";
-"NSCalendarsUsageDescription" = "O Solum pode preparar uma conexão local com o Calendário quando você escolher. Esta etapa da configuração não lê nem envia eventos.";
-"NSCalendarsFullAccessUsageDescription" = "A Apple exige acesso total ao Calendário para ler eventos. Esta etapa da configuração não lê, altera nem envia eventos.";
-"NSRemindersUsageDescription" = "O Solum pode preparar uma conexão local com os Lembretes quando você escolher. Esta etapa da configuração não lê nem envia lembretes.";
-"NSRemindersFullAccessUsageDescription" = "A Apple exige acesso total aos Lembretes. Esta etapa da configuração não lê, altera nem envia lembretes.";
+"NSCalendarsUsageDescription" = "O Solum lê os calendários que você escolher, para que os eventos apareçam ao lado das suas tarefas. Ele só altera um evento onde você ativar isso.";
+"NSCalendarsFullAccessUsageDescription" = "O Solum lê os calendários que você escolher, para que os eventos apareçam ao lado das suas tarefas. Ele só altera um evento onde você ativar isso. A Apple tem uma única permissão para as duas coisas.";
+"NSRemindersUsageDescription" = "O Solum lê as listas que você escolher, para que os seus lembretes apareçam ao lado das suas tarefas. Ele só altera um lembrete onde você ativar isso.";
+"NSRemindersFullAccessUsageDescription" = "O Solum lê as listas que você escolher, para que os seus lembretes apareçam ao lado das suas tarefas. Ele só altera um lembrete onde você ativar isso. A Apple tem uma única permissão para as duas coisas.";
 "NSLocationUsageDescription" = "O Solum verifica onde você está uma única vez, quando você pressiona o botão para isso ou quando um chat com uma IA precisa e você ativou essa opção. A localização não é guardada, e nenhuma IA a recebe antes de você dizer sim àquela mensagem.";
 "NSLocationWhenInUseUsageDescription" = "O Solum verifica onde você está uma única vez, quando você pressiona o botão para isso ou quando um chat com uma IA precisa e você ativou essa opção. A localização não é guardada, e nenhuma IA a recebe antes de você dizer sim àquela mensagem.";
 "NSPhotoLibraryUsageDescription" = "O Solum pode preparar uma conexão opcional com o Fotos quando você escolher. Esta etapa da configuração não lê, altera nem envia fotos.";

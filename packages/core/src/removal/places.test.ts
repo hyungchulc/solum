@@ -57,11 +57,11 @@ describe("the places of Solum", () => {
   });
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+    for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-devices/k", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
       "restore.lock", "locks/solum.db-1", "agents/solum-mcp", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-devices", "credentials-mcp", "credentials-sync"],
       before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "agents", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
@@ -303,6 +303,10 @@ describe("what the user has connected", () => {
       db.setSetting("memory.plugins", { box: dir });
       expect((await free()).includes(stays), stays).toBe(false);
     }
+    // The notes of one that comes with Solum, whose folder is behind its name.
+    db.setSetting("memory.plugins", { box: `solum:memory-plugin-markdown#${join(cache(), "notes")}` });
+    expect(await free()).toEqual(["workspace", "backups"]);
+    expect((await look()).places.filter(({ kind }) => kind === "plugin")).toMatchObject([{ path: join(cache(), "notes"), owner: "yours", items: [] }]);
     // All that is in a folder of the user's stays, too.
     db.setSetting("memory.plugins", { box: base });
     expect(await free()).toEqual([]);
@@ -556,6 +560,8 @@ describe("what this list goes by", () => {
       "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
+      // netstat and arp of macOS, route and arp of Windows, to see which network this is. They write nothing (#774).
+      "packages/daemon/src/homeNetwork.ts",
       // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
       "packages/daemon/src/movieFrames.ts",
       "packages/daemon/src/nativeCapture.testPrograms.ts",
@@ -585,7 +591,7 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
-      // Not on Windows. libc reads the effective account name only (getpwuid_r/geteuid).
+      // Not on Windows. libc reads the effective account name (getpwuid_r/geteuid), and on a Mac which program has started this one (getppid/proc_pidpath).
       "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
@@ -604,7 +610,10 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["autostart.rs", [
+    })).toEqual([["apple_calendar.rs", [
+      // Only a test: a made-up bundle in the temp folder, for who gets an answer. Production resolves two paths and asks whether one is a file.
+      "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all",
+    ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
       "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
@@ -663,7 +672,8 @@ describe("what this list goes by", () => {
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      // For Calendar and Reminders of a Mac: solumd is told in its environment which program it can ask. A stand-in command in the test, and the number of the process in its folder.
+      "apple_calendar.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

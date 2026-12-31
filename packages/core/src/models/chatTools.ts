@@ -111,7 +111,7 @@ export interface ToolStep {
    * `why` says when that was no failure of the search: the memory is a plugin that the user has not allowed here, or one that no question
    * which stays on this computer may reach, or it stopped answering while a page was read on.
    */
-  looked?: { place: LookPlace; found: number | null; why?: "not_allowed" | "stays_here" | "read_on" | /** Google would get the words of a question that stays on this computer. */ "online" | /** It lets Solum in no more, which only the user can mend. */ "signed_out" }[];
+  looked?: { place: LookPlace; /** Which plugin, for that place. */ name?: string; found: number | null; why?: "not_allowed" | "stays_here" | "read_on" | /** Google would get the words of a question that stays on this computer. */ "online" | /** It lets Solum in no more, which only the user can mend. */ "signed_out" }[];
   /** What a connected service or app has given for this answer, by its label. Its text is not kept, only what leads back to it. */
   sources?: ConnectedCitation[];
   /** What was found and kept back because of the apps and words that the user excludes now. No model is told. */
@@ -119,18 +119,20 @@ export interface ToolStep {
 }
 export type LookPlace = "records" | "captures" | "meetings" | "memory" | ConnectedPlace;
 /** Connected sources that Home can look in when the user has allowed each of them (`homeLooks.ts`). */
-export type ConnectedPlace = "gmail" | "google_calendar" | "google_drive" | "apple_mail" | "apple_notes" | "apple_contacts";
+export type ConnectedPlace = "gmail" | "google_calendar" | "google_drive" | "apple_mail" | "apple_notes" | "apple_contacts" | /** A connector of an app plugin. */ "plugin";
 export interface ConnectedCitation {
   /** As the answer names it, such as `[C1]`. */
   label: string;
   place: ConnectedPlace;
-  /** The subject of a mail, or the name of an event, a file, a note or a person. */
+  /** Which plugin has given it, for that place, by the name that it gives itself. */
+  plugin?: string;
+  /** The subject of a mail, or the name of an event, a file, a note or a person, or what a plugin calls it. */
   title: string;
   /** When it came, begins or was changed last. */
   at?: string;
   /** Which account, masked. Only where there is more than one. */
   account?: string;
-  /** Opens it at Google. Never made from what somebody else wrote. */
+  /** Opens it at Google. Never made from what somebody else wrote, except the one of a plugin, which leads with https to one of the servers that the user has said yes to. */
   link?: string;
   /** The answer names it. */
   cited?: true;

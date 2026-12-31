@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { beginRun, openGoogleConnection, RecordTrash, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeServer, PASSWORD } from "../../core/dist/calendar/caldav.testServer.js";
+import { fakeMacProgram } from "../../core/dist/calendar/macProgram.testProgram.js";
 import { FakeWorkspace } from "../../core/dist/calendar/googleWorkspace.testServer.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { useGoogleConnection } from "./connectors.js";
@@ -287,4 +288,37 @@ it("reads and changes the tasks of a Google account only after a consent for eac
     expect((await call("POST", `/${account.id}/look`, {})).data.account).toMatchObject({ google: { tasks: false }, taskLists: [{ readonly: true }] });
     expect(JSON.stringify(ctx.db.listAudit())).not.toMatch(/ya29|GOCSPX/);
   } finally { await google.close(); await fake.close(); }
+});
+
+it("reads the calendars of this Mac only after a press and a choice, and writes a finished task there after a yes of its own", async () => {
+  // Without the Mac app there is nobody to ask.
+  expect((await call("GET", "")).data).toMatchObject({ mac: false, accounts: [] });
+  expect((await call("POST", "", { kind: "mac" })).data.error).toBe("Only the Solum app on a Mac can read Calendar and Reminders of that Mac.");
+  const own = mkdtempSync(join(tmpdir(), "solum-mac-routes-")), start = Date.now() + 86_400_000;
+  const mac = fakeMacProgram(own, {
+    zone: "Asia/Seoul", calendars: [{ id: "work", name: "Work", source: "iCloud", sourceType: 2, type: 1, writable: true }, { id: "list", name: "Errands", source: "iCloud", sourceType: 2, type: 1, writable: true, tasks: true }],
+    events: { work: [{ id: "a", external: "a", title: "Private lunch", start, end: start + 3_600_000, zone: "Asia/Seoul", modified: 1000 }] }, tasks: { list: [{ id: "t", external: "t", title: "Milk", modified: 1000 }] },
+  });
+  await ended(server); await ctx.calendars.close(); ctx.db.close();
+  ctx = await createSolumContext({ workspaceDir: dir, port: 0, mac: { program: mac.program, platform: "darwin" } });
+  server = createSolumServer(ctx);
+  await listening(server);
+  try {
+    expect([(await call("GET", "")).data.mac, mac.asked()]).toEqual([true, []]);
+    const { data: { account } } = await call("POST", "", { kind: "mac" }), quiet = () => vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false));
+    expect(account).toMatchObject({ kind: "mac", calendars: [{ name: "Work", chosen: false, writes: false }], taskLists: [{ name: "Errands", chosen: false, writes: false }] });
+    expect(mac.asked().map(({ what }) => what)).toEqual(["calendars"]);
+    await call("PATCH", `/${account.id}`, { calendar: account.calendars[0].id, chosen: true }); await quiet();
+    await call("PATCH", `/${account.id}`, { taskList: account.taskLists[0].id, chosen: true }); await quiet();
+    expect(events().map(({ title }) => title)).toEqual(["Private lunch"]);
+    const milk = ctx.db.listRecords({ type: "task" }).find(({ title }) => title === "Milk")!;
+    ctx.db.updateRecord(milk.id, { status: "done" }, "desktop_ui");
+    await call("POST", `/${account.id}/sync`, {}); await quiet();
+    expect(mac.get().tasks.list![0]!.completed).toBeUndefined();
+    expect((await call("PATCH", `/${account.id}`, { taskList: account.taskLists[0].id, takesNew: true })).status).toBeGreaterThanOrEqual(400);
+    await call("PATCH", `/${account.id}`, { taskList: account.taskLists[0].id, writes: true }); await quiet();
+    expect(mac.get().tasks.list![0]!.completed).toBe(true);
+    const audit = JSON.stringify(ctx.db.listAudit());
+    expect([audit.includes("read which calendars and reminder lists this Mac has"), audit.includes("Private lunch")]).toEqual([true, false]);
+  } finally { rmSync(own, { recursive: true, force: true }); }
 });

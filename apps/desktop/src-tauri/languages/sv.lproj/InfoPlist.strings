@@ -1,9 +1,9 @@
 /* Why Solum asks for a permission, in the words of Info.plist. */
 "NSContactsUsageDescription" = "Solum söker efter personer i dina kontakter bara när du ber om det. Det ändrar inget där och behåller eller skickar inget av det.";
-"NSCalendarsUsageDescription" = "Solum kan förbereda en lokal kalenderanslutning när du väljer det. Det här steget läser eller skickar inga händelser.";
-"NSCalendarsFullAccessUsageDescription" = "Apple kräver full kalenderbehörighet för att läsa händelser. Det här steget läser, ändrar eller skickar inga händelser.";
-"NSRemindersUsageDescription" = "Solum kan förbereda en lokal påminnelseanslutning när du väljer det. Det här steget läser eller skickar inga påminnelser.";
-"NSRemindersFullAccessUsageDescription" = "Apple kräver full påminnelsebehörighet för åtkomst. Det här steget läser, ändrar eller skickar inga påminnelser.";
+"NSCalendarsUsageDescription" = "Solum läser de kalendrar du väljer, så att deras händelser syns bredvid dina uppgifter. Det ändrar en händelse bara där du slår på det.";
+"NSCalendarsFullAccessUsageDescription" = "Solum läser de kalendrar du väljer, så att deras händelser syns bredvid dina uppgifter. Det ändrar en händelse bara där du slår på det. Apple har en enda behörighet för båda.";
+"NSRemindersUsageDescription" = "Solum läser de listor du väljer, så att dina påminnelser syns bredvid dina uppgifter. Det ändrar en påminnelse bara där du slår på det.";
+"NSRemindersFullAccessUsageDescription" = "Solum läser de listor du väljer, så att dina påminnelser syns bredvid dina uppgifter. Det ändrar en påminnelse bara där du slår på det. Apple har en enda behörighet för båda.";
 "NSLocationUsageDescription" = "Solum tar reda på var du är en gång, när du trycker på knappen för det eller när en chatt med en AI behöver det och du har slagit på det. Det sparas inte, och ingen AI får det förrän du säger ja till det meddelandet.";
 "NSLocationWhenInUseUsageDescription" = "Solum tar reda på var du är en gång, när du trycker på knappen för det eller när en chatt med en AI behöver det och du har slagit på det. Det sparas inte, och ingen AI får det förrän du säger ja till det meddelandet.";
 "NSPhotoLibraryUsageDescription" = "Solum kan förbereda en valfri fotoanslutning när du väljer det. Det här steget läser, ändrar eller skickar inga foton.";

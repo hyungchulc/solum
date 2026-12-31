@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   appPluginPermission, assertExecutionAllowed, captureChoice, channelPermission, chooseCapture, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
+  placeOfSource,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -72,9 +73,11 @@ function inbox({ db, inbox, inboxServer }: SolumContext): Found[] {
 
 /** A paired device stays on the list while the door is closed, because it can come in again with it. */
 function devices({ devices, deviceServer }: SolumContext): Found[] {
-  const { enabled, port, address, problem } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
+  const { enabled, port, address, problem, home } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
   return [
     ...(enabled ? [{ id: "devices", kind: "devices", name: "", level, place: address || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
+    // On a line of its own, because everybody in the network can knock there. While it is closed in another network, it is still allowed.
+    ...(home ? [{ id: "devices-home", kind: "devices-home", name: "", level: "on", ...(home.open && { place: home.at.join(", ") }), tracked: false } as const] : []),
     ...all.map(({ id, name, may, since, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, maySince: since, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
   ];
 }
@@ -95,7 +98,7 @@ const dirs = ({ db }: SolumContext, key: string) => Object.entries(db.getSetting
 
 function memory(ctx: SolumContext): Found[] {
   const { memoryHub, forest } = ctx, { activeSystem } = getSettings(ctx.db).memory, info = forest.info();
-  const place = (kind: MemorySystemKind, dir: string) => ({ place: dir, inUse: activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
+  const place = (kind: MemorySystemKind, dir: string) => ({ place: placeOfSource(dir), inUse: activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
   return [
     ...dirs(ctx, CONNECTED_DIRS_KEY).map(([kind, dir]): Found => ({ id: placeId("folder", kind, dir), kind: "folder", name: MEMORY_NAMES[kind] ?? kind, level: "on", ...place(kind as MemorySystemKind, dir) })),
     ...dirs(ctx, PLUGIN_DIRS_KEY).map(([id, dir]): Found => ({ id: placeId("plugin", id, dir), kind: "plugin", name: id, level: "on", ...place(`custom:${id}`, dir) })),
@@ -192,7 +195,7 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
   const MEMORY_DIRS_KEY = CONNECTED_DIRS_KEY, MEMORY_PLUGINS_KEY = PLUGIN_DIRS_KEY;
   const gone = db.transaction(() => {
     const { [id]: dir, ...others } = Object.fromEntries(dirs(ctx, key));
-    if (dir !== item.place) return false;
+    if (dir === undefined || placeOfSource(dir) !== item.place) return false;
     if (plugin) db.setSetting(MEMORY_PLUGINS_KEY, others);
     else db.setSetting(MEMORY_DIRS_KEY, others);
     return true;
@@ -230,6 +233,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
     revokeConnectionsOfInboxAgent(ctx, agentId, name, "permission_taken_back");
   },
   devices: ({ deviceServer }) => deviceServer.change({ enabled: false }),
+  "devices-home": ({ deviceServer }) => deviceServer.homeOff(),
   device: ({ deviceServer }, { id }) => deviceServer.end(id.slice("device:".length)),
   channel: ({ channels }, { id }) => { const [, channel, chat] = id.split(":"); return channels.setEnabled(channel as ChannelId, false, chat); },
   folder: leaveMemory,

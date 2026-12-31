@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
-import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages } from "../memory/ranking.js";
+import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages, shortWords, standingAlone } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { isIncognito } from "../incognito/session.js";
+import { SPOKEN_CAPTURE } from "../timeline/captureWindow.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 import { catchUp, leftToIndex } from "./indexing.js";
 import { headingOf, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
@@ -61,6 +62,8 @@ export interface RecordSearchHit {
   app?: string;
   /** Of a task that repeats. */
   repeats?: true;
+  /** A capture of what was said. It has no picture, and stands below the timeline at its time. */
+  spoken?: true;
   /** The part of the text that says most about the query, or its start when `inText` is false. */
   excerpt: string;
   /** False when the words are only in the title, the app or a tag. */
@@ -85,6 +88,7 @@ export interface Readable { clause: string; values: Record<string, SQLInputValue
 type Row = Record<string, unknown>;
 
 const matching = (wanted: readonly string[]) => wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
+const exactly = (words: readonly string[]) => words.flatMap(standingAlone).map((term) => `"${term}"`).join(" OR ");
 
 const toSaved = (row: Row): SavedSearch => ({
   id: row.id as string,
@@ -155,16 +159,24 @@ export class RecordSearch {
 
   /** `partly` leaves out the records that have changed since they were indexed. The index still has the words that they had before. */
   private ranked(query: string, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number }, partly: boolean): RecordSearchHit[] {
-    const match = matching(queryTerms(query));
+    const short = shortWords(query), found = this.best(matching(queryTerms(query)), filters, limit, partly);
+    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit, partly, short));
+  }
+
+  /** With `short` only records that really have one of those words. The index cannot tell the "시" of "6시" from another one. */
+  private best(match: string, filters: RecordSearchFilters, limit: number, partly: boolean, short?: readonly string[]) {
     const { clauses, params } = conditions(filters);
     // Asked once for all of them, because a common word can be in most of what is there.
     const changed = "f.rowid NOT IN (SELECT d.doc FROM search_pending p CROSS JOIN search_docs d ON d.record_id = p.record_id)";
-
+    if (short) {
+      clauses.push("has_word(?, r.title || char(10) || r.body || char(10) || r.tags || char(10) || COALESCE(json_extract(r.properties, '$.appName'), ''))");
+      params.push(short.join(""));
+    }
     const most = Math.max(0, Math.floor(limit));
     // A common word can be in nearly every record. Only those that score at least as well as the last one that fits are read and put in
     // the order of their time, because reading all of them takes longer than the search itself.
     const recordsOf = (doc: string) => `JOIN search_docs d ON d.doc = ${doc} JOIN records r ON r.id = d.record_id`;
-    const found = this.db.sqlite
+    return this.db.sqlite
       .prepare(
         `WITH matched AS MATERIALIZED (
            SELECT f.rowid AS doc, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score FROM search_index f
@@ -175,7 +187,6 @@ export class RecordSearch {
       )
       .all(match, ...params, most - 1, most)
       .map((row) => [row.id as string, row.score as number] as const);
-    return this.describe(query, found);
   }
 
   /**
@@ -261,7 +272,8 @@ export class RecordSearch {
 
   private describe(query: string, found: readonly (readonly [string, number])[]): RecordSearchHit[] {
     const select = this.db.sqlite.prepare(
-      `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats FROM records r WHERE r.id = ?`,
+      `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats,
+         r.type = 'capture' AND ${SPOKEN_CAPTURE} AS spoken FROM records r WHERE r.id = ?`,
     );
     return found.flatMap(([id, score]) => {
       const row = select.get(id);
@@ -275,6 +287,7 @@ export class RecordSearch {
         at: row.at as string,
         ...(row.app !== null && { app: String(row.app) }),
         ...(row.repeats !== null && { repeats: true as const }),
+        ...(row.spoken && { spoken: true as const }),
         excerpt: excerptAround(text, best?.at ?? 0),
         inText: best !== undefined,
         ...(best && { line: best.line + 1 }),
