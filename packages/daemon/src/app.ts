@@ -1853,7 +1853,7 @@ function homeMoment(call:RouteCall) {
   const picture=optString(body,"picture"),part=picture===undefined?undefined:decodeBase64(picture);
   if(part&&!region)throw new InputError("picture needs the region that it shows.");
   if(part&&(part.length>MAX_MARK_BYTES||mediaType("picture",part)!=="image/jpeg"))throw refuse(415,"The picture of the marked part cannot be used.");
-  const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.app==="string"?properties.app.trim():"";
+  const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.appName==="string"?properties.appName.trim():"";
   const name=`${time.replace(":",".")}${app&&" "+app.slice(0,60)}`;
   const attachment=ctx.db.addAttachment({
     name:`${name}.txt`,mimeType:"text/plain",
