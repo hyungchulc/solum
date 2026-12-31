@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import type { HomeDoing } from "../db/homeConversationState.js";
 import { PrivateCover } from "../privacy/privateMode.js";
@@ -40,7 +41,7 @@ function install(command: string, lines: Record<string, unknown>[]) {
 const fs = require("node:fs"); fs.readFileSync(0); fs.writeFileSync(${JSON.stringify(join(dir, "args.json"))}, JSON.stringify(process.argv.slice(2)));
 const pieces = process.argv.includes("--include-partial-messages");
 (async () => { for (const { piece, ...line } of ${JSON.stringify(lines)}) if (!piece || pieces) { process.stdout.write(JSON.stringify(line) + "\\n"); await new Promise((next) => setTimeout(next, 2)); } })();`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const args = () => JSON.parse(readFileSync(join(dir, "args.json"), "utf8")) as string[];
 /** With and without being shown: what comes back has to be the same. */

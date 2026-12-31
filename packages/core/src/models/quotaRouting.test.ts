@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import { SentLog } from "./sentLog.js";
 import { checkSignIn } from "./providers.js";
 import { answerChat, quotaOrder, roleOf, runRouted, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 // The commands report times that are read by the real clock.
@@ -26,7 +27,7 @@ beforeEach(() => {
   claude(); codex();
   models({ routingMode: "quota", providerPriority: ["claude", "codex"] });
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const models = (patch: SettingsPatch["models"]) => updateSettings(db, { models: patch });
 /** A stand-in that writes down each call with its arguments. `body` runs for a request, and `signedIn` answers a question about the sign-in. */
@@ -37,7 +38,7 @@ function install(command: string, body: string, signedIn = true) {
     fs.appendFileSync(${JSON.stringify(join(dir, `${command}.log`))}, args.join(" ") + "\\n"); fs.readFileSync(0);
     const say = (line) => console.log(JSON.stringify(line));
     ${body}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const window = (hours: number, utilization: number) => ({ utilization, resetsAt: Math.floor(inHours(hours).getTime() / 1000), status: "allowed" });
 const claude = (windows: object = {}) => install("claude", `

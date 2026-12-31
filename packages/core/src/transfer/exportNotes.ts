@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { mapLinks } from "../memory/links.js";
 import { told } from "../texts.js";
 import type { MemoryAdapter, OneDbRecord } from "../types.js";
+import { replaceFile } from "../replaceFile.js";
+import { openPlain } from "../openPlain.js";
 import { freeFile, freeName, linkTarget, safeName } from "./names.js";
 import { EXPORT_MARK } from "./notes.js";
 import { frontText } from "./yaml.js";
@@ -98,8 +99,8 @@ function decodeId(id: string): string {
 
 /** Nothing when the file is gone. Its size is known before it is read. */
 async function contentOf(path: string, room: number): Promise<Uint8Array | undefined> {
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ELOOP") return undefined;
+  const file = await openPlain(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ELOOP" || error.code === "EISDIR") return undefined;
     throw error;
   });
   if (!file) return undefined;
@@ -133,7 +134,7 @@ export async function writeFolder(target: string, files: BundleFile[]): Promise<
     }
     // Fails when something came into it meanwhile. On Windows the new folder cannot take the place of an empty one.
     if (there) await rmdir(target);
-    await rename(staging, target);
+    await replaceFile(staging, target);
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
     throw error;

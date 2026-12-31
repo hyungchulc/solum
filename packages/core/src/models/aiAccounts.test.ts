@@ -39,7 +39,7 @@ beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), "solum-accounts-"));
   bin = join(base, "bin"); home = join(base, "home"); store = join(base, "accounts");
   installPrograms(bin);
-  vi.stubEnv("PATH", bin); vi.stubEnv("HOME", home); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", store); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  vi.stubEnv("PATH", bin); vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", store); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) vi.stubEnv(name, undefined);
   signedIn(join(home, ".claude"), { email: "me@example.com" });
   signedIn(join(home, ".codex"), { email: "me@example.com" });

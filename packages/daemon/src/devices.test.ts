@@ -11,7 +11,7 @@ import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
 /** All that a device can ask for. */
-const KNOWS = ["note", "today", "done", "ahead", "files"];
+const KNOWS = ["note", "today", "done", "ahead", "files", "chat", "records", "change"];
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number, said: string[];
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 
@@ -102,7 +102,7 @@ describe("the user's own devices", () => {
 
   it("listens to nobody until the user turns it on, and is another port than the app and the inbox", async () => {
     await expect(device("GET", "/v1/device")).rejects.toThrow("ECONNREFUSED");
-    expect(await ok("GET", "devices")).toEqual({ door: { enabled: false, port: 47824, address: "", open: false, refused: 0 }, waiting: [], wishes: [], devices: [] });
+    expect(await ok("GET", "devices")).toEqual({ door: { enabled: false, port: 47824, address: "", questions: 50, awake: false, open: false, refused: 0, asked: 0 }, waiting: [], wishes: [], devices: [] });
     expect((await app("POST", "devices/code")).data.error).toBe("First let devices in.");
     expect((await app("PATCH", "devices", { enabled: true, port: ctx.port })).status).toBe(400);
     for (const address of ["http://a.ts.net", "https://me:x@a.ts.net", "https://a.ts.net/x", "https://127.0.0.1:9443", "https://localhost"]) expect((await app("PATCH", "devices", { address })).status, address).toBe(400);
@@ -493,7 +493,7 @@ describe("the user's own devices", () => {
     db.sqlite.exec("CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL, may TEXT NOT NULL, paired_at INTEGER NOT NULL, last_seen_at INTEGER)");
     db.sqlite.prepare("INSERT INTO devices VALUES ('d1', 'Phone', ?, '[\"note\",\"today\"]', ?, NULL)").run("0".repeat(64), at);
     const devices = new Devices(db), since = new Date(at).toISOString();
-    expect(devices.list()).toEqual([{ id: "d1", name: "Phone", may: ["note", "today"], since: { note: since, today: since }, mayNot: [], pairedAt: since }]);
+    expect(devices.list()).toEqual([{ id: "d1", name: "Phone", may: ["note", "today"], reads: { kinds: [], tags: null }, since: { note: since, today: since }, mayNot: [], pairedAt: since }]);
     devices.wish("d1", ["done"]);
     expect(devices.allowMore(devices.wishes()[0]!.id)).toMatchObject({ may: ["note", "today", "done"], since: { note: since } });
     expect(devices.setRight("d1", "today", false)).toMatchObject({ may: ["note", "done"], mayNot: ["today"], since: { note: since } });

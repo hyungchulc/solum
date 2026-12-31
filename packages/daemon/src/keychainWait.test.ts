@@ -92,6 +92,7 @@ async function call(method: string, route: string, body?: unknown) {
 const bell = async () => ((await call("GET", "/api/notices")).notices as { id: string; kind: string }[]).filter(({ kind }) => kind === "passwords_locked");
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The keychain is only there on a Mac, and Windows does not start the script that stands for its program.
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-keychain-wait-")); workspace = file("workspace"); log = ""; asked = [];
   writeFileSync(file("security.cjs"), SECURITY); writeFileSync(file("mac.mjs"), AS_ON_A_MAC); writeFileSync(file("items.json"), "{}");
@@ -110,7 +111,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 });
 
-it("goes on answering while the keychain says nothing, says so once, and stops at once when it is told to", async () => {
+it.skipIf(process.platform === "win32")("goes on answering while the keychain says nothing, says so once, and stops at once when it is told to", async () => {
   await connected({ google: true, others: true });
   keychain("silent");
   await start();
@@ -140,7 +141,7 @@ it("goes on answering while the keychain says nothing, says so once, and stops a
   expect(performance.now() - began).toBeLessThan(3_000);
 });
 
-it("asks no second time after a refusal, keeps the connections, and goes on by itself after Try again", async () => {
+it.skipIf(process.platform === "win32")("asks no second time after a refusal, keeps the connections, and goes on by itself after Try again", async () => {
   await connected({ others: true });
   keychain("refuses");
   await start();
@@ -169,7 +170,7 @@ it("asks no second time after a refusal, keeps the connections, and goes on by i
   await vi.waitFor(async () => { const { messenger, calendar } = await state(); expect([messenger.problem, calendar.problem]).toEqual([undefined, undefined]); }, { timeout: 10_000 });
 });
 
-it("shows the connections without starting the keychain program at all", async () => {
+it.skipIf(process.platform === "win32")("shows the connections without starting the keychain program at all", async () => {
   await connected({ google: true });
   await start();
   for (let time = 0; time < 2; time++) {

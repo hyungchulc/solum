@@ -132,3 +132,12 @@ it('shows an event as it is and as it would be, for how much of a row, and lists
   await open()
   for (const words of ['What agents have done', 'Changed in the last day, after your yes', 'Event date: Jan 7, 2030 → Jan 8, 2030']) expect(text()).toContain(words)
 })
+
+it('shows a task as it is and as it would be, what becomes of one that repeats, and where that goes', async () => {
+  const task = { id: 't', title: 'Bins', dueAt: '2030-01-04', list: 'Errands' }
+  asks = [{ ...asks[0]!, change: { kind: 'task', task, sends: true, scope: 'series', next: '2030-01-11', changes: [{ field: 'dueAt', from: '2030-01-04', to: '2030-01-05' }, { field: 'status', from: 'todo', to: 'done' }] } }]
+  await open()
+  for (const words of ['Change a task', 'Bins · Jan 4, 2030', 'Due dateJan 4, 2030 becomes Jan 5, 2030', 'StatusTo Do becomes Done', 'The new date counts for this one and all that follow.', 'The next one is due on Jan 11, 2030.', 'It goes to the list “Errands” too.']) expect(text()).toContain(words)
+  cleanup(); asks = [{ ...asks[0]!, change: { kind: 'task', task, sends: false, takesNext: true, changes: [{ field: 'dueAt', from: '2030-01-04', to: null }] } }]; await open()
+  for (const words of ['Jan 4, 2030 becomes Empty', 'The next one is taken away again', 'It stays in Solum.']) expect(text()).toContain(words)
+})

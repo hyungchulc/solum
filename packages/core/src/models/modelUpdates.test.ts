@@ -718,7 +718,7 @@ describe("model updates JSON store", () => {
       expect(read.state).toEqual(state);
       expect(read.pending).toEqual(found);
       expect(readdirSync(dir)).toEqual([MODEL_UPDATES_FILE]);
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600); // Windows has no file modes.
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

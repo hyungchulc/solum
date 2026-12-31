@@ -45,7 +45,9 @@ const seen = (installer: AiInstaller) => { const { run, ...state } = installer.s
 async function end(installer: AiInstaller, what: "start" | "signIn" = "start", id: Parameters<AiInstaller["start"]>[0] = "claude") { installer[what](id); await installer.settled(); return seen(installer); }
 const put = async (id: string, body = program()) => { await mkdir(programFolder(home), { recursive: true }); await writeFile(join(programFolder(home), id), body); await chmod(join(programFolder(home), id), 0o755); };
 
-describe("an AI that is not on this computer", () => {
+/** Solum fetches these programs only on a Mac, and the stand-ins here are scripts for `sh` that start and end others in a group. #757 has the way of Windows. */
+const NO_SHELL = process.platform === "win32";
+describe.skipIf(NO_SHELL)("an AI that is not on this computer", () => {
   it("comes from its maker, is checked by the system before it is started, and signs in only when asked", async () => {
     vi.stubEnv("SOLUM_SECRET", "hidden"); vi.stubEnv("ANTHROPIC_API_KEY", "hidden");
     const fetched = site(), installer = await make({ fetch: fetched });
@@ -191,7 +193,7 @@ describe("an AI that is not on this computer", () => {
   });
 });
 
-describe("a sign-in", () => {
+describe.skipIf(NO_SHELL)("a sign-in", () => {
   it("is not done when it was not finished, or when the program does not say that somebody is signed in", async () => {
     await put("claude"); await writeFile(join(home, "no-login"), "");
     const installer = await make({}), problem = { key: expect.stringContaining("nobody is signed in yet"), params: { product: "Claude Code" } };
@@ -293,7 +295,7 @@ describe("a sign-in", () => {
 });
 
 /** There is no Windows here: these run its way of doing things with programs of this system. */
-describe("a sign-in on Windows", () => {
+describe.skipIf(NO_SHELL)("a sign-in on Windows", () => {
   const taskkill = async () => { const path = join(home, "taskkill"); await writeFile(path, `#!/bin/sh\necho "$@" >> "${home}/killed"\npkill -9 -P "$2"; kill -9 "$2"`); await chmod(path, 0o755); return path; };
 
   it("starts the program that was put into the user's folder by hand, and fetches none", async () => {
@@ -323,7 +325,7 @@ describe("a sign-in on Windows", () => {
   });
 });
 
-describe("nothing is started", () => {
+describe.skipIf(NO_SHELL)("nothing is started", () => {
   const big = (size: number) => () => new Response(new ReadableStream({ pull(control) { control.enqueue(new Uint8Array(64 * 1024)); size -= 64 * 1024; if (size <= 0) control.close(); } }));
   it.each<[string, Record<string, Page>, string]>([
     ["a page instead of a version", { latest: "<!DOCTYPE html>" }, "version"],
@@ -364,7 +366,7 @@ describe("nothing is started", () => {
   });
 });
 
-describe("an installation that goes wrong", () => {
+describe.skipIf(NO_SHELL)("an installation that goes wrong", () => {
   it.each([
     ["echo; printf '\\033[31mNot supported here\\033[0m\\n' >&2; exit 3", { key: "The installer of {product} stopped: {reason}", params: { product: "Claude Code", reason: "3" } }],
     ["echo 'write error: No space left on device'; exit 1", { key: "There is not enough space on the disk for {product}.", params: { product: "Claude Code" } }],
@@ -396,7 +398,7 @@ it("is offered only where the system can tell whose program it is", () => {
   for (const id of ["cursor-agent", "toString"]) expect(canInstall(id, mac)).toBe(false);
 });
 
-it("gives a number or a name as the reason, and nothing that a program or the system has said", async () => {
+it.skipIf(NO_SHELL)("gives a number or a name as the reason, and nothing that a program or the system has said", async () => {
   expect([{ code: 3 }, { code: "EACCES" }, { code: null }, { code: "http://ana:s3cret@proxy.example.com" }, new Error("/Users/ana"), undefined].map(failureCode)).toEqual(["3", "EACCES", "?", "?", "?", "?"]);
   const loud = `echo 'Cannot connect to proxy.example.com as ana:s3cret, /Users/ana' | tee /dev/stderr; exit 7`;
   const state = await end(await make({ fetch: site(program(loud)) }));
@@ -408,7 +410,7 @@ describe.runIf(process.env.SOLUM_CHECK_AI_DOWNLOADS === "1")("the makers", () =>
   it.each(["claude", "codex", "agy", "opencode", "grok"] as const)("send %s with the list and the signature that Solum expects", async (id) => { await new AiInstaller().inspect(id); }, 15 * 60_000);
 });
 
-it("terminal shutdown drains both a discarded generation and its replacement, and refuses new work", async () => {
+it.skipIf(NO_SHELL)("terminal shutdown drains both a discarded generation and its replacement, and refuses new work", async () => {
   const holds: Array<{signal:AbortSignal | null | undefined; release:()=>void}> = [];
   const fetched = vi.fn(async (_address: string | URL | Request, init?: RequestInit) => {
     let release!:()=>void;

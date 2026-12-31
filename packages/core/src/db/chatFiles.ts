@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { openPlainSync, READ_NOW } from "../openPlain.js";
 import type { OneDb } from "./oneDb.js";
 
 /**
@@ -20,7 +21,8 @@ export const UNSENT_FILE_DAYS = 30;
 function filesIn(db: OneDb, relativePath: string): string[] | null {
   let file: number | undefined;
   try {
-    file = openSync(join(db.workspaceDir, relativePath), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const path = join(db.workspaceDir, relativePath);
+    file = openPlainSync(path, READ_NOW);
     const info = fstatSync(file);
     if (!info.isFile() || info.size > LIST_BYTES) return null;
     const list: unknown = JSON.parse(readFileSync(file, "utf8"));

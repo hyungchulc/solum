@@ -18,7 +18,8 @@
     "tauri:dev": "pnpm --filter @solum/desktop tauri:dev",
     "tauri:build": "pnpm --filter @solum/desktop tauri:build",
     "release:mac:local": "node scripts/build-mac-local.mjs",
-    "build:linux:local": "node scripts/build-linux-local.mjs"
+    "build:linux:local": "node scripts/build-linux-local.mjs",
+    "build:linux:package": "node scripts/build-linux-package.mjs"
   },
   "devDependencies": {
     "typescript": "^5.8.2",

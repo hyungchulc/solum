@@ -10,6 +10,8 @@ export * from "./localAgents.js";
 export * from "./funnel.js";
 export * from "./portKeeper.js";
 export * from "./deviceFiles.js";
+export * from "./deviceQuestions.js";
+export * from "./deviceRecords.js";
 export * from "./devices.js";
 export * from "./agentInboxSetup.js";
 export * from "./tunnels.js";

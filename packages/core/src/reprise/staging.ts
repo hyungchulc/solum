@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { constants, lstatSync, renameSync } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { attachmentPaths, DATABASE } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
+import { openPlain } from "../openPlain.js";
 
 /**
  * Where an import keeps what is not a part of the workspace yet: the copy of the library or of a movie without encryption, and the
@@ -113,7 +115,7 @@ async function removeCopy(folder: Folder, name: string): Promise<void> {
 
 async function writeNote(folder: Folder, id: string, text: string, { sync = true } = {}): Promise<void> {
   await requireSame(folder);
-  const file = await open(join(folder.path, id + MARK), constants.O_WRONLY | constants.O_NOFOLLOW);
+  const file = await openPlain(join(folder.path, id + MARK), constants.O_WRONLY);
   try {
     await file.truncate();
     await file.write(text, 0);
@@ -158,7 +160,8 @@ export async function openStaging(db: OneDb): Promise<Staging> {
   const dir = join(db.workspaceDir, FOLDER), id = randomUUID(), note = join(dir, id + MARK), part = `${join(dir, id)}.part`;
   await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
   const folder = await folderAt(dir).catch(() => undefined);
-  if (!folder || folder.mode & 0o077) throw told(Error, "Solum needs {path} for the import, but something else is there. Move it away and try again.", { path: dir });
+  // Windows has no such modes.
+  if (!folder || (process.platform !== "win32" && folder.mode & 0o077)) throw told(Error, "Solum needs {path} for the import, but something else is there. Move it away and try again.", { path: dir });
   const file = await open(note, "wx", 0o600);
   try {
     await file.sync();
@@ -193,7 +196,7 @@ export async function openStaging(db: OneDb): Promise<Staging> {
       const file = lstatSync(part, { bigint: true }), target = join(uploads, name);
       if (!file.isFile() || `${file.dev} ${file.ino}` !== announced) throw new Error(`${part} is another file now.`);
       if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(`${target} is there already.`);
-      renameSync(part, target);
+      replaceFileSync(part, target);
     },
     // When this is lost with the power, the next start finds that a record has the file.
     arrived: () => writeNote(folder, id, "", { sync: false }),

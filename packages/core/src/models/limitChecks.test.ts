@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { LimitLog } from "./limits.js";
 import { lookAtLimits, startLimitWatch } from "./limitWatch.js";
 import { refreshQuotaStatus } from "./quotaStatus.js";
 import { answerChat } from "./routing.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 const HOUR = 3_600_000;
@@ -35,7 +36,7 @@ function install(command: string, body: string) {
     const say = (line) => console.log(JSON.stringify(line));
     const each = (heard) => require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => heard(JSON.parse(line)));
     ${body}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const count = (command: string, what: string) => existsSync(join(dir, `${command}.log`)) ? readFileSync(join(dir, `${command}.log`), "utf8").split("\n").filter((line) => line === what).length : 0;
 

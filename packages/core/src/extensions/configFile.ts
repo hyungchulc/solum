@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { told } from "../texts.js";
+import { textOf, told } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
 import { addToJson, memberOf, readJson, takeFromJson } from "./json.js";
 import { addToToml, readToml, takeFromToml } from "./toml.js";
 import { canonical, isTable, Unreadable, type Edited, type Plain, type Table } from "./values.js";
@@ -150,9 +151,10 @@ export function replaceConfig(file: ConfigFile, text: string): void {
     assertSame();
     writePrivately(temporary, contentOf(file, text), file.mode);
     assertSame();
-    renameSync(temporary, file.real);
+    replaceFileSync(temporary, file.real);
   } catch (error) {
-    throw error instanceof ConfigError ? error : told(ConfigError, "Solum could not write {file}: {reason}", { file: file.path, reason: code(error) ?? "?" });
+    const own = textOf(error);
+    throw error instanceof ConfigError ? error : own ? told(ConfigError, own.key, own.params) : told(ConfigError, "Solum could not write {file}: {reason}", { file: file.path, reason: code(error) ?? "?" });
   } finally {
     rmSync(temporary, { force: true });
   }

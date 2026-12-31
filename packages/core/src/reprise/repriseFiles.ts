@@ -1,9 +1,9 @@
 import { createDecipheriv, hkdfSync } from "node:crypto";
-import { constants } from "node:fs";
 import { open, realpath, statfs, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { mediaType } from "../mediaType.js";
 import { told } from "../texts.js";
+import { openPlain } from "../openPlain.js";
 
 /** The pictures and recordings beside a library of Reprise. See VaultCipher in its source for how it encrypts them. */
 export interface RepriseFiles {
@@ -100,7 +100,7 @@ export async function placeOf(root: string, kind: RepriseFileKind, path: string)
 export async function copyRepriseFile({ root, key }: RepriseFiles, kind: RepriseFileKind, path: string, target: string, signal?: AbortSignal): Promise<{ bytes: number; type: string } | null> {
   const source = await placeOf(await realpath(root), kind, path);
   if (source === null) return null;
-  const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const input = await openPlain(source);
   try {
     const info = await input.stat(), { size } = info;
     if (!info.isFile()) throw notMedia();
