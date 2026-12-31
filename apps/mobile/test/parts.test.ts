@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
+import { resolveLocale } from "../../desktop/src/i18n";
 import { en } from "../../desktop/src/i18n/locales/en";
 import { readCode } from "../src/phone/code";
 import { aheadListOf, dayIn, daysAhead, dueListOf, isOfToday, timeOf, type AheadItem, type DueList } from "../src/phone/due";
@@ -88,6 +89,16 @@ describe("a request", () => {
   });
 });
 
+describe("the language of the phone", () => {
+  it("is found by an engine that has no Intl.Locale, as Hermes, as by one that has it", () => {
+    const tags = [["ko-KR"], ["ko"], ["ja-JP"], ["zh-Hant-TW"], ["zh-TW"], ["zh-Hans-CN"], ["zh-CN"], ["zh"], ["zh-Hans-HK"], ["zh-HK"], ["pt-PT"], ["de-AT"], ["sv-SE", "ko-KR"], ["sv-SE"], ["en-GB"], []];
+    const found = () => tags.map((all) => resolveLocale("system", all)), usual = found();
+    expect(usual).toEqual(["ko", "ko", "ja", "zh-Hant", "zh-Hant", "zh-Hans", "zh-Hans", "zh-Hans", "zh-Hans", "zh-Hant", "pt-BR", "de", "ko", "en", "en", "en"]);
+    vi.stubGlobal("Intl", { ...Object.fromEntries(Object.getOwnPropertyNames(Intl).map((name) => [name, (Intl as unknown as Record<string, unknown>)[name]])), Locale: undefined });
+    try { expect(found()).toEqual(usual); } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("the texts of the desktop app", () => {
   const { fewer, sources } = createRequire(import.meta.url)("../metro.texts.js") as { fewer(catalog: string, used: string): string; sources(): string };
   it.each(["en", "ko", "ja"])("go into this app only where it shows them: %s", (language) => {
@@ -99,4 +110,10 @@ describe("the texts of the desktop app", () => {
     expect(left.split("\n").length).toBeLessThan(shown.length + 40);
     expect(left).toContain("export const");
   });
+});
+
+it("builds the packages that this app changes from their source for Android, where they come built already", () => {
+  const patched = [...readFileSync("pnpm-workspace.yaml", "utf8").matchAll(/^  (\S+): patches\//gm)].map(([, name]) => name);
+  expect(patched).toEqual(["expo-sharing"]);
+  expect(JSON.parse(readFileSync("package.json", "utf8")).expo.autolinking.android.buildFromSource).toEqual(patched);
 });
