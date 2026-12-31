@@ -223,7 +223,7 @@ export const RESTORED: {
   tables: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
-    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
+    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_files: "back", inbox_notes: "back",
     // No agent on this computer is let in by a backup. The key that each one needs is in none either.
     local_agents: "narrower",
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
@@ -255,7 +255,7 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
-    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", imported_views: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
@@ -275,7 +275,11 @@ export const RESTORED: {
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
-    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_task_places: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // No change of an event waits for its calendar after a restore, and none is taken back there: what the calendar has by now is not known.
+    calendar_changes: "narrower", calendar_event_facts: "back",
+    // Which task at Google is which one here. Without it, those that were made here would come in a second time.
+    calendar_google_tasks: "back",
     // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
     due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.

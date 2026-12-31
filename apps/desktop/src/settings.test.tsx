@@ -127,6 +127,28 @@ describe('Settings window integration',()=>{
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
+  it('tries a new model in Home by one press: it is picked for what is written there next, and no setting changes',async()=>{
+    const facts={name:'GPT-7',version:null,contextLength:null,efforts:[],fast:null,learns:false,pricingNote:null,releasedAt:null}
+    const card={id:'model-update:openai-api:openai-api/gpt-7:0123456789abcdef',provider:'openai-api',providerName:'OpenAI API',providerKind:'api' as const,modelId:'openai-api/gpt-7',fingerprint:'0123456789abcdef',discoveredAt:'2026-12-30T03:00:00Z',facts,
+      options:{reasoning:false,fast:false},autoSwitched:false as const,requiresConsent:false,consent:null,actions:[],comparison:{defaultModel:'codex',comparison:null,unavailable:'default-not-in-catalog' as const}}
+    vi.spyOn(api,'modelSuggestions').mockResolvedValue({suggestions:[card],baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,stored:true,mutedProviders:[],unanswered:['xAI API']})
+    vi.spyOn(api,'modelSuggestionState').mockResolvedValue({entries:[],mutedProviders:[],counts:{ignored:0,dismissed:0,snoozed:0,expiredSnoozes:0}})
+    const tryIt=vi.spyOn(api,'tryModelSuggestion').mockResolvedValue({modelId:'openai-api/gpt-7'})
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
+    const settings=within(await screen.findByRole('dialog'))
+    fireEvent.click(settings.getByRole('tab',{name:'Models'}))
+    fireEvent.click(await settings.findByRole('button',{name:/^(Check for|Review) new models/}))
+    // It is another bill, and the card says so before the press.
+    expect(await settings.findByText(/The company bills you for each use/)).toBeTruthy()
+    expect(settings.getByText('Did not answer now: xAI API. What they listed last is shown.')).toBeTruthy()
+    fireEvent.click(settings.getByRole('button',{name:'Try openai-api/gpt-7 in this chat'}))
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+    expect(tryIt).toHaveBeenCalledExactlyOnceWith({provider:'openai-api',modelId:'openai-api/gpt-7',fingerprint:'0123456789abcdef'})
+    await waitFor(()=>expect(home.read().draft.modelId).toBe('openai-api/gpt-7'))
+    expect(home.ask).not.toHaveBeenCalled();expect(api.updateSettings).not.toHaveBeenCalled()
+  })
+
   it.each([['ko','새 모델 알림','새 모델'],['ja','新しいモデルの通知','新しいモデル']] as const)('localizes the mounted model review in %s',async (locale,label,heading)=>{
     act(()=>{initializeI18n().setPreference(locale)})
     modal('models')

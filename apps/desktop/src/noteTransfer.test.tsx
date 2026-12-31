@@ -8,7 +8,7 @@ import { initializeI18n } from './i18n'
 const note = (title: string, more: Partial<ImportPreview['notes'][number]> = {}): ImportPreview['notes'][number] =>
   ({ source: title + '.md', kind: 'note', title, action: 'create', target: title, tags: [], links: 0, files: 0, missing: [], unclear: [], differences: [], within: [], ...more })
 const preview = (more: Partial<ImportPreview> = {}): { preview: ImportPreview } => ({ preview: {
-  destination: 'records', conflicts: 'skip', receipt: 'r1', format: 'obsidian', counts: { create: 1, copy: 0, update: 0, duplicate: 0, conflict: 1 }, leftOut: [], others: 0, readOnly: false,
+  destination: 'records', conflicts: 'skip', receipt: 'r1', format: 'obsidian', counts: { create: 1, copy: 0, update: 0, duplicate: 0, conflict: 1 }, leftOut: [], others: 0, readOnly: false, views: [],
   notes: [note('Plan', { tags: ['work'], links: 2, files: 1, missing: ['gone.png'], unclear: ['same.txt'] }), note('Mine', { action: 'conflict', because: 'title' })], ...more,
 } })
 const record = (id: string) => ({ id, title: 'Record ' + id }) as OneDbRecord
@@ -43,14 +43,14 @@ it('shows what would happen, then does exactly that', async () => {
   show()
   expect(button('Show what would happen').disabled).toBe(true)
   await byPath()
-  const asked = { workspace: '/w', source: { path: '/vault' }, options: { destination: 'records', conflicts: 'skip' } }
+  const asked = { workspace: '/w', source: { path: '/vault' }, options: { destination: 'records', conflicts: 'skip', language: 'en' } }
   expect(look).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(asked))
   const [plan, mine] = within(screen.getByRole('list', { name: 'What would happen' })).getAllByRole('listitem').map(item => item.textContent)
   expect(plan).toMatch(/Plan.*New.*#work · Links to other notes: 2 · Files: 1.*not there: gone\.png.*none is taken: same\.txt/)
   expect(mine).toMatch(/Mine.*Skipped.*There is a record with this title/)
   expect(bring).not.toHaveBeenCalled()
   await act(async () => fireEvent.click(button('Import 1')))
-  expect(bring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(asked), 'r1')
+  expect(bring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(asked), 'r1', [])
   expect(screen.getByRole('status').textContent).toBe('Imported: 1.')
   expect(screen.queryByRole('button', { name: 'Import 1' })).toBeNull()
   expect(refresh).toHaveBeenCalledOnce()
@@ -181,19 +181,42 @@ it('reads from Notion with a token that it does not keep, and shows what would h
     await act(async () => {})
     const states = vi.spyOn(api, 'notionReading').mockResolvedValue(reading({ read: 1, known: 1200, files: 2 }))
     await readNotion()
-    expect(start).toHaveBeenCalledExactlyOnceWith('/w', 'ntn_secret')
+    expect(start).toHaveBeenCalledExactlyOnceWith('/w', 'ntn_secret', false)
     expect((screen.getByLabelText('Token of the connection') as HTMLInputElement).value).toBe('')
     expect(screen.getByRole('status').textContent).toBe('Reading from Notion: 1 of 1,200 pages, 2 files')
     expect(button('Read from Notion').disabled).toBe(true)
     states.mockResolvedValue(reading({ running: false, ready: true, read: 2, known: 2 }))
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-    expect(look).toHaveBeenCalledExactlyOnceWith({ workspace: '/w', source: { notion: 'n1' }, options: { destination: 'records', conflicts: 'skip' }, name: 'Notion' })
+    expect(look).toHaveBeenCalledExactlyOnceWith({ workspace: '/w', source: { notion: 'n1' }, options: { destination: 'records', conflicts: 'skip', language: 'en' }, name: 'Notion' })
     expect(bring).not.toHaveBeenCalled()
-    expect(screen.getByText('Does not come over: 2').closest('details')!.textContent).toMatch(/Notion does not give the views.*to other apps\.Plan: ai_block$/)
+    expect(screen.getByText('Does not come over: 2').closest('details')!.textContent).toMatch(/Notion did not give all views.*to other apps\.Plan: ai_block$/)
     expect(screen.getByRole('list', { name: 'What would happen' }).textContent).toContain('Notion did not give all of it this time, so Solum leaves it as it is.')
     await act(async () => fireEvent.click(button('Import 1')))
-    expect(bring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: { notion: 'n1' } }), 'r1')
+    expect(bring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: { notion: 'n1' } }), 'r1', [])
   } finally { vi.useRealTimers() }
+})
+
+it('shows each view with what it loses, brings the ticked ones, and says how far comments were read', async () => {
+  const view = (name: string, more: Partial<ImportPreview['views'][number]> = {}): ImportPreview['views'][number] => ({ identity: name, kind: 'table', table: 'Tasks', name, action: 'create', mode: 'Table', lost: [], ...more })
+  vi.spyOn(api, 'previewNotes').mockResolvedValue(preview({ format: 'notion', notes: [note('Work', { action: 'duplicate' })], counts: { create: 0, copy: 0, update: 0, duplicate: 1, conflict: 0 }, comments: { how: 'refused', count: 0 }, views: [
+    view('Mine', { ticked: true, kind: 'timeline', mode: 'Calendar', lost: [{ what: 'filter', name: 'Owner' }, { what: 'filter', name: 'Kind / Due' }, { what: 'sort', name: 'Name' }] }),
+    view('Costs', { kind: 'chart', mode: undefined, action: 'none' }), view('Gone', { action: 'deleted' }), view('Tasks · Board', { suggested: true, mode: 'Board' }), view('Kept', { action: 'edited' }),
+  ] }))
+  const bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 0, updated: 0, proposed: 0, views: 2, failed: [] } }), start = vi.spyOn(api, 'readNotion').mockResolvedValue(reading())
+  show()
+  await byPath()
+  const box = (name: RegExp) => screen.getByRole('checkbox', { name }) as HTMLInputElement
+  expect([/^Mine/, /^Costs/, /^Gone/, /^Tasks · Board/, /^Kept/].map(name => [box(name).checked, box(name).disabled])).toEqual([[true, false], [false, true], [false, false], [false, false], [false, true]])
+  expect(box(/^Mine/).closest('li')!.textContent).toBe('Mine Calendar · NewIn Notion it is a timeline. Without its filter by: Owner, Kind / Due. Not sorted by: Name.')
+  expect(screen.getByText(/The connection may not read comments/)).toBeTruthy()
+  expect(button('Import 1').disabled).toBe(false)
+  fireEvent.click(box(/^Tasks · Board/)); fireEvent.click(box(/^Gone/)); fireEvent.click(box(/^Mine/))
+  await act(async () => fireEvent.click(button('Import 2')))
+  expect(bring).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'r1', ['Tasks · Board', 'Gone'])
+  expect(screen.getByRole('status').textContent).toBe('Views: 2.')
+  fireEvent.click(box(/^Also comments beside a text/))
+  await readNotion()
+  expect(start).toHaveBeenCalledExactlyOnceWith('/w', 'ntn_secret', true)
 })
 
 it('goes on with a reading that runs already, stops it, and says why one has failed', async () => {

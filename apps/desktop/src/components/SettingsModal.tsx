@@ -212,7 +212,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
 
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
@@ -224,6 +224,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   openConnections?: () => void
   /** Runs the Setup Wizard again. */
   openSetup?: () => void
+  /** Goes to Home, where what is written next goes to this model. */
+  tryModel?: (id: string) => void
   /** Setup at the step where an AI is installed, signed in to and chosen. */
   openConnect?: () => void
   /** Records were removed. */
@@ -483,7 +485,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','newModelNotices','Tell me about new models')}
         </Group>
         {settings.models.newModelNotices !== false && <ModelSuggestions key={JSON.stringify([data.workspaceKey, settings.privacy.homeLocalOnly, settings.privacy.privateMode, settings.privacy.privateLocalOnly])} pollMs={0}
-          use={{ settings: settings.models, nameOf: id => data.models.find(model => model.id === id)?.name ?? id, pick: pickModel, used: next => { settingsNow.current=next;setSettings(next); syncSettingsPresentation(next); onSettings(next) } }}/>}
+          use={{ settings: settings.models, nameOf: id => data.models.find(model => model.id === id)?.name ?? id, pick: pickModel, used: next => { settingsNow.current=next;setSettings(next); syncSettingsPresentation(next); onSettings(next) }, tryIt: tryModel }}/>}
         <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
         {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
           {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>

@@ -41,6 +41,7 @@ export type ProtectedActionType =
   | "agent_service_call"
   | "settings_change"
   | "create_record"
+  | "change_record"
   | "run_job"
   | "team_search_preview";
 

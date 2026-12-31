@@ -188,7 +188,7 @@ export function RecoveryScreen({waiting,refresh,refreshing,problem}:{waiting:Wai
       {(prepared||currentPending&&!currentPending.uncertain||alreadyEmpty)&&<section className="card recovery-status" role="status" aria-label={t('Recovery restart required')}>
         <h2>{t('Recovery restart required')}</h2>
         {prepared?.backup.name||currentPending?.name?<p>{t('Backup prepared for recovery')}: <strong className="recovery-path">{prepared?.backup.name??currentPending?.name}</strong></p>:<p>{t('The empty workspace choice is prepared.')}</p>}
-        <p>{t('Close and reopen Solum to finish the confirmed recovery. No automatic restart or additional recovery choice will run here.')}</p>
+        <p>{t('Quit Solum and open it again to finish the confirmed recovery. No automatic restart or additional recovery choice will run here.')}</p>
       </section>}
       {question&&question.scope===scope&&<section className="card recovery-status" role="group" aria-labelledby="recovery-confirm-heading" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();closeQuestion(true)}}}>
         <h2 id="recovery-confirm-heading" ref={questionHeading} tabIndex={-1}>{t(question.kind==='restore'?'Restore this backup?':'Continue with an empty workspace?')}</h2>
