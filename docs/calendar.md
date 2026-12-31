@@ -131,6 +131,7 @@ and sends these, and `rows.ts` makes the text):
   be moved to another day as a whole, and neither can one from a time to whole days. Then the calendar stays as it is, and the event says so. One time of it can always be moved.
 - **Never over something that Solum has not seen**, with `If-Match`, as for single events. When both sides have changed the same field, the newer one counts. A deletion counts only for the version that was there at the yes.
 - **Splitting takes two requests.** The new half goes first. When the second one fails or the answer is lost, the next pass looks at both files and ends it one way or the other, and nothing is there twice.
+- **While it is on its way**, nothing of that file comes in, so no time of the row is there twice when a request was lost. A change can be taken back then too: the next pass looks how far it got.
 - **Undo**, for a day, in the event and in the card of the calendar: the file is put back as it was, only while it is what the change has made of it. With guests it asks first, because they may hear of that too.
   For this the text of the file is in the database for that day.
 

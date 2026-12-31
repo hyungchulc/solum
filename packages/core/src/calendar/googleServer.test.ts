@@ -364,7 +364,13 @@ it("ends a change of a row that was cut off anywhere one way or the other, and n
     fake.breaksAfter = cut; await calendars.sync(account); fake.breaksAfter = undefined;
     await calendars.sync(account); await pass();
     expect([scope, cut, calendars.changeInfo(made)]).toEqual([scope, cut, undefined]);
-    both(START); expect(events().map(({ id }) => id).sort()).toEqual(records);
+    both(START);
+    // Taken back while nobody knows how far it got there.
+    if (lost) continue;
+    clock += 1000; const again = calendars.changeEvent(at(3).id, { op: "edit", scope, patch: { title: "Newer", startAt: `${day(to)}T01:00:00.000Z`, endAt: `${day(to)}T01:15:00.000Z` } }, "desktop_ui", ME)!.id!;
+    fake.breaksAfter = cut; await calendars.sync(account); fake.breaksAfter = undefined; clock += 1000;
+    calendars.undoEvent(again, "desktop_ui"); await calendars.sync(account); await pass();
+    expect([scope, cut, calendars.changeInfo(again)]).toEqual([scope, cut, undefined]); both(START); expect(events().map(({ id }) => id).sort()).toEqual(records);
   }
 }, 60_000);
 
