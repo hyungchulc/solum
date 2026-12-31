@@ -7,7 +7,7 @@ import type { HomeConversationState, HomeLive } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
+export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
 /**
  * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
@@ -46,6 +46,7 @@ if (judged) {
 }
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringify(name)}, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown: args.includes("--include-partial-messages") }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when)) ?? { say: ["Fine."] };
+if (plans && JSON.parse(input).offer?.tool === "plan_task") { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(part.task ?? { done: true }), usage: { input_tokens: 5, output_tokens: 2 } })); process.exit(0); }
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
 (async () => {
   if (part.refused) { line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }

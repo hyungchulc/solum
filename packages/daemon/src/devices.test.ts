@@ -11,7 +11,7 @@ import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
 /** All that a device can ask for. */
-const KNOWS = ["note", "today", "done", "ahead", "files"];
+const KNOWS = ["note", "today", "done", "ahead", "files", "chat"];
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number, said: string[];
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 
@@ -102,7 +102,7 @@ describe("the user's own devices", () => {
 
   it("listens to nobody until the user turns it on, and is another port than the app and the inbox", async () => {
     await expect(device("GET", "/v1/device")).rejects.toThrow("ECONNREFUSED");
-    expect(await ok("GET", "devices")).toEqual({ door: { enabled: false, port: 47824, address: "", open: false, refused: 0 }, waiting: [], wishes: [], devices: [] });
+    expect(await ok("GET", "devices")).toEqual({ door: { enabled: false, port: 47824, address: "", questions: 50, awake: false, open: false, refused: 0, asked: 0 }, waiting: [], wishes: [], devices: [] });
     expect((await app("POST", "devices/code")).data.error).toBe("First let devices in.");
     expect((await app("PATCH", "devices", { enabled: true, port: ctx.port })).status).toBe(400);
     for (const address of ["http://a.ts.net", "https://me:x@a.ts.net", "https://a.ts.net/x", "https://127.0.0.1:9443", "https://localhost"]) expect((await app("PATCH", "devices", { address })).status, address).toBe(400);

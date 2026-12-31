@@ -4,7 +4,15 @@ import type { WrittenFor } from "./offline.js";
 import { refuse } from "./refuse.js";
 
 /** What the user has let the answer to this one message do, as the app sends it. */
-export interface NextHelp { web?: string; tools?: string; toolsGrant?: string; /** The widget that it changes. */ widget?: string; /** It goes out in private mode, whatever the settings say by then. */ privateMode?: true }
+export interface NextHelp {
+  web?: string; tools?: string; toolsGrant?: string;
+  /** The widget that it changes. */
+  widget?: string;
+  /** It goes out in private mode, whatever the settings say by then. */
+  privateMode?: true;
+  /** It came from a paired device. The yes to let a program do more than Manual was for messages that are sent in the app, so it is not for this one. */
+  device?: true;
+}
 export type Waits = WrittenFor | "here";
 /** A message with all of its own choices, as it was sent. */
 export interface NewNext {
@@ -33,7 +41,7 @@ export const NEXT_HELD = {
 /** What the user has said about where a message may go, as it is now. Also a change there and back is another one, and so is a restore. */
 export const policyNow = (db: OneDb): string => { const { privateMode: on, privateLocalOnly } = getSettings(db).privacy; return JSON.stringify([homePolicy(db), on, on && privateLocalOnly]); };
 /** Only messages with the same choices ever share a request. So nothing that stays here gets into one that goes to a service. */
-export const choicesOf = ({ onDevice, modelId, effort, help: { web, tools, toolsGrant, widget, privateMode } }: Pick<NextRow, "onDevice" | "modelId" | "effort" | "help">) => JSON.stringify([onDevice, modelId, effort, web, tools, toolsGrant, widget, !!privateMode]);
+export const choicesOf = ({ onDevice, modelId, effort, help: { web, tools, toolsGrant, widget, device, privateMode } }: Pick<NextRow, "onDevice" | "modelId" | "effort" | "help">) => JSON.stringify([onDevice, modelId, effort, web, tools, toolsGrant, !!privateMode, widget, ...(device ? [device] : [])]);
 
 /**
  * The messages that were sent on Home while an answer was being made, each a row of its own. A row leaves the table in the same step in
