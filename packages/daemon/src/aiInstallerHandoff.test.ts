@@ -37,7 +37,7 @@ afterEach(async () => {
   for (const ctx of opened) { ctx.aiInstaller.discard(); await ctx.aiInstaller.settled(); ctx.db.close(); }
   servers = []; opened = [];
   vi.unstubAllEnvs(); vi.unstubAllGlobals();
-  await rm(base, { recursive: true, force: true });
+  await rm(base, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** A program that puts itself into the user's folder, and is signed in once `auth login` has run. It writes down how it was started. */

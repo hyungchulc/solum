@@ -16,7 +16,7 @@ beforeEach(() => {
   vi.stubEnv("PATH", dir);
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** Writes this, and then does something. By itself it stumbles while it ends. */
 const install = (command: string, output: string, then = 'console.error("connecting\\ncould not write its log"); process.exitCode = 1;') => {

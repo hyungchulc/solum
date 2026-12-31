@@ -32,7 +32,7 @@ afterEach(async () => {
     await ctx.sync.close();
     ctx.db.close();
   }
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call<T = { sync: SyncStatus; error: string }>({ ctx }: Daemon, method: string, route: string, body?: unknown, headers: Record<string, string> = ASKED) {

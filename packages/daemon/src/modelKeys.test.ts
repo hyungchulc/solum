@@ -29,7 +29,7 @@ afterEach(async () => {
   ctx.db.close();
   await companies.close();
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
-  await rm(base, { recursive: true, force: true });
+  await rm(base, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** Every answer of the daemon is kept, to look for the key in all of them at the end. */

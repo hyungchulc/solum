@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { getSettings, isIncognito, KeepAwake, lookAtRights, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -169,6 +169,10 @@ try {
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
     if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db,undefined,{chats:()=>ctx?chatsNow(ctx):[]})).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
+    const { db } = ctx;
+    if (process.platform === "win32") void lookAtRights(db).then(() => {
+      if (db.rights === "shared") console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its folder is open to them.`);
+    }, () => {});
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.

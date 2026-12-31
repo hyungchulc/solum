@@ -102,7 +102,7 @@ setTimeout(() => process.exit(9), 30_000).unref();`);
 afterEach(async () => {
   await end("SIGKILL");
   ollama.closeAllConnections(); ollama.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("shows who gets exactly what before anything starts, starts it once at the yes, and leaves the result on the task that the user has", async () => {
@@ -117,7 +117,7 @@ it("shows who gets exactly what before anything starts, starts it once at the ye
   expect((await plan(id)).proposal!.runId).toBe(run);
   expect([asked(), (await ok("GET", "/api/records?type=task")).records.length, (await ok("GET", "/api/activity")).items.length]).toEqual([[], 1, 0]);
   const go = await yes(run), both = [go(), go()];
-  await vi.waitFor(() => expect(asked()).toHaveLength(1));
+  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 });
   expect((await work(id)).run).toMatchObject({ runId: run, state: "running" });
   expect(await refused(id)).toContain("being worked on already");
   // Going on writing in the own task takes nothing back from what was approved.
