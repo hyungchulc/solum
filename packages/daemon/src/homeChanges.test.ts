@@ -178,6 +178,25 @@ it("keeps an end only where it is right", () => {
   expect(plan({ when: "2027-01-07T10:00", until: "2027-01-07T11:00" })).toMatchObject({ made: "edit", seen: { startAt: "2027-01-05", endAt: "2027-01-06" } });
 });
 
+it("keeps the time of what is moved to another day, and the day of what is moved to another time", () => {
+  const at = (text: string) => new Date(text).toISOString(), title = "팀 회의";
+  const plan = (more: object, message = "팀 회의 수요일로 옮겨줘") => plannedChange(ctx.db, message, JSON.stringify({ tool: "change_record", title, ...more }));
+  // Made in the chat with "화요일 3시에", so it has no end.
+  const id = add(title, { type: "event", startAt: at("2027-01-05T15:00") });
+  expect(plan({ when: "2027-01-06" })).toMatchObject({ patch: { startAt: at("2027-01-06T15:00") } });
+  expect(plan({ when: "T16:30" }, "팀 회의 4시 반으로 옮겨줘")).toMatchObject({ patch: { startAt: at("2027-01-05T16:30") } });
+  ctx.db.updateRecord(id, { endAt: at("2027-01-05T16:00") });
+  expect(plan({ when: "2027-01-06" })).toMatchObject({ patch: { startAt: at("2027-01-06T15:00"), endAt: at("2027-01-06T16:00") } });
+  expect(plan({ when: "T16:30", until: "T18:00" })).toMatchObject({ patch: { startAt: at("2027-01-05T16:30"), endAt: at("2027-01-05T18:00") } });
+  // Whole days stay whole days, and a time alone says nothing about something new or without a day.
+  ctx.db.updateRecord(id, { startAt: "2027-01-05", endAt: null });
+  expect(plan({ when: "2027-01-06" })).toMatchObject({ patch: { startAt: "2027-01-06" } });
+  expect(plannedChange(ctx.db, "3시에 치과", JSON.stringify({ tool: "create_event", title: "치과", when: "T15:00" }))).toEqual({ refused: "unclear" });
+  add("보고서", { dueAt: at("2027-01-05T18:00") }); add("책 반납");
+  expect(plannedChange(ctx.db, "보고서 내일로 미뤄줘", JSON.stringify({ tool: "change_record", title: "보고서", when: "2027-01-01" }))).toMatchObject({ patch: { dueAt: at("2027-01-01T18:00") } });
+  expect(plannedChange(ctx.db, "책 반납 6시로", JSON.stringify({ tool: "change_record", title: "책 반납", when: "T18:00" }))).toEqual({ refused: "unclear" });
+});
+
 it("takes the title from a message in letters that came apart, as the Finder gives them", () => {
   const message = "할 일에 우유 사기.pdf 추가해줘".normalize("NFD");
   expect(plannedChange(ctx.db, message, JSON.stringify({ tool: "create_task", title: "우유 사기.pdf" }))).toMatchObject({ record: { title: "우유 사기.pdf" } });
