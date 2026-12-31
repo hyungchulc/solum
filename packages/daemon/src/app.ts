@@ -11,7 +11,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
-  AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
+  AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
@@ -102,7 +102,8 @@ import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
-import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns } from "./homeConversation.js";
+import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, type HomeAttempt } from "./homeConversation.js";
+import { addsToWhich, choicesOf, NEXT_HELD, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
@@ -438,6 +439,7 @@ export async function createSolumContext(
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
+    scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
@@ -671,6 +673,8 @@ interface RouteCall {
 }
 
 type Handler = (call: RouteCall) => unknown;
+/** Taken over, and not done yet. */
+class Accepted { constructor(readonly body: object) {} }
 
 /**
  * For a request that starts programs or loads code of the user. A browser of any age asks solumd before it sends this header for another
@@ -1423,7 +1427,8 @@ export interface Question {
   /** What tools of the user have answered about it, and which ones. */
   findings?: string;
   answered?: string[];
-  usedFor?: "chat" | "channel";
+  /** With "answer_eval", a saved case is asked: like a turn of Home, but with nothing of a conversation, so there is nothing to save, propose or do. */
+  usedFor?: "chat" | "channel" | "answer_eval";
   files?: Pick<AttachmentMeta, "name">[];
   incognito?: boolean;
   /** Whether what is in memory and in One DB may go along. */
@@ -1513,20 +1518,20 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Only an explicitly admitted canonical Home turn uses the shared-assistant
   // tool and continuity protocol. Historical /api/chat and queued compatibility
   // requests remain single legacy answer attempts, without implicit Home reads.
-  const canonicalHome=!!home&&!!canonicalToken;
+  const canonicalHome=!!home&&(!!canonicalToken||usedFor==="answer_eval");
   // How much of the conversation goes along follows the model that was chosen. Auto on this computer can only mean a local one.
   const window=canonicalHome?isChoosing(chosen)?onDevice?LOCAL_WINDOW:undefined:await modelWindow(chosen):undefined;
   requireCurrent();
   const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice&&!standsIn,window):undefined;
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
-  const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
+  const directReply=canonicalHome&&!attached.length&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
@@ -1586,6 +1591,17 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
   return {...answer,contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+}
+
+/** One saved case, through the same function as a message on Home, so that a change there is one here. */
+async function askLikeHome(ctx:SolumContext,{question,modelId,onDevice,signal=new AbortController().signal,check}:LikeHomeQuestion):Promise<LikeHomeAnswer> {
+  if(modelId===LOCAL_MODEL)throw told(ModelError,"Solum Local cannot answer as Home does. Pick an AI for this case.");
+  const home=homePolicy(ctx.db);
+  const {reply,recordContext,memoryContext}=await answerQuestion(ctx,{message:question,modelId,onDevice:onDevice||home.localOnly,usedFor:"answer_eval",home},signal,(_,to)=>check(to));
+  return {reply,cited:{
+    recordIds:recordContext?.sources.filter(({cited})=>cited).map(({recordId})=>recordId)??[],
+    pageIds:[...reply.matchAll(/\[M(\d+)\]/g)].flatMap(([,n])=>memoryContext?.sources[Number(n)-1]?.path??[]),
+  }};
 }
 
 export interface ChatQuestion extends Question {
@@ -1685,7 +1701,9 @@ function canonicalOwner(call:RouteCall) {
     throw new HttpError(409,"Solum is incognito, so the shared conversation waits until you leave that. Nothing was saved.");
   if(!existingHomeConversation(call.ctx)&&call.ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before opening the shared conversation.");
-  return homeConversation(call.ctx);
+  const {ctx}=call,owner=homeConversation(ctx);
+  owner.free??=()=>sendNext(ctx);
+  return owner;
 }
 function homeRevision(body:Input):number {
   const revision=optCount(body,"expectedRevision");
@@ -1753,6 +1771,120 @@ function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   }
   return result;
 }
+/** Who would get a message now, with the account of the program that is chosen for it. */
+const whoNow=(ctx:SolumContext,modelId:string|undefined)=>atAccount(chosenNow(ctx.db,modelId));
+/** What has to hold for a message right when it is sent and, for one that has waited, again right before it goes out. */
+async function mayAskHome(ctx:SolumContext,home:HomePolicy,{modelId,effort,onDevice,files}:{modelId?:string;effort?:Effort;onDevice:boolean;files:string[]}):Promise<AttachmentMeta[]> {
+  requireHomePolicy(ctx.db,home);
+  if(modelId!==undefined){
+    const picked=(await listModels(ctx)).find(model=>model.id===modelId);
+    if(!picked)throw new InputError("Unknown model for the shared draft.");
+    if(namedChoice(modelId)&&(!picked.available||onDevice||effort&&!picked.efforts?.includes(effort)))throw new InputError("The selected model, mode or thinking level is unavailable for this shared turn.");
+  }
+  requireHomePolicy(ctx.db,home);
+  return attachmentsOf(ctx,files); // Validate references before claiming a turn.
+}
+/** Answers the running turn. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
+async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:string) {
+  const {ctx}=call,owner=homeConversation(ctx);
+  try {
+    for(;;){
+      const round=attempt.round=new AbortController(),{message,files}=owner.store.running(attempt.id)??{message:reqString(call.body,"message"),files:[]};
+      try {
+        // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
+        const result=await chat({...call,body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id});
+        return finishHomeAttempt(ctx,attempt.id,result);
+      }catch(error){
+        if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempt!==attempt||isIncognito(ctx.db))throw error;
+      }
+    }
+  }catch(error){
+    // In incognito the row of the shared conversation is not written; leaving incognito settles what the session ended.
+    if(owner.attempt===attempt&&!isIncognito(ctx.db))owner.end(attempt,false,error);
+    throw error;
+  }
+}
+/** Lets the first message that waits go, when nothing else is answered. It was sent already, so nobody has to press anything. */
+function sendNext(ctx:SolumContext):void {
+  const owner=existingHomeConversation(ctx);
+  if(!owner||owner.attempt||owner.going||owner.store.busy||ctx.closing?.signal.aborted||isIncognito(ctx.db))return;
+  const next=owner.store.next.first();
+  if(!next)return;
+  // A chat of the older route would end first.
+  if(ctx.live.current().some(item=>item.kind==="chat")){setTimeout(()=>sendNext(ctx),500).unref();return;}
+  owner.going=true;
+  void ctx.db.writing(()=>goOut(ctx,next)).catch((error:unknown)=>console.error("A message that waited could not be answered:",error)).finally(()=>sendNext(ctx));
+}
+async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
+  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
+  let attempt:HomeAttempt,conversationId:string;
+  try {
+    await ctx.followSettings();
+    await mayAskHome(ctx,home,{...next,files:[]});
+    const files=new Set(ctx.db.listAttachments().map(({id})=>id));
+    // Nothing waits from here to the claim.
+    if(policyNow(ctx.db)!==next.policy)throw told(ModelError,NEXT_HELD.privacy);
+    if(whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.model);
+    if(next.files.some(({id})=>!files.has(id)))throw told(ModelError,NEXT_HELD.file);
+    const claimed=owner.store.claimNext(next);
+    // It was changed or taken back while it was looked at.
+    if(!claimed)return;
+    owner.forget(next.id);
+    attempt=owner.begin(next.id,choicesOf(next),next);conversationId=claimed.conversationId;
+  }catch(error){
+    // Nothing of it has gone out.
+    if(!isIncognito(ctx.db)&&owner.store.next.get(next.id)?.revision===next.revision){owner.store.next.hold(next.id,reasonOf(error as Error));owner.store.next.holdAll(NEXT_HELD.before);}
+    return;
+  }finally{owner.going=false;}
+  // Why there is no answer stands at the message.
+  await runHomeTurn({ctx,params:[],query:{},body,signal:attempt.controller.signal,asked:true,taskAuthorized:next.authorized,workspaceSeen:ctx.workspaceKey,waiting:ctx.chatQueue.consent(),home},attempt,conversationId).catch(()=>{});
+}
+/** Asks the model whether a message that waits belongs to one before it. Until it says so, and when it cannot be asked, it is a message of its own. */
+async function judgeNext(ctx:SolumContext,id:string):Promise<void> {
+  const owner=homeConversation(ctx),{next:rows}=owner.store,next=rows.get(id);
+  if(next?.state!=="waiting")return;
+  const running=owner.joinable(next)?owner.store.running(owner.attempt!.id):undefined,choices=choicesOf(next);
+  // Only what goes to the same place in the same way can be in one request with it. One that belongs to another is no message of its own.
+  const earlier=[...(running?[{id:owner.attempt!.id,message:running.message}]:[]),...rows.list().filter(row=>row.number<next.number&&row.state==="waiting"&&!row.addsTo&&choicesOf(row)===choices)];
+  if(!earlier.length)return;
+  const stop=new AbortController();
+  owner.forget(id);owner.judging.set(id,stop);
+  try {
+    const to=await addsToWhich(ctx.db,next,chosenNow(ctx.db,next.modelId),earlier,AbortSignal.any([stop.signal,...(ctx.closing?[ctx.closing.signal]:[])]),()=>{
+      stop.signal.throwIfAborted();
+      if(isIncognito(ctx.db)||policyNow(ctx.db)!==next.policy||whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.privacy,undefined,"stopped");
+    });
+    if(!to||stop.signal.aborted||isIncognito(ctx.db))return;
+    if(owner.attempt?.id===to)owner.join(next);else if(rows.get(to))rows.belongs(id,next.revision,to);
+  }catch(error){
+    if(!(error instanceof ModelError))console.error("Whether a message adds to another one could not be asked:",error);
+  }finally{if(owner.judging.get(id)===stop)owner.judging.delete(id);}
+}
+const judge=(ctx:SolumContext,id:string)=>void ctx.db.writing(()=>judgeNext(ctx,id)).catch(console.error);
+
+function nextOwner(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
+  return canonicalOwner(call);
+}
+function changeNext(call:RouteCall) {
+  const owner=nextOwner(call),id=call.params[0]!,message=reqString(call.body,"message");
+  if(message.length>200_000)throw new HttpError(400,"The home draft is too large or invalid.");
+  owner.store.next.change(id,message,homeRevision(call.body));
+  owner.forget(id);judge(call.ctx,id);
+  return {next:shownNext(owner.store.next.get(id)!)};
+}
+function takeBackNext(call:RouteCall) {
+  const owner=nextOwner(call),taken=owner.store.next.take(call.params[0]!);
+  owner.forget(taken.id);
+  return shownNext(taken);
+}
+/** The user has looked at why it was held, and lets it go as everything is set now. */
+function releaseNext(call:RouteCall) {
+  const owner=nextOwner(call),{ctx}=call,id=call.params[0]!;
+  owner.store.next.release(id,whoNow(ctx,owner.store.next.get(id)?.modelId),!!call.taskAuthorized);
+  sendNext(ctx);
+  return {next:{id}};
+}
 async function homeAsk(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),{ctx,body}=call;
@@ -1760,27 +1892,18 @@ async function homeAsk(call:RouteCall) {
   if(body.localSearchSessionId!==undefined)throw new HttpError(409,"Use the shared assistant to ask about the query without an old lookup attachment.");
   const message=reqString(body,"message"),modelId=optString(body,"modelId"),effort=optEnum(body,"effort",EFFORTS),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
   if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
-  requireHomePolicy(ctx.db,call.home);
-  if(modelId!==undefined){
-    const picked=(await listModels(ctx)).find(model=>model.id===modelId);
-    if(!picked)throw new InputError("Unknown model for the shared draft.");
-    if(namedChoice(modelId)&&(!picked.available||onDevice||effort&&!picked.efforts?.includes(effort)))throw new InputError("The selected model, mode or thinking level is unavailable for this shared turn.");
+  const attached=await mayAskHome(ctx,call.home,{modelId,effort,onDevice,files}),chosen=chosenNow(ctx.db,modelId);
+  const help:NextHelp={web:optString(body,"web"),tools:optString(body,"tools"),toolsGrant:optString(body,"toolsGrant")};
+  // It waits for its turn while something else is answered, and behind what was sent before it.
+  if(owner.attempt||owner.going||owner.store.next.first()){
+    const id=owner.store.enqueue({message,onDevice,modelId,effort,files:attached.map(({id,name})=>({id,name})),help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized},homeRevision(body));
+    judge(ctx,id);sendNext(ctx);
+    return new Accepted({next:{id}});
   }
-  requireHomePolicy(ctx.db,call.home);
-  attachmentsOf(ctx,files); // Validate references before claiming a turn.
   if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
-  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId),effort);
-  const attempt=owner.begin(claimed.id);
-  try {
-    // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
-    const result=await chat({...call,body:{...body,conversationId:claimed.conversationId},signal:attempt.controller.signal,canonicalToken:claimed.id});
-    return finishHomeAttempt(ctx,claimed.id,result);
-  }catch(error){
-    // In incognito the row of the shared conversation is not written; leaving incognito settles what the session ended.
-    if(owner.attempt===attempt&&!isIncognito(ctx.db))owner.end(attempt,false,error);
-    throw error;
-  }
+  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosen,effort);
+  return runHomeTurn(call,owner.begin(claimed.id,choicesOf({onDevice,modelId,effort,help})),claimed.conversationId);
 }
 async function homeDecide(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
@@ -2013,7 +2136,7 @@ const TASK_PROPOSED: Record<Language, string> = {
 
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken,home }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   if(!canonicalToken&&!take)refuseLegacyHome(ctx,conversationId);
-  if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
+  if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
   if(answer.taskProposal){
     if(!ctx.taskLifecycle||!canonicalToken||!conversationId||take||steps.length||onDevice)throw new HttpError(409,"Task proposal is no longer a direct current turn.");
     const {raw,scope,current}=answer.taskProposal,conversations=new Conversations(ctx.db);
@@ -2064,7 +2187,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     if (kept) tools = [...allSteps, kept];
     const saved = conversations.addInTransaction(conversationId, {
       message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })),
-    }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
+    }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
     if (!saved && kept) throw refuse(409, "This chat was deleted while Solum was answering.");
     return saved;
   });
@@ -3376,6 +3499,9 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/home/calls/:id", startsPrograms(homeDrop)),
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
   route("GET", "/api/home/live", startsPrograms(homeLive)),
+  route("PUT", "/api/home/next/:id", startsPrograms(changeNext)),
+  route("DELETE", "/api/home/next/:id", startsPrograms(takeBackNext)),
+  route("POST", "/api/home/next/:id/send", startsPrograms(releaseNext)),
   route("POST", "/api/home/reset", startsPrograms(homeReset)),
   route("POST", "/api/chat", chat),
   // A "Use once" for a model whose terms say that what is sent to it may learn from it. Kept in memory only, for the next request.
@@ -3409,9 +3535,12 @@ const ROUTES: Route[] = [
   route("GET", "/api/rated-answers", ratedAnswers),
   // A file for the user to save. Solum sends it nowhere.
   route("POST", "/api/rated-answers/export", ({ ctx, body }) => ({ jsonl: new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []) })),
-  route("GET", "/api/eval-cases", ({ ctx }) => ({ cases: new AnswerEvalCases(ctx.db).list() })),
+  route("GET", "/api/eval-cases", ({ ctx }) => { const store = new AnswerEvalCases(ctx.db), cases = store.list(); return { cases, records: store.titlesOf(cases.flatMap(({ cited, expectation }) => [...cited.recordIds, ...(expectation.kind === "cites" ? expectation.recordIds : [])])) }; }),
   route("POST", "/api/eval-cases", saveEvalCase),
   route("PATCH", "/api/eval-cases/:id", changeEvalCase),
+  route("GET", "/api/rated-answers/:id/sources", ({ ctx, params }) => found(new AnswerEvalCases(ctx.db).sourcesOf(params[0]!), "Rating")),
+  route("GET", "/api/retrieval-questions", ({ ctx }) => ({ questions: new RetrievalQuestions(ctx.db).list(ctx.memoryHub.activeKind) })),
+  route("DELETE", "/api/retrieval-questions/:id", ({ ctx, params }) => ({ deleted: found(new RetrievalQuestions(ctx.db).remove(params[0]!) || null, "Question") })),
   route("DELETE", "/api/eval-cases/:id", ({ ctx, params }) => ({ deleted: found(new AnswerEvalCases(ctx.db).remove(params[0]!) || null, "Case") })),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
@@ -3950,7 +4079,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       if (req.method !== "GET" && ALLOWS.test(url.pathname) && !/^\/api\/connectors\/google\/accounts(?:\/|$)/.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
     }
   };
-  await send(res, 200, await (ctx.recoveryOnly || req.method === "GET" && ONLY_READS.test(url.pathname) ? answer() : ctx.db.writing(answer)));
+  const result = await (ctx.recoveryOnly || req.method === "GET" && ONLY_READS.test(url.pathname) ? answer() : ctx.db.writing(answer));
+  await (result instanceof Accepted ? send(res, 202, result.body) : send(res, 200, result));
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
