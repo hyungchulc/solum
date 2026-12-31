@@ -67,12 +67,12 @@ const LAST_OF = /(?<!\d)(\d{1,2})\s*[월月]\s*(?:말(?!씀|[하한했])|末)/u;
 const RANGE = /^(.*?)\s*(?:부터|(?<!だ|です|ます|[いうくすつぬむるん]|(?<!あし)た)から|[~〜]|(?<!\d{4}|\d{4}\s*[-–]\s*\d{1,2})[-–](?=\s*\d{1,2}\s*[일日]))\s*(.*\S)$/u;
 const any = (...patterns: RegExp[]) => patterns.map(({ source }) => `(?:${source})`).join("|");
 const NUMBERED = new RegExp(any(FULL, MONTH_DAY, NAMED), "u"), DATE = new RegExp(OF_MONTH.source, "u"), IN_WEEK = new RegExp(WEEKDAY.source, "u"), WEEK = new RegExp(any(NEXT_WEEK, THIS_WEEK, LATER_WEEK), "u");
-const MONTH_ONLY = /(?<!\d)(\d{1,2})\s*[월月](?!\s*\d)/u, CURRENT_MONTH = /이번\s*달|이달|今月|这个?月|這個?月|本月/u;
+const MONTH_ONLY = /(?<!\d)(\d{1,2})\s*[월月](?!\s*\d)/u;
 /** Another day than this one is meant whatever the range begins with. */
-const FIXED = new RegExp(any(FULL, ...NEAR.map(([pattern]) => pattern), NEXT_MONTH, CURRENT_MONTH), "u");
+const FIXED = new RegExp(any(FULL, ...NEAR.map(([pattern]) => pattern), NEXT_MONTH, LATER_MONTH, THIS_MONTH), "u");
 const DAY_WORDS = new RegExp(any(FIXED, NUMBERED, LAST_OF, IN_WEEK, DATE, MONTH_END, IN_DAYS, IN_DAYS_CJK), "u");
 /** A time without a day. */
-const PERIOD = new RegExp(any(WEEK, NEXT_MONTH, CURRENT_MONTH, MONTH_ONLY, /주말|週末|周末|연[말초]|월초|年末|月初|내년|올해|来年|今年|분기|반기|\d{4}\s*[년年]/u), "u");
+const PERIOD = new RegExp(any(WEEK, NEXT_MONTH, LATER_MONTH, THIS_MONTH, MONTH_ONLY, /주말|週末|周末|연[말초]|월초|年末|月初|내년|올해|来年|今年|분기|반기|\d{4}\s*[년年]/u), "u");
 /** The day that stands right before "from", with a time of it. Any other day in front of it is about something else. */
 const BEGINNING = new RegExp(`(?:(?:${any(DAY_WORDS, PERIOD, PAST, /오전|오후|새벽|아침|점심|저녁|밤|정오|午前|午後|朝|昼|夕方|夜|\d{1,2}\s*[시時](?:\s*반|半|\s*\d{1,2}\s*[분分])?|\d{1,2}:\d{2}/u)})(?:[\\s의の초일日]|\\(\\p{L}\\))*)+$`, "u");
 /** Of a day with its month, the month counts also when more stands between: "1월 5일 회의부터 7일까지". */
@@ -96,7 +96,7 @@ function beginning(text: string, today: number): Found | undefined {
   if (found || IN_WEEK.test(text)) return found;
   const from = new Date(today), year = from.getUTCFullYear(), now = from.getUTCMonth() + 1, monday = mondayOf(today);
   if (WEEK.test(text)) return { ms: monday + (LATER_WEEK.test(text) ? 14 : NEXT_WEEK.test(text) ? 7 : 0) * DAY, inferred: true };
-  if (NEXT_MONTH.test(text)) return { ms: Date.UTC(year, now, 1), inferred: true };
+  if (LATER_MONTH.test(text) || NEXT_MONTH.test(text)) return { ms: Date.UTC(year, now + Number(LATER_MONTH.test(text)), 1), inferred: true };
   const month = Number(MONTH_ONLY.exec(text)?.[1]), ms = month && dayOf(month < now ? year + 1 : year, month, 1);
   return ms && ms - today <= LONGEST * DAY ? { ms, inferred: true } : undefined;
 }
@@ -127,7 +127,7 @@ function ending(before: string, last: string, today: number): Found | undefined 
   // From tomorrow to Friday can be one day. From Friday to Friday is a week.
   const end = read(last, weekday && !IN_WEEK.test(lead) ? from.ms - DAY : from.ms), dated = NUMBERED.test(lead);
   // On the 31st, "from the 30th" was yesterday or is in a month.
-  if (DATE.test(lead) && !dated && !NEXT_MONTH.test(lead) && new Date(from.ms).getUTCMonth() !== new Date(today).getUTCMonth() && read(last, today)?.ms !== end?.ms) return undefined;
+  if (DATE.test(lead) && !dated && !NEXT_MONTH.test(lead) && !LATER_MONTH.test(lead) && new Date(from.ms).getUTCMonth() !== new Date(today).getUTCMonth() && read(last, today)?.ms !== end?.ms) return undefined;
   return end && { ms: end.ms, inferred: end.inferred && !(dated && DATE.test(last) && !weekday) };
 }
 

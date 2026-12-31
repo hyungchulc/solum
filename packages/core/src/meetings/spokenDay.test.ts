@@ -36,6 +36,10 @@ describe("the day that somebody meant", () => {
     ["3월 말까지", "2027-03-31?"], ["2月末まで", "2027-02-28?"], ["12월 말", "2026-12-31?"],
   ])("%s, from one to another", (words, expected) => expect(day(words)).toBe(expected));
 
+  it.each([
+    ["다다음 달 5일부터 7일까지", "2027-02-07?"], ["再来月5日から7日まで", "2027-02-07?"], ["다다음 달부터 10일까지", "2027-02-10?"], ["다다음 달 5일까지", "2027-02-05?"], ["다음 달 5일부터 7일까지", "2027-01-07?"], ["다다음 달 25일부터 3일까지", "2027-03-03?"],
+  ])("knows the month after next in a range: %s", (words, expected) => expect(day(words, "2026-12-10")).toBe(expected));
+
   it("counts from the day of the meeting, over the end of a month and in a leap year", () => {
     // February has no 30th.
     expect([day("tomorrow", "2028-02-28"), day("by the 30th", "2027-02-10"), day("by the 5th", "2027-02-10"), day("this Monday", THURSDAY), day("Friday", "not a day")]).toEqual(["2028-02-29", "2027-03-30?", "2027-03-05?", undefined, undefined]);
