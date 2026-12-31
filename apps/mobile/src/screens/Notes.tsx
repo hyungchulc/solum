@@ -15,7 +15,7 @@ export const TROUBLE: Record<Exclude<Trouble, "not_allowed" | "ended">, MessageK
 export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus }: { start?: string; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
   const [text, setText] = useState(start), long = text.length > NOTE_LIMIT;
   return <>
-    <Field multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
+    <Field testID="note" multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
     {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
     <Row>
       <Button main label={t("Save")} disabled={!canSave(text)} onPress={() => { onSave(text); setText(""); }} />
