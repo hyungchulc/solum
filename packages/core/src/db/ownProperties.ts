@@ -49,7 +49,9 @@ export function ownPropertiesOf(record: OwnRecord): readonly OwnProperty[] {
   const add = (names: readonly OwnProperty[]) => names.forEach((name) => keys.add(name));
   const source = madeBy(record).source;
   if (source === "calendar") add(CALENDAR);
-  if (provenance === "meet" || properties.kind === "meeting") { add(MEETING); keys.add("kind"); }
+  // A meeting of Solum's: one recorded here or brought from Reprise. The word `meeting` on a note or a task of the person's own is theirs.
+  const meeting = type === "event" && properties.kind === "meeting" && (provenance === "user_direct" || provenance === "ocr");
+  if (provenance === "meet" || meeting) { add(MEETING); keys.add("kind"); }
   if (source === "plugin") add(PLUGIN);
   if (source === "agent") keys.add("agent");
   if (source === "device") keys.add("device");
@@ -60,7 +62,8 @@ export function ownPropertiesOf(record: OwnRecord): readonly OwnProperty[] {
   // What was read off the screen, or brought from Reprise: the program knows its captures by these.
   if (provenance === "ocr") add(CAPTURE);
   if (provenance === "file") add(IMPORTED);
-  if (properties.kind === "transcript") keys.add("kind");
+  // What was said, brought from Reprise as a capture. The word `transcript` on a note or a task of the person's own is theirs.
+  if (type === "capture" && provenance === "ocr" && properties.kind === "transcript") keys.add("kind");
   return [...keys];
 }
 

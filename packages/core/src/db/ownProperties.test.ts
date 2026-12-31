@@ -72,6 +72,14 @@ describe("Solum's own keys", () => {
     expect(own({ provenance: "web", properties: { calendar: "Errands", calendarTask: "uid" } })).toEqual(["answer", "calendar", "calendarEvent", "calendarTask", "link", "taskExecutionTarget", "timeZone"]);
     expect(own({ provenance: "meet", properties: { meetingTodo: "abc", meetingAt: "12:40" } })).toEqual(["kind", "meetingAt", "meetingTodo", "taskExecutionTarget"]);
     expect(own({ provenance: "user_direct" as const, type: "event", properties: { kind: "meeting" } })).toEqual(["kind", "meetingAt", "meetingTodo"]);
+    // A meeting that Reprise brought is Solum's too, and what was said that it brought is a capture of Solum's.
+    expect(own({ provenance: "ocr", type: "event", properties: { kind: "meeting", source: "reprise" } })).toContain("meetingTodo");
+    expect(own({ provenance: "ocr", type: "capture", properties: { kind: "transcript", source: "reprise" } })).toContain("kind");
+    // The words `meeting` and `transcript` on a note or a task of the person's own are the person's own properties.
+    expect(own({ type: "note", properties: { kind: "meeting", meetingAt: "Room 1", meetingTodo: "mine" } })).toEqual([]);
+    expect(own({ type: "task", properties: { kind: "meeting", meetingAt: "Room 1" } })).toEqual(["taskExecutionTarget"]);
+    expect(own({ type: "note", properties: { kind: "transcript" } })).toEqual([]);
+    expect(own({ type: "task", properties: { kind: "transcript" } })).toEqual(["taskExecutionTarget"]);
     expect(own({ provenance: "tool_output", type: "note", properties: { plugin: "weather", pluginKey: "a", pluginFile: "b" } })).toEqual(["plugin", "pluginFile", "pluginKey"]);
     expect(own({ provenance: "agent_service", type: "artifact", properties: { agent: "Claude Code" } })).toEqual(["agent"]);
     expect(own({ id: "device-1", type: "note", properties: { device: "iPhone" } })).toEqual(["device"]);
@@ -90,6 +98,9 @@ describe("Solum's own keys", () => {
     const event: OneDbRecord = { ...mine, id: "e", type: "event", provenance: "web", properties: { calendar: "Work", calendarEvent: "uid 2030-01-10", device: "at home" } };
     expect(isOwnPropertyOf(event, "calendarEvent")).toBe(true);
     expect(isOwnPropertyOf(event, "device")).toBe(false);
+    // A note of the person's own that happens to say `kind: meeting` keeps its word, and the property `meetingAt` that looks like Solum's.
+    const note: OneDbRecord = { ...mine, properties: { kind: "meeting", meetingAt: "Room 1", meetingTodo: "mine" } };
+    for (const name of Object.keys(note.properties)) expect(isOwnPropertyOf(note, name), name).toBe(false);
   });
 
   it("says where a record came from, in words", () => {
@@ -166,6 +177,23 @@ describe("a save keeps Solum's own keys", () => {
     const stored = db.getRecord(event.id)!;
     expect(stored.properties).toEqual({ location: "Room 2", calendar: "Work", calendarEvent: "uid 2030-01-07" });
     expect(noteText(stored, new Map([[stored.id, "standup"]]), [])).toContain("calendarEvent");
+  });
+
+  it("keeps what the person has on a note of their own that says kind meeting, and the key at the meeting", () => {
+    const note = make({ title: "My talk", type: "note", properties: { kind: "meeting", meetingAt: "Room 1", who: "Mina" } });
+    db.updateRecord(note.id, { properties: { kind: "notes", who: "Mina" } }, "desktop_ui");
+    expect(db.getRecord(note.id)!.properties).toEqual({ kind: "notes", who: "Mina" });
+    // The meeting that Solum made keeps them as before.
+    const meeting = make({ title: "Planning", type: "event", provenance: "user_direct", properties: { kind: "meeting" } });
+    db.updateRecord(meeting.id, { properties: { who: "Mina" } }, "desktop_ui");
+    expect(db.getRecord(meeting.id)!.properties).toEqual({ who: "Mina", kind: "meeting" });
+  });
+
+  it("keeps what the person has on a task that repeats, and what Solum keeps for itself", () => {
+    const first = make({ title: "Rent", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY", at: "2030-01-05" }, properties: { url: "https://example.com", link: "https://example.com/pay", source: "letter", app: "bank", kind: "bill", agent: "me", calendar: "home", Amount: 900 } });
+    db.updateRecord(first.id, { status: "done" }, "desktop_ui");
+    const next = db.listRecords().find((record) => record.id !== first.id && record.repeat?.series === first.id)!;
+    expect(next.properties).toEqual({ url: "https://example.com", link: "https://example.com/pay", source: "letter", app: "bank", kind: "bill", agent: "me", calendar: "home", Amount: 900 });
   });
 
   it("leaves what Solum keeps in a record that repeats only in that one time", () => {

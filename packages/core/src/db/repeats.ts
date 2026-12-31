@@ -4,7 +4,7 @@ import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { linkRecords } from "./recordLinks.js";
-import { isOwnPropertyName } from "./ownProperties.js";
+import { ownPropertiesOf } from "./ownProperties.js";
 import { RecordTrash } from "./recordTrash.js";
 
 // A task that repeats is one record for each time. Only one of them is open: when it is done or skipped, the next one is made in the same
@@ -65,11 +65,11 @@ function makeNext(db: OneDb, record: OneDbRecord, repeat: TaskRepeat, now: Date,
   if (db.getRecord(id)) return id;
   const thrown = inTrash(db, id);
   if (thrown !== undefined) { new RecordTrash(db).restore(thrown, actor); return id; }
-  const { title, body, priority, tags, properties } = { ...record, ...repeat.keep };
+  const merged = { ...record, ...repeat.keep }, { title, body, priority, tags, properties } = merged, own = ownPropertiesOf(merged);
   db.createRecord({
     id, type: "task", status: "todo", provenance: record.provenance, title, body: unticked(body), priority, tags, dueAt: dueOfAt(next.at, zone),
-    // Whom a task runs with is chosen for the task itself; everything else that another program knows this one by stays with it.
-    properties: Object.fromEntries(Object.entries(properties).filter(([name]) => !isOwnPropertyName(name) || name === "taskExecutionTarget")),
+    // Whom a task runs with is chosen for the task itself; everything else that Solum keeps for itself on this record stays with it, and what the person has is theirs on the next one too.
+    properties: Object.fromEntries(Object.entries(properties).filter(([name]) => !(own as readonly string[]).includes(name) || name === "taskExecutionTarget")),
     repeat: { rule: next.rule, at: next.at, ...(repeat.fromDone && { fromDone: true }), series: repeat.series },
   });
   for (const whole of record.partOf ?? []) linkRecords(db.sqlite, id, whole);
