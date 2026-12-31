@@ -7,7 +7,7 @@ The first app for iPhone and Android ([#767](https://github.com/hyungchulc/solum
 One page:
 
 - **Connect.** Read the code of **Pair a device** with the camera, or paste it. The phone and the computer show the same number, and you say yes on the computer.
-- **Write a note.** `#tags` work as in the quick note of the computer. It is on the phone at once, and goes to the computer when that can be reached.
+- **Write a note.** `#tags` work as in the quick note of the computer. It is on the phone at once, and goes to the computer when that can be reached. What is half written stays there too when the app is closed.
 - **What waits,** and why. You can change a note as long as it was never sent.
 - **What is due** today or overdue, by the day of the computer, with the time at which it was looked up. The list of another day never stands under **Today**.
 - **Share into Solum** from other apps: a page or a text becomes a note with its title and address, after you have looked at it.
