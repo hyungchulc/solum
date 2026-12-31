@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
+import type { RepeatScope } from "../calendar/repeat.js";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
@@ -59,11 +60,11 @@ export class ChangeReceipts {
     return this.write(recordId, id, from, NAMES);
   }
 
-  /** Changes a record. Undefined when it is so already, and then nothing is written. */
-  edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource): string | undefined {
+  /** Changes a record. Undefined when it is so already, and then nothing is written. `scope` is the one of `OneDb.updateRecord`. */
+  edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope?: RepeatScope): string | undefined {
     return this.db.transaction(() => {
       const last = this.last(recordId)?.id ?? 0;
-      this.db.editRecord(recordId, patch, actor);
+      this.db.editRecord(recordId, patch, actor, scope);
       const row = this.last(recordId);
       return row && Number(row.id) > Number(last) ? this.write(recordId, randomUUID(), from, Object.keys(JSON.parse(row.before as string) as Row)) : undefined;
     });
