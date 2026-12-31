@@ -5825,7 +5825,7 @@ export const ko = {
   "Keep this computer awake while devices are let in": "기기 접속을 허용하는 동안 이 컴퓨터를 깨어 있게 하기",
   "Only while it is on power. With the lid closed, and when you choose Sleep, it still falls asleep.": "전원에 연결되어 있을 때만 그렇습니다. 덮개를 닫거나 잠자기를 선택하면 그대로 잠듭니다.",
   "Solum keeps this computer awake now, as long as it is on power.": "Solum이 지금 이 컴퓨터를 깨어 있게 하고 있습니다. 전원에 연결되어 있는 동안만 그렇습니다.",
-  "There is no Solum app for phones yet. This is the way in that it will use, and a program of your own can use it now.": "휴대폰용 Solum 앱은 아직 없습니다. 앱이 나오면 이 경로로 접속하며, 직접 만든 프로그램은 지금도 사용할 수 있습니다.",
+  "The Solum app for phones is in no store yet. Who builds it can use it now, and a program of your own can come in the same way.": "휴대폰용 Solum 앱은 아직 스토어에 없습니다. 직접 빌드하면 지금 쓸 수 있고, 직접 만든 프로그램도 같은 방법으로 연결할 수 있습니다.",
   "Solum then takes requests on another port of this computer. A device can do nothing there until you have said yes to it, and then only what you have allowed, such as to write a quick note or to check off a task. Nothing else of Solum is on that port.": "그러면 Solum이 이 컴퓨터의 다른 포트에서 요청을 받습니다. 기기는 사용자가 승인하기 전에는 아무것도 할 수 없고, 승인한 뒤에도 빠른 메모 쓰기나 할 일 완료 표시처럼 허용한 일만 할 수 있습니다. 그 포트에는 Solum의 다른 기능이 없습니다.",
   "Only programs on this computer reach the port until you lead an address there yourself.": "사용자가 직접 주소를 이 포트로 연결하기 전에는 이 컴퓨터의 프로그램만 접속할 수 있습니다.",
   "Lead a private https address to this port, one that only your own devices reach. With Tailscale, this command does it. Never use a public address or Tailscale Funnel for it.": "사용자의 기기만 접속할 수 있는 비공개 https 주소를 이 포트로 연결하십시오. Tailscale을 쓴다면 이 명령으로 할 수 있습니다. 공개 주소나 Tailscale Funnel은 절대 사용하지 마십시오.",

@@ -5825,7 +5825,7 @@ export const ja = {
   "Keep this computer awake while devices are let in": "デバイスの接続を許可している間、このコンピューターをスリープさせない",
   "Only while it is on power. With the lid closed, and when you choose Sleep, it still falls asleep.": "電源につないでいる間だけです。ふたを閉じたときや、スリープを選んだときは、そのままスリープします。",
   "Solum keeps this computer awake now, as long as it is on power.": "Solum は今、このコンピューターをスリープさせないようにしています。電源につないでいる間だけです。",
-  "There is no Solum app for phones yet. This is the way in that it will use, and a program of your own can use it now.": "スマートフォン用の Solum アプリはまだありません。アプリができたらここから接続します。自作のプログラムなら今でも使えます。",
+  "The Solum app for phones is in no store yet. Who builds it can use it now, and a program of your own can come in the same way.": "スマートフォン用の Solum アプリはまだストアにありません。自分でビルドすれば今すぐ使え、自作のプログラムも同じ方法で接続できます。",
   "Solum then takes requests on another port of this computer. A device can do nothing there until you have said yes to it, and then only what you have allowed, such as to write a quick note or to check off a task. Nothing else of Solum is on that port.": "すると Solum はこのコンピューターの別のポートで要求を受け付けます。デバイスは、承認するまで何もできません。承認したあとも、クイックノートを書く、タスクを完了にするなど、許可したことだけができます。そのポートに Solum のほかの機能はありません。",
   "Only programs on this computer reach the port until you lead an address there yourself.": "アドレスを自分でこのポートにつなぐまでは、このコンピューターのプログラムしか接続できません。",
   "Lead a private https address to this port, one that only your own devices reach. With Tailscale, this command does it. Never use a public address or Tailscale Funnel for it.": "自分のデバイスだけが接続できる非公開の https アドレスを、このポートにつないでください。Tailscale なら、このコマンドでできます。公開アドレスや Tailscale Funnel は絶対に使わないでください。",
