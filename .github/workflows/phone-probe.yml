@@ -37,7 +37,7 @@ jobs:
           echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7 | tail -1
           sed -i 's/^disk.dataPartition.size.*/disk.dataPartition.size=3G/' ~/.android/avd/phone.avd/config.ini; mkdir -p /tmp/home
           (nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics > /tmp/home/emulator.txt 2>&1 &)
-          sleep 15; tail -30 /tmp/home/emulator.txt; pgrep -af qemu; df -h /home | tail -1
+          sudo apt-get install -y -qq imagemagick > /dev/null 2>&1; sleep 5; tail -30 /tmp/home/emulator.txt; pgrep -af qemu; df -h /home | tail -1
           timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'
       - name: The computer
         run: |
