@@ -13,6 +13,7 @@ import { changesBetween, ForestUndo, snapshot } from "../memory/forestCopy.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
+import { likeHome, searchFor } from "../models/likeHome.testProgram.js";
 import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
@@ -37,6 +38,7 @@ async function open() {
   hub = new MemoryHub(workspace);
   await engine.init();
   await hub.init();
+  engine.askLikeHome = likeHome(db, hub);
 }
 
 beforeEach(async () => {
@@ -45,6 +47,7 @@ beforeEach(async () => {
   mkdirSync(bin);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   await open();
+  await searchFor(db, hub, "01-xltm/index.md", "enduring workspace principles");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -305,11 +308,11 @@ describe("a run", () => {
   });
 
   it("proposes nothing in a memory that was switched to meanwhile", async () => {
-    save([step("collect_notes"), step("retrieval_eval"), step("propose_highlights")]);
+    save([step("collect_notes"), step("retrieval_eval", { onFailure: "continue" }), step("propose_highlights")]);
     const search = hub.search.bind(hub);
     vi.spyOn(hub, "search").mockImplementation(async (...args) => { await hub.switchSystem("llm-wiki"); return search(...args); });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "error", summary: expect.stringContaining("nothing was proposed there") });
+    expect(ran).toMatchObject({ status: "error", summary: expect.stringMatching(/its search was not measured\.\n.*nothing was proposed there/) });
     expect([await hub.listProposals(), await hub.getAdapter("memory-forest").listProposals()]).toEqual([[], []]);
   });
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { AppleLocation, coarse, positionText, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { TurnLive } from "./homeLive.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -78,8 +79,11 @@ it("answers a message in the chat with the choice, once, and plans it in Manual 
   expect((await ask("Tidy my folder")).reply).toBe("Written by the plan.");
   expect(modes()).toEqual([`plan: ${LOCKED}`]);
 
+  // From the start of a program that may do more, the turn is not simply asked again when something is added to it.
+  const acts = vi.spyOn(TurnLive.prototype, "acts");
   await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
   const answer = await ask("Tidy my folder");
+  expect(acts).toHaveBeenCalledTimes(1);
   expect(answer.reply).toBe("Did it.");
   expect(said(answer)).toContain("Auto (approve for me)");
   expect(modes().slice(1)).toEqual([`plan: ${LOCKED}`, "answer: auto"]);
@@ -90,6 +94,8 @@ it("answers a message in the chat with the choice, once, and plans it in Manual 
   await call("PUT", "/api/cli-permissions/claude/preset", { preset: "manual" });
   expect((await ask("Tidy my folder")).reply).toBe("Written by the plan.");
   expect(modes().slice(3)).toEqual([`plan: ${LOCKED}`]);
+  expect(acts).toHaveBeenCalledTimes(1);
+  acts.mockRestore();
 });
 
 it("gives nothing of it to an answer that has waited for the yes to where the user is", async () => {

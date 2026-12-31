@@ -9,7 +9,8 @@ import type { OneDb } from "./oneDb.js";
  * it, and only that one is named by the message.
  */
 const NAMED = `SELECT json_extract(value, '$.id') AS id FROM conversation_turns, json_each(files)
-  UNION SELECT json_extract(value, '$.id') FROM chat_queue, json_each(files)`;
+  UNION SELECT json_extract(value, '$.id') FROM chat_queue, json_each(files)
+  UNION SELECT json_extract(value, '$.id') FROM home_next, json_each(files)`;
 const NAMED_BY_HOME = "SELECT value AS id FROM home_conversation, json_each(draft_files) UNION SELECT value FROM home_conversation, json_each(active_files)";
 /** A list of a hundred thousand files is smaller than this. */
 const LIST_BYTES = 32 * 1024 * 1024;

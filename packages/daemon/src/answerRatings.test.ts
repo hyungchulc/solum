@@ -70,7 +70,8 @@ it("takes a rated answer from the chat to a saved case, and its result into the 
   expect(run).toMatchObject({ status: "ok", metrics: { savedCases: 1, savedPassed: 0, savedNotRun: 0 } });
   expect((await call<{ cases: SavedEvalCase[] }>("GET", "/api/eval-cases")).cases).toMatchObject([{ id: saved.id, results: [{ outcome: "fail", model: "claude", answer: "The heron flies on Monday." }] }]);
   expect((await call<{ notices: { kind: string }[] }>("GET", "/api/notices")).notices).toMatchObject([{ kind: "case_failed", failed: 1, cases: 1 }]);
-  expect(new SentLog(ctx.db).list({ usedFor: "answer_eval" }).entries).toHaveLength(1);
+  // As on Home, where a model that has not kept to the form of a plan is asked for the answer alone.
+  expect(new SentLog(ctx.db).list({ usedFor: "answer_eval" }).entries).toHaveLength(2);
 
   expect((await call<{ case: SavedEvalCase }>("PATCH", `/api/eval-cases/${saved.id}`, { expectation: { kind: "expected-answer", text: "on Monday" } })).case).toMatchObject({ results: [], runWith: "claude" });
   await call("PATCH", "/api/eval-cases/gone", { question: "x" }, 404);

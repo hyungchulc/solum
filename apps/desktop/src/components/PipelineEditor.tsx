@@ -342,7 +342,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
         <dl className="pipeline-facts">
           <div><dt>{t('Goes in')}</dt>{info.reads.map(text => <dd key={text}>{t(text)}</dd>)}</div>
           <div><dt>{t('Comes out')}</dt>{info.writes.map(text => <dd key={text}>{t(text)}</dd>)}</div>
-          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(step.pass.modelId, models, t) : step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'local' ? 'Solum Local. Nothing is sent.' : 'No model')}</dd></div>
+          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(step.pass.modelId, models, t) : step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'own' ? 'What you picked for this eval' : 'No model')}</dd></div>
           <div><dt><label htmlFor={'failure-' + step.id}>{t('If it fails')}</label></dt><dd><select id={'failure-' + step.id} className="field" value={step.onFailure}
             onChange={event => void patch(step, { onFailure: event.target.value as PipelineStep['onFailure'] }, t('{step} was changed.', { step: name }))}>
             <option value="stop">{t('The run ends there')}</option><option value="continue">{t('The run goes on')}</option></select></dd></div>

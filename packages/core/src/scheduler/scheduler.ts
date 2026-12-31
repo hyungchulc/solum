@@ -15,6 +15,7 @@ import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { MAX_OWN_JOBS, newOwnId, nextTimes, OwnJobs, readOwnJob, stepOf, yesTo, type OwnJob, type OwnJobPreview } from "./ownJobs.js";
 import { runOwnJob } from "./ownRun.js";
+import type { AskLikeHome } from "../models/answerEvalCases.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
 import { isPausedForSpace } from "../db/diskSpace.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
@@ -229,7 +230,8 @@ export type PluginJobRunner = (plugin: string, job: string, signal: AbortSignal)
 const isOfPlugin = ({ type }: Pick<SchedulerJob, "type">) => type === "app_plugin";
 
 /** A step or a job ended because it was told to, and not by a failure. */
-const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
+/** Some work ends with what stopped it, and some with an error of its own. */
+const isStop = (error: unknown, signal: AbortSignal) => signal.aborted && error === signal.reason || error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
 const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
 
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
@@ -249,6 +251,8 @@ export class SchedulerEngine {
   /** What this program has seen of itself, oldest first. In memory only: a run that comes late takes its reason along. */
   private readonly holds: Hold[] = [];
   private pluginRunner?: PluginJobRunner;
+  /** How Home answers, for the saved cases. The daemon sets it. */
+  askLikeHome?: AskLikeHome;
 
   constructor(private readonly db: OneDb) {
     // A workspace from before a job had a zone of its own. Empty follows the shared scheduler setting, as every job did.
@@ -768,20 +772,20 @@ export class SchedulerEngine {
       return this.runSteps(job, hub, startedAt, begun, late, (call) => runOwnJob(call, own, when));
     }
     if (begun) return this.runSteps(job, hub, startedAt, begun, late);
-    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, a brief can ask a model, and a plugin can hang, so they are in it.
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, a plugin can hang, and a brief and an eval can ask models, so they are in it.
     const plugin = isOfPlugin(job);
-    if (job.type === "backup" || job.type === "brief" && getSettings(this.db).scheduler.briefModel || plugin) this.running.set(job.id, stop);
+    if (job.type === "backup" || job.type === "retrieval_eval" || job.type === "answer_eval" || job.type === "brief" && getSettings(this.db).scheduler.briefModel || plugin) this.running.set(job.id, stop);
     this.simpleRunIds.set(job.id, runId);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? { state: "ok", ...await runBrief(this.db, hub, { now: begins ?? new Date(startedAt), timeZone: this.zoneOf(job).timeZone }, slot, stop.signal) } : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
+      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? { state: "ok", ...await runBrief(this.db, hub, { now: begins ?? new Date(startedAt), timeZone: this.zoneOf(job).timeZone }, slot, stop.signal) } : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, askLikeHome: this.askLikeHome, signal: stop.signal });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
-      const reason: unknown = stop.signal.reason, byUser = reason === "user" || reason === "incognito" || reason === "plugin", stopped = isStop(error) || plugin && stop.signal.aborted;
+      const reason: unknown = stop.signal.reason, byUser = reason === "user" || reason === "incognito" || reason === "plugin", stopped = isStop(error, stop.signal) || plugin && stop.signal.aborted;
       status = byUser && stopped ? "stopped" : "error";
       result = { summary: stopped ? (reason === "incognito" ? "Solum went incognito in the middle of this run." : reason === "plugin" ? OFF_NOW : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
@@ -848,7 +852,7 @@ export class SchedulerEngine {
     if (step.needs && !call.work[step.needs]) return { state: "skipped", summary: "Skipped. It works with what an earlier step reads, and that step has read nothing in this run." satisfies RunText };
     if (step.memory) {
       call.hub.requireReachable();
-      if ((await call.hub.status()).readOnly) return { state: "skipped", summary: READ_ONLY };
+      if (!step.onlyReads && (await call.hub.status()).readOnly) return { state: "skipped", summary: READ_ONLY };
     }
     const result = await step.run(call);
     if (!result) return { state: "skipped", summary: step.unset };
@@ -866,7 +870,7 @@ export class SchedulerEngine {
       return await this.work(kind, { ...call, prompt, pass, signal });
     } catch (error) {
       const known = textOf(error);
-      if (signal.aborted && isStop(error)) return signal.reason === "user" || signal.reason === "incognito" ? { state: "stopped" } : { state: "interrupted" };
+      if (signal.aborted && isStop(error, signal)) return signal.reason === "user" || signal.reason === "incognito" ? { state: "stopped" } : { state: "interrupted" };
       return { state: "error", summary: error instanceof Error ? error.message : String(error), ...(known && { problem: known }) };
     } finally {
       unlock();
@@ -874,7 +878,7 @@ export class SchedulerEngine {
   }
 
   private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>, late?: RunLate, own?: StepCall["own"]): Promise<SchedulerRunRecord> {
-    const stop = new AbortController(), call = { db: this.db, hub, work: {}, ...(own && { own }) };
+    const stop = new AbortController(), call = { db: this.db, hub, work: {}, askLikeHome: this.askLikeHome, ...(own && { own }) };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
