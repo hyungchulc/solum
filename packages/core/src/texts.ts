@@ -445,6 +445,7 @@ export const ERROR_TEXTS = [
   "The message before it got no answer, so Solum did not send this one by itself.",
   "Solum was closed before this went out, so it does not send it by itself.",
   "Solum was incognito meanwhile, so it does not send this by itself.",
+  "The device that sent this may not ask any more, so Solum does not send it by itself.",
   "Your privacy settings have changed since you sent this, so Solum does not send it by itself.",
   "{count} messages wait already. Let some of them go out first, or take one back.",
   "Another window changed this message. Look at it again.",

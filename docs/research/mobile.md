@@ -179,7 +179,7 @@ If 3 or 4 fails on iOS, the same week in Swift. If only Android fails, start wit
 2. **Push through Expo's service** with encrypted content, or only notifications of the phone itself for now? The alternative is a small sender of Solum's, which is a server after all.
 3. **Is Tailscale enough as the only way in at the start?** It takes the place of another VPN. The home network without it would be the next step.
 4. **Accounts** at Apple and Google, needed for push and the stores. In whose name?
-5. **May a paired phone chat with the models of the computer**, or does that need a yes of its own? Proposed: of its own, because it can start work and cost money.
+5. **May a paired phone chat with the models of the computer**, or does that need a yes of its own? Proposed: of its own, because it can start work and cost money. **Decided on 2026-12-31: yes, with a right of its own.** See [devices.md](../devices.md#the-chat).
 
 ## Not looked at
 
