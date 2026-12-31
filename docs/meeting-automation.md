@@ -38,7 +38,10 @@ change it, with its header. Agents, devices, plugins and jobs cannot.
 
 ### One call
 
-1. solumd asks the helper only for apps that are not excluded. Nothing is asked while Solum is incognito.
+1. solumd asks the helper only for apps that are not excluded. Nothing is asked while Solum is incognito. An app is excluded by the name
+   that Solum has for it, by the identifier of its program, or by the name that macOS shows, such as `zoom.us` or `카카오톡`, as for the
+   screen. Only the helper knows the last one and gives it with its answer, so such an app is asked for until its name is known. Then its use of the
+   microphone is dropped before anything is made of it. An app for which macOS has no name is left out too.
 2. The window offers **Record it** or **Not now**. What was decided holds until this call is over, also over a locked screen. Whoever
    records already is not asked, and not asked again when they end it. If notifications are allowed and Solum is not in front, one is
    shown. It does not say what it is about.
@@ -48,6 +51,12 @@ change it, with its header. Agents, devices, plugins and jobs cannot.
 4. When the call is over, a recording that began by itself ends. For any other one Solum only offers the end.
 5. A recording that began by itself also ends when the screen is locked or dark, the app is excluded, a yes is taken back, or solumd
    starts again. It does not begin again in the same call. Incognito and another workspace end every recording, as before.
+6. After a **Not now**, or a recording that ended before its call did, the next use of the microphone by the same app is only offered, until
+   the user has said yes to one or the app has not used it for an hour. So an app that lets the microphone go while one is muted does not
+   make Solum begin again by itself.
+7. What was decided is kept only in the memory of solumd. After a start, and whenever nobody has looked for ten seconds, such as after
+   sleep or incognito, a call that already goes on is only offered, also when the user had said no to it before. If the app was muted at
+   that moment and had let the microphone go, Solum cannot tell the rest of that call from a new one.
 
 A crash or a missing answer never begins a recording. What was recorded until then is kept, as for every recording.
 
@@ -58,12 +67,14 @@ could read: for a Core Audio tap, a denied permission is only silence. ScreenCap
 Recording", whose state can be asked, and which Solum may have already for the screen. No output for pictures is added.
 
 - It is heard only while a recording is made and only from the call app that uses the microphone. If there is none, solumd looks again every
-  three seconds. It never takes the sound of the whole computer instead. In a browser it is the sound of all tabs.
+  three seconds. It never takes the sound of the whole computer instead. In a browser it is the sound of all tabs. After a yes to a call it
+  is only the app of that call, also when another one has the microphone too.
 - The microphone says how long the recording is. solumd adds the sound of the program at the moment at which it was heard, before the piece
-  is stored, so there is one file and pauses are pauses in both. Nothing is stored apart from it.
+  is stored, so there is one file and pauses are pauses in both, to about a tenth of a second. For that the window says when the last sample
+  of a piece was heard, and no piece goes over a pause. Nothing is stored apart from it.
 - The bar says what is in the recording: **only the microphone**, **nothing heard from Zoom yet**, or **with the sound of Zoom**. The last
   one needs something else than silence.
-- It ends with the recording, a locked screen, sleep, incognito, an exclusion, the switch or the permission. The microphone goes on alone,
+- It ends with the recording, when the window has not been heard of for a minute, with a locked screen, sleep, incognito, an exclusion, the switch or the permission. The microphone goes on alone,
   the bar says so, and it does not come back in the same recording.
 - With loudspeakers the others are in the microphone too, a few hundredths of a second later. Headphones avoid that.
 

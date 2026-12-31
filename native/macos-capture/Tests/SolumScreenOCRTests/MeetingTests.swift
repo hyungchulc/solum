@@ -10,6 +10,13 @@ final class MeetingTests: XCTestCase {
         XCTAssertFalse(MicrophoneUse.belongs("us.zoom.xos", to: []))
     }
     func testNamesNothingThatWasNotAskedFor() { XCTAssertEqual(MicrophoneUse.programs(of: []) ?? [], []) }
+    @MainActor
+    func testGivesTheNamesThatMacOSShowsOnlyForWhatWasAskedFor() {
+        XCTAssertEqual(MicrophoneUse.names(of: []), [:])
+        let names = MicrophoneUse.names(of: ["com.apple.finder", "dev.solum.not-there"])
+        XCTAssertEqual(Array(names.keys), ["com.apple.finder"])
+        XCTAssertTrue(names["com.apple.finder"]?.hasPrefix("Finder") == true)
+    }
     func testSamplesAreWholeLittleEndianAndStayInTheirRange() {
         let values: [Float] = [0, 1, -1, 2, -2, 0.5, .nan, .infinity]
         XCTAssertEqual(values.map { CallSound.whole($0) }, [0, 32_767, -32_767, 32_767, -32_767, 16_384, 0, 0])

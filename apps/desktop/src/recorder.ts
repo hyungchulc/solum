@@ -131,6 +131,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     /** Closes the microphone and lets go of every request at once, also of those that never answer. */
     stop: AbortController
     pieces: Uint8Array<ArrayBuffer>[]; sent: number; made: number
+    /** When the last sample of `made` was heard, and the same for every rest that solumd has not come past yet. No piece goes over one. */
+    at: number; rests: { made: number; at: number }[]
     record?: OneDbRecord
     /** solumd was asked to end it, and the answer was lost. */
     asked?: boolean
@@ -152,7 +154,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   const set = (next: Partial<RecorderState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
   const msOf = (bytes: number) => Math.floor(bytes / BYTES_PER_SECOND * 1000)
 
-  const rest = (mine: Run) => { if (mine.since !== undefined) { mine.ran += Date.now() - mine.since; mine.since = undefined } }
+  const rest = (mine: Run) => { if (mine.since !== undefined) { mine.ran += Date.now() - mine.since; mine.since = undefined; mine.rests.push({ made: mine.made, at: mine.at }) } }
   const gapOf = (mine: Run) => {
     const gapMs = mine.ran + (mine.since === undefined ? 0 : Date.now() - mine.since) - msOf(mine.made)
     return { gapMs: gapMs > GAP_MS ? gapMs : undefined }
@@ -191,8 +193,12 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     try {
       const waiting = mine.made - mine.sent
       if (waiting || Date.now() - toldAt > HERE_EVERY_MS) {
-        const piece = take(mine.pieces, PIECE_BYTES)
-        const mixed = mine.others ? [{ others: true as const, behind: mine.made - mine.sent - piece.length }] as const : []
+        while (mine.rests[0] && mine.rests[0].made < mine.sent) mine.rests.shift()
+        const resumed = mine.rests[0]?.made === mine.sent, until = mine.rests.find(({ made }) => made > mine.sent) ?? mine
+        const piece = take(mine.pieces, Math.min(PIECE_BYTES, until.made - mine.sent))
+        // From when it was heard and not from what waits here, because after a rest nothing comes any more, and an answer can take its time.
+        const behind = until.made - mine.sent - piece.length + Math.max(0, Date.now() - until.at) * BYTES_PER_SECOND / 1000
+        const mixed = mine.others ? [{ others: true as const, behind, ...(resumed && { resumed }) }] as const : []
         const { bytes, freeBytes, others } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal, ...mixed))
         if (run !== mine) return
         toldAt = Date.now(); tries = 0
@@ -259,7 +265,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       if (state.step !== 'off') return
       const stop = new AbortController()
       const mine: Run = {
-        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, ran: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
+        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, at: 0, rests: [], ran: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
         // Not with the next request, because the microphone would stay open until that has an answer.
         unwatch: watchWorkspace(key => { if (run === mine && key !== workspace) finish(null, new RecorderProblem(GONE)) }),
       }
@@ -279,7 +285,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
             const room = Math.min(MOST_BYTES - mine.made, waitingBytes - (mine.made - mine.sent))
             const bytes = new Uint8Array(convert(samples).slice().buffer).subarray(0, room)
             mine.pieces.push(bytes)
-            mine.made += bytes.length
+            mine.made += bytes.length; mine.at = now
             set({ ms: msOf(mine.made), quiet: now - heardAt > QUIET_MS, ...gapOf(mine) })
             if (mine.made >= MOST_BYTES) end(new RecorderProblem('A recording can be 4 hours long. What was recorded until then is kept.'))
             else if (bytes.length === room) end(new RecorderProblem('solumd could not be reached for too long. What was recorded until then is kept.'))

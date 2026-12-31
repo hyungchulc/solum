@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
+import { CallSound } from '../../../packages/daemon/src/callSound'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
 import type { MicrophoneEnd } from './microphone'
 import { createConverter, createRecorder, openMicrophone, problemOn, RATE, RecorderProblem } from './recorder'
@@ -339,11 +340,52 @@ describe('a call', () => {
     api.addRecording.mockResolvedValueOnce({ bytes: 2 * 1024 * 1024, others: { state: 'on', app: 'Zoom', heard: true } } as never)
     seconds(100); await pass(2000); await pass(10)
     const [first, second] = api.addRecording.mock.calls as unknown as unknown[][]
-    // The rest was heard after the first piece, so that one is so much older.
-    expect([first![4], second![4]]).toEqual([{ others: true, behind: 100 * 32_000 - 2 * 1024 * 1024 }, { others: true, behind: 0 }])
+    // The rest was heard after the first piece, so that one is so much older. The last sample came two seconds before the first request.
+    expect([first![4], second![4]]).toEqual([{ others: true, behind: 102 * 32_000 - 2 * 1024 * 1024 }, { others: true, behind: 2001 * 32 }])
     recorder.stop(); await pass(0)
     api.addRecording.mockClear(); const alone = await begin(); seconds(1); await pass(2000)
     expect([alone.recorder.get().others, (api.addRecording.mock.calls[0] as unknown[]).length]).toEqual([undefined, 4])
     alone.recorder.stop(); await pass(0)
+  })
+  it('has nothing of the others from inside a pause and all of them from before it, with the real sound of solumd', async () => {
+    const others = new CallSound(() => Date.now())
+    const plain = api.addRecording.getMockImplementation()!
+    let began = 0, tenth = 0, lost = false
+    api.addRecording.mockImplementation((async (_lease: string, offset: number, content: string, _signal: AbortSignal, mixed: { behind: number; resumed?: boolean }) => {
+      if (away) throw new TypeError('Failed to fetch')
+      const bytes = Uint8Array.from(atob(content), char => char.charCodeAt(0)), fresh = bytes.subarray(kept.length - offset)
+      if (fresh.length) others.mix(fresh, Date.now() - mixed.behind / 32, mixed.resumed).forEach(byte => kept.push(byte))
+      others.kept()
+      if (lost) { lost = false; throw new TypeError('Failed to fetch') }
+      return { bytes: kept.length }
+    }) as never)
+    /** Every tenth of a second both come: silence from the microphone, and from the others a sound that says which tenth it is. */
+    const go = async (until: number) => {
+      while (tenth < until) {
+        await vi.advanceTimersByTimeAsync(began + ++tenth * 100 - Date.now())
+        others.add((tenth - 1) * 1600, new Uint8Array(new Int16Array(1600).fill(tenth).buffer)); speak(new Float32Array(1600))
+      }
+    }
+    const heard = () => { const samples = new Int16Array(new Uint8Array(kept).buffer); return Array.from({ length: samples.length / 1600 }, (_, i) => samples[i * 1600 + 800]) }
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    const make = async () => {
+      api.startRecording.mockResolvedValueOnce({ record, lease: '', others: true } as never)
+      kept = []; const { recorder } = await begin(); began = Date.now() - tenth * 100
+      return { recorder, from: tenth }
+    }
+    try {
+      // A long pause, one that is over before anything is sent, one that is hardly one, and two in the same two seconds.
+      for (const pauses of [[[30, 50]], [[22, 28]], [[23, 25]], [[21, 24], [27, 33]]]) {
+        const { recorder, from } = await make(), wanted: number[] = []; let at = 0
+        for (const [pause, resume] of pauses) { await go(from + pause!); recorder.pause(); wanted.push(...range(from + at + 1, from + pause!)); await go(from + resume!); recorder.resume(); at = resume! }
+        await go(from + 70); recorder.stop(); wanted.push(...range(from + at + 1, from + 70)); await pass(10)
+        expect([recorder.get().step, heard()]).toEqual(['off', wanted])
+      }
+      // The same while solumd is away over the whole pause, when an answer is lost, and when it is ended while solumd is away.
+      const { recorder, from } = await make()
+      await go(from + 25); away = true; await go(from + 30); recorder.pause(); await go(from + 60); recorder.resume(); await go(from + 65); away = false; lost = true
+      await go(from + 150); away = true; await go(from + 155); recorder.stop(); await go(from + 170); away = false; await pass(20_000)
+      expect([recorder.get().step, heard()]).toEqual(['off', [...range(from + 1, from + 30), ...range(from + 61, from + 155)]])
+    } finally { api.addRecording.mockImplementation(plain) }
   })
 })
