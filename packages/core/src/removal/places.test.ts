@@ -250,6 +250,9 @@ describe("the places of Solum", () => {
     computer = { ...computer, program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
     expect(await of("app_before")).toMatchObject([{ path: join(apps, ".Solum-before"), owner: "solum", items: [{ path: join(apps, ".Solum-before"), folder: true }] }]);
     expect((await of("workspace"))[0]!.parts!.find(({ kind }) => kind === "upkeep")!.names).toContain("updates");
+    // With the separators of Windows too, where these tests run as well.
+    computer = { ...computer, program: `${apps}\\Solum.app\\Contents\\Resources\\daemon\\daemon\\dist\\server.js` };
+    expect((await of("app_before")).map(({ path }) => path)).toEqual([join(apps, ".Solum-before")]);
     // Neither beside a program that is in no app, nor on another system.
     computer = { ...computer, program: join(apps, "solum/daemon/dist/server.js") };
     expect(await of("app_before")).toEqual([]);

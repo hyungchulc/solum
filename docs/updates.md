@@ -70,7 +70,7 @@ by itself, and a look after a press is not written down.
 | The backup | Made in the folder for backups before the app is replaced. Without such a folder the app asks, and goes on without a backup only after a press on exactly that. By itself it never does |
 | The new app | Unpacked beside the running one. It has to be `Solum.app` with the identifier and the version of the feed, for this version of macOS, whole, and signed by the same Apple team as the app that runs. A copy that nobody has signed installs nothing |
 | The end of `solumd` | The app asks once more what is running, and then quits in its usual way, so `solumd` ends as with every quit. If it cannot be ended, nothing is replaced |
-| The exchange | One step of the file system changes the places of the two apps. The old one stays beside the new one as `.Solum-before` |
+| The exchange | The unpacked app is checked once more, because waiting for a meeting can take hours: identifier, version, macOS and signature. If anything is wrong, nothing is replaced. Then one step of the file system changes the places of the two apps. The old one stays beside the new one as `.Solum-before` |
 | After it | macOS opens the app again. Once `solumd` has answered, the version counts as healthy. What is new is shown until it is closed |
 
 By itself (both switches on), Solum gets a new version when the window sees it, and installs it when the window is not in front, nobody has used
@@ -126,6 +126,6 @@ such a workspace and such a backup too, and changes nothing in it.
 ## Where the code is
 
 `packages/core/src/updates/` has the rules, the address and the download. `packages/daemon/src/updates.ts` decides when, and keeps
-`updates/state.json`. `apps/desktop/src-tauri/src/app_update.rs` puts the app in place, with its decisions tested on every Unix, and
+`updates/state.json`. Only the `solumd` that has the lock of the workspace reads and changes that folder. A `solum-mcp` that an agent starts does not. `apps/desktop/src-tauri/src/app_update.rs` puts the app in place, with its decisions tested on every Unix, and
 `app_update.m` asks macOS about signatures. `apps/desktop/src/appUpdate.ts` is the order between the two, and `components/Updates.tsx` what
 one sees. What is left on the disk is in [Removing Solum](removing-solum.md).

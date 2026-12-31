@@ -143,6 +143,7 @@ const MENU: [Group; 6] = [
                     "Buscar atualizações",
                     "Rechercher des mises à jour",
                     "Nach Updates suchen",
+                    "Sök efter uppdateringar",
                 ],
             ),
             Entry::Line,

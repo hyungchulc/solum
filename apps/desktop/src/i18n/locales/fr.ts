@@ -4954,4 +4954,5 @@ export const fr: LoadedTexts = {
   "This update is not there any more. Check for updates again.": "Cette mise à jour n’est plus là. Relancez la recherche.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "Cet espace de travail a été utilisé en dernier avec une version plus récente de Solum. Réinstallez cette version pour l’ouvrir.",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum n’a pas répondu à temps. L’action a peut-être quand même eu lieu : vérifiez avant de réessayer.",
+  "Open the page": "Ouvrir la page",
 }

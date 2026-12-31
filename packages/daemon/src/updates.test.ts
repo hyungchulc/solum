@@ -1,12 +1,16 @@
+import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { beginIncognito, compareVersions, endIncognito, listBackups, Recordings, sha256Hex, updateSettings, type UpdateRelease, type UpdateFetch } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { VERSION } from "./version.js";
 
@@ -33,6 +37,7 @@ const fetcher: UpdateFetch = (url, init) => {
 
 async function open(source = { address: PLACE, publicKey }, platform = "darwin-arm64") {
   ctx = await createSolumContext({ workspaceDir: workspace, port: 0, updates: { source, fetcher, version, platform } });
+  ctx.updates.own();
   server = createSolumServer(ctx);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 }
@@ -92,6 +97,7 @@ describe("a build without a place for updates", () => {
   it("is what this one is, as long as the owner has given no address and no key", async () => {
     await shut();
     ctx = await createSolumContext({ workspaceDir: workspace, port: 0 });
+    ctx.updates.own();
     server = createSolumServer(ctx);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const { UPDATE_SOURCE } = await import("@solum/core");
@@ -131,6 +137,7 @@ describe("a look for a newer version", () => {
     await shut();
     for (const [kind, page] of [["rpm", "https://elsewhere.example/1.5.0"], ["deb", undefined]] as const) {
       ctx = await createSolumContext({ workspaceDir: workspace, port: 0, updates: { source: { address: PLACE, publicKey }, fetcher, version, platform: "linux-x64", package: kind } });
+      ctx.updates.own();
       server = createSolumServer(ctx);
       await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
       const { found } = (await call("POST", "/check")).body;
@@ -223,6 +230,30 @@ describe("the download", () => {
     expect(await files()).toEqual(["state.json"]);
   });
 
+  it("is not touched by another program with the same workspace, such as the \"solum-mcp\" of an agent", async () => {
+    hold = [];
+    await call("POST", "/check");
+    await call("POST", "/download", { version: "1.5.0" });
+    await vi.waitFor(async () => expect(await view()).toMatchObject({ phase: "downloading", doneBytes: 1000 }));
+    const before = await readFile(path.join(workspace, "updates/state.json"), "utf8");
+    const other = await createSolumContext({ workspaceDir: workspace, port: 0, updates: { source: { address: PLACE, publicKey }, fetcher, version, platform: "darwin-arm64" } });
+    try {
+      expect((await files()).sort()).toEqual(["Solum-1.5.0.zip.partial", "state.json"]);
+      // Nothing in it leads there, and nothing in it may.
+      expect(() => other.updates.seen()).toThrow();
+      await expect(other.updates.check()).rejects.toThrow();
+      await expect(other.updates.download("1.5.0")).rejects.toThrow();
+      expect(await readFile(path.join(workspace, "updates/state.json"), "utf8")).toBe(before);
+    } finally {
+      await other.updates.close();
+      other.db.close();
+    }
+    for (const answer of hold) answer.end(bytes.subarray(1000));
+    await until("ready");
+    expect((await view()).problem).toBeUndefined();
+    expect(await readFile(path.join(workspace, "updates/Solum-1.5.0.zip"))).toEqual(bytes);
+  });
+
   it("tells what went wrong, and can be tried again", async () => {
     feeds["stable.json"] = feed({ files: [{ ...release().files[0]!, sha256: "0".repeat(64) }] });
     await call("POST", "/check");
@@ -237,6 +268,7 @@ describe("the download", () => {
   it("does not begin when there is no room for it", async () => {
     await shut();
     ctx = await createSolumContext({ workspaceDir: workspace, port: 0, readRoom: async () => ({ free: 1000, total: 1e12 }), updates: { source: { address: PLACE, publicKey }, fetcher, version, platform: "darwin-arm64" } });
+    ctx.updates.own();
     server = createSolumServer(ctx);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     await call("POST", "/check");
@@ -329,6 +361,18 @@ describe("an install", () => {
     expect((await call("POST", "/check")).body.found).toMatchObject({ version: "1.5.0", wentBack: true });
   });
 
+  it("tells what is new also when an agent has started its \"solum-mcp\" before solumd", async () => {
+    await call("POST", "/go", wish);
+    version = "1.5.0";
+    await shut();
+    const other = await createSolumContext({ workspaceDir: workspace, port: 0, updates: { source: { address: PLACE, publicKey }, fetcher, version, platform: "darwin-arm64" } });
+    await other.updates.close();
+    other.db.close();
+    expect((await files()).sort()).toEqual(["Solum-1.5.0.zip", "state.json"]);
+    await open();
+    expect((await view()).news).toMatchObject({ version: "1.5.0", from: "1.4.0" });
+  });
+
   it("starts with a state that somebody has damaged", async () => {
     for (const text of ["{", "[]", "null", '{"ran":"x","ready":{"channel":"stable","feed":"{}"},"offered":{"stable":5},"news":{"version":"1.4.0"}}']) {
       await writeFile(path.join(workspace, "updates/state.json"), text);
@@ -338,3 +382,36 @@ describe("an install", () => {
     expect(compareVersions(version, "1.5.0")).toBeLessThan(0);
   });
 });
+
+it("the solumd that runs takes care of updates, and the \"solum-mcp\" beside it does not", async () => {
+  const folder = path.join(home, "real"), state = path.join(folder, "updates/state.json"), tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+  await mkdir(path.dirname(state), { recursive: true });
+  await writeFile(state, JSON.stringify({ ran: VERSION, news: { version: VERSION, from: "0.0.1", notes: "Faster search.", publishedAt: "2026-12-31T00:00:00Z" } }));
+  const free = http.createServer();
+  await new Promise<void>((done) => free.listen(0, "127.0.0.1", done));
+  const { port } = free.address() as AddressInfo;
+  await new Promise((done) => free.close(done));
+  const start = (file: string) => spawn(process.execPath, ["--no-warnings", "--import", tsx, path.join(import.meta.dirname, file)], {
+    cwd: home, stdio: ["pipe", "pipe", "inherit"], env: { ...surroundings, HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, SOLUM_WORKSPACE_DIR: folder, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", TSX_DISABLE_CACHE: "1" },
+  });
+  const solumd = start("server.ts");
+  try {
+    const seen = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/updates`)).json()) as { news?: { version: string } }).news;
+    await vi.waitFor(async () => expect((await seen())?.version).toBe(VERSION), { timeout: 20_000, interval: 100 });
+    const before = await readFile(state, "utf8"), agent = start("mcpStdio.ts");
+    try {
+      const answer = new Promise((done) => agent.stdout.once("data", (part) => done(String(part))));
+      agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } })}\n`);
+      expect(await answer).toContain("solum");
+    } finally {
+      const ended = new Promise((done) => agent.once("exit", done));
+      agent.stdin.end();
+      await ended;
+    }
+    expect(await readFile(state, "utf8")).toBe(before);
+  } finally {
+    const ended = new Promise((done) => solumd.once("exit", done));
+    solumd.kill();
+    await ended;
+  }
+}, 40_000);

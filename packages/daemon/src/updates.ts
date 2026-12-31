@@ -56,7 +56,9 @@ const newsOf = ({ version, notes, notesIn, publishedAt }: UpdateRelease): Update
 export class AppUpdates {
   private readonly folder: string;
   private readonly place?: URL;
-  private stored: Stored;
+  private stored: Stored = {};
+  /** Only then it reads and changes what is in the folder. */
+  private owns = false;
   private found?: Found;
   private problem?: UpdateView["problem"];
   private checking?: Promise<void>;
@@ -68,6 +70,14 @@ export class AppUpdates {
   constructor(private readonly parts: Parts) {
     this.folder = path.join(parts.workspaceDir, UPDATES_FOLDER);
     this.place = placeOfUpdates(parts.source ?? UPDATE_SOURCE);
+  }
+
+  /**
+   * For the solumd that has the lock of the workspace, before it answers anything. Every agent starts a `solum-mcp` with a context of the
+   * same workspace beside it. One of those must take away no file that is just coming, nor what the next start has to know.
+   */
+  own(): void {
+    this.owns = true;
     this.stored = this.recall();
   }
 
@@ -188,6 +198,7 @@ export class AppUpdates {
   }
 
   seen(): UpdateView {
+    this.requireOwner();
     this.keep({ news: undefined }, true);
     return this.view();
   }
@@ -217,7 +228,9 @@ export class AppUpdates {
     const state = this.parts.state();
     return installBlockers({ ...state, recording: state.recording || microphone, incognito: this.parts.incognito() });
   }
+  private requireOwner() { if (!this.owns) throw new Error("Only the solumd that has the workspace takes care of updates."); }
   private requirePlace(): URL {
+    this.requireOwner();
     if (!this.place) throw told(UpdateCheckError, "This build of Solum has no updates yet, because no place for them is set in it.");
     return this.place;
   }

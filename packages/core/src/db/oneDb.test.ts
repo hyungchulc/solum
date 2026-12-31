@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type { DashboardWidgetSpec } from "../types.js";
@@ -67,6 +68,28 @@ describe("the form of the database", () => {
     file.exec(`PRAGMA user_version = ${DATA_FORMAT}`);
     file.close();
     db = new OneDb({ workspaceDir: dir });
+  });
+
+  it("is waited for while another program has the database locked, as one does that opens or closes it", async () => {
+    db.close();
+    // A thread of its own, because an opening holds up the one that it is in.
+    const other = new Worker(`
+      const { DatabaseSync } = require("node:sqlite"), { parentPort, workerData } = require("node:worker_threads");
+      const db = new DatabaseSync(workerData);
+      db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; CREATE TABLE held (id INTEGER)");
+      parentPort.postMessage("held");
+      setTimeout(() => { db.exec("ROLLBACK"); db.close(); }, 400);
+    `, { eval: true, workerData: join(dir, "solum.db") });
+    const ended = new Promise((done) => other.once("exit", done));
+    try {
+      await new Promise((done, failed) => { other.once("message", done); other.once("error", failed); });
+      // The first question is about its form, and it has to wait too.
+      db = new OneDb({ workspaceDir: dir });
+      expect(db.sqlite.prepare("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 });
+      expect(inFile()).toBe(DATA_FORMAT);
+    } finally {
+      await ended;
+    }
   });
 });
 

@@ -146,6 +146,7 @@ try {
   }
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
   if (ctx) ctx.holdsWorkspace = true;
+  if (ctx && !ctx.recoveryOnly) ctx.updates.own();
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);

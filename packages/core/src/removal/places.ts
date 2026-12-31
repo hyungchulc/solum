@@ -93,7 +93,7 @@ const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
  */
 const BESIDE_APP = [".Solum-before", ".Solum-new"];
 const besideApp = (program: string | undefined) => {
-  const app = program && /^(.*)\/[^/]+\.app\/Contents\/Resources\//.exec(program)?.[1];
+  const app = program && /^(.*)[\\/][^\\/]+\.app[\\/]Contents[\\/]Resources[\\/]/.exec(program)?.[1];
   return app === undefined || app === "" ? [] : BESIDE_APP.map((name) => join(app, name));
 };
 /** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */

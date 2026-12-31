@@ -960,7 +960,6 @@ async function backups({ ctx }: RouteCall) {
 
 /** What an update of the app has to know of everything else here. */
 function appUpdates(folder: string, ctx: () => SolumContext, seam?: { source: UpdateSource; fetcher: UpdateFetch; version?: string; platform?: string; package?: LinuxPackage }): AppUpdates {
-  // The class reads its folder at once, and this context is not there yet then. Nothing below is asked before a start or a press.
   const incognito = () => isIncognito(ctx().db);
   return new AppUpdates({
     workspaceDir: folder, version: VERSION,

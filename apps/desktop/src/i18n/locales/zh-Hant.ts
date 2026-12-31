@@ -4954,4 +4954,5 @@ export const zhHant: LoadedTexts = {
   "This update is not there any more. Check for updates again.": "此更新已不存在。請重新檢查更新。",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "此工作區上次是用更新版本的 Solum 開啟的。請重新安裝那個版本後再開啟。",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum 沒有及時回應。操作可能仍已完成，請先查看，再重試。",
+  "Open the page": "打開頁面",
 }

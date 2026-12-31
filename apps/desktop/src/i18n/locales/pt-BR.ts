@@ -4954,4 +4954,5 @@ export const ptBR: LoadedTexts = {
   "This update is not there any more. Check for updates again.": "Esta atualização não está mais lá. Busque atualizações de novo.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "Este espaço de trabalho foi usado pela última vez com uma versão mais nova do Solum. Instale essa versão de novo para abri-lo.",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "O Solum não respondeu a tempo. Talvez isso tenha sido feito mesmo assim, então confira antes de tentar de novo.",
+  "Open the page": "Abrir a página",
 }

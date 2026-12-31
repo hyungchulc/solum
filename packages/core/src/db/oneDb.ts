@@ -747,12 +747,12 @@ export class OneDb {
     }else this.createdDatabase=true;
     if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
-    try { requireKnownFormat(this.sqlite); } catch (error) { this.sqlite.close(); throw error; }
+    // The timeout comes before the first read, because also that needs a lock that another program may hold while it opens or closes this.
+    try { this.sqlite.exec("PRAGMA busy_timeout = 5000"); requireKnownFormat(this.sqlite); } catch (error) { this.sqlite.close(); throw error; }
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.exec(
-      // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
-      "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+      "PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     // A database that could not be brought up to date is let go, so that it can be looked at, moved or replaced.
     try {

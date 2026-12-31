@@ -1371,6 +1371,7 @@ mod tests {
         assert_eq!(TrayLabels::fallback("ko").updates, "업데이트 확인");
         assert_eq!(TrayLabels::fallback("de").pause, "Aufnahme pausieren");
         assert_eq!(TrayLabels::fallback("sv").timeline, "Öppna Tidslinje");
+        assert_eq!(TrayLabels::fallback("sv").updates, "Sök efter uppdateringar");
         assert_eq!(TrayLabels::fallback("it").timeline, "Open Timeline");
         assert_eq!(TrayLabels::fallback("en").pause, "Pause capture");
     }

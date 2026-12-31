@@ -205,11 +205,18 @@ fn unpacked(
         .flatten()
         .map(|entry| entry.file_name());
     let app = new.join(INSIDE);
-    if names.next().is_none_or(|name| name != INSIDE) || names.next().is_some() || !is_folder(&app)
-    {
+    if names.next().is_none_or(|name| name != INSIDE) || names.next().is_some() {
         return Err("not-the-app");
     }
-    let info = info_of(&app).ok_or("not-the-app")?;
+    right(&app, version, system)?;
+    Ok(app)
+}
+/// Whether this is the app that was announced, for this system and whole.
+fn right(app: &Path, version: &str, system: &System) -> Result<(), Refusal> {
+    if !is_folder(app) {
+        return Err("not-the-app");
+    }
+    let info = info_of(app).ok_or("not-the-app")?;
     if plist_text(&info, "CFBundleIdentifier").as_deref() != Some(APP_ID)
         || plist_text(&info, "CFBundleShortVersionString").as_deref() != Some(version)
     {
@@ -221,10 +228,10 @@ fn unpacked(
     ) {
         return Err("newer-system");
     }
-    if !(system.same_maker)(&app) {
+    if !(system.same_maker)(app) {
         return Err("signature");
     }
-    Ok(app)
+    Ok(())
 }
 /// solumd has checked this too. Between the two, another program of this user could have changed the file.
 fn holds(archive: &Path, sha256: &str, size: u64) -> bool {
@@ -292,8 +299,15 @@ fn exchange(one: &Path, other: &Path) -> io::Result<()> {
     }
 }
 
-/// The new version gets the place of the app, and the one from before is kept. An app that was kept until now goes.
-pub fn put_in_place(work: &Path, bundle: &Path, staged: &Path, journal: &Journal) -> bool {
+/// The new version gets the place of the app, and the one from before is kept. An app that was kept until now goes. The new one is
+/// checked once more, because it may have waited beside the app for hours, until a meeting was over.
+pub fn put_in_place(
+    work: &Path,
+    bundle: &Path,
+    staged: &Path,
+    journal: &Journal,
+    system: &System,
+) -> bool {
     let Some(parent) = bundle.parent() else {
         return false;
     };
@@ -306,6 +320,7 @@ pub fn put_in_place(work: &Path, bundle: &Path, staged: &Path, journal: &Journal
         },
     )
     .is_ok()
+        && right(staged, &journal.to, system).is_ok()
         && remove(&before).is_ok()
         && fs::rename(staged, &before).is_ok()
         && exchange(bundle, &before).is_ok();
@@ -573,8 +588,15 @@ mod native {
                 journal,
                 quiet,
             } => {
-                if ended {
-                    put_in_place(&work, &bundle, &staged, &journal);
+                // Asked again, and not kept from before the wait. Without an answer nothing is replaced.
+                let known = team().zip(text(solum_update_system)).filter(|_| ended);
+                if let Some((team, version)) = known {
+                    let system = System {
+                        unpack: &unpack,
+                        same_maker: &|new| signed_by(new, &team),
+                        version: &version,
+                    };
+                    put_in_place(&work, &bundle, &staged, &journal, &system);
                 } else {
                     let _ = write(
                         &work,
@@ -750,6 +772,11 @@ mod tests {
     }
     const OLD: &str = "1.4.0";
     const NEXT: &str = "1.5.0";
+    const SYSTEM: System = System {
+        unpack: &good,
+        same_maker: &|_| true,
+        version: "14.6",
+    };
     fn disk(name: &str) -> Disk {
         let root =
             std::env::temp_dir().join(format!("solum-app-update-{name}-{}", std::process::id()));
@@ -789,11 +816,7 @@ mod tests {
                 NEXT,
                 &sha(b"archive"),
                 7,
-                &System {
-                    unpack: &good,
-                    same_maker: &|_| true,
-                    version: "14.6",
-                },
+                &SYSTEM,
             )
             .unwrap()
         }
@@ -971,7 +994,8 @@ mod tests {
             &disk.work(),
             &disk.bundle(),
             &staged,
-            &journal(Step::Installing)
+            &journal(Step::Installing),
+            &SYSTEM
         ));
         assert_eq!(version_of(&disk.bundle()).as_deref(), Some(NEXT));
         assert_eq!(version_of(&disk.kept()).as_deref(), Some(OLD));
@@ -1049,7 +1073,8 @@ mod tests {
                     &disk.work(),
                     &disk.bundle(),
                     &staged,
-                    &journal(Step::Installing)
+                    &journal(Step::Installing),
+                    &SYSTEM
                 ));
                 assert_eq!(version_of(&disk.bundle()).as_deref(), Some(NEXT));
             }
@@ -1063,7 +1088,8 @@ mod tests {
             &disk.work(),
             &disk.bundle(),
             &disk.0.join("no app"),
-            &journal(Step::Installing)
+            &journal(Step::Installing),
+            &SYSTEM
         ));
         assert_eq!(read(&disk.work()).unwrap().step, Step::Failed);
         assert_eq!(disk.names(), ["My Solum.app"]);
@@ -1074,7 +1100,8 @@ mod tests {
             &disk.work(),
             &disk.bundle(),
             &staged,
-            &journal(Step::Installing)
+            &journal(Step::Installing),
+            &SYSTEM
         ));
         assert_eq!(version_of(&disk.bundle()).as_deref(), Some(OLD));
         fs::create_dir_all(disk.work().join("updates")).unwrap();
@@ -1085,6 +1112,63 @@ mod tests {
             &journal(Step::Healthy)
         ));
         assert_eq!(read(&disk.work()).unwrap().step, Step::Healthy);
+    }
+
+    #[test]
+    fn a_new_app_that_was_changed_while_it_waited_is_not_put_in_place() {
+        // Between the unpacking and the exchange can be hours, while a meeting is recorded.
+        let changes: [(&str, &dyn Fn(&Path)); 5] = [
+            ("another version", &|new| app(new, OLD, "13.0")),
+            ("another app", &|new| {
+                let info = new.join("Contents/Info.plist");
+                let text = fs::read_to_string(&info).unwrap();
+                fs::write(&info, text.replace(APP_ID, "dev.other.app")).unwrap();
+            }),
+            ("its program", &|new| {
+                fs::write(new.join("Contents/MacOS/solum-desktop"), "other").unwrap()
+            }),
+            ("a link", &|new| {
+                fs::rename(new, new.with_extension("away")).unwrap();
+                std::os::unix::fs::symlink(new.with_extension("away"), new).unwrap();
+            }),
+            ("gone", &|new| fs::remove_dir_all(new).unwrap()),
+        ];
+        // As the system sees it: every file is what was signed.
+        let whole = |new: &Path| {
+            fs::read(new.join("Contents/MacOS/solum-desktop")).is_ok_and(|text| text == b"1.5.0")
+        };
+        let system = System {
+            same_maker: &whole,
+            ..SYSTEM
+        };
+        for (what, change) in changes {
+            let disk = disk(&format!("changed-{}", what.replace(' ', "-")));
+            let staged = disk.staged();
+            change(&staged);
+            assert!(
+                !put_in_place(
+                    &disk.work(),
+                    &disk.bundle(),
+                    &staged,
+                    &journal(Step::Installing),
+                    &system
+                ),
+                "{what}"
+            );
+            assert_eq!(version_of(&disk.bundle()).as_deref(), Some(OLD), "{what}");
+            assert_eq!(read(&disk.work()).unwrap().step, Step::Failed, "{what}");
+            assert_eq!(disk.names(), ["My Solum.app"], "{what}");
+            // And the next try takes it out of the download again.
+            let staged = disk.staged();
+            assert!(put_in_place(
+                &disk.work(),
+                &disk.bundle(),
+                &staged,
+                &journal(Step::Installing),
+                &system
+            ));
+            assert_eq!(version_of(&disk.bundle()).as_deref(), Some(NEXT), "{what}");
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateView } from '../../../packages/core/src/updates/updateView'
@@ -7,7 +8,8 @@ import { appPlace, appUpdate, createAppUpdate, nobodyHere, type AppPlace } from 
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
 import { UpdateNotice, UpdateSettings } from './components/Updates'
 import * as connection from './daemonConnection'
-import { initializeI18n } from './i18n'
+import { initializeI18n, LOCALES, SUPPORTED_LOCALES } from './i18n'
+import { en } from './i18n/locales/en'
 import { microphone } from './microphone'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 
@@ -298,5 +300,16 @@ describe('a new version that does not start', () => {
     await settle()
     expect(screen.getByText('This workspace was last used with a newer version of Solum. Install that version again to open it.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Go back/ })).toBeNull()
+  })
+})
+
+describe('the texts of updates', () => {
+  // The other catalogs may lack a text for a while and show it in English. Around a step that replaces the app, nobody should have to guess.
+  it.each(SUPPORTED_LOCALES)('are all there in %s', async locale => {
+    const sources = ['src/appUpdate.ts', 'src/components/Updates.tsx', '../../packages/core/src/updates/updateFetch.ts', '../../packages/daemon/src/updates.ts', '../../packages/core/src/db/oneDb.ts']
+    const texts = new Set(sources.flatMap(file => [...readFileSync(file, 'utf8').matchAll(/'([^'\n]+)'|"([^"\n]+)"/g)].map(([, one, two]) => (one ?? two)!)).filter(text => Object.hasOwn(en, text)))
+    expect(texts.size).toBeGreaterThan(50)
+    const messages: Partial<Record<string, string>> = LOCALES[locale].messages ?? await LOCALES[locale].load!()
+    expect([...texts].filter(text => !messages[text])).toEqual([])
   })
 })
