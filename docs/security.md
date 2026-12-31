@@ -41,6 +41,16 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
+### Its start and its end on Windows
+
+This is how the packaged app does it. It has not run on a Windows computer yet ([#757](https://github.com/hyungchulc/solum/issues/757)).
+
+- **Where programs are looked for.** solumd gets the PATH of the user, as the app has it from the desktop, and after it `%APPDATA%\npm`, `%LOCALAPPDATA%\Microsoft\WinGet\Links` and `%USERPROFILE%\.local\bin`, where npm, WinGet and Claude Code put a program that came after the last sign-in. On a Mac the folders are fixed, because an app that is opened in Finder does not get the PATH of the terminal. On Windows every program gets it, and with fixed folders alone, a program that works in the terminal would be missing in Solum without a word. Whoever can change the PATH of the user, or write into its folders, already runs programs as the user. A folder that is not named from its drive or its computer on is left out, because it would mean another place each time.
+- **What else it gets.** The variables that `windows_session.rs` lists: where Windows and the folders of the user are, the language and the proxy. No other variable of the app goes along, so no key of another service does, and `NODE_OPTIONS` does not. Without `SystemRoot`, Windows' own PowerShell would not be found, and passwords would go into files.
+- **Its secret** comes through a pipe that only solumd inherits. The three ends of its own pipes are the only handles that it gets of the app, by a list that Windows keeps to.
+- **What it has started ends with it.** A job object holds solumd and everything that it starts, from the first instruction on, and nothing in it can leave it. The app and solumd each hold it open. When both are gone, for whatever reason, Windows ends what is left. So after a crash of the app, solumd still has the time to close the database, and then no model program or tool server goes on. A browser that such a program has opened for a sign-in can be in the job too, when none was running before. It would then close with Solum. Whether that happens has to be tried.
+- **A solumd that hangs** after the app is gone, is ended by nobody. The next start says that another service still uses the workspace. On macOS and Linux it offers to end that one. On Windows there is no such proof yet that a process is that service, so nothing is ended.
+
 ## Agents on this computer
 
 Connections → External Agents adds Solum to Claude Code and Codex with the command of their makers, and lets in any other agent by a name ([sources and reasons](research/local-agents.md)). `packages/core/src/adapters/localAgents.ts` has who is let in, `packages/core/src/extensions/agentEntries.ts` the settings of the programs.
