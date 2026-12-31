@@ -1,6 +1,6 @@
 # Your phone and other devices
 
-The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. A first [app for iPhone and Android](../apps/mobile/README.md) uses all of these rights, each only when you give it. It is in no store yet. A program of your own can use all of it.
 
 **Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
 
@@ -43,7 +43,7 @@ A device asks for everything that it can use, and gets exactly what you left on.
 
 Every request goes to the address with its own `Host`, without `Origin` and without cookies. Bodies and answers are JSON. A new connection for each request.
 
-**The code** is this text: `solum://pair?v=1&address=<https address>&secret=<once>`. The QR code holds the same, as bytes in UTF-8. The app draws it itself (`apps/desktop/src/qrCode.ts`), so the code goes to no site and into no file. Nothing on a phone knows `solum://` yet, so a camera of today only shows the text.
+**The code** is this text: `solum://pair?v=1&address=<https address>&secret=<once>`. The QR code holds the same, as bytes in UTF-8. The app draws it itself (`apps/desktop/src/qrCode.ts`), so the code goes to no site and into no file. On a phone with the Solum app, its camera offers to open the code there. The app then asks before it sends anything, because any page can have such a link.
 
 ```
 POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today", "done"]}
@@ -55,11 +55,11 @@ POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead", "tell"}], "more": false}
                // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
 GET  /v1/ahead   If-None-Match: <the ETag of the last answer>
               -> 304, or {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "until": "2030-01-15T23:00:00.000Z", "more": false,
-                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead"}]}
+                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead", "tell"}]}
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
 POST /v1/files   {"key": "<one for each file>", "name": "IMG_1.jpg", "size": 10000000, "text": "The harbor #trip", "note": "<one for each note>", "spoken": false}
@@ -115,6 +115,7 @@ POST /v1/chat/asks/<id>             {"allow": true, "shown": "<from the answer b
   - What is overdue from before today is not in it, only in the list of today. What is done is in it, with `done`. What is in the archive or the trash is not.
   - Send the `ETag` of the last answer along as `If-None-Match`. When nothing is different, the answer is 304 without a body. It is another one each day.
   - The computer reads connected calendars about every 15 minutes, and this request does not make it read them.
+- **Reminders:** `tell` says when the phone is to tell the person about this one by itself, so that it needs nobody in between. In both lists it is there only when it is still to come. It goes by the times and the calendars that the user has chosen for reminders on the computer, also when the computer itself tells nothing. For a whole day it is a time on the clock, `YYYY-MM-DDTHH:MM`, wherever the phone is then. Plan anew with each list and take back what is not in it. What was done or moved on the computer still rings as long as the phone has not asked, so say when you knew it.
 - **Photos and files:** start one, send its bytes, finish it. The part of a file goes as it is, not as JSON.
   - **After a break,** ask with `GET` where to go on (`at`), and send the rest from there. What has come stays, also over a restart of the computer. A new part ends an older one that still hangs. A part can take 10 minutes and has to go on within 30 seconds, so nothing has to be cut into small pieces.
   - **A queue:** make the `key` when the person sends it, and start with exactly the same again until the state is `saved`. It is saved once. `sha256` is the one of the file as it was sent, also when the place was taken out.

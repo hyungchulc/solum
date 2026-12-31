@@ -989,18 +989,20 @@ describe("startScheduler", () => {
     let finish = () => {};
     const runDue = vi.spyOn(engine, "runDue")
       .mockRejectedValueOnce(new Error("disk full"))
-      .mockImplementation(() => new Promise((resolve) => { finish = () => resolve([]); }));
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve([]); }))
+      .mockResolvedValue([]);
     const onError = vi.fn();
     const getHub = vi.fn(() => hub);
     const stop = startScheduler(engine, getHub, { intervalMs: 5, onError });
     expect(getHub).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(runDue).toHaveBeenCalledTimes(2));
+    // It goes on looking while a run takes long.
+    await vi.waitFor(() => expect(runDue.mock.calls.length).toBeGreaterThan(3));
     expect(onError).toHaveBeenCalledTimes(1);
 
     let stopped = false;
-    const stopping = stop().then(() => { stopped = true; });
+    const stopping = stop().then(() => { stopped = true; }), looks = runDue.mock.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
+    expect([stopped, runDue.mock.calls.length]).toEqual([false, looks]);
     finish();
     await stopping;
   });
@@ -1143,10 +1145,11 @@ describe("jobs that wait for a change of the memory", () => {
   it("skips a memory out of reach without holding up the other jobs", async () => {
     await ran();
     await engine.registerJob(job({ id: "timed", type: "brief", schedule: "* * * * *" }));
-    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away"));
-    expect(await ran(later(2))).toEqual(["timed"]);
+    // The same moment twice: the job is due again with the next minute.
+    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away")), then = later(2);
+    expect(await ran(then)).toEqual(["timed"]);
     away.mockRestore();
-    expect(await ran(later(2))).toEqual([]);
+    expect(await ran(then)).toEqual([]);
   });
 
   it("does not propose highlights again after they were approved", async () => {

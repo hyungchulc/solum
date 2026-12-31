@@ -90,8 +90,16 @@ function inThread(path: string, steps: string[]): Promise<Record<string, unknown
     thread.once("message", ({ rows, failed }: { rows: Record<string, unknown>[]; failed?: { message: string; errcode?: number } }) =>
       failed ? reject(Object.assign(new Error(failed.message), { errcode: failed.errcode })) : resolve(rows));
     thread.once("error", reject);
-    thread.once("exit", (code) => reject(new Error(`The scrub ended without an answer (${code}).`)));
+    thread.once("exit", (code) => reject(new Error(`The thread of the database ended without an answer (${code}).`)));
   });
+}
+
+/**
+ * Copies the log into the database in a thread of its own, as far as nobody still reads from it. That waits for the disk, and this
+ * thread does not. When it fails, SQLite does it later.
+ */
+export async function copyLogInThread(path: string): Promise<void> {
+  await inThread(path, ["PRAGMA wal_checkpoint(PASSIVE)"]).catch(() => {});
 }
 
 /**
