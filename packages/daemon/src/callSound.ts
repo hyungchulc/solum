@@ -46,12 +46,12 @@ export class CallSound {
     for (const end = this.clock() + PATIENCE_MS; !this.over && this.began !== Infinity && this.newest < this.placeOf(time) && this.clock() < end;) await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
   }
 
-  /** The new part of the recording, which ends at this moment, with the sound of the program under it. It counts only after `kept`. */
-  mix(fresh: Uint8Array, ends: number): Uint8Array {
+  /** The new part of the recording, which ends at this moment, with the sound of the program under it. After a pause (`resumed`) nothing goes on from before it, however short it was. It counts only after `kept`. */
+  mix(fresh: Uint8Array, ends: number, resumed = false): Uint8Array {
     const out = samplesOf(fresh);
     if (this.began === Infinity) return fresh;
     const due = this.placeOf(ends) - out.length;
-    const from = this.next === undefined || Math.abs(this.next - due) > DRIFT ? due : this.next;
+    const from = resumed || this.next === undefined || Math.abs(this.next - due) > DRIFT ? due : this.next;
     for (const { at, samples } of this.pieces) {
       for (let i = Math.max(0, from - at), to = Math.min(samples.length, from + out.length - at); i < to; i++) {
         const place = at + i - from;

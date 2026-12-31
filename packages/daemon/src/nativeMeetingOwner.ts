@@ -9,7 +9,7 @@ const ANSWER_MS = 10_000;
 const ANSWERS = { status: "status", ask: "asked", look: "signs", listen: "listening" } as const;
 
 /** Which of the asked programs use the microphone, and whether somebody can be at this computer: no locked and no dark screen. */
-export interface MeetingLook { awake: boolean; /** False when this macOS cannot tell. */ known: boolean; using: string[] }
+export interface MeetingLook { awake: boolean; /** False when this macOS cannot tell. */ known: boolean; using: string[]; /** What macOS shows as the name of each asked program. One that it does not know is not in it. */ names: Record<string, string> }
 export interface NativeMeetingPort {
   readonly alive: boolean;
   /** Whether macOS lets Solum hear other programs. Undefined when the helper does not answer. */
@@ -50,9 +50,9 @@ export class NativeMeetingOwner implements NativeMeetingPort {
   async look(programs: readonly string[]): Promise<MeetingLook | undefined> {
     const answer = await this.exchange("look", { programs });
     if (!answer) return undefined;
-    const { awake, known, using } = answer;
-    if (typeof awake !== "boolean" || typeof known !== "boolean" || !Array.isArray(using) || !using.every((name) => typeof name === "string")) { this.close(); return undefined; }
-    return { awake, known, using };
+    const { awake, known, using, names } = answer;
+    if (typeof awake !== "boolean" || typeof known !== "boolean" || !Array.isArray(using) || ![using, Object.values(names ?? [0])].flat().every((name) => typeof name === "string")) { this.close(); return undefined; }
+    return { awake, known, using, names: names as Record<string, string> };
   }
   async listen(programs: readonly string[], sound: (at: number, pcm: Buffer) => void, ended: () => void): Promise<boolean> {
     // Before the answer, because the first sound can come together with it.

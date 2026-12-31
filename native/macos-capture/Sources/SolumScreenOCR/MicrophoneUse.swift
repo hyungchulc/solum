@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 
@@ -17,6 +18,20 @@ enum MicrophoneUse {
         for process in all where number(process, kAudioProcessPropertyIsRunningInput) == 1 {
             guard let name = bundle(of: process), belongs(name, to: wanted), !found.contains(name) else { continue }
             found.append(name)
+        }
+        return found
+    }
+
+    /// What macOS shows as the names of those apps, because the user can have excluded one by that. It is the name that the capture of the
+    /// screen gives (`localizedName`), and for an app that does not run the one that the Finder shows.
+    @MainActor
+    static func names(of wanted: [String]) -> [String: String] {
+        var found: [String: String] = [:]
+        for program in wanted {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: program).first?.localizedName
+            let place = running == nil ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: program) : nil
+            guard let name = running ?? place.map({ FileManager.default.displayName(atPath: $0.path) }), !name.isEmpty else { continue }
+            found[program] = name
         }
         return found
     }

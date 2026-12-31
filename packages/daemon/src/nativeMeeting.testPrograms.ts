@@ -6,6 +6,8 @@ import type { CaptureChild } from "./nativeCaptureOwner.js";
 /** How the invented Mac is at this moment. */
 export interface Mac {
   using: string[];
+  /** What macOS shows as the name of a program. One that is not in it has its own name there, and an empty one has none. */
+  names: Record<string, string>;
   awake: boolean;
   /** False as before macOS 14.2. */
   known: boolean;
@@ -22,7 +24,7 @@ export interface Mac {
 /** A program that speaks the wire of `solum-native-capture --meeting-v1` over real pipes. It opens no microphone and hears no program. */
 export function meetingHelper(dir: string, first: Partial<Mac> = {}) {
   const state = join(dir, "mac.json"), log = join(dir, "meeting.log"), file = join(dir, "meeting.cjs");
-  let mac: Mac = { using: [], awake: true, known: true, allowed: true, answer: false, level: 1000, gone: false, fault: "", ...first };
+  let mac: Mac = { using: [], names: {}, awake: true, known: true, allowed: true, answer: false, level: 1000, gone: false, fault: "", ...first };
   const put = (next: Partial<Mac>) => { mac = { ...mac, ...next }; writeFileSync(state, JSON.stringify(mac)); };
   put({});
   writeFileSync(log, "");
@@ -48,7 +50,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (p.type === "status") return send({ type: "status", id, permitted });
   if (p.type === "ask") { note("ask"); fs.writeFileSync(state, JSON.stringify({ ...m, allowed: m.answer })); return send({ type: "asked", id, permitted: m.answer }); }
   const belongs = (name) => p.programs.some((one) => name === one || name.startsWith(one + "."));
-  if (p.type === "look") return send({ type: "signs", id, permitted, awake: m.awake, known: m.known, using: m.known ? m.using.filter(belongs) : [] });
+  if (p.type === "look") return send({ type: "signs", id, permitted, awake: m.awake, known: m.known, using: m.known ? m.using.filter(belongs) : [], names: Object.fromEntries(p.programs.map((one) => [one, m.names[one] ?? one]).filter(([, name]) => name)) });
   if (p.type !== "listen") process.exit(9);
   note("listen " + p.programs.join(" "));
   send({ type: "listening", id, permitted, on: permitted });

@@ -59,7 +59,7 @@ describe("noticing a call", () => {
   });
 
   it("lets a recording begin by itself once, only for the named app, and asks again at the moment it begins", async () => {
-    chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "teams", own: true }); runtime.follow(); helper.put({ using: [ZOOM] });
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "teams", own: true }); runtime.follow(); await next(); helper.put({ using: [ZOOM] });
     const zoom = (await pass(6))!;
     expect(zoom.state).toBe("ask"); expect(() => runtime.decide(zoom.id, "own")).toThrow(STALE);
     chooseMeetings(db, { app: "zoom", own: true });
@@ -95,6 +95,53 @@ describe("noticing a call", () => {
     helper.put({ fault: "ungranted" }); await next(); expect(runtime.status().problem).toBe("helper");
     helper.put({ fault: "", known: false }); await next(); expect([runtime.status().problem, runtime.status().call]).toEqual(["system", undefined]);
     helper.put({ known: true }); expect((await pass(6))!.state).toBe("ask"); expect(runtime.status().problem).toBeUndefined();
+  });
+
+  it("only offers a call that was there before solumd started, also when its recording was ended by the user", async () => {
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); runtime.follow(); await next(); helper.put({ using: [ZOOM] });
+    const { id, state } = (await pass(6))!; expect(state).toBe("own"); runtime.decide(id, "own");
+    const recordings = new Recordings(db), { lease } = recordings.start("By itself"); recordings.stop(lease); runtime.quiet(lease);
+    expect([runtime.mayBegin(id), (await pass(2))!.state]).toEqual([false, "taken"]);
+    runtime.close(); begin(); runtime.follow();
+    const again = (await pass(8))!; expect(again.state).toBe("ask"); expect(() => runtime.decide(again.id, "own")).toThrow(STALE);
+  });
+
+  it("does not begin by itself again after a mute when the user has said no or has ended the recording", async () => {
+    const mute = async () => { helper.put({ using: [] }); await pass(9); helper.put({ using: [ZOOM] }); return (await pass(6))!; };
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); runtime.follow(); await next(); helper.put({ using: [ZOOM] });
+    const first = (await pass(6))!; expect(first.state).toBe("own"); runtime.decide(first.id, "no");
+    const second = await mute(); expect([second.id !== first.id, second.state]).toEqual([true, "ask"]);
+    // Yes this time, and then Stop, also when that was pressed in another window.
+    runtime.decide(second.id, "record"); const recordings = new Recordings(db), { record } = recordings.start("Asked"); recordings.end(record.id); runtime.quiet();
+    expect((await mute()).state).toBe("ask");
+  });
+
+  it("neither notices nor hears an app that is excluded by the name that macOS shows, or that has none there", async () => {
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { others: true }); chooseMeetings(db, { app: "zoom", own: true });
+    updateSettings(db, { privacy: { excludeApps: ["zoom.us"] } }); helper.put({ using: [ZOOM + ".helper"], names: { [ZOOM]: "zoom.us" } }); runtime.follow();
+    expect(await pass(7)).toBeUndefined();
+    const { lease } = new Recordings(db).start("By hand"); expect(runtime.hear(lease)).toBe(true); await next(); await next();
+    expect([runtime.othersOf(lease), helper.log().filter((line) => line.startsWith("listen"))]).toEqual([{ state: "waiting" }, []]);
+    updateSettings(db, { privacy: { excludeApps: [] } }); await next(); expect(runtime.othersOf(lease)).toMatchObject({ state: "on", app: "Zoom" });
+    // In the middle, too.
+    updateSettings(db, { privacy: { excludeApps: ["zoom.us"] } }); const { run } = timer!; timer = undefined; run();
+    await vi.waitFor(() => expect(runtime.othersOf(lease)).toEqual({ state: "off" }));
+    runtime.close(); updateSettings(db, { privacy: { excludeApps: [] } });
+    helper.put({ names: { [ZOOM]: "", "us.zoom.ZoomClips": "", "us.zoom.CptHost": "" } }); begin(); runtime.follow(); expect(await pass(7)).toBeUndefined();
+  });
+
+  it("hears the app of the call that the user has said yes to, and stops when the window is gone", async () => {
+    const DISCORD = "com.hnc.Discord";
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { others: true }); runtime.follow(); helper.put({ using: [DISCORD] });
+    const { id } = (await pass(6))!; runtime.decide(id, "record");
+    // Zoom comes first in the list. The microphone of Discord is away for a moment.
+    helper.put({ using: [ZOOM] }); const { lease } = new Recordings(db).start("Discord"); runtime.hear(lease); await next();
+    expect(runtime.othersOf(lease)).toEqual({ state: "waiting" });
+    helper.put({ using: [ZOOM, DISCORD] }); await next();
+    expect([runtime.othersOf(lease), helper.log().filter((line) => line.startsWith("listen"))]).toMatchObject([{ state: "on", app: "Discord" }, [`listen ${DISCORD}`]]);
+    await next(); expect(runtime.othersOf(lease)!.state).toBe("on");
+    db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date(Date.now() - 61_000).toISOString());
+    const { run } = timer!; timer = undefined; run(); await vi.waitFor(() => expect(runtime.othersOf(lease)).toEqual({ state: "off" }));
   });
 });
 

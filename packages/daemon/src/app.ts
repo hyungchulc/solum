@@ -1376,7 +1376,7 @@ function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
   const language=optString(body,"language");
   if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
   const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
-  if(lease!==undefined)ctx.nativeMeetingRuntime?.quiet(lease);
+  ctx.nativeMeetingRuntime?.quiet(lease);
   if(record&&complete&&taskAuthorized)ctx.nativeSpeech?.offer(record.id);
   return {record};
 }
@@ -2949,14 +2949,14 @@ async function addSound({ ctx, body }: RouteCall) {
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
   if (typeof behind !== "number" || !Number.isSafeInteger(behind) || behind < 0) throw new InputError("behind must be a non-negative whole number.");
   // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
-  const recordings = new Recordings(ctx.db), sound = decodeBase64(optString(body, "contentBase64") ?? ""), lease = reqString(body, "lease");
+  const recordings = new Recordings(ctx.db), sound = decodeBase64(optString(body, "contentBase64") ?? ""), lease = reqString(body, "lease"), resumed = optBoolean(body, "resumed");
   // The window has more of the microphone after this piece, so the piece ended that much earlier.
   const others = ctx.nativeMeetingRuntime?.soundOf(lease), ends = came - behind / AUDIO.bytesPerSecond * 1000;
   if (sound.byteLength) await others?.until(ends);
   const { paused, room } = await ctx.disk.look(new Date(), ROOM_AGE_MS);
   // Before this piece, so that what is there is made whole while there is room for it.
   recordings.endOnLastRoom();
-  const mix = others ? (fresh: Uint8Array) => others.mix(fresh, ends) : optBoolean(body, "others") ? (fresh: Uint8Array) => fresh : undefined;
+  const mix = others ? (fresh: Uint8Array) => others.mix(fresh, ends, resumed) : optBoolean(body, "others") ? (fresh: Uint8Array) => fresh : undefined;
   const added = recordings.add(lease, offset, sound, undefined, mix), heard = ctx.nativeMeetingRuntime?.othersOf(lease);
   others?.kept();
   return { ...added, ...(paused && room && { freeBytes: room.free }), ...(heard && { others: heard }) };

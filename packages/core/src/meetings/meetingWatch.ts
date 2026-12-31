@@ -5,7 +5,7 @@ import { workspaceKey } from "../db/workspaceKey.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
 import { told } from "../texts.js";
-import { BEGIN_MS, CALL_APPS, callAppOf, END_MS, type CallApp } from "./callApps.js";
+import { AGAIN_MS, BEGIN_MS, CALL_APPS, callAppOf, END_MS, type CallApp } from "./callApps.js";
 
 /** The user's yes to being told of a call, to recordings that begin by themselves, and to the sound of the others. No export, sync or restore takes it along. */
 export const MEETING_WATCH_KEY = "meetings.watch";
@@ -55,10 +55,13 @@ export function chooseMeetings(db: OneDb, change: MeetingChange): MeetingChoice 
   return meetingChoice(db);
 }
 
-/** The call apps that the user has not excluded, by the name that they have or by the name of the program. */
-export function allowedCallApps(db: OneDb): CallApp[] {
+/**
+ * The call apps that the user has not excluded: by the name that they have here, by the name of a program of theirs, or by the one that
+ * macOS shows for it. Only `shown` knows that one, for each program, and it is what the capture of the screen compares with.
+ */
+export function allowedCallApps(db: OneDb, shown: ReadonlyMap<string, string> = new Map()): CallApp[] {
   const rules = settingsToExclusionRules(getSettings(db));
-  return CALL_APPS.filter(({ name, bundles }) => bundles.every((bundleId) => evaluateIngestFilter({ kind: "capture", appName: name, bundleId }, rules).allowed));
+  return CALL_APPS.filter(({ name, bundles }) => bundles.every((bundleId) => [name, shown.get(bundleId)].every((appName) => evaluateIngestFilter({ kind: "capture", appName, bundleId }, rules).allowed)));
 }
 
 /** What the user, or a yes from before, has made of a call. */
@@ -72,15 +75,20 @@ export interface NoticedCall { id: string; app: CallApp; over: boolean; taken?: 
 export class MeetingSigns {
   call?: NoticedCall;
   private since = new Map<string, number>();
+  /** Apps that only get an offer, and when each has used the microphone last: a no holds longer than its call, and what was there before anybody looked may have had one. */
+  private offered = new Map<string, number>();
   private seenAt = 0;
   private lookedAt = -Infinity;
 
   /** `using` are the names of programs as the system gives them, `now` never goes back. */
   look(using: readonly string[], now: number): void {
     // Nobody looked meanwhile, such as while the computer slept, so nothing was held for so long.
-    if (now - this.lookedAt > BEGIN_MS) { this.since.clear(); if (this.call) this.seenAt = now; }
+    const again = now - this.lookedAt > BEGIN_MS;
+    if (again) { this.since.clear(); if (this.call) this.seenAt = now; }
     this.lookedAt = now;
     const apps = CALL_APPS.filter((app) => using.some((name) => callAppOf(name) === app));
+    for (const app of apps) if (this.offered.has(app.id) || (again && !(this.call?.app === app && !this.call.over))) this.offered.set(app.id, now);
+    for (const [id, last] of this.offered) if (now - last > AGAIN_MS) this.offered.delete(id);
     for (const id of this.since.keys()) if (!apps.some((app) => app.id === id)) this.since.delete(id);
     for (const { id } of apps) if (!this.since.has(id)) this.since.set(id, now);
     if (this.call && !this.call.over) {
@@ -91,8 +99,17 @@ export class MeetingSigns {
     const begun = apps.find(({ id }) => now - this.since.get(id)! >= BEGIN_MS);
     if (begun) { this.call = { id: randomUUID(), app: begun, over: false }; this.seenAt = now; }
   }
-  take(taken: Taken): void { if (this.call && !this.call.taken) this.call.taken = taken; }
-  forget(): void { this.call = undefined; this.since.clear(); this.lookedAt = -Infinity; }
+  take(taken: Taken): void {
+    if (!this.call || this.call.taken) return;
+    this.call.taken = taken;
+    if (taken === "no") this.offered.set(this.call.app.id, this.seenAt);
+    if (taken === "asked") this.offered.delete(this.call.app.id);
+  }
+  /** A recording has ended. While its call goes on, that is a no to this call. */
+  stopped(): void { if (this.call && !this.call.over) this.offered.set(this.call.app.id, this.seenAt); }
+  /** Whether a yes from before is enough for this call. */
+  mayBeOwn(): boolean { return !!this.call && !this.offered.has(this.call.app.id); }
+  forget(): void { this.call = undefined; this.since.clear(); this.offered.clear(); this.lookedAt = -Infinity; }
 }
 
 /** Why only the microphone is in the recording. */

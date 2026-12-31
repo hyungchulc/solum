@@ -1,6 +1,6 @@
 import { allowedCallApps, callAppOf, isIncognito, meetingChoice, MeetingSigns, Recordings, told, type CallApp, type MeetingWatchStatus, type OneDb, type OthersState } from "@solum/core";
 import { CallSound } from "./callSound.js";
-import type { NativeMeetingPort } from "./nativeMeetingOwner.js";
+import type { MeetingLook, NativeMeetingPort } from "./nativeMeetingOwner.js";
 
 type Timer = ReturnType<typeof setTimeout>;
 export interface MeetingClock { after: (delay: number, callback: () => void) => Timer; cancel: (timer: Timer) => void; now: () => number }
@@ -13,7 +13,7 @@ const LOOK_MS = 3000, FAILED_MS = 15_000;
 const FRESH_MS = 30_000;
 
 /** The sound of the others for one recording. It has a helper of its own, so that nothing of it is left when that has ended. */
-interface Ear { lease: string; port: NativeMeetingPort; sound: CallSound; app?: CallApp; over: boolean; timer?: Timer }
+interface Ear { lease: string; port: NativeMeetingPort; sound: CallSound; /** Of the call that the user has said yes to, and then no other one. */ only?: CallApp; app?: CallApp; over: boolean; timer?: Timer }
 
 /**
  * Notices calls while the user wants that, and hears the call app for a recording that is being made. It records nothing itself: the window
@@ -36,6 +36,8 @@ export class NativeMeetingRuntime {
   private permission: MeetingWatchStatus["permission"] = "unknown";
   private ear?: Ear;
   private readonly looks = new Set<NativeMeetingPort>();
+  /** What macOS shows as the names of the programs, because one of them may be excluded by that. */
+  private readonly names = new Map<string, string>();
 
   constructor(private readonly db: OneDb, private readonly clock: MeetingClock = realClock) { this.recordings = new Recordings(db); }
 
@@ -50,13 +52,22 @@ export class NativeMeetingRuntime {
     if (call && alive) this.signs.take("other");
     return {
       supported, ...choice, permission: this.permission, ...(this.active && this.problem && { problem: this.problem }),
-      ...(call && { call: { id: call.id, app: call.app.name, state: call.over ? "over" : call.taken ? "taken" : choice.own.includes(call.app.id) ? "own" : "ask" } }),
+      ...(call && { call: { id: call.id, app: call.app.name, state: call.over ? "over" : call.taken ? "taken" : choice.own.includes(call.app.id) && this.signs.mayBeOwn() ? "own" : "ask" } }),
     };
+  }
+  private allowed(): CallApp[] { return allowedCallApps(this.db, this.names); }
+  /** Asks for the apps that are not excluded. One can turn out to be only by the names in the answer, and one without a name cannot be told, so both are left out of it. */
+  private async see(port: NativeMeetingPort): Promise<MeetingLook | undefined> {
+    const seen = await port.look(this.allowed().flatMap(({ bundles }) => bundles));
+    if (!seen) return undefined;
+    for (const [program, name] of Object.entries(seen.names)) this.names.set(program, name);
+    const apps = this.allowed().filter(({ bundles }) => bundles.some((one) => this.names.has(one)));
+    return { ...seen, using: seen.using.filter((name) => apps.some((app) => app === callAppOf(name))) };
   }
   /** Nothing of a call while something stands in the way. A recording that began by itself ends when its call is not here any more. */
   private shown(notice: boolean) {
     const { call } = this.signs;
-    if (!notice || !this.active || !this.awake || !call || this.clock.now() - this.lookedAt > FRESH_MS || isIncognito(this.db) || !allowedCallApps(this.db).includes(call.app)) return undefined;
+    if (!notice || !this.active || !this.awake || !call || this.clock.now() - this.lookedAt > FRESH_MS || isIncognito(this.db) || !this.allowed().includes(call.app)) return undefined;
     return call;
   }
 
@@ -74,7 +85,7 @@ export class NativeMeetingRuntime {
   /** Asked once more in the moment in which a recording begins by itself, because the microphone took its time to open. */
   mayBegin(id: string): boolean {
     const { notice, own } = meetingChoice(this.db), call = this.shown(notice);
-    return call?.id === id && !call.over && call.taken === "own" && own.includes(call.app.id);
+    return call?.id === id && !call.over && call.taken === "own" && own.includes(call.app.id) && this.signs.mayBeOwn();
   }
 
   /** Begins or ends, as the choice is now. Called at the start and after every change. */
@@ -113,7 +124,7 @@ export class NativeMeetingRuntime {
       if (allowed === undefined) return this.failed();
       this.permission = allowed ? "allowed" : "missing";
     }
-    const seen = await this.port!.look(allowedCallApps(this.db).flatMap(({ bundles }) => bundles));
+    const seen = await this.see(this.port!);
     if (epoch !== this.epoch) return 0;
     if (!seen) return this.failed();
     this.awake = seen.awake; this.lookedAt = this.clock.now(); this.failures = 0;
@@ -141,7 +152,8 @@ export class NativeMeetingRuntime {
     if (this.ear?.lease === lease) return true;
     this.deaf();
     if (!this.launch || this.closed || !meetingChoice(this.db).others || isIncognito(this.db)) return false;
-    const ear: Ear = { lease, port: this.launch(), sound: new CallSound(), over: false };
+    const { call } = this.signs, only = call && !call.over && (call.taken === "asked" || call.taken === "own") ? call.app : undefined;
+    const ear: Ear = { lease, port: this.launch(), sound: new CallSound(), only, over: false };
     this.ear = ear;
     this.listenAfter(ear, 0);
     return true;
@@ -152,10 +164,10 @@ export class NativeMeetingRuntime {
       void this.attend(ear).catch(() => this.end(ear)).then(() => { if (!ear.over && this.ear === ear) this.listenAfter(ear, LOOK_MS); });
     });
   }
-  /** Whether it may still be heard, asked again after every wait. */
+  /** Whether it may still be heard, asked again after every wait. Nobody would get the sound when the window has not been heard of for a minute. */
   private mayHear(ear: Ear): boolean {
     return !ear.over && this.ear === ear && meetingChoice(this.db).others && !isIncognito(this.db) && this.recordings.holds(ear.lease)
-      && (!ear.app || allowedCallApps(this.db).includes(ear.app));
+      && !!this.recordings.state()?.alive && (!ear.app || this.allowed().includes(ear.app));
   }
   private async attend(ear: Ear): Promise<void> {
     if (!this.mayHear(ear)) { this.end(ear); return; }
@@ -165,9 +177,9 @@ export class NativeMeetingRuntime {
       if (allowed !== undefined) this.permission = allowed ? "allowed" : "missing";
       if (!allowed || !this.mayHear(ear)) { this.end(ear); return; }
     }
-    const seen = await ear.port.look(allowedCallApps(this.db).flatMap(({ bundles }) => bundles));
+    const seen = await this.see(ear.port);
     if (!seen || !seen.known || !this.mayHear(ear)) { this.end(ear); return; }
-    const names = seen.awake ? seen.using.map(callAppOf) : [], app = allowedCallApps(this.db).find((one) => names.includes(one));
+    const names = seen.awake ? seen.using.map(callAppOf) : [], app = this.allowed().find((one) => names.includes(one) && one === (ear.only ?? one));
     if (!app) return;
     ear.app = app;
     const on = await ear.port.listen(app.bundles, (at, pcm) => { if (this.ear === ear && !ear.over) ear.sound.add(at, pcm); }, () => this.end(ear));
@@ -189,8 +201,8 @@ export class NativeMeetingRuntime {
     if (ear?.lease !== lease) return undefined;
     return ear.over ? { state: "off" } : ear.app ? { state: "on", app: ear.app.name, heard: ear.sound.heard } : { state: "waiting" };
   }
-  /** The recording is over. */
-  quiet(lease: string): void { if (this.ear?.lease === lease) this.deaf(); }
+  /** The recording is over. There is only one, so without a lease, from another window, it was that one too. */
+  quiet(lease = this.ear?.lease): void { this.signs.stopped(); if (this.ear?.lease === lease) this.deaf(); }
 
   close(): void {
     this.closed = true;

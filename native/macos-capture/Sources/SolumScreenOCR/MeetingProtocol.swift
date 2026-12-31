@@ -13,6 +13,8 @@ struct MeetingReply: Encodable {
     var awake: Bool? = nil
     var known: Bool? = nil
     var using: [String]? = nil
+    /// By the name of the asked program, what macOS shows for it.
+    var names: [String: String]? = nil
     var on: Bool? = nil
 }
 struct MeetingPiece: Encodable {
@@ -49,7 +51,7 @@ public func runMeetingProtocol(currentAuthority: () -> Bool) async {
             reply = MeetingReply(type: "asked", id: request.id, permitted: permitted())
         case "look":
             let using = MicrophoneUse.programs(of: programs)
-            reply = MeetingReply(type: "signs", id: request.id, permitted: permitted(), awake: isAwake(), known: using != nil, using: using ?? [])
+            reply = MeetingReply(type: "signs", id: request.id, permitted: permitted(), awake: isAwake(), known: using != nil, using: using ?? [], names: MicrophoneUse.names(of: programs))
         case "listen":
             guard sound == nil else { return }
             let one = CallSound(sound: { at, bytes in

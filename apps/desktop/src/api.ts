@@ -1135,8 +1135,8 @@ export const api = {
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
   /** `own` is the call for one that begins by itself. `others` when solumd puts the sound of the call app under it. */
   startRecording: (title:string,lease:string,signal?:AbortSignal,own?:string) => request<{record:OneDbRecord;lease:string;others?:boolean}>('recording','POST',{title,lease,...(own&&{own})},signal),
-  /** `behind` is how much of the microphone is still here after this piece, so that solumd knows when it was heard. */
-  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal,mixed?:{others:true;behind:number}) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number;others?:OthersState}>('recording/audio','POST',{lease,offset,contentBase64,...mixed},signal),
+  /** `behind` is how much sound fits between the end of this piece and now, so that solumd knows when it was heard. `resumed` when there was a pause before it. */
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal,mixed?:{others:true;behind:number;resumed?:boolean}) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number;others?:OthersState}>('recording/audio','POST',{lease,offset,contentBase64,...mixed},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */

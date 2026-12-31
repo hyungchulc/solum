@@ -27,6 +27,8 @@ export const CALL_APPS: readonly CallApp[] = [
 ];
 /** How long an app has to use the microphone before Solum says a word, and for how long it has to be gone. */
 export const BEGIN_MS = 10_000, END_MS = 20_000;
+/** For so long after a no, the next use of the microphone by the same app may still be the same meeting, such as after a mute. */
+export const AGAIN_MS = 3600_000;
 export const callAppOf = (program: string): CallApp | undefined => {
   const name = program.toLowerCase();
   return CALL_APPS.find(({ bundles }) => bundles.some((bundle) => name === bundle.toLowerCase() || name.startsWith(`${bundle.toLowerCase()}.`)));

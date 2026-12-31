@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
-import { BEGIN_MS, CALL_APPS, callAppOf, END_MS } from "./callApps.js";
+import { AGAIN_MS, BEGIN_MS, CALL_APPS, callAppOf, END_MS } from "./callApps.js";
 import { allowedCallApps, chooseMeetings, MEETING_WATCH_KEY, meetingChoice, MeetingSigns } from "./meetingWatch.js";
 
 const OFF = { notice: false, own: [], others: false };
@@ -39,6 +39,13 @@ describe("what the user wants", () => {
     expect(names()).toEqual(CALL_APPS.map(({ id }) => id));
     updateSettings(db, { privacy: { excludeApps: ["Zoom", "com.google.Chrome"] } });
     expect([names().includes("zoom"), names().includes("chrome"), names().includes("teams")]).toEqual([false, false, true]);
+  });
+  it("leaves out an app that is excluded by the name that macOS shows for any of its programs", () => {
+    const shown = new Map([["us.zoom.xos", "zoom.us"], ["com.kakao.KakaoTalkMac", "카카오톡"], ["com.webex.meetingmanager", "Cisco Webex Meetings"]]);
+    const without = (...excludeApps: string[]) => { updateSettings(db, { privacy: { excludeApps } }); const left = allowedCallApps(db, shown).map(({ id }) => id); return CALL_APPS.map(({ id }) => id).filter((id) => !left.includes(id)); };
+    expect(without("zoom.us")).toEqual(["zoom"]); expect(without("카카오톡", "Cisco Webex Meetings")).toEqual(["webex", "kakaotalk"]);
+    // The name that Solum has and the one of the program count as before.
+    expect(without("KakaoTalk")).toEqual(["kakaotalk"]); expect(without("us.zoom.xos")).toEqual(["zoom"]); expect(without("Signal")).toEqual([]);
   });
 });
 
@@ -75,6 +82,25 @@ describe("the signs of a call", () => {
     expect(pass(15_000, CHROME, ZOOM)).toEqual(["zoom", false]);
     // The browser goes on. That was never offered, so it is a call of its own.
     expect(pass(END_MS + 6000, CHROME)).toEqual(["chrome", false]);
+  });
+  it("leave it to the user when the call was there before Solum looked", () => {
+    pass(15_000, ZOOM); expect([signs.call!.app.id, signs.mayBeOwn()]).toEqual(["zoom", false]);
+    // Muted, and then the next one: probably it is still the same meeting.
+    pass(60_000); pass(15_000, ZOOM); expect(signs.mayBeOwn()).toBe(false);
+    // Another app is another matter, and so is this one after an hour without the microphone, or after the user has said yes to it.
+    pass(END_MS + 3000); pass(15_000, CHROME); expect([signs.call!.app.id, signs.mayBeOwn()]).toEqual(["chrome", true]);
+    pass(AGAIN_MS + 6000); pass(15_000, ZOOM); expect(signs.mayBeOwn()).toBe(true);
+    signs.forget(); pass(15_000, ZOOM); expect(signs.mayBeOwn()).toBe(false); signs.take("asked"); pass(END_MS + 3000); pass(15_000, ZOOM);
+    expect(signs.mayBeOwn()).toBe(true);
+  });
+  it("hold a no over the end of the use, and do not take the end of the call for one", () => {
+    const next = () => { pass(END_MS + 3000); pass(15_000, ZOOM); return signs.mayBeOwn(); };
+    signs.look([], now); pass(15_000, ZOOM); expect(signs.mayBeOwn()).toBe(true);
+    signs.take("own"); expect(next()).toBe(true);
+    // Its recording was ended while the call went on.
+    signs.take("own"); signs.stopped(); expect([next(), next()]).toEqual([false, false]);
+    signs.take("asked"); expect(next()).toBe(true); signs.take("no"); expect(next()).toBe(false);
+    signs.take("asked"); pass(END_MS + 3000); signs.stopped(); pass(15_000, ZOOM); expect(signs.mayBeOwn()).toBe(true);
   });
   it("count nothing for the time in which nobody looked, such as sleep", () => {
     signs.look([ZOOM], now = 1000); signs.look([ZOOM], now += BEGIN_MS * 60);
