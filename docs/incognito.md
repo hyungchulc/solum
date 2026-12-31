@@ -21,6 +21,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Scheduled jobs | None starts, also not by hand. One with steps ends early, also a pass in a Memory Forest, of which nothing gets there then. One of an app plugin is stopped at once. Any other one ends its present work. Both runs are noted. What was missed is caught up once afterwards. |
 | Calendars | Solum does not read them by itself. One that is being read is stopped: the events that are in stay, and the rest comes afterwards. **Read now**, and a calendar that you add or choose, still read it. |
 | Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. What Solum remembered of a chat there is forgotten when a session begins. |
+| A paired phone | Everything of the Home chat answers it with “not now”, and that is all that it hears. It gets nothing of an incognito chat, also not later. |
 | Messages that wait for a connection | They wait on, and Solum sends them afterwards. One that was already on its way when the session began may have arrived, so it is held for you. A message of an incognito chat never waits: when its model cannot be reached, a model on this computer answers if you have chosen that, and else Solum says so. |
 | Feedback on answers, ratings and saved answer eval cases (#230, #390) | Not taken: a rating is not saved, changed or removed, an eval case is not saved, changed or removed, and a run of the saved cases asks no case and keeps no result. The list of rated answers can still be read. |
 | Live activity on the Dashboard | A chat is shown only as "Incognito" with its model while it is answered, and is not among what has just finished. It is only in memory in any case. |
@@ -31,7 +32,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Imports | Refused: chats, notes and captures from Reprise. A running import from Reprise is stopped and can go on later. |
 | Tools of MCP servers | Off, because Solum cannot see what a tool or its server keeps. A call that waited for your yes is dropped. |
 | Plugins of the app | They run, but they can make no record and change nothing in their storage, and are told no reason. What one prints when it fails is not noted. |
-| Dashboards from a chat | None, because they are saved in One DB. |
+| Dashboards and widgets from a chat | None, because they are saved in One DB. The model is told so, no tool for them is offered, and `solumd` refuses to add or change a widget that comes from a chat. What you add, change or remove by hand on the first screen is kept, like other things that you do yourself. |
 | The Memory Forest | Gets no chats. The ones from before wait. |
 | Vectors for the search by meaning | None are made or removed. New pages are found by their words. |
 

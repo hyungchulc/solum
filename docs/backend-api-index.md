@@ -170,7 +170,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recovery/errors` | yes | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); no workspace needed, and not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
 
-### 3.2 Records, capture, search & timeline (50)
+### 3.2 Records, capture, search & timeline (69)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -237,6 +237,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
 | POST | `/api/dashboards` | — | write | — | — | Creates a dashboard |
+| GET | `/api/widgets` | — | read | — | #768 | The widgets of the user's own with what they show. Those in `?hidden=id,id` come without it |
+| POST | `/api/widgets/look` | — | read | — | #768 | `{ widget, before? }`: what a description would show, and in what it goes beyond `before`. Saves nothing |
+| POST | `/api/widgets` | — | write | — | #770 | `{ widget, id?, wish?, chat? }`: adds one. An unknown part → 400 with every reason; with `chat`, 409 in incognito |
+| PUT | `/api/widgets/:id` | — | write | — | #770 | `{ widget, seen, agreed?, wish?, chat? }`: changes one. 409 when it has changed since `seen`, or with `adds` when it shows or does more and `agreed` is missing |
+| DELETE | `/api/widgets/:id` | — | write | — | #770 | `{ seen }`: removes one and answers with what it was, for Undo |
+| POST | `/api/widgets/check` | — | write | — | #768 | `{ id }`: marks an open task as done, with a receipt for `/api/records/:id/changes/:receipt/undo` |
 
 ### 3.3 Screen annotations (#520) (4)
 
@@ -277,7 +283,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer | `device` is the name of the paired device that asked (#769) |
 | PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty. The same comes when nobody got it and it waits for a connection (#737) |
@@ -490,8 +496,8 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
-| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`) and since when, waiting requests, `wishes` for more rights, door state, code expiry |
-| PATCH | `/api/devices` | — | write | — | — | Changes the device door (enabled, port, address) |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`) and since when, waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry |
+| PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |

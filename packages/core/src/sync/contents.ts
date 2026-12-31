@@ -53,6 +53,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
 /** Tables that stay on the device, whatever is in them. */
 export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
+  // The widgets of the user's own are in "dashboards".
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes", "imported_views",
   // What was done here.
   "brief_items",
@@ -85,7 +86,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
   "app_plugins", "app_plugin_storage",
   // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
-  "devices", "device_requests", "device_uploads",
+  "devices", "device_requests", "device_uploads", "device_questions",
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
@@ -354,8 +355,8 @@ const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string 
 
 /**
  * The tool steps of a turn as they go to another device: which tool, and what became of it. What a tool was asked and what it said can be
- * a capture, a mail or a page of the memory, and those stay here. So do the receipts of this computer for a saved note, a change, a Task or
- * a job, which no other device may act on. What comes in goes through this as well, so a file from another device cannot put a receipt here.
+ * a capture, a mail or a page of the memory, and those stay here. So do the receipts of this computer for a saved note, a change, a Task, a
+ * job or a widget, which no other device may act on. What comes in goes through this as well, so a file from another device cannot put a receipt here.
  */
 function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (typeof tools !== "string" || !tools) return null;
