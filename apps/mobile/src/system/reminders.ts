@@ -33,11 +33,11 @@ async function prepare({ t }: Texts) {
   await Notifications.setNotificationCategoryAsync(TASK, [{ identifier: DONE, buttonTitle: t("Done"), options: { opensAppToForeground: ios } }]);
 }
 
-function contentOf({ type, title, at, begins, known }: Reminder, { t, day, time, moment, date }: Texts): Notifications.NotificationContentInput {
+function contentOf({ type, check, title, at, begins, known }: Reminder, { t, day, time, moment, date }: Texts): Notifications.NotificationContentInput {
   const task = type === "task", whole = begins.length === 10, same = new Date(whole ? `${begins}T12:00` : begins).toDateString() === new Date(at).toDateString();
   const when = whole ? (!same ? (task ? t("Due {date}", { date: day(begins) }) : day(begins)) : task ? t("Due today") : t("Today"))
     : t(task ? "Due at {time}" : "Begins at {time}", { time: same ? time(begins) : date(Date.parse(begins)) + " " + time(begins) });
-  return { title, body: `${when}\n${t("As of {time}", { time: moment(known) })}`, sound: true, /* Before its day the computer takes no “Done” from here. */ ...(task && same && { categoryIdentifier: TASK }) };
+  return { title, body: `${when}\n${t("As of {time}", { time: moment(known) })}`, sound: true, /* Before its day the computer takes no “Done” from here, and without the right never. */ ...(check && same && { categoryIdentifier: TASK }) };
 }
 
 /** A whole day follows the clock of the phone. On Android that is the clock at the time of the last contact. */

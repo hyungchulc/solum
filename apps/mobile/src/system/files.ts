@@ -15,13 +15,23 @@ export const files: Files = {
     try { handle.offset = from; return await handle.readBytes(length); } finally { handle.close(); }
   },
   sha256: async (place) => [...new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, await at(place).bytes()))].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
-  delete(place) { const file = at(place); if (file.exists) file.delete(); },
+  // What cannot be deleted now is deleted at the next start.
+  delete(place) { try { const file = at(place); if (file.exists) file.delete(); } catch { /* See `tidy`. */ } },
 };
 
-/** Takes a file to where it can wait. */
+/** Where the picker, the camera and the recorder put theirs, in the cache. The system takes that away only when it needs room. */
+const MADE = ["ImagePicker", "ExpoAudio", "Audio"];
+/** At a start: takes away what is left of a time before, of what was sent, deleted, not saved, or cut off. */
+export function tidy(needed: ReadonlySet<string>): void {
+  for (const name of MADE) try { const made = new Directory(Paths.cache, name); if (made.exists) for (const one of made.list()) one.delete(); } catch { /* The next start tries again. */ }
+  try { for (const one of folder().list()) if (!needed.has(one.name)) one.delete(); } catch { /* As above. */ }
+}
+
+/** Moves a file to where it can wait, so that there is only one of it. */
 export async function moveIn(from: File, ending: string, name: string): Promise<Picked> {
   const place = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${ending}`, copy = at(place);
-  await from.copy(copy);
+  // Moving needs no room. Where the system does not move it, the first one goes after the second is there.
+  try { await new File(from.uri).move(copy); } catch { await from.copy(copy); try { from.delete(); } catch { /* The next start tries again. */ } }
   return { place, name, size: copy.size ?? 0 };
 }
 

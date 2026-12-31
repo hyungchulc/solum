@@ -30,21 +30,21 @@ function usePhotos(): [Picked[], (change: (all: Picked[]) => Picked[]) => void] 
 }
 
 /** A note that is written here, comes from another app, or is changed while it waits. */
-export function Editor({ start = "", label, save, onSave, onCancel, texts: { t }, focus, draft, onWrites, more, children }: { /** Under this name, what is half written is kept until it is saved. */ draft?: string; /** Whether the keyboard is for this. */ onWrites?(now: boolean): void; start?: string; /** What the button says. */ save?: string; /** There is something besides the words, so they can be missing. */ more?: boolean; children?: ReactNode; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
+export function Editor({ start = "", label, save, onSave, onCancel, texts: { t }, focus, draft, onWrites, more, busy, children }: { /** Under this name, what is half written is kept until it is saved. */ draft?: string; /** Whether the keyboard is for this. */ onWrites?(now: boolean): void; start?: string; /** What the button says. */ save?: string; /** There is something besides the words, so they can be missing. */ more?: boolean; /** The one before is still being saved. */ busy?: boolean; children?: ReactNode; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
   const [text, setText] = useDraft(draft, start), long = text.length > NOTE_LIMIT;
   return <>
     <Field testID="note" onFocus={() => onWrites?.(true)} onBlur={() => onWrites?.(false)} multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
     {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
     {children}
     <Row>
-      <Button main label={save ?? t("Save")} disabled={long || !more && !canSave(text)} onPress={() => { Keyboard.dismiss(); onSave(text); setText(""); }} />
+      <Button main label={save ?? t("Save")} disabled={busy || long || !more && !canSave(text)} onPress={() => { Keyboard.dismiss(); onSave(text); setText(""); }} />
       {onCancel && <Button label={t("Cancel")} onPress={onCancel} />}
     </Row>
   </>;
 }
 
 export function NewNote({ state, texts, onWrites }: { state: PhoneState; texts: Texts; onWrites(now: boolean): void }) {
-  const { t } = texts, [last, setLast] = useState<string>(), [photos, setPhotos] = usePhotos(), [said, setSaid] = useState<MessageKey>(), speaks = useSyncExternalStore(sound.subscribe, () => sound.state), waits = last !== undefined && state.notes.some(({ key }) => key === last);
+  const { t } = texts, [last, setLast] = useState<string>(), [photos, setPhotos] = usePhotos(), [said, setSaid] = useState<MessageKey>(), [saves, setSaves] = useState(false), saving = useRef(false), speaks = useSyncExternalStore(sound.subscribe, () => sound.state), waits = last !== undefined && state.notes.some(({ key }) => key === last);
   // An older Solum on the computer takes no files.
   const { computer } = state, may = !computer || computer.ended || (computer.knows ?? []).includes("files");
   const add = async (from: "library" | "camera") => {
@@ -56,24 +56,30 @@ export function NewNote({ state, texts, onWrites }: { state: PhoneState; texts: 
     try { if (await sound.start() === "refused") setSaid("The microphone is switched off for Solum in the settings of this phone."); } catch { setSaid("The recording did not work."); }
   };
   const save = async (text: string) => {
+    // The sound takes a moment to stop. A second press meanwhile would send the same photos in another note.
+    if (saving.current) return;
+    saving.current = true; setSaves(true);
+    try { await saveNow(text); } finally { saving.current = false; setSaves(false); }
+  };
+  const saveNow = async (text: string) => {
     let all = photos;
     setSaid(undefined);
     if (speaks.on) try { const spoken = await sound.stop(t("Spoken note")); if (spoken) all = [...photos, spoken]; else setSaid("The recording did not work."); } catch { setSaid("The recording did not work."); }
     // What was written stays, also when the recording is lost.
-    setLast(phone.write(text, all) ?? undefined); setPhotos(() => []);
+    setLast(phone.write(text, all) ?? undefined); setPhotos((now) => now.filter(({ place }) => !all.some((one) => one.place === place)));
   };
   return (
     <Box>
       <Words look="head">{t("Write a note")}</Words>
-      <Editor draft="note" onWrites={onWrites} label={t("Write a note")} save={speaks.on ? t("Stop and save") : undefined} texts={texts} more={photos.length > 0 || speaks.on} onSave={(text) => void save(text)}>
-        {photos.map((photo) => <Row key={photo.place}><Words look="small" style={styles.name}>{photo.name}</Words><Button label={t("Remove")} hint={photo.name} onPress={() => { files.delete(photo.place); setPhotos((all) => all.filter((one) => one.place !== photo.place)); }} /></Row>)}
+      <Editor draft="note" onWrites={onWrites} label={t("Write a note")} save={speaks.on ? t("Stop and save") : undefined} texts={texts} more={photos.length > 0 || speaks.on} busy={saves} onSave={(text) => void save(text)}>
+        {photos.map((photo) => <Row key={photo.place}><Words look="small" style={styles.name}>{photo.name}</Words><Button label={t("Remove")} hint={photo.name} disabled={saves} onPress={() => { files.delete(photo.place); setPhotos((all) => all.filter((one) => one.place !== photo.place)); }} /></Row>)}
         {said && <Words look="warning" live>{t(said)}</Words>}
         {speaks.on && <>
           <Words style={styles.time}>{t("Recording: {time}", { time: clock(speaks.ms) })}</Words>
           <Words look="small" live>{t(speaks.ms >= LONGEST_MS ? "A spoken note can have 30 minutes. What you said until now is kept." : speaks.rests ? "The recording rests." : "It rests while Solum is not on the screen.")}</Words>
           <Row><Button bad label={t("Discard the recording")} onPress={() => void sound.discard()} /></Row>
         </>}
-        {may && <Row>{!speaks.on && <Button label={t("Speak")} hint={t("Write a note")} onPress={() => void speak()} />}<Button label={t("Add photos")} onPress={() => void add("library")} /><Button label={t("Take a photo")} onPress={() => void add("camera")} /></Row>}
+        {may && <Row>{!speaks.on && <Button label={t("Speak")} hint={t("Write a note")} disabled={saves} onPress={() => void speak()} />}<Button label={t("Add photos")} disabled={saves} onPress={() => void add("library")} /><Button label={t("Take a photo")} disabled={saves} onPress={() => void add("camera")} /></Row>}
       </Editor>
       {last !== undefined && !(waits && state.sending) && <Words look="small" live>{waits ? t("Saved on this phone. It goes to your computer when that can be reached.") : t("Saved on your computer.")}</Words>}
     </Box>
@@ -108,7 +114,7 @@ export function Missing({ right, texts: { t } }: { right: Right; texts: Texts })
 }
 
 const FULL = { day_full: "Your devices have sent as much as they may for today. The rest goes later by itself.", too_many: "Other files are still on their way. These go after them.", no_room: "Your computer has too little free space for this." } as const satisfies Record<string, MessageKey>;
-const NOT = { too_large: "{name} has more than 100 MB, so your computer does not take it.", place: "Your computer cannot take the place where it was taken out of {name}. Send it with the place?", refused: "Your computer does not take {name}." } as const satisfies Record<string, MessageKey>;
+const NOT = { too_large: "{name} has more than 100 MB, so your computer does not take it.", place: "Your computer cannot take the place where it was taken out of {name}. Send it with the place?", refused: "Your computer does not take {name}.", unreadable: "{name} can no longer be read on this phone." } as const satisfies Record<string, MessageKey>;
 
 /** Everything that is not on the computer yet, and why. */
 export function Waiting({ state: { notes, trouble, fileTrouble, computer, sending }, texts }: { state: PhoneState; texts: Texts }) {

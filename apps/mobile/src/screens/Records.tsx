@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, Pressable, Scro
 import type { MessageKey } from "../../../desktop/src/i18n";
 import type { Computer } from "../phone/phone";
 import type { WaitingChange } from "../phone/keep";
+import { dayOn, moved } from "../phone/due";
 import { differs, type Change, type Full, type Item, type Kind, type RecordTrouble } from "../phone/records";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
@@ -120,15 +121,15 @@ function Conflict({ waits, texts }: { waits: WaitingChange; texts: Texts }) {
 interface Form { version: string; from: Pick<Full, "title" | "body" | "status" | "priority" | "dueAt" | "tags">; title: string; body: string; status: string; priority: string; due: string; tags: string }
 
 /** What is half written is kept with what the person saw when they began, so that a change of somebody else is noticed. */
-function Edit({ record, shown, texts: { t, day }, onClose }: { record: Full; shown: Full; texts: Texts; onClose(): void }) {
-  const [raw, setRaw] = useDraft(`record.${record.id}`, JSON.stringify({ version: record.version, from: (({ title, body, status, priority, dueAt, tags }) => ({ title, body, status, priority, dueAt, tags }))(record), title: shown.title, body: shown.body, status: shown.status, priority: shown.priority, due: shown.dueAt?.slice(0, 10) ?? "", tags: shown.tags.join(", ") } satisfies Form));
+function Edit({ record, shown, texts: { t, day, time }, onClose }: { record: Full; shown: Full; texts: Texts; onClose(): void }) {
+  const [raw, setRaw] = useDraft(`record.${record.id}`, JSON.stringify({ version: record.version, from: (({ title, body, status, priority, dueAt, tags }) => ({ title, body, status, priority, dueAt, tags }))(record), title: shown.title, body: shown.body, status: shown.status, priority: shown.priority, due: shown.dueAt ? dayOn(shown.dueAt) : "", tags: shown.tags.join(", ") } satisfies Form));
   const form = JSON.parse(raw) as Form, set = (change: Partial<Form>) => setRaw(JSON.stringify({ ...form, ...change })), can = (field: string) => record.canChange.includes(field), task = record.kind === "task";
   const wrong = task && !!form.due && !isDay(form.due), tags = form.tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean);
   const save = () => {
     const { title, body, status, priority, due, from } = form, all: Change = {
       ...(can("title") && { title: title.trim() }), ...(can("body") && { body }), ...(can("status") && { status }), ...(can("priority") && { priority }), ...(can("tags") && { tags }),
-      // A time of the day stays as long as the day is the same.
-      ...(task && can("dueAt") && due !== (from.dueAt?.slice(0, 10) ?? "") && { dueAt: due || null }),
+      // A time of the day stays, also when the day moves.
+      ...(task && can("dueAt") && due !== (from.dueAt ? dayOn(from.dueAt) : "") && { dueAt: due ? moved(due, from.dueAt) : null }),
     };
     Keyboard.dismiss();
     records.change({ id: record.id, title: record.title, version: form.version }, differs(all, { ...record, ...from }));
@@ -140,7 +141,7 @@ function Edit({ record, shown, texts: { t, day }, onClose }: { record: Full; sho
       {can("body") && <><Words look="small">{t("Text")}</Words><Field testID="body" multiline value={form.body} onChangeText={(body) => set({ body })} accessibilityLabel={t("Text")} style={styles.body} /></>}
       {task && can("status") && <><Words look="small">{t("Status")}</Words><Row>{Object.entries(STATUSES).map(([status, label]) => <Choice key={status} label={t(label)} chosen={form.status === status} onPress={() => set({ status })} />)}</Row></>}
       {task && can("priority") && <><Words look="small">{t("Priority")}</Words><Row>{Object.entries(PRIORITIES).map(([priority, label]) => <Choice key={priority} label={t(label)} chosen={form.priority === priority} onPress={() => set({ priority })} />)}</Row></>}
-      {task && can("dueAt") && <><Words look="small">{t("Due date")}{form.due && !wrong ? `: ${day(form.due)}` : ""}</Words><Field value={form.due} onChangeText={(due) => set({ due: due.trim() })} accessibilityLabel={t("Due date")} placeholder="2030-12-31" autoCorrect={false} keyboardType="numbers-and-punctuation" maxLength={10} />
+      {task && can("dueAt") && <><Words look="small">{t("Due date")}{form.due && !wrong ? `: ${day(form.due)}${form.from.dueAt?.includes("T") ? `, ${time(form.from.dueAt)}` : ""}` : ""}</Words><Field value={form.due} onChangeText={(due) => set({ due: due.trim() })} accessibilityLabel={t("Due date")} placeholder="2030-12-31" autoCorrect={false} keyboardType="numbers-and-punctuation" maxLength={10} />
         {wrong && <Words look="bad" live>{t("Write the day like this: {example}", { example: "2030-12-31" })}</Words>}</>}
       {can("tags") && <><Words look="small">{t("Tags, separated by commas")}</Words><Field value={form.tags} onChangeText={(tags) => set({ tags })} accessibilityLabel={t("Tags, separated by commas")} autoCapitalize="none" /></>}
       <Row><Button main label={t("Save")} disabled={wrong || can("title") && !form.title.trim()} onPress={save} /><Button label={t("Cancel")} onPress={onClose} /></Row>
