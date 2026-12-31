@@ -6,28 +6,16 @@ import { StatusPill } from './ui'
 /**
  * The Google Drive Picker picked-file registry card (issue 521, FR lane).
  *
- * Standalone and network-free: no `api.ts` method and no default request source, so the shared API file that other
- * lanes edit stays untouched. The integration PR wires it with one element and three bound calls:
- *
- * ```tsx
- * <DrivePickedFilesCard
- *   workspaceKey={workspaceKey}
- *   client={{
- *     loadConfig: (signal) => request('connectors/google/drive/picker-config', 'GET', undefined, signal),
- *     loadPicked: (signal) => request('connectors/google/drive/picked', 'GET', undefined, signal),
- *     removePicked: (fileId, signal) =>
- *       request('connectors/google/drive/picked/' + encodeURIComponent(fileId), 'DELETE', undefined, signal, { 'X-Solum-Request': '1' }),
- *   }}
- * />
- * ```
+ * `GoogleAccountsPanel` mounts it for Google Drive of one account, with that account's calls. It makes no request of
+ * its own and opens no address: `client` does both, and only `client.pick` can start Google's picker in the browser.
  *
  * The daemon routes this card reads (issue 521, slices 3h and 4a):
  *
- * - `GET /api/connectors/google/drive/picker-config` answers `{ configured, appId }` only — never the Picker API key.
- * - `GET /api/connectors/google/drive/picked` answers `{ files, count, max }`, newest pick first. Each file carries
- *   only `fileId`, `name`, `mimeType` and `pickedAt`.
- * - `DELETE /api/connectors/google/drive/picked/:fileId` (with the `X-Solum-Request: 1` header) answers
- *   `{ removed, files, count, max }`.
+ * - `GET …/accounts/:accountId/drive/picked` answers `{ files, count, max }`, newest pick first, and `pick`: where the
+ *   last pick stands, in fixed words and counts. Each file carries only `fileId`, `name`, `mimeType` and `pickedAt`.
+ * - `DELETE …/accounts/:accountId/drive/picked/:fileId` answers `{ removed, files, count, max }`.
+ * - `loadConfig` is for a caller with the Picker's own configuration (`GET …/drive/picker-config`, never its key).
+ *   Google's picker in the browser needs none, so an account's card leaves it out and shows no state for it.
  *
  * Everything is validated before it is shown: `configured` must be a real boolean (anything else is "unknown", never
  * "not configured"), `count` and `max` must be non-negative safe integers, and each file entry is validated on its
@@ -51,11 +39,6 @@ import { StatusPill } from './ui'
  * connected Google account (a reconnect or another account is a new source), and have `loadPicked` read the whole
  * bounded registry (`limit=200`, the route's maximum) rather than the default newest 50, so every picked file can be
  * removed — the card notes when the answer lists only newer entries of a larger count.
- *
- * Copy for the card lives in `COPY` below and is rendered through expressions; the locale catalogs
- * (`i18n/locales/*`) are a hot file this lane does not edit (AGENTS.md section 1), so the labels move into
- * EN/KO/JA when the locale lane owns them. Generic words the catalogs know (`Remove`, `Cancel`, `Unknown`,
- * `Refresh`, `Loading…`, `Try again`) use `t()`.
  */
 
 /** The answer of `GET /api/connectors/google/drive/picker-config`, as `DrivePickerConfigView` in core. */
@@ -86,11 +69,13 @@ export interface PickedDriveRemoveResult extends PickedDriveFilesView {
   removed: boolean
 }
 
-/** The three typed daemon calls this card makes. Pass a stable object so a re-render does not re-read. */
+/** The typed daemon calls this card makes. Pass a stable object so a re-render does not re-read. */
 export interface DrivePickedFilesClient {
-  loadConfig: (signal?: AbortSignal) => Promise<unknown>
+  loadConfig?: (signal?: AbortSignal) => Promise<unknown>
   loadPicked: (signal?: AbortSignal) => Promise<unknown>
   removePicked: (fileId: string, signal?: AbortSignal) => Promise<unknown>
+  /** Opens Google's picker in the browser. It answers when the browser is open, not when files are chosen. */
+  pick?: (signal?: AbortSignal) => Promise<{ until: string }>
 }
 
 export interface DrivePickedFilesCardProps {
@@ -100,33 +85,6 @@ export interface DrivePickedFilesCardProps {
   /** Accessible name of the region and its visible heading. */
   heading?: string
 }
-
-/** The card's copy, rendered through expressions so it can move into the locale catalogs as one block. */
-const COPY = {
-  pickerTitle: 'Drive Picker',
-  configured: 'Configured',
-  notConfigured: 'Not configured',
-  loadFailed: 'Google Drive Picker picked files could not be loaded.',
-  partialFailed: 'Some Google Drive Picker details could not be loaded. What was read is shown.',
-  removeFailed: 'The picked file could not be removed. Nothing was changed here.',
-  pickerNote: 'Only the files you picked in Google Drive are listed. The Picker API key is never shown.',
-  filesTitle: 'Picked Google Drive files',
-  pickedCount: 'Picked files: {count}',
-  pickedCountOf: 'Picked files: {count} of {max}',
-  showingPartial: 'Showing the newest {shown} of {count}.',
-  listUnavailable: 'Picked files could not be read from this answer.',
-  empty: 'No Google Drive files have been picked yet.',
-  unnamed: 'Untitled file',
-  typeMissing: 'Type not provided',
-  timeUnknown: 'Time unavailable',
-  added: 'Added {time}',
-  confirmRemove: 'Remove {name} from the picked files? Nothing is deleted in Google Drive.',
-  confirm: 'Confirm remove',
-  removing: 'Removing…',
-  removeLabel: 'Remove {name}',
-  confirmLabel: 'Confirm removing {name}',
-  cancelLabel: 'Cancel removing {name}',
-} as const
 
 type Dict = Record<string, unknown>
 const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -142,9 +100,6 @@ const MIME_TYPE = /^[a-z0-9.+-]+\/[a-z0-9.+-]{1,100}$/
 const CONTROL = /[\p{Cc}\p{Cf}]/gu
 /** An RFC 3339 date-time with a zone, the only shape `pickedAt` is accepted in. */
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
-
-const fill = (text: string, params: Record<string, string | number>) =>
-  text.replace(/\{(\w+)\}/g, (token, name: string) => Object.hasOwn(params, name) ? String(params[name]) : token)
 
 /** One line, NFC-normalized, control and format characters turned into spaces, at most 300 characters. */
 export function cleanPickedDisplayName(value: unknown): string | undefined {
@@ -213,6 +168,16 @@ export interface ParsedPickedView {
   files?: PickedFileRow[]
   count?: number
   max?: number
+  pick?: PickStanding
+}
+
+const PICK_ENDS = ['closed', 'late', 'stopped', 'none', 'failed'] as const
+/** Where the last pick stands, in the daemon's fixed words. Anything else is no pick. */
+export interface PickStanding { state: 'waiting' | 'done' | 'failed'; until?: string; why?: typeof PICK_ENDS[number]; added: number; unread: number; over: number }
+function pickStanding(value: unknown): PickStanding | undefined {
+  if (!isDict(value) || (value.state !== 'waiting' && value.state !== 'done' && value.state !== 'failed')) return undefined
+  const why = PICK_ENDS.find(one => one === value.why), until = cleanPickedTime(value.until), count = (n: unknown) => isCount(n) ? n : 0
+  return { state: value.state, ...(until && { until }), ...(why && { why }), added: count(value.added), unread: count(value.unread), over: count(value.over) }
 }
 
 export function parsePickedView(answer: Dict): ParsedPickedView {
@@ -222,6 +187,8 @@ export function parsePickedView(answer: Dict): ParsedPickedView {
   }
   if (isCount(answer.count)) parsed.count = answer.count
   if (isPositive(answer.max)) parsed.max = answer.max
+  const pick = pickStanding(answer.pick)
+  if (pick) parsed.pick = pick
   return parsed
 }
 
@@ -256,6 +223,10 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
   const [removing, setRemoving] = useState<string | undefined>(undefined)
   const [removeFailed, setRemoveFailed] = useState(false)
+  /** Until when a pick in the browser is waited for, and how the one that was started here ended. */
+  const [waiting, setWaiting] = useState<string | undefined>(undefined)
+  const [standing, setStanding] = useState<PickStanding | 'unopened' | undefined>(undefined)
+  const [opening, setOpening] = useState(false)
 
   /** Reads the config and the picked list of the source. `reset` is for a new source: what was shown is cleared. */
   const run = useCallback(async (source: DrivePickedFilesClient, reset: boolean) => {
@@ -268,6 +239,9 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
       removingRef.current = false
       setData(undefined)
       setRemoving(undefined)
+      setWaiting(undefined)
+      setStanding(undefined)
+      setOpening(false)
     }
     // Any read closes an open confirmation: the row it was opened on may belong to a list that is being replaced, so
     // nothing can be removed until the new answer is shown and the user opens the confirmation again.
@@ -278,12 +252,13 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
     setRemoveFailed(false)
     try {
       const [configResult, pickedResult] = await Promise.allSettled([
-        source.loadConfig(controller.signal),
+        source.loadConfig?.(controller.signal),
         source.loadPicked(controller.signal),
       ])
       if (!alive.current || mine !== generation.current || controller.signal.aborted) return
       const configAnswer = configResult.status === 'fulfilled' && isDict(configResult.value) ? configResult.value : undefined
       const pickedAnswer = pickedResult.status === 'fulfilled' && isDict(pickedResult.value) ? pickedResult.value : undefined
+      const configFailed = !!source.loadConfig && configAnswer === undefined
       if (configAnswer === undefined && pickedAnswer === undefined) {
         if (reset) setData(undefined)
         setFailed(true)
@@ -297,7 +272,9 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
         const base = reset ? undefined : prev
         return { config: nextConfig ?? base?.config, picked: nextPicked ?? base?.picked }
       })
-      if (configAnswer === undefined || pickedAnswer === undefined) setFailed(true)
+      // A pick that was started before this card was shown again. How an earlier one ended is not told a second time.
+      if (source.pick && nextPicked?.pick?.state === 'waiting' && nextPicked.pick.until) setWaiting(nextPicked.pick.until)
+      if (configFailed || pickedAnswer === undefined) setFailed(true)
     } catch {
       // A rejection can carry a path, SQL, a token or an address: the card says only that the read failed.
       if (!alive.current || mine !== generation.current || controller.signal.aborted) return
@@ -363,6 +340,46 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
     await run(client, false)
   }, [client, run])
 
+  const pickFiles = useCallback(async () => {
+    if (!client.pick || busyRef.current || removingRef.current) return
+    const mine = generation.current, signal = abortRef.current?.signal
+    setOpening(true)
+    setStanding(undefined)
+    setWaiting(undefined)
+    try {
+      const { until } = await client.pick(signal)
+      if (alive.current && mine === generation.current) setWaiting(until)
+    } catch {
+      if (alive.current && mine === generation.current) setStanding('unopened')
+    } finally {
+      if (alive.current && mine === generation.current) setOpening(false)
+    }
+  }, [client])
+
+  // The answer comes back to solumd, not to this window, so the list is asked for until the pick has ended.
+  useEffect(() => {
+    if (!waiting) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const look = async () => {
+      const answer = await client.loadPicked(controller.signal).catch(() => undefined)
+      if (controller.signal.aborted) return
+      const parsed = isDict(answer) ? parsePickedView(answer) : undefined
+      if (parsed?.pick && parsed.pick.state !== 'waiting') {
+        setWaiting(undefined)
+        setStanding(parsed.pick)
+        // A confirmation that is open was for the list of before.
+        setConfirming(undefined)
+        setData(prev => ({ ...prev, picked: mergePicked(prev?.picked, parsed) }))
+      } else if (Date.parse(waiting) <= Date.now()) {
+        setWaiting(undefined)
+        setStanding({ state: 'failed', why: 'late', added: 0, unread: 0, over: 0 })
+      } else timer = setTimeout(() => void look(), 2500)
+    }
+    timer = setTimeout(() => void look(), 2500)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [client, waiting])
+
   const config = data?.config
   const picked = data?.picked
   const configured = config?.configured
@@ -370,20 +387,33 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
   const max = picked?.max
   const files = picked?.files
   const countText = count === undefined
-    ? fill(COPY.pickedCount, { count: t('Unknown') })
+    ? t('Picked files: {count}', { count: t('Unknown') })
     : max !== undefined
-      ? fill(COPY.pickedCountOf, { count: formatNumber(locale, count), max: formatNumber(locale, max) })
-      : fill(COPY.pickedCount, { count: formatNumber(locale, count) })
+      ? t('Picked files: {count} of {max}', { count: formatNumber(locale, count), max: formatNumber(locale, max) })
+      : t('Picked files: {count}', { count: formatNumber(locale, count) })
+  const ended = (how: PickStanding | 'unopened'): string[] => {
+    if (how === 'unopened') return [t('The page of Google could not be opened. Try again.')]
+    const number = (count: number) => formatNumber(locale, count)
+    const more = [
+      ...(how.unread ? [t('Not added, because this Google account cannot read them: {count}. Choose with the account that is connected here.', { count: number(how.unread) })] : []),
+      ...(how.over ? [t('Not added, because the list is full: {count}. Remove files that you no longer need.', { count: number(how.over) })] : []),
+    ]
+    if (how.state === 'done') return [t('Files added: {count}', { count: number(how.added) }), ...more]
+    if (more.length) return more
+    if (how.why === 'late') return [t('Nobody came back from Google in time. Try again.')]
+    if (how.why === 'failed') return [t('The files could not be added. Try again.')]
+    return [t('No file was chosen.')]
+  }
   const partialText = files !== undefined && count !== undefined && files.length < count
-    ? fill(COPY.showingPartial, { shown: formatNumber(locale, files.length), count: formatNumber(locale, count) })
+    ? t('Showing the newest {shown} of {count}.', { shown: formatNumber(locale, files.length), count: formatNumber(locale, count) })
     : undefined
 
   return <section role="region" aria-label={heading} aria-busy={busy} className="drive-picked-files-card space-y-3">
     <header className="flex items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-medium">{heading}</h2>
-        {data && <StatusPill tone={configured === true ? 'success' : 'neutral'}>
-          {configured === true ? COPY.configured : configured === false ? COPY.notConfigured : t('Unknown')}
+        {data && client.loadConfig && <StatusPill tone={configured === true ? 'success' : 'neutral'}>
+          {configured === true ? t('Configured') : configured === false ? t('Not configured') : t('Unknown')}
         </StatusPill>}
       </div>
       <button type="button" className="btn" disabled={busy || removing !== undefined} onClick={() => void run(client, false)}>
@@ -392,56 +422,64 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
     </header>
     {!data && busy && <p role="status" className="muted">{t('Loading…')}</p>}
     {!data && failed && !busy && <div role="alert" className="card space-y-2">
-      <p>{COPY.loadFailed}</p>
+      <p>{t('Google Drive Picker picked files could not be loaded.')}</p>
       <button type="button" className="btn" onClick={() => void run(client, true)}>{t('Try again')}</button>
     </div>}
     {data && <>
       {failed && <div role="alert" className="card space-y-2">
-        <p>{COPY.partialFailed}</p>
+        <p>{t('Some Google Drive Picker details could not be loaded. What was read is shown.')}</p>
         <button type="button" className="btn" disabled={busy || removing !== undefined} onClick={() => void run(client, false)}>{t('Try again')}</button>
       </div>}
       {removeFailed && <div role="alert" className="card">
-        <p>{COPY.removeFailed}</p>
+        <p>{t('The picked file could not be removed. Nothing was changed here.')}</p>
       </div>}
       <div className="card space-y-4">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="muted">{COPY.pickerTitle}</span>
+            <span className="muted">{t('Drive Picker')}</span>
             <span>{countText}</span>
           </div>
-          <p className="muted">{COPY.pickerNote}</p>
+          <p className="muted">{client.pick ? t('Solum can read only the files you choose here, not the rest of your Google Drive.') : t('Only the files you picked in Google Drive are listed. The Picker API key is never shown.')}</p>
+          {client.pick && <>
+            <button type="button" className="btn primary" disabled={busy || opening || removing !== undefined} onClick={() => void pickFiles()}>{t('Choose files in Google Drive')}</button>
+            <div role="status">
+              {waiting && <p>{t('Choose the files in the browser. They appear here afterwards.')}</p>}
+              {standing && ended(standing).map(text => <p key={text}>{text}</p>)}
+            </div>
+            {(files?.length === 0 || standing === 'unopened' || standing?.why === 'failed') && <p className="muted">{t('The first time, turn on the Google Drive API and the Google Picker API in the Google Cloud project of your OAuth client. No key is needed.')}</p>}
+          </>}
         </div>
         <div className="space-y-2 border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3>{COPY.filesTitle}</h3>
+            <h3>{t('Picked Google Drive files')}</h3>
             {partialText && <span className="muted">{partialText}</span>}
           </div>
           {files === undefined
-            ? <p className="muted">{COPY.listUnavailable}</p>
+            ? <p className="muted">{t('Picked files could not be read from this answer.')}</p>
             : files.length === 0
-              ? <p className="muted">{COPY.empty}</p>
+              ? <p className="muted">{t('No Google Drive files have been picked yet.')}</p>
               : <ul className="space-y-2">
                 {files.map(row => {
-                  const name = row.name ?? COPY.unnamed
+                  const name = row.name ?? t('Untitled file')
                   const isConfirming = confirming === row.key
                   const isRemoving = removing === row.key
                   return <li key={row.key} data-picked-row="true" className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div>{name}</div>
                       <div className="flex flex-wrap items-center gap-2 muted">
-                        <span>{row.mimeType ?? COPY.typeMissing}</span>
-                        <span>{fill(COPY.added, { time: row.pickedAt !== undefined ? formatMoment(locale, row.pickedAt) : COPY.timeUnknown })}</span>
+                        <span>{row.mimeType ?? t('Type not provided')}</span>
+                        <span>{t('Added {time}', { time: row.pickedAt !== undefined ? formatMoment(locale, row.pickedAt) : t('Time unavailable') })}</span>
                       </div>
                     </div>
                     {isConfirming ? <div className="flex flex-wrap items-center gap-2">
-                      <p>{fill(COPY.confirmRemove, { name })}</p>
-                      <button type="button" className="btn" aria-label={fill(COPY.confirmLabel, { name })} disabled={removing !== undefined || busy}
+                      <p>{t('Remove {name} from the picked files? Nothing is deleted in Google Drive.', { name })}</p>
+                      <button type="button" className="btn" aria-label={t('Confirm removing {name}', { name })} disabled={removing !== undefined || busy}
                         onClick={() => void removeFile(row)}>
-                        <Trash2 aria-hidden="true"/>{isRemoving ? COPY.removing : COPY.confirm}
+                        <Trash2 aria-hidden="true"/>{isRemoving ? t('Removing…') : t('Confirm remove')}
                       </button>
-                      <button type="button" className="btn" aria-label={fill(COPY.cancelLabel, { name })} disabled={removing !== undefined}
+                      <button type="button" className="btn" aria-label={t('Cancel removing {name}', { name })} disabled={removing !== undefined}
                         onClick={() => setConfirming(undefined)}>{t('Cancel')}</button>
-                    </div> : <button type="button" className="btn" aria-label={fill(COPY.removeLabel, { name })}
+                    </div> : <button type="button" className="btn" aria-label={t('Remove {name}', { name })}
                       disabled={busy || removing !== undefined} onClick={() => { setRemoveFailed(false); setConfirming(row.key) }}>
                       <Trash2 aria-hidden="true"/>{t('Remove')}
                     </button>}
