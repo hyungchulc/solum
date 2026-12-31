@@ -87,6 +87,8 @@ async function programsNow(): Promise<string> {
   return createHash("sha256").update(JSON.stringify([files, codex.map(({ model }) => model).sort()])).digest("hex");
 }
 
+/** The user's own keys. A workspace that never had one is only read here, and gets no table for that. */
+const keysOf = (ctx: SolumContext) => ctx.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'model_api_keys'").get() ? new ApiKeys(ctx.db).list() : [];
 /** A list that is this new is not asked for again. */
 const FRESH_MS = 60_000;
 /**
@@ -94,8 +96,9 @@ const FRESH_MS = 60_000;
  * nothing. One that does not answer keeps the list that it gave last. Returns the names of those.
  */
 async function askCompanies(ctx: SolumContext, signal: AbortSignal): Promise<string[]> {
-  const keys = new ApiKeys(ctx.db), due = catalogsFromApiKeys(keys.list().filter(({ checkedAt }) => !(Math.abs(Date.now() - Date.parse(checkedAt ?? "")) < FRESH_MS)));
-  const within = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  const due = catalogsFromApiKeys(keysOf(ctx).filter(({ checkedAt }) => !(Math.abs(Date.now() - Date.parse(checkedAt ?? "")) < FRESH_MS)));
+  if (!due.length) return [];
+  const keys = new ApiKeys(ctx.db), within = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   const failed = await Promise.all(due.map(({ provider, name }) => keys.check(provider, within).then(() => "", () => name!)));
   signal.throwIfAborted();
   return failed.filter(Boolean);
@@ -117,7 +120,7 @@ async function readCatalogs(ctx: SolumContext, policy: ReturnType<typeof modelUp
   signal.throwIfAborted();
   return [
     ...catalogsFromDetectedModels([...providers, ...named]),
-    ...(canDetectProvider("api", policy) ? catalogsFromApiKeys(new ApiKeys(ctx.db).list()) : []),
+    ...(canDetectProvider("api", policy) ? catalogsFromApiKeys(keysOf(ctx)) : []),
     ...(ollama ? catalogsFromLocalModels(ollama) : []),
   ];
 }
