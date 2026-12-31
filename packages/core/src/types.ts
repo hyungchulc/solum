@@ -749,6 +749,8 @@ export interface SolumSettings {
     /** Automatic post-meeting summary is off unless the local-only method was chosen. */
     meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
+    /** How long a change that an agent over MCP asks for waits for a yes: an hour, until nine in the evening, or a day. */
+    agentAskWait: "hour" | "evening" | "day";
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
