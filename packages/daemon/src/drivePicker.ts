@@ -1,8 +1,9 @@
 import {
-  assertExecutionAllowed, cleanPickedDriveFileId, PICKED_DRIVE_FILE_LIMITS, PickedDriveFiles, PickedDriveFilesError, pickedDriveFileInputOf,
-  type OneDb, type PickedDriveFile,
+  assertExecutionAllowed, cleanPickedDriveFileId, DrivePick, GoogleSignInNeeded, PICKED_DRIVE_FILE_LIMITS, PickedDriveFiles, PickedDriveFilesError, pickedDriveFileInputOf,
+  type DrivePickState, type GoogleConnection, type OneDb, type PickedDriveFile,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { accountBody, assertOwnerAccountCurrent, chosenAccount, ownerAccountCurrent, type GoogleAccountCall } from "./connectors.js";
 import { HttpError } from "./refuse.js";
 import { InputError, optCount, optString, reqString, type Input } from "./validate.js";
 
@@ -26,6 +27,15 @@ import { InputError, optCount, optString, reqString, type Input } from "./valida
  * name, a file id, a body, a token or an account address is never written to the audit log. A refused or no-op
  * request leaves no audit entry. The picked files themselves leave with the Google connection on disconnect and on
  * a restore (`GoogleConnection.disconnect`, `clearRestoredPickedDriveFiles`).
+ *
+ * The routes above belong to the one connection of before there were accounts, and record what a caller says was
+ * picked. The app uses the ones of an account below (`googleAccountRoutes.ts`), which are for the user's own app only:
+ *
+ * - `GET …/accounts/:accountId/drive/picked` — the same list for this account, and `pick`: where the last pick stands,
+ *   in fixed words and counts.
+ * - `POST …/accounts/:accountId/drive/pick` — opens a pick in Google's own picker: answers the address for the browser
+ *   and until when Solum waits for it. What comes back is looked up with this account first (`DrivePick` in core).
+ * - `DELETE …/accounts/:accountId/drive/picked/:fileId` — removes one.
  */
 
 const UI_ACTOR = "desktop_ui";
@@ -137,4 +147,48 @@ export function forgetAllPickedDriveFiles({ ctx, asked }: PickedCall) {
   if (store.count() === 0) return { cleared: 0, ...viewOf(store) };
   authorize(ctx, "forget every file picked in the Google Drive picker for Google Workspace");
   return { cleared: store.clear(), ...viewOf(store) };
+}
+
+/** One pick at a time for each connection. An account that was connected anew is another one. */
+const picks = new WeakMap<GoogleConnection, { files: PickedDriveFiles; pick: DrivePick }>();
+function pickOf(db: OneDb, google: GoogleConnection) {
+  let own = picks.get(google);
+  if (!own) {
+    const files = new PickedDriveFiles(db, Date.now, google.accountId);
+    picks.set(google, own = { files, pick: new DrivePick(google, files) });
+  }
+  return own;
+}
+
+export interface AccountPickedFilesView extends PickedDriveFilesView {
+  pick?: DrivePickState;
+}
+function accountView(db: OneDb, google: GoogleConnection): AccountPickedFilesView {
+  const { files, pick } = pickOf(db, google), state = pick.state();
+  // All of them, so that each one can be removed.
+  return { ...viewOf(files, PICKED_DRIVE_FILE_LIMITS.listMax), ...(state && { pick: state }) };
+}
+
+export function accountPickedDriveFiles(call: GoogleAccountCall): AccountPickedFilesView {
+  const google = chosenAccount(call);
+  return accountView(call.ctx.db, google);
+}
+
+export async function pickInGoogleDrive(call: GoogleAccountCall) {
+  const google = chosenAccount(call), current = ownerAccountCurrent(call), { db } = call.ctx;
+  accountBody(call.body, []);
+  const { pick } = pickOf(db, google);
+  authorize(call.ctx, "choose files in the Google Drive picker for a Google account");
+  let started: { address: string; until: string };
+  try { started = await pick.begin(current); }
+  catch (error) { throw error instanceof GoogleSignInNeeded ? new HttpError(409, error.message) : error; }
+  assertOwnerAccountCurrent(call, current);
+  return { accountId: google.accountId, ...started };
+}
+
+export function forgetAccountPickedDriveFile(call: GoogleAccountCall) {
+  const google = chosenAccount(call), { db } = call.ctx, store = pickOf(db, google).files, fileId = cleanPickedDriveFileId(call.params[1] ?? "");
+  if (!store.has(fileId)) return { removed: false, ...accountView(db, google) };
+  authorize(call.ctx, "forget a file picked in the Google Drive picker for a Google account");
+  return { removed: store.remove(fileId), ...accountView(db, google) };
 }
