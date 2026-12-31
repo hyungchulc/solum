@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { CalendarSync, X } from 'lucide-react'
-import { type CalendarAccountInfo, type GoogleAccountDto, type TaskListChange, type TaskListInfo, type TaskPlace } from '../api'
+import { type CalendarAccountInfo, type GoogleAccountDto, type MacCalendarInfo, type TaskListChange, type TaskListInfo, type TaskPlace } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { useLedHere } from '../openedConnection'
@@ -18,35 +18,35 @@ const ASKED = 5
 /** How many events that could not be read are named. */
 const NAMED = 5
 
-function AddCalendar({added}:{added:(account:CalendarAccountInfo)=>void}) {
+function AddCalendar({added,mac}:{added:(account:CalendarAccountInfo)=>void; mac:boolean}) {
   const api = useApi(), {t} = useI18n(), group = useId()
-  const [open,setOpen] = useState(false), [kind,setKind] = useState<'ics'|'caldav'|'google'>('ics'), [googles,setGoogles] = useState<GoogleAccountDto[]>(), [google,setGoogle] = useState('')
+  const [open,setOpen] = useState(false), [kind,setKind] = useState<'ics'|'caldav'|'google'|'mac'>('ics'), [googles,setGoogles] = useState<GoogleAccountDto[]>(), [google,setGoogle] = useState('')
   const [address,setAddress] = useState(''), [username,setUsername] = useState(''), [password,setPassword] = useState('')
-  const {busy,error,run,clear} = useAction(), account = kind==='caldav', signedIn = kind==='google'
+  const {busy,error,run,clear} = useAction(), account = kind==='caldav', signedIn = kind==='google', own = kind==='mac'
   // Only accounts that Google lets Solum read for this. They are connected further up on the same page.
   const look = () => void run('look',async()=>{ const list = (await api.googleAccounts()).accounts.filter(({services})=>services.some(one=>['calendar','tasks'].includes(one.serviceId)&&one.enabled.read&&['authenticated','connected','error'].includes(one.state)));setGoogles(list);setGoogle(list[0]?.accountId??'') })
   if (!open) return <div><button className="btn" onClick={()=>setOpen(true)}>{t('Add a calendar')}</button></div>
   const close = () => { setAddress('');setUsername('');setPassword('');clear();setOpen(false) }
   return <form className="card space-y-3" aria-label={t('Add a calendar')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{
-    const {account:made} = await api.addCalendar(kind==='google'?{kind,accountId:google}:{kind,address:address.trim(),...(account&&{username:username.trim(),password})})
+    const {account:made} = await api.addCalendar(kind==='mac'?{kind}:kind==='google'?{kind,accountId:google}:{kind,address:address.trim(),...(account&&{username:username.trim(),password})})
     close();added(made)
   }) }}>
     <h3>{t('Add a calendar')}</h3>
     <fieldset className="flex gap-4 flex-wrap" disabled={!!busy}>
-      {(['ics','caldav','google'] as const).map(value=><label key={value} className="flex items-center gap-2"><input type="radio" name={group} checked={kind===value} onChange={()=>{ setKind(value);setPassword('');clear();if (value==='google') look() }}/>{t(value==='ics'?'A calendar by its address':value==='google'?'A Google account':'An account with calendars')}</label>)}
+      {(['ics','caldav','google',...(mac?['mac'] as const:[])] as const).map(value=><label key={value} className="flex items-center gap-2"><input type="radio" name={group} checked={kind===value} onChange={()=>{ setKind(value);setPassword('');clear();if (value==='google') look() }}/>{t(value==='ics'?'A calendar by its address':value==='mac'?'Calendar and Reminders on this Mac':value==='google'?'A Google account':'An account with calendars')}</label>)}
     </fieldset>
     {signedIn && !!googles?.length && <label className="block space-y-1"><span>{t('Google account')}</span><select className="field" value={google} disabled={!!busy} onChange={e=>setGoogle(e.target.value)}>{googles.map(one=><option key={one.accountId} value={one.accountId}>{one.account?.account??one.accountId}</option>)}</select></label>}
     {signedIn && googles && !googles.length && <p role="status">{t('Connect Google Calendar or Google Tasks under Google Workspace on this page first.')}</p>}
-    {!signedIn && <label className="block space-y-1"><span>{t(account?'Server or mail address':'Address of the calendar')}</span>
+    {!signedIn && !own && <label className="block space-y-1"><span>{t(account?'Server or mail address':'Address of the calendar')}</span>
       <input className="field" required spellCheck={false} autoComplete="off" value={address} disabled={!!busy} placeholder={account?'caldav.icloud.com':'https://example.com/calendar.ics'} onChange={e=>setAddress(e.target.value)}/></label>}
     {account && <>
       <label className="block space-y-1"><span>{t('Name at the server')}</span><input className="field" required spellCheck={false} autoComplete="off" value={username} disabled={!!busy} onChange={e=>setUsername(e.target.value)}/></label>
       <label className="block space-y-1"><span>{t('Password for apps')}</span><input className="field" required type="password" autoComplete="off" value={password} disabled={!!busy} onChange={e=>setPassword(e.target.value)}/></label>
     </>}
-    <p className="muted">{t(signedIn?'Solum uses the sign-in that you made under Google Workspace. You choose each calendar and task list that it reads. Before it changes something there, Google asks you again.':account?'For iCloud, write caldav.icloud.com, for Fastmail caldav.fastmail.com, and for Nextcloud the address of your server. Make a password for one app there, and do not use your main one. Solum keeps it apart from your data and sends it only to this server.'
+    <p className="muted">{t(own?'Solum sees the calendars and lists that you have allowed under Apple device connections on this page. You choose each one that it reads, and nothing is changed there before you switch that on.':signedIn?'Solum uses the sign-in that you made under Google Workspace. You choose each calendar and task list that it reads. Before it changes something there, Google asks you again.':account?'For iCloud, write caldav.icloud.com, for Fastmail caldav.fastmail.com, and for Nextcloud the address of your server. Make a password for one app there, and do not use your main one. Solum keeps it apart from your data and sends it only to this server.'
       :'Google, Outlook and many other calendars have an address that ends in .ics or begins with webcal. Whoever has it can read the calendar, so Solum keeps it like a password.')}</p>
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={close}>{t('Cancel')}</button>
-      <button className="btn" disabled={!!busy||(signedIn?!google:!address.trim())||(account&&(!username.trim()||!password))}>{t(busy?'Looking':'Connect')}</button></div>
+      <button className="btn" disabled={!!busy||(own?false:signedIn?!google:!address.trim())||(account&&(!username.trim()||!password))}>{t(busy?'Looking':'Connect')}</button></div>
     {error && <p role="alert">{error}</p>}
   </form>
 }
@@ -64,20 +64,30 @@ const WORDS = {
     missing:'{count} events are missing at the server all at once. Solum has not taken them away here and writes nothing there until you say what to do, or until they are there again.',asked:'You deleted “{title}” here. It is still in this calendar.',leave:'Leave it in the calendar',remove:'Delete it in the calendar too',
   },
 } as const satisfies Record<string,Record<string,MessageKey>>
+/** What there is to know of a calendar or list of this Mac before it is chosen. */
+function MacPlace({mac,name}:{mac:MacCalendarInfo; name:string}) {
+  const {t} = useI18n(), {source,special,twice} = mac
+  return <div className="muted ml-6 space-y-1">
+    {special ? <p>{t(special==='birthdays'?'macOS makes this one from the birthdays in Contacts. It can only be read.':'This is a subscription. It can only be read.')}</p> : source && source!==name && <p className="break-words">{t('From {source}',{source})}</p>}
+    {twice && <p role="status" className="break-words">{t(twice.sure?'It also comes in as “{name}” from {account}, so everything in it is here twice. Switch one of the two off.':'This looks like “{name}” from {account}, which Solum reads already. With both, everything in it is here twice.',{name:twice.name,account:twice.account})}</p>}
+  </div>
+}
+
 type Choice = {chosen:boolean}|{tells:boolean}|{writes:boolean}|{takesNew:boolean}|{missing:'trash'|'keep'}|{asked:string;there:'delete'|'keep'}
 
 /** That Solum reads it, that it tells when something in it is due, that it writes to it, and that new ones go there are choices of their own, and each is off at first. */
-function Place({kind,place,count,busy,change,asks,children}:{kind:keyof typeof WORDS; /** Whether it can be written to is asked elsewhere on the card. */ asks?:boolean; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'|'places'>&{tells:boolean}; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
+function Place({kind,place,count,busy,change,asks,children}:{kind:keyof typeof WORDS; /** Whether it can be written to is asked elsewhere on the card. */ asks?:boolean; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'|'places'>&{tells:boolean;mac?:MacCalendarInfo}; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
   const {t} = useI18n(), {name} = place, words = WORDS[kind]
   const tick = (label:string,checked:boolean,set:(on:boolean)=>void,off=false) => <label className="flex items-center gap-2 ml-6"><input type="checkbox" checked={checked} disabled={off} onChange={e=>set(e.target.checked)}/><span className="break-words min-w-0">{label}</span></label>
   return <div className="space-y-1" role="group" aria-label={name}>
     <label className="flex items-center gap-2"><input type="checkbox" checked={place.chosen} disabled={busy} onChange={e=>change({chosen:e.target.checked})}/>
       <span className="break-words min-w-0">{name}</span>{!!count && <span className="muted">{t(words.count,{count})}</span>}</label>
+    {place.mac && <MacPlace mac={place.mac} name={name}/>}
     {place.chosen && <>
       {tick(t(words.tells),place.tells,tells=>change({tells}),busy)}
       {tick(t(words.write),place.writes&&!place.readonly,writes=>change({writes}),busy||place.readonly)}
-      {place.readonly && !asks && <p className="muted ml-6">{t(words.readonly)}</p>}
-      {place.writes && !place.readonly && tick(t(words.add),place.takesNew,takesNew=>change({takesNew}),busy)}
+      {place.readonly && !asks && !place.mac?.special && <p className="muted ml-6">{t(place.mac?'macOS only lets Solum read this one.':words.readonly)}</p>}
+      {place.writes && !place.readonly && !place.mac && tick(t(words.add),place.takesNew,takesNew=>change({takesNew}),busy)}
       {!!place.onlyRead && <p className="muted">{t(words.onlyRead,{count:place.onlyRead})}</p>}
       {children}
       {!!place.refused && <p className="muted">{t(words.refused,{count:place.refused})}</p>}
@@ -106,7 +116,7 @@ function ListPlaces({list,places,busy,change}:{list:Pick<TaskListInfo,'places'>;
 function TaskList({list,places,busy,change,asks}:{asks:boolean; list:CalendarAccountInfo['taskLists'][number]; places:TaskPlace[]; busy:boolean; change:(what:TaskListChange|{tells:boolean})=>void}) {
   const {t} = useI18n()
   return <Place kind="tasks" place={list} count={list.tasks} busy={busy} asks={asks} change={what=>change('asked' in what?{task:what.asked,there:what.there}:what)}>
-    {list.writes && !list.readonly && <ListPlaces list={list} places={places} busy={busy} change={change}/>}
+    {list.writes && !list.readonly && !list.mac && <ListPlaces list={list} places={places} busy={busy} change={change}/>}
     {!!list.unread && <p className="muted">{t('Tasks that Solum could not read: {count}. What was here of them stays as it was.',{count:list.unread})}</p>}
     {!!list.withheld && <p className="muted">{t('Tasks that your exclusion rules keep out, or whose notes they keep out: {count}',{count:list.withheld})}</p>}
   </Place>
@@ -148,16 +158,17 @@ function AccountCard({account,places,changed,removed}:{account:CalendarAccountIn
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction(), {problem,calendars,taskLists} = account
   const [leaving,setLeaving] = useState(false), [secret,setSecret] = useState<string>()
   const change = (key:string,what:Parameters<typeof api.changeCalendar>[1]) => run(key,async()=>changed((await api.changeCalendar(account.id,what)).account))
-  const chosen = [...calendars,...taskLists].filter(one=>one.chosen), sum = (field:'events'|'unread'|'withheld') => calendars.reduce((all,one)=>all+one[field],0), subscription = account.kind==='ics'
+  const chosen = [...calendars,...taskLists].filter(one=>one.chosen), sum = (field:'events'|'unread'|'withheld') => calendars.reduce((all,one)=>all+one[field],0), subscription = account.kind==='ics', mac = account.kind==='mac', called = mac?t('Calendar and Reminders on this Mac'):account.name
   // Some of them, so that the user can find them in the calendar.
   const unread = calendars.flatMap(one=>one.unreadNames).slice(0,NAMED)
   const remove = (records:'keep'|'trash') => run('remove',async()=>{ await api.removeCalendar(account.id,records);removed() })
   const led = useLedHere('calendar',account.id)
-  return <article className="card space-y-3" aria-label={account.name} ref={led} tabIndex={-1}>
-    <div className="flex items-center gap-2 flex-wrap"><CalendarSync className="text-accent"/><h3 className="break-words min-w-0">{account.name}</h3>
+  return <article className="card space-y-3" aria-label={called} ref={led} tabIndex={-1}>
+    <div className="flex items-center gap-2 flex-wrap"><CalendarSync className="text-accent"/><h3 className="break-words min-w-0">{called}</h3>
       <StatusPill tone={!account.enabled?'neutral':problem?'destructive':'success'}>{t(!account.enabled?'Off':account.running?'Reading':problem?.signIn?'Sign-in needed':problem?'Did not answer':'Connected')}</StatusPill>
-      <span className="ml-auto"><Toggle label={t('Read the calendars of {name}',{name:account.name})} checked={account.enabled} disabled={!!busy} onChange={enabled=>void change('switch',{enabled})}/></span></div>
-    <p className="muted break-all">{[account.host,account.username].filter(Boolean).join(' · ')}</p>
+      <span className="ml-auto"><Toggle label={t('Read the calendars of {name}',{name:called})} checked={account.enabled} disabled={!!busy} onChange={enabled=>void change('switch',{enabled})}/></span></div>
+    {!mac && <p className="muted break-all">{[account.host,account.username].filter(Boolean).join(' · ')}</p>}
+    {mac && <p className="muted">{t('Solum changes what is there where you allow it below, and makes nothing new there. What repeats or has guests is only read.')}</p>}
     {problem && <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{errorText(problem.error,problem.errorText,locale)}</p>
       {account.enabled && account.nextAt && <p>{t('Solum tries again at {time}.',{time:stamp(account.nextAt,locale)})}</p>}</div>}
     {!subscription && <fieldset className="space-y-2"><legend className="mb-1">{t('Calendars that Solum reads')}</legend>
@@ -179,26 +190,28 @@ function AccountCard({account,places,changed,removed}:{account:CalendarAccountIn
     {secret!==undefined && <form className="flex gap-2 flex-wrap" onSubmit={e=>{ e.preventDefault();void change('secret',subscription?{address:secret.trim()}:{password:secret}).then(ok=>{ if (ok) setSecret(undefined) }) }}>
       <input className="field" autoFocus required type={subscription?'text':'password'} spellCheck={false} autoComplete="off" aria-label={t(subscription?'Address of the calendar':'Password for apps')} value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/>
       <button className="btn" disabled={!!busy||!secret.trim()}>{t('Save')}</button><button type="button" className="btn" disabled={!!busy} onClick={()=>setSecret(undefined)}>{t('Cancel')}</button></form>}
-    {leaving ? <div role="group" aria-label={t('Remove {item}',{item:account.name})} className="space-y-2"><p>{t(account.google?'Solum forgets these calendars and task lists. The sign-in at Google stays, and nothing changes there. What should happen to the events and tasks that came from it?':'Solum forgets this connection and its password. Nothing changes in the calendar itself. What should happen to the events and tasks that came from it?')}</p>
+    {leaving ? <div role="group" aria-label={t('Remove {item}',{item:called})} className="space-y-2"><p>{t(mac?'Solum forgets which calendars and lists you have chosen. Nothing changes in Calendar and Reminders. What should happen to the events and tasks that came from there?':account.google?'Solum forgets these calendars and task lists. The sign-in at Google stays, and nothing changes there. What should happen to the events and tasks that came from it?':'Solum forgets this connection and its password. Nothing changes in the calendar itself. What should happen to the events and tasks that came from it?')}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setLeaving(false)}>{t('Cancel')}</button>
         <button className="btn" disabled={!!busy} onClick={()=>void remove('keep')}>{t('Keep them here')}</button>
         <button className="btn danger" disabled={!!busy} onClick={()=>void remove('trash')}>{t('Move them to the trash')}</button></div></div>
       : <div className="actions"><button className="btn" disabled={!!busy||!account.enabled||account.running||!chosen.length} onClick={()=>void run('sync',async()=>changed((await api.syncCalendar(account.id)).account))}>{t(account.running?'Reading':'Read now')}</button>
         {!subscription && <button className="btn" disabled={!!busy} onClick={()=>void run('look',async()=>changed((await api.lookForCalendars(account.id)).account))}>{t('Look for new calendars')}</button>}
-        {!account.google && <button className="btn" disabled={!!busy} onClick={()=>setSecret('')}>{t(subscription?'Change the address':'Change the password')}</button>}
-        <button className="btn" disabled={!!busy} aria-label={t('Remove {item}',{item:account.name})} onClick={()=>setLeaving(true)}>{t('Remove')}</button></div>}
+        {!account.google && !mac && <button className="btn" disabled={!!busy} onClick={()=>setSecret('')}>{t(subscription?'Change the address':'Change the password')}</button>}
+        <button className="btn" disabled={!!busy} aria-label={t('Remove {item}',{item:called})} onClick={()=>setLeaving(true)}>{t('Remove')}</button></div>}
     {error && <p role="alert">{error}</p>}
   </article>
 }
 
 /** Calendars of other programs that Solum reads into One DB, and writes to where the user has allowed it. */
-export function CalendarAccounts() {
+export function CalendarAccounts({made}:{/** One that was connected elsewhere on this page. */ made?:CalendarAccountInfo}) {
   const api = useApi(), {t} = useI18n()
-  const [accounts,setAccounts] = useState<CalendarAccountInfo[]>(), [places,setPlaces] = useState<TaskPlace[]>([]), [error,setError] = useState('')
+  const [accounts,setAccounts] = useState<CalendarAccountInfo[]>(), [places,setPlaces] = useState<TaskPlace[]>([]), [error,setError] = useState(''), [mac,setMac] = useState(false)
+  const put = (account:CalendarAccountInfo) => setAccounts(list=>[...(list??[]).filter(({id})=>id!==account.id),account])
+  useEffect(()=>{ if (made) put(made) },[made])
   const reading = !!accounts?.some(({running})=>running)
   useEffect(()=>{
     let here = true
-    const look = () => void api.calendars().then(({accounts,places=[]})=>{ if (here) { setAccounts(accounts);setPlaces(places);setError('') } },failure=>{ if (here) setError(errorMessage(failure)) })
+    const look = () => void api.calendars().then(({accounts,places=[],mac=false})=>{ if (here) { setAccounts(accounts);setPlaces(places);setMac(mac);setError('') } },failure=>{ if (here) setError(errorMessage(failure)) })
     look()
     // It ends by itself, and then the effect runs once more and the last look is the result.
     const timer = reading ? setInterval(look,LOOK_MS) : undefined
@@ -214,7 +227,7 @@ export function CalendarAccounts() {
     {error && <p role="alert">{error}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {accounts?.map(account=><AccountCard key={account.id} account={account} places={places} changed={changed} removed={()=>setAccounts(list=>list?.filter(({id})=>id!==account.id))}/>)}
-      <AddCalendar added={account=>setAccounts(list=>[...list??[],account])}/>
+      <AddCalendar added={put} mac={mac&&!accounts?.some(({kind})=>kind==='mac')}/>
     </div>
   </section>
 }

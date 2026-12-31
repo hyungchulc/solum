@@ -32,7 +32,10 @@ export function afterWorking(ms: number, over: () => void, { watch = sinceStart,
     const at = watch(), gap = at - last, from = seen;
     last = at; seen = now();
     if (gap < ASLEEP_MS) left -= Math.max(0, gap);
-    else onSleep?.(sleep = { from, to: seen }, left);
+    else {
+      sleep = { from, to: seen };
+      onSleep?.(sleep, left);
+    }
     return left;
   };
   const next = () => { timer = setTimeout(() => { if (look() <= 0) { done = true; over(); } else next(); }, Math.min(LOOK_MS, Math.max(1, left))); };
