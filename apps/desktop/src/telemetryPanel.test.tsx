@@ -33,7 +33,8 @@ describe('TelemetryPanel', () => {
   it('shows the off gate, that nothing is sent, no payload, and both public field-list links', async () => {
     const read = vi.spyOn(api, 'telemetry').mockResolvedValue(off())
     render(<TelemetryPanel />)
-    expect(await screen.findByText('This build sends nothing over the network.')).toBeTruthy()
+    expect(await screen.findByText('This version sends no usage data and no crash reports.')).toBeTruthy()
+    expect(screen.queryByText(/sends nothing over the network/i)).toBeNull()
     expect(screen.getByText('transport: "none"')).toBeTruthy()
     expect(screen.getByText('Sharing is off')).toBeTruthy()
     const share = screen.getByRole('switch', { name: 'Share anonymous usage data' }) as HTMLButtonElement
@@ -48,7 +49,7 @@ describe('TelemetryPanel', () => {
     expect(screen.getByRole('link', { name: 'What Solum collects (Korean)' }).getAttribute('href')).toBe('https://solum.sh/ko/docs/collect/')
     expect(read).toHaveBeenCalledOnce()
     act(() => initializeI18n().setPreference('ko'))
-    expect(screen.getByText('이 빌드는 네트워크로 아무것도 보내지 않습니다.')).toBeTruthy()
+    expect(screen.getByText('이 버전은 사용 데이터와 크래시 보고를 보내지 않습니다.')).toBeTruthy()
     expect(screen.getByRole('switch', { name: '익명 사용 데이터 공유' })).toBeTruthy()
   })
 
@@ -152,7 +153,7 @@ describe('Settings → Privacy & Security → Anonymous usage', () => {
     const save = vi.spyOn(api, 'saveTelemetryConsent').mockResolvedValue(on())
     const update = vi.spyOn(api, 'updateSettings')
     render(<SettingsModal data={{ workspaceKey: 'key', settings, models: [], memoryStatuses: [], jobs: [], capture: { supported: false, state: 'off', permission: 'unknown' } } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} />)
-    expect(await screen.findByText('This build sends nothing over the network.')).toBeTruthy()
+    expect(await screen.findByText('This version sends no usage data and no crash reports.')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Anonymous usage' })).toBeTruthy()
     fireEvent.click(screen.getByRole('switch', { name: 'Share anonymous usage data' }))
     await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({ share: true, crash: false, termsVersion: TELEMETRY_TERMS_VERSION }))

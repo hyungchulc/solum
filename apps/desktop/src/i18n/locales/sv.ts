@@ -6894,7 +6894,7 @@ export const sv: LoadedTexts = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "Den hämtade uppdateringen är inte den som utannonserades, så Solum raderade den. Försök igen.",
   "This update is not there any more. Check for updates again.": "Den här uppdateringen finns inte längre. Sök efter uppdateringar igen.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "Den här arbetsytan användes senast med en nyare version av Solum. Installera den versionen igen för att öppna den.",
-  "This build sends nothing over the network.": "Det här bygget skickar ingenting över nätverket.",
+  "This version sends no usage data and no crash reports.": "Den här versionen skickar ingen användningsdata och inga kraschrapporter.",
   "Sharing is off": "Delning är av",
   "Sharing is on (preview only)": "Delning är på (endast förhandsvisning)",
   "Consented to field list version {version}": "Samtyckt till fältlistans version {version}",

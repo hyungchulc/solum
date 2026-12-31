@@ -5176,7 +5176,7 @@ export const ko = {
   "A Task runs with Claude or Codex, not on this computer alone.": "작업 제안은 Claude나 Codex로 실행되며, 이 컴퓨터에서만 실행할 수는 없습니다.",
   "A Task needs Claude or Codex by name. Choose one of them for this job.": "작업 제안에는 Claude나 Codex를 직접 지정해야 합니다. 이 작업의 모델로 둘 중 하나를 고르세요.",
   "Tasks can be put down only in the Solum app.": "작업 제안은 Solum 앱에서만 만들 수 있습니다.",
-  "This build sends nothing over the network.": "이 빌드는 네트워크로 아무것도 보내지 않습니다.",
+  "This version sends no usage data and no crash reports.": "이 버전은 사용 데이터와 크래시 보고를 보내지 않습니다.",
   "Sharing is off": "공유 꺼짐",
   "Sharing is on (preview only)": "공유 켜짐 (미리보기만)",
   "Consented to field list version {version}": "공개 항목 목록 버전 {version}에 동의함",

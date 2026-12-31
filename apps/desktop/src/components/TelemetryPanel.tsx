@@ -15,7 +15,7 @@ const json = (value: unknown) => JSON.stringify(value, null, 2)
 /**
  * Settings → Privacy & Security → Anonymous usage (issue 170, Slice 3): the local telemetry gate, the explicit consent
  * switch and its crash-summary option, the exact next and last payloads as JSON, the send history, the install ID
- * reset and the link to the public field list. This build sends nothing over the network (`transport: "none"`).
+ * reset and the link to the public field list. This version sends no usage data and no crash reports (`transport: "none"`).
  */
 export function TelemetryPanel({ shareSetting, changed }: { shareSetting?: boolean; changed?: () => void | Promise<void> }) {
   const api = useApi()
@@ -71,7 +71,7 @@ export function TelemetryPanel({ shareSetting, changed }: { shareSetting?: boole
         <StatusPill tone={preview.allowed ? 'warning' : 'neutral'}>{t(preview.allowed ? 'Sharing is on (preview only)' : 'Sharing is off')}</StatusPill>
         <code>{`transport: "${preview.transport}"`}</code>
       </p>
-      <p>{t('This build sends nothing over the network.')}</p>
+      <p>{t('This version sends no usage data and no crash reports.')}</p>
       <Row label={t('Share anonymous usage data')} hint={t('Off unless you opt in. This records your consent to field list version {version}.', { version: preview.schema.termsVersion })}>
         <button type="button" role="switch" className="mac-switch" aria-label={t('Share anonymous usage data')} aria-checked={preview.consent.share} disabled={busy} onClick={() => toggleShare(!preview.consent.share)}><span/></button>
       </Row>

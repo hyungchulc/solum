@@ -5175,7 +5175,7 @@ export const en = {
   "A Task runs with Claude or Codex, not on this computer alone.": "A Task runs with Claude or Codex, not on this computer alone.",
   "A Task needs Claude or Codex by name. Choose one of them for this job.": "A Task needs Claude or Codex by name. Choose one of them for this job.",
   "Tasks can be put down only in the Solum app.": "Tasks can be put down only in the Solum app.",
-  "This build sends nothing over the network.": "This build sends nothing over the network.",
+  "This version sends no usage data and no crash reports.": "This version sends no usage data and no crash reports.",
   "Sharing is off": "Sharing is off",
   "Sharing is on (preview only)": "Sharing is on (preview only)",
   "Consented to field list version {version}": "Consented to field list version {version}",

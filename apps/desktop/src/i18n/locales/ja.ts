@@ -5176,7 +5176,7 @@ export const ja = {
   "A Task runs with Claude or Codex, not on this computer alone.": "タスクは Claude か Codex で実行され、このコンピューターだけでは実行できません。",
   "A Task needs Claude or Codex by name. Choose one of them for this job.": "タスクには Claude か Codex を名前で指定する必要があります。このジョブのモデルにどちらかを選んでください。",
   "Tasks can be put down only in the Solum app.": "タスクの提案は Solum アプリでのみ作れます。",
-  "This build sends nothing over the network.": "このビルドはネットワークに何も送信しません。",
+  "This version sends no usage data and no crash reports.": "このバージョンは使用データもクラッシュレポートも送信しません。",
   "Sharing is off": "共有はオフ",
   "Sharing is on (preview only)": "共有オン (プレビューのみ)",
   "Consented to field list version {version}": "項目一覧バージョン {version} に同意済み",
