@@ -145,6 +145,7 @@ const CLIENT_SECRET = /^[\x21-\x7e]{1,2000}$/;
 const CODE = /^[\x21-\x7e]{1,4000}$/;
 const SUBJECT = /^[\x21-\x7e]{1,255}$/;
 const validSubject = (value: unknown): value is string => typeof value === "string" && SUBJECT.test(value);
+const PICKED_ID = /^[A-Za-z0-9_-]{1,256}$/;
 const EMAIL = /^[^\s@]{1,254}@[^\s@]{1,253}$/;
 
 const newSecret = () => randomBytes(32).toString("base64url");
@@ -155,7 +156,7 @@ const nowIso = (ms: number) => new Date(ms).toISOString();
 export const scopesToAsk = (needed: readonly string[], granted: readonly string[]): string[] => [...new Set(needed)].filter((scope) => !granted.includes(scope));
 
 /** The consent address for the browser. Nothing is opened by Solum itself. */
-export function googleAuthorizeAddress(endpoints: GoogleEndpoints, client: GoogleClient, redirect: string, scopes: readonly string[], state: string, verifier: string): string {
+export function googleAuthorizeAddress(endpoints: GoogleEndpoints, client: GoogleClient, redirect: string, scopes: readonly string[], state: string, verifier: string, extra: Record<string, string> = {}): string {
   const url = new URL(endpoints.authorize);
   const values: Record<string, string> = {
     client_id: client.clientId,
@@ -168,6 +169,7 @@ export function googleAuthorizeAddress(endpoints: GoogleEndpoints, client: Googl
     access_type: "offline",
     // Installed-app OAuth does not support incremental authorization. Request the full explicit scope set.
     prompt: "consent",
+    ...extra,
   };
   for (const [name, value] of Object.entries(values)) url.searchParams.set(name, value);
   return url.href;
@@ -423,6 +425,46 @@ export class GoogleConnection {
       if (this.attempt?.callback !== callback) callback.close(error as Error);
       throw error;
     }
+  }
+
+  /**
+   * Google's own page for picking files (#521): the documented picker for desktop apps, opened in the browser with
+   * `trigger_onepick` instead of being built into a page of Solum. It asks for `drive.file` and nothing else, because
+   * Google refuses it together with another scope, and it comes back to the loopback address like a sign-in.
+   *
+   * Nothing about the connection changes: the code is exchanged, as Google's guide has it, and what comes for it is
+   * dropped. It is not revoked, since that can end the whole grant. Files are read with the token that is kept, so a
+   * file that was picked in another Google account cannot be read here. `signal` ends the wait, and so do a
+   * disconnect, another client, a new sign-in and an incognito session.
+   */
+  async pickAtGoogle(signal: AbortSignal): Promise<{ address: string; picked: Promise<{ ids: string[]; show(worked: boolean): void }> }> {
+    const kept = this.kept(), client = this.client(), [scope] = scopeStringsFor("google", "drive", "read"), workspaceCheck = this.workspaceCheck();
+    workspaceCheck();
+    if (!client || !kept || !scope || !kept.scopes.includes(scope)) throw new GoogleSignInNeeded("Connect Google Drive for this account first.");
+    this.requireBoundOrFresh(kept);
+    const ended = AbortSignal.any([signal, this.generation.signal]);
+    ended.throwIfAborted();
+    const state = newSecret(), verifier = newSecret(), account = this.store.account("google")?.account;
+    const callback = await waitForCallback(state, getSettings(this.db).general.language, "pick");
+    const stop = () => callback.close(ended.reason instanceof Error ? ended.reason : new GoogleError("This choice of files was ended."));
+    ended.addEventListener("abort", stop, { once: true });
+    if (ended.aborted) { stop(); ended.throwIfAborted(); }
+    const address = googleAuthorizeAddress(this.endpoints, client, callback.redirect, [scope], state, verifier, {
+      access_type: "online", trigger_onepick: "true", allow_multiple: "true",
+      // Google knows this address already. It opens the picker in the account that is connected here.
+      ...(account && EMAIL.test(account) && { login_hint: account }),
+    });
+    const picked = this.follow((async () => {
+      const { back, show } = await callback.answer;
+      try {
+        workspaceCheck(); ended.throwIfAborted();
+        const code = codeFrom(back), ids = [...new Set(back.getAll("picked_file_ids").flatMap((list) => list.split(",")).map((id) => id.trim()).filter((id) => PICKED_ID.test(id)))];
+        await this.exchange({ grant_type: "authorization_code", code, redirect_uri: callback.redirect, code_verifier: verifier }, client, "the choice of files", ended);
+        workspaceCheck(); ended.throwIfAborted();
+        return { ids, show };
+      } catch (error) { show(false); throw error; }
+    })().finally(() => { ended.removeEventListener("abort", stop); callback.close(new GoogleError("This choice of files was ended.")); }));
+    return { address, picked };
   }
 
   /** Ends a sign-in that waits. A code that is on its way is not used any more. */

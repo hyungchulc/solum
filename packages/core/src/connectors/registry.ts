@@ -140,7 +140,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
       ],
       write: [gscope("drive.file", "Files you open with Solum's picker, or that Solum creates.", "non-sensitive")],
     },
-    note: "Reading with drive.file only (files you open with Solum's picker, or that Solum creates) is built; drive.readonly and drive.metadata.readonly stay advanced and off, and writing, deleting and sharing are not yet.",
+    note: "Reading with drive.file only is built: the files that you choose in Google's picker, for each account; drive.readonly and drive.metadata.readonly stay advanced and off, and writing, deleting and sharing are not yet.",
   },
   {
     id: "docs", name: "Google Docs", available: ["read"],

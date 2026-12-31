@@ -366,6 +366,7 @@ A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs
 
 ## Home and connected services
 
+- The user chooses files of Google Drive on Google's own page in the browser. Solum asks Google for `drive.file` alone there, so it can read the chosen files and no others. Only a file that the connected account can read gets on the list, with its name and type. The code that comes with the answer is exchanged and the token for it is dropped. A disconnect empties the list.
 - Home can look in Gmail, Google Calendar and the picked Google Drive files of a connected account, and in Apple Mail, Apple Notes and Apple Contacts. Each source has a switch of its own, **Let Home look here**, off by default, also for everything that was connected before there was one. It can be switched on only while the source is connected, and it ends when the source is disconnected. It is in no export and no sync, and every restore deletes it (`homeLooks.allowed`).
 - Only a turn of the Home conversation gets there, with Timeline and Quick Ask, which are the same one. Messengers, jobs, the morning brief, agents over MCP and the agent inbox do not: `HomeConnected` is made in one place. In incognito nothing is looked in.
 - A question that stays on this computer asks the apps on this Mac and not Google, which would get its words. The answer says so.

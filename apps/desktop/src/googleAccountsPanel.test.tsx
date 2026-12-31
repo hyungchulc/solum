@@ -130,3 +130,22 @@ it('lets Home look in one service of one account, off until then and with what m
   await act(async()=>{fireEvent.click(home())})
   expect(change).toHaveBeenCalledExactlyOnceWith(a,'gmail',true,expect.any(AbortSignal));expect(home().getAttribute('aria-checked')).toBe('true')
 })
+
+it('chooses files for the account that is shown, once its Google Drive can be read, and only on the page of Google',async()=>{
+  const file='https://www.googleapis.com/auth/drive.file'
+  const drive=(row:GoogleAccountDto,scopes:string[]):GoogleAccountDto=>({...row,services:row.services.map(service=>({...service,serviceId:'drive',name:'Google Drive',scopes,capabilityScopes:{...service.capabilityScopes,read:[{scope:file}]}}))}) as GoogleAccountDto
+  vi.mocked(api.googleAccounts).mockResolvedValue({accounts:[drive(first,[file]),drive(second,[])]})
+  const files=vi.spyOn(api,'googleDriveFiles').mockResolvedValue({files:[],count:0,max:200}),link=vi.spyOn(api,'openDesktopLink').mockResolvedValue(true)
+  const address=(origin:string,scope:string)=>`${origin}/o/oauth2/v2/auth?trigger_onepick=true&scope=${encodeURIComponent(scope)}`,until='2099-01-01T00:00:00Z'
+  const good={accountId:a,address:address('https://accounts.google.com',file),until}
+  const pick=vi.spyOn(api,'pickInGoogleDrive').mockResolvedValueOnce({...good,accountId:b}).mockResolvedValueOnce({...good,address:address('https://evil.example',file)}).mockResolvedValueOnce({...good,address:address('https://accounts.google.com',file+' openid')}).mockResolvedValue(good)
+  render(<GoogleAccountsPanel workspaceKey="fixture" managed/>);await click('Google Workspace')
+  select('Google account',b);select('Google service','drive');expect(screen.queryByRole('button',{name:'Choose files in Google Drive'})).toBeNull()
+  select('Google account',a);await act(async()=>select('Google service','drive'))
+  expect(files).toHaveBeenCalledExactlyOnceWith(a,expect.any(AbortSignal))
+  for(let n=0;n<3;n++){await click('Choose files in Google Drive');screen.getByText('The page of Google could not be opened. Try again.')}
+  expect(link).not.toHaveBeenCalled()
+  await click('Choose files in Google Drive')
+  expect(pick).toHaveBeenLastCalledWith(a,expect.any(AbortSignal));expect(link).toHaveBeenCalledExactlyOnceWith(good.address,'en')
+  screen.getByText('Choose the files in the browser. They appear here afterwards.')
+})

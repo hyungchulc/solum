@@ -1,10 +1,11 @@
-import {useEffect,useId,useRef,useState} from 'react'
+import {useEffect,useId,useMemo,useRef,useState} from 'react'
 import {GOOGLE_HOME_SERVICES,type GoogleHomeService} from '../../../../packages/core/src/connectors/homeLooks'
 import type {GoogleAccountSignInDto} from '../api'
 import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
 import {useLedHere} from '../openedConnection'
 import {maskedAccountLabel} from './GoogleStatusCard'
+import {DrivePickedFilesCard} from './DrivePickedFilesCard'
 import {HomeLookSwitch} from './HomeLook'
 import {StatusPill} from './ui'
 import {COPY as PERMISSIONS,GoogleAccountPermissions} from './GoogleAccountPermissions'
@@ -62,6 +63,24 @@ const identityLabel=(account:AccountRow,choose:string)=>`${maskedAccountLabel(ac
 function validConsent(value:unknown):value is string {
   if(typeof value!=='string')return false
   try {const url=new URL(value);return url.origin==='https://accounts.google.com'&&!url.username&&!url.password&&url.pathname==='/o/oauth2/v2/auth'&&!url.hash}catch{return false}
+}
+const DRIVE_FILE='https://www.googleapis.com/auth/drive.file'
+/** The files of Google Drive that this account may read here, and Google's own picker in the browser for more of them. */
+function AccountDriveFiles({accountId,workspaceKey}:{accountId:string;workspaceKey:string}) {
+  const api=useApi(),{t,locale}=useI18n()
+  const client=useMemo(()=>({
+    loadPicked:(signal?:AbortSignal)=>api.googleDriveFiles(accountId,signal),
+    removePicked:(fileId:string,signal?:AbortSignal)=>api.forgetGoogleDriveFile(accountId,fileId,signal),
+    pick:async(signal?:AbortSignal)=>{
+      const started=await api.pickInGoogleDrive(accountId,signal)
+      // Only Google's own page, for the picked files alone.
+      if(started.accountId!==accountId||!validConsent(started.address)||new URL(started.address).searchParams.get('scope')!==DRIVE_FILE||!Number.isFinite(Date.parse(started.until)))throw Error('Invalid pick')
+      signal?.throwIfAborted()
+      if(!await api.openDesktopLink(started.address,locale))throw Error('Picker not opened')
+      return {until:started.until}
+    },
+  }),[api,accountId,locale])
+  return <DrivePickedFilesCard client={client} workspaceKey={workspaceKey+':'+accountId} heading={t('Picked files of Google Drive')}/>
 }
 const currentService=(account:AccountRow|undefined,id:string)=>account?.services.find(service=>service.id===id)
 const readAllowed=(service:AccountServiceView|undefined)=>!!service&&service.readEnabled&&['authenticated','connected'].includes(service.state)&&service.required.length>0&&service.required.every(scope=>service.scopes.includes(scope))
@@ -194,6 +213,7 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
         <label className="block">{copy.service}<select className="field" value={serviceId} disabled={blocked||confirm} onChange={event=>setServiceId(event.target.value)}><option value="">{copy.selectService}</option>{selected.services.map(s=><option key={s.id} value={s.id}>{s.name} ({readAllowed(s)?copy.readAvailable:s.state==='needs_reauth'||s.state==='error'?copy.unknown:t('Not connected')})</option>)}</select></label>
         {service&&<><p className="muted">{copy.scope}</p><ul className="text-sm break-all">{service.required.map(scope=><li key={scope}>{scope}</li>)}</ul><div className="flex flex-wrap gap-2"><button className="btn primary" type="button" disabled={blocked||confirm||!service.required.length} onClick={startConsent}>{copy.request}</button>{service.readEnabled&&<button type="button" className="btn" disabled={blocked||confirm} onClick={disable}>{copy.disable}</button>}</div></>}
         {service&&isHomeService(service.id)&&service.home!==undefined&&(readAllowed(service)||service.home)&&<HomeLookSwitch source={service.id} on={service.home} disabled={blocked||confirm} change={letHome}/>}
+        {service?.id==='drive'&&readAllowed(service)&&selected.verified&&!attempt&&!confirm&&<AccountDriveFiles key={selected.id} accountId={selected.id} workspaceKey={workspaceKey}/>}
         {attempt&&<div className="space-y-2"><p>{copy.consentNote}</p><ul aria-label={copy.scope} className="text-sm break-all">{attempt.consentScopes.map(scope=><li key={scope}>{scope}</li>)}</ul><button className="btn primary" type="button" disabled={busy||attempt.opened} onClick={openConsent}>{copy.consent}</button>{attempt.opened&&<p role="status">{copy.waiting}</p>}<button type="button" className="btn" disabled={busy} onClick={()=>{setAttempt(undefined);void run(async(current,signal)=>{await reload(signal,current)})}}>{copy.close}</button></div>}
         {!confirm?<button className="btn" type="button" disabled={busy||!!attempt} onClick={()=>setConfirm(true)}>{copy.disconnect}</button>:<div className="settings-confirm space-y-2" role="group" aria-label={copy.disconnect}><p>{copy.disconnectNote}</p><button type="button" className="btn danger" disabled={busy} onClick={disconnect}>{t('Disconnect')}</button><button type="button" className="btn" disabled={busy} onClick={()=>setConfirm(false)}>{t('Cancel')}</button></div>}
       </>}

@@ -22,6 +22,7 @@ export * from "./gmailAdapter.js";
 export * from "./contactsAdapter.js";
 export * from "./calendarAdapter.js";
 export * from "./driveAdapter.js";
+export * from "./drivePick.js";
 export * from "./docsAdapter.js";
 export * from "./sheetsAdapter.js";
 export * from "./slidesAdapter.js";

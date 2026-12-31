@@ -78,6 +78,33 @@ it("connects two independent accounts through the real managed owner and token-s
       const result=await pending;expect(result.data).toMatchObject({allowed:false});expect(result.data).not.toHaveProperty("result");
     }finally{releaseDoor();}
     expect((await agentCall(alice.token,"POST","/v1/connections/call",{...args,accountId:a.accountId})).data).toMatchObject({allowed:true});
+    // Drive (#521): the picker of Google is a stand-in here. Only what was picked for this account can be read, until it is removed.
+    const drive=`${root}/${a.accountId}/drive`;
+    expect((await owner("POST",`${drive}/pick`,{})).status).toBe(409);
+    const google=openGoogleConnection(ctx.db,{accountId:a.accountId,endpoints:fake.endpoints});useGoogleConnection(ctx.db,google);
+    const comeBack=async(address:string,more:Record<string,string>={})=>{const url=new URL(address);const page=await visitCallback(url.searchParams.get("redirect_uri")!,{state:url.searchParams.get("state")!,code:fake.grant(url.searchParams),...more});await google.settled();return page.text;};
+    fake.subject="111";fake.email="fixture-111@example.test";
+    await comeBack((await ok("POST",`${root}/${a.accountId}/connect`,{serviceId:"drive",capabilities:["read"]})).signIn.address);
+    fake.on(/^\/drive\/v3\/files\/file-(plan|secret)$/,req=>{const id=req.url.pathname.split("/").at(-1)!;return req.url.searchParams.get("alt")==="media"?{text:"The fixture plan"}:{body:{id,name:`Name of ${id}`,mimeType:"text/plain",size:"16"}};});
+    expect(await ok("GET",`${drive}/picked`)).toEqual({files:[],count:0,max:200});
+    expect((await owner("GET",`${drive}/picked`,undefined,{[MANAGED_HTTP_HEADER]:undefined})).status).toBe(401);
+    expect((await owner("POST",`${drive}/pick`,{fileId:"file-secret"})).status).toBe(400);
+    const pick=await ok("POST",`${drive}/pick`,{});
+    expect(pick).toMatchObject({accountId:a.accountId});expect(Object.keys(pick).sort()).toEqual(["accountId","address","until"]);
+    expect((await ok("GET",`${drive}/picked`)).pick).toMatchObject({state:"waiting"});
+    expect(await comeBack(pick.address,{picked_file_ids:"file-plan,file-gone"})).toContain("Your files are in Solum");
+    const seen=await ok("GET",`${drive}/picked`);
+    expect(seen).toMatchObject({count:1,files:[{fileId:"file-plan",name:"Name of file-plan"}],pick:{state:"done",added:1,unread:1}});
+    expect((await ok("GET",`${root}/${b.accountId}/drive/picked`)).count).toBe(0);
+    await ok("POST",`${root}/${a.accountId}/grants`,{...grant(alice.agent.id),serviceId:"drive"});
+    const readFile=async(fileId:string)=>(await agentCall(alice.token,"POST","/v1/connections/call",{connectorId:"google",serviceId:"drive",action:"readTextExport",input:{fileId},accountId:a.accountId})).data;
+    expect(await readFile("file-plan")).toMatchObject({allowed:true,result:{text:"The fixture plan"}});
+    expect(await readFile("file-secret")).toMatchObject({allowed:false,denial:"file_not_picked"});
+    expect(await ok("DELETE",`${drive}/picked/file-plan`)).toMatchObject({removed:true,count:0});
+    expect(await ok("DELETE",`${drive}/picked/file-plan`)).toMatchObject({removed:false});
+    expect(await readFile("file-plan")).toMatchObject({allowed:false,denial:"file_not_picked"});
+    const audit=JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM security_audit").all());
+    expect(audit).toContain("choose files in the Google Drive picker");expect(audit).not.toMatch(/file-plan|Name of|fixture-111/);
     await ok("POST",`${root}/${a.accountId}/disconnect`,{});
     expect((await agentCall(alice.token,"POST","/v1/connections/call",{...args,accountId:a.accountId})).data).toMatchObject({allowed:false});
     expect((await agentCall(bob.token,"POST","/v1/connections/call",{...args,accountId:b.accountId})).data).toMatchObject({allowed:true});

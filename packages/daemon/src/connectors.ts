@@ -278,7 +278,7 @@ function googleWorkspaceCurrent(ctx:SolumContext):()=>boolean {
     catch {return false;}
   };
 }
-function ownerAccountCurrent(call: GoogleAccountCall): () => boolean {
+export function ownerAccountCurrent(call: GoogleAccountCall): () => boolean {
   requireAccountOwner(call);return googleWorkspaceCurrent(call.ctx);
 }
 /** Bind before any actual connector use, including a renewal shared by several authorized agents. */
@@ -287,11 +287,11 @@ export function bindGoogleWorkspaceLifetime(ctx:SolumContext):void {
   const db=ctx.db, lease=()=>googleWorkspaceCurrent(ctx);googleLifetimes.set(db,lease);
   for(const google of googles.get(db)?.values()??[])google.bindWorkspaceLifetime(lease);
 }
-function assertOwnerAccountCurrent(call: GoogleAccountCall,current:()=>boolean) {
+export function assertOwnerAccountCurrent(call: GoogleAccountCall,current:()=>boolean) {
   call.signal?.throwIfAborted();
   if(!current())throw new HttpError(409,"The account operation's workspace or privacy state changed. Refresh to see current status.");
 }
-function accountBody(body:Input,allowed:readonly string[]):void {
+export function accountBody(body:Input,allowed:readonly string[]):void {
   if(Object.keys(body).some(key=>!allowed.includes(key)))throw new InputError("Unexpected account connection field.");
 }
 function accountClientInput(body:Input){
@@ -318,7 +318,7 @@ export async function createGoogleAccount(call:GoogleAccountCall){
   const id=newConnectorAccountId();authorize(call.ctx,`configure a new Google Workspace account ${id}`);
   const google=buildGoogleConnection(db,id);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:googleAccountView(call.ctx.db,google)};
 }
-function chosenAccount(call:GoogleAccountCall):GoogleConnection{
+export function chosenAccount(call:GoogleAccountCall):GoogleConnection{
   requireAccountOwner(call);const id=call.params[0];if(!id)throw new InputError("Choose a Google account connection.");return googleConnectionOf(call.ctx.db,id);
 }
 export async function saveGoogleAccountClient(call:GoogleAccountCall){
