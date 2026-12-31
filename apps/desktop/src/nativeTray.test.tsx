@@ -52,6 +52,7 @@ describe('tray labels', () => {
       incognito: '시크릿',
       enterIncognito: '시크릿 시작',
       leaveIncognito: '시크릿 끝내기',
+      updates: '업데이트 확인',
       quit: 'Solum 종료',
     })
     expect(trayLabels(key => translate('ja', key)).open).toBe('Solum を開く')

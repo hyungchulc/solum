@@ -217,6 +217,7 @@ Other open issues have a first slice on `main`:
 - Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes. After a crash the app names what was cut off, and Settings has safe mode and the crash log ([#724](https://github.com/hyungchulc/solum/issues/724)). The background service no longer outlives the app ([#725](https://github.com/hyungchulc/solum/issues/725)), and a long start is given up only when it goes silent ([#726](https://github.com/hyungchulc/solum/issues/726)).
 - Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice, shown when the browser reports offline, says what still works without a network connection and what needs one.
 - Sync between your own devices ([#189](https://github.com/hyungchulc/solum/issues/189)): the engine and the consent for it are built and switched off by one constant. Open: an independent look at the security, a try with two real devices in the packaged app, and settings, memory, extensions and Home.
+- Updates of the app ([#134](https://github.com/hyungchulc/solum/issues/134)): looking for a version, installing it on a Mac and going back are [built](docs/updates.md). This build has no address and no key for them, so it has no updates, and none was tried with a signed release yet. Open: updates of a self-hosted server.
 - Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.
 
 **Planned:**
@@ -224,7 +225,6 @@ Other open issues have a first slice on `main`:
 - Skills in Solum's own chat ([#183](https://github.com/hyungchulc/solum/issues/183))
 - More kinds of workers for Tasks ([#486](https://github.com/hyungchulc/solum/issues/486)): only Claude and Codex so far, each with your message and its own part, not with the result of another worker, your records or a model on this computer. Every Task needs its own yes. Not tried with real accounts yet.
 - Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat, and there is an inbox where Pickle, Muse and agents of your own can take tasks. Its cards say how far each agent has got, and a test task shows whether an answer comes back. Not tried with a real account yet.
-- Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
 - Tasks both ways with Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156)). For capture, meetings and speech there, the [research](docs/research/windows-linux-capture.md) recommends all three for Windows 11, and meetings and speech without capture for Linux ([#763](https://github.com/hyungchulc/solum/issues/763))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))

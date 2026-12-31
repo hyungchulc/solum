@@ -726,6 +726,11 @@ export interface SolumSettings {
     noticeBadge: boolean;
     /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
     awakeForTasks: boolean;
+    /** Look once a day whether there is a newer version. Off, Solum asks only when the user presses the button. */
+    updateCheck: boolean;
+    /** Get it and put it in place when nothing is running and nobody uses the window. Only with `updateCheck`. */
+    updateInstall: boolean;
+    updateChannel: "stable" | "beta";
     /** Tell when a task is due and before an event begins. */
     dueReminders: boolean;
     /** The hour at which a task or an event of a whole day is told. */

@@ -310,6 +310,14 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "This build of Solum has no updates yet, because no place for them is set in it.",
+  "Solum could not reach the place for updates. Check the internet connection, then try again.",
+  "The place for updates did not answer as expected. Try again later.",
+  "What the place for updates sent was not signed by the maker of Solum, so Solum did not use it.",
+  "The place for updates offers an older version than before, so Solum did not use it.",
+  "The downloaded update is not the one that was announced, so Solum deleted it. Try again.",
+  "This update is not there any more. Check for updates again.",
+  "This workspace was last used with a newer version of Solum. Install that version again to open it.",
   "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.",
   "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.",
   "{name} was stopped, because you took back what it may do. What it had done until then stays.",
