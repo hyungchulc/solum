@@ -56,7 +56,7 @@ const docs: DocsText = {
   indexDescription: "How to build and run Solum today, connect the AI command-line tools you already use, work with Memory Forest, back up and restore, update, and keep your data private.",
   indexLead: "How to build and run Solum today, connect the AI tools you already use, work with its memory, back it up, and keep what is yours on your computer.",
   indexNote: "Solum is in development. There is no public download, released version, or release date yet. These pages describe what the source on main does now, and say when something is not built yet.",
-  updated: "Written from the repository on December 31, 2026 (main at b2c2e5b7e)",
+  updated: "Written from the repository on December 31, 2026 (main at 6a22f8794)",
   navTitle: "Docs",
   navLabel: "Documentation pages",
   readMore: "Read",
@@ -113,7 +113,7 @@ const docs: DocsText = {
           ],
           list: [
             "Node.js 22.13 or newer (tested on Node 24) and pnpm 10 or newer.",
-            "For the chat: a signed-in Claude Code, Codex, Grok, or Gemini CLI, OpenCode, a local Ollama model, or your own API key. Without one, notes, search, memory, and live dashboards still work, and the app says that the chat cannot answer.",
+            "For the chat: a signed-in Claude Code, Codex, or Gemini CLI, OpenCode, a local Ollama model, or your own API key. Without one, notes, search, memory, and live dashboards still work, and the app says that the chat cannot answer.",
             "For the native desktop app: Rust and the Tauri v2 system prerequisites.",
           ],
           links: [
@@ -181,7 +181,7 @@ const docs: DocsText = {
           id: "setup",
           h: "What Setup looks for",
           p: [
-            "At first launch, Setup looks for Claude Code (claude), Codex (codex), Gemini (agy), Grok (grok), the Cursor CLI, OpenCode (opencode), and Ollama. It asks each installed Claude, Codex, Grok, or Gemini whether it is signed in and preselects one of those, or Auto when there are more. You can change it before you finish.",
+            "At first launch, Setup looks for Claude Code (claude), Codex (codex), Gemini (agy), Grok (grok), the Cursor CLI, OpenCode (opencode), and Ollama. It asks each installed Claude, Codex, or Gemini whether it is signed in and preselects one of those, or Auto when there are more. You can change it before you finish.",
             "Each CLI keeps its own login, and Solum never reads a CLI token. Grok and the Cursor CLI are detected, but Solum sends nothing to either of them yet. OpenCode 2 needs no account; Solum asks before using a free model whose terms may let your data improve it.",
           ],
           list: [
@@ -386,8 +386,8 @@ const docs: DocsText = {
     "privacy": {
       nav: "Privacy and your data",
       title: "Privacy and your data",
-      description: "What Solum keeps on your computer, what leaves it when you ask a model, and the switches in Privacy & Security that control it.",
-      lead: "Solum is local-first: your notes, tasks, chats, and memory live in a folder on your computer, and the background service listens only on loopback. What leaves the computer is what you send to a model or a tool you connected.",
+      description: "What Solum keeps on your computer, what leaves it, and the switches in Privacy & Security that control it.",
+      lead: "Solum is local-first: your notes, tasks, chats, and memory live in a folder on your computer, and the background service listens only on loopback. When you ask a model or send something to a tool you connected, it goes to that provider through your own account. An agent connected to Solum can also read records, the timeline, and meetings by itself, and what it reads can go to its provider.",
       sections: [
         {
           id: "local",
@@ -403,7 +403,7 @@ const docs: DocsText = {
           h: "What leaves, and the list of what was sent",
           p: [
             "A model that runs on this computer receives nothing over the network. When you ask a cloud model, your message and whatever context was added go to that provider through your own account.",
-            "Every request to a model, every call of a tool, every answer sent through a messenger, and every task an agent takes gets an entry under Usage → What leaves your computer: when, to whom, what kinds of content by name, how much, and which yes of yours allowed it. The exact words are kept only if you switch that on. Solum sends the list nowhere, and agents over MCP cannot read it.",
+            "Every request to a model, every call of a tool, every answer sent through a messenger, and every task an agent takes gets an entry under Usage → What leaves your computer: when, to whom, what kinds of content by name, how much, and which yes of yours allowed it. The exact words are kept only if you switch that on. Solum sends the list nowhere, and agents over MCP cannot read it. What a connected agent reads from Solum by itself is not in that list, and what it reads can go to its provider.",
           ],
         },
         {
@@ -440,7 +440,7 @@ const changelog: ChangelogText = {
   title: "What has changed in Solum",
   description: "Dated notes from Solum's development history, taken from the repository's git history. No version has been released yet.",
   lead: "Solum has no released version yet. This page records what changed on main, day by day, taken from the repository's git history. Each entry lists work merged to main, not features available in an installer.",
-  updated: "Through December 31, 2026 (main at b2c2e5b7e)",
+  updated: "Through December 31, 2026 (main at 6a22f8794)",
   stageTitle: "Where the project is",
   stage: [
     ["Version", "0.1.0 in development. No version has been released, and there is no public download, installer, or release date yet."],
@@ -480,7 +480,7 @@ const changelog: ChangelogText = {
       label: "First full day: setup, the website, memory, and connections",
       items: [
         "First-run Setup opens on launch: it detects AI CLIs, checks sign-in, and keeps anonymous usage sharing off unless you switch it on (#322, #341).",
-        "The website with the waitlist and company contact form arrives on Cloudflare Pages (#174, #224).",
+        "The website with the waitlist and company contact form is deployed on Cloudflare Pages (#174, #224).",
         "Privacy at a glance shows what is on this computer, what can leave, and how long it is kept (#384).",
         "Export everything in open formats and prepare to remove Solum (#193, #222); app plugins run from a folder, each in its own process (#194, #383); a skill installs once for every CLI (#183, #290).",
         "Import a whole Notion workspace export and only what changed next time (#277, #380); memory plugins include a Mem0 example (#52, #391); concurrent memory proposals are kept consistent (#413).",
@@ -921,7 +921,7 @@ export const en = {
   "about": {
     "title": "What Solum is today",
     "definition": "Solum is a local-first desktop workspace for one person. It keeps notes, tasks, projects, chats, meetings, and memory in a folder on your own computer, and lets the AI models and agents you already use work with them.",
-    "status": "Solum is still in development. There is no public download, released version, or release date yet. Today it runs on macOS. It does not record your screen yet: screen capture, writing at your cursor, voice mode, phone apps, and sync between devices are still to come.",
+    "status": "Solum is still in development. There is no public download, released version, or release date yet. Today it runs on macOS. The Mac app can record your screen once you switch it on in Settings → Privacy & Security, and it has Quick write at your cursor, spoken messages and a voice conversation in Home. A phone app for iPhone and Android is in the repository and built from source; sync between your own devices is built but switched off.",
     "license": "Personal, non-commercial self-builds from authorized source are free. Official installers may be offered separately, and companies and organizations need a separate prior written license.",
     "pageNote": "Overview of Solum, what works today, what is planned, and the waitlist.",
     "faqLink": "Questions and answers",
@@ -929,7 +929,7 @@ export const en = {
   },
   "faq": {
     "kicker": "FAQ",
-    "updated": "Checked against the current build on December 29, 2026",
+    "updated": "Checked against the current build on December 31, 2026",
     "items": [
       {
         "id": "what",
@@ -996,7 +996,7 @@ export const en = {
         "id": "subscription",
         "q": "Does Solum work with my Claude or Codex subscription?",
         "a": [
-          "Solum starts the official command-line tools installed on your computer: Claude Code, Codex, Grok, and Antigravity. Each one uses its own existing login, and Solum does not read its tokens. What your plan includes and allows is up to its provider."
+          "Solum starts the official command-line tools installed on your computer: Claude Code, Codex, and Antigravity. Each one uses its own existing login, and Solum does not read its tokens. What your plan includes and allows is up to its provider."
         ],
         "links": []
       },
@@ -1026,7 +1026,7 @@ export const en = {
         "id": "screen",
         "q": "Does Solum see my screen?",
         "a": [
-          "Not yet. The current build does not record the screen. Its timeline shows captures imported from Reprise, a separate app. Screen capture on macOS is in development, and reading the context of the app you are working in is planned."
+          "Yes, when you switch it on. On a Mac, the app keeps a picture of the window in front and the text in it every few seconds (10 unless you change that). It is off until you turn it on in Settings → Privacy & Security or in the empty timeline, where macOS asks for its own permission. Excluded apps and password fields are left out before a picture is taken. Captures stay in your workspace and appear in the timeline and in search; it takes no sound, no web address, and not the whole display. On Windows and Linux the app does not record the screen, and the timeline there shows captures imported from Reprise."
         ],
         "links": []
       },

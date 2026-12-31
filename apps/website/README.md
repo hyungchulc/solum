@@ -2,7 +2,7 @@
 
 The marketing site for Solum, with a waitlist and a company contact form. It is a static [Astro](https://astro.build) site in English and Korean, hosted on Cloudflare Pages. The two forms are Cloudflare Pages Functions that store submissions in Cloudflare D1 and check a Cloudflare Turnstile token. There are no third-party analytics or trackers.
 
-Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is deployed yet. The planned domain is solum.sh.
+Part of [#174](https://github.com/hyungchulc/solum/issues/174). The site is deployed on Cloudflare Pages (since December 29, 2026); the domain is solum.sh.
 
 ## What is here
 
@@ -73,7 +73,7 @@ node scripts/og.mjs   # redraw the Open Graph images (needs google-chrome)
 
 ## Deploy steps for 형철
 
-These steps create accounts and buy a domain, so they are yours to do or approve. Nothing below has been done.
+These steps create accounts and buy a domain, so they are yours to do or approve. The site went on Cloudflare Pages on December 29, 2026; the steps below are kept as the record of how it was set up and how to deploy again.
 
 1. **Cloudflare account.** Sign up or sign in at https://dash.cloudflare.com.
 2. **Buy the domain.** In the dashboard open **Domain Registration → Register Domains**, search for the chosen name, and buy it. Cloudflare Registrar sells at cost. Buying the domain in Cloudflare puts its DNS in Cloudflare automatically, which Pages needs for a custom domain.
