@@ -469,7 +469,7 @@ describe('Settings window integration',()=>{
     expect(screen.getAllByText(learns)).toHaveLength(1)
     expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
     // And wherever else it can be chosen.
-    for (const name of ['Default provider','Chat']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
+    for (const name of ['Default provider','Main model']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
     // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
     expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])

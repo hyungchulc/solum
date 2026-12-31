@@ -100,12 +100,10 @@ function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKi
   const options=[...new Set([...statuses.map(status=>status.kind),value])]
   const selected=statuses.find(status=>status.kind===picked)
   return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
-    <div className="flex flex-wrap items-center gap-2 min-w-0">
-      <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
-        {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
-      </select>
-      <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
-    </div>
+    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+      {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
+    </select>
+    <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
   </Row>
 }
 function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
