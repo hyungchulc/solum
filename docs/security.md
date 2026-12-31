@@ -164,10 +164,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Sync between own devices
 
-- Off until the user names a folder and a passphrase, and on the list of what is allowed, where it can be taken back. Everything in the folder is encrypted as in a backup. The first line in each file, under an HMAC, says which place it is for, so one that was moved, or made without the key, is not taken. Whoever can write to the folder can still delete files or hold back the newest ones.
+- Switched off in this build by `DEVICE_SYNC` (`packages/daemon/src/sync.ts`): the routes answer 403 and no timer runs. Nobody but its author has looked at its security yet.
+- Only the app of the open workspace can ask for it: the launch credential, the header and the exact workspace. It starts with a look, which writes nothing, and a yes to exactly what was shown: this folder where it really is, its key, this device, this workspace, these kinds. A look from before a restart, for other kinds or for another folder is no yes. More kinds need another one, fewer do not. A run asks for the yes again before each step and right before a file gets its name.
+- On the list of what is allowed, where it can be taken back. Everything in the folder is encrypted as in a backup. The first line in each file, under an HMAC, says which place it is for, so one that was moved, or made without the key, is not taken. Whoever can write to the folder can still delete files or hold back the newest ones.
 - The key is with the passwords of the device (`credentials-sync`), and the passphrase nowhere. Every device that has joined can read and write everything there, and none can be shut out later without a new folder.
-- An allow-list decides what is sent, by table and column. Settings, passwords, consents, permissions, logs and captures are not on it. What comes in keeps its provenance, passes the exclusion rules of the device, and starts nothing.
-- A restored or copied workspace gets a new device id, and sync is off there until the user joins again. See [sync.md](sync.md).
+- An allow-list decides what is sent, by kind, table and column. Settings, memory, passwords, consents, permissions, logs and captures are not on it, and neither are the conversation on Home, private turns, drafts, and what a tool was asked or said. Something with an excluded app or word, or with what looks like a secret, stays as a whole. That finds the secrets that `scrubSecrets` knows, and not every one. What comes in keeps its provenance, passes the exclusion rules of the device, and starts nothing.
+- A restored, moved or copied workspace gets a new device id, and sync is off there until a new yes. A copy is told by the number of its folder on the disk, so a clone of the whole disk is noticed only when both write. See [sync.md](sync.md).
 
 ## Export of everything
 

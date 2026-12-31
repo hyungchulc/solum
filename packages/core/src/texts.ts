@@ -1230,6 +1230,11 @@ export const ERROR_TEXTS = [
   "Only one of the two can stay, because the other one is deleted.",
   "This device is not in the sync folder.",
   "Not everything of this device was read yet, so its files stay.",
+  "Choose what may leave this computer: records, conversations or both. Nothing else can be synced yet.",
+  "A team shares this workspace, so it does not sync with the devices of one person.",
+  "Stale choice: sync is off now.",
+  "The sync folder leads to another place now than when you said yes, so nothing was read or written there. Turn sync off, and choose the folder again.",
+  "Device sync is off. Look at what would leave this computer, and say yes to that first.",
   // Notes of the Notes app on a Mac. See connectors/appleNotes.ts.
   "Apple Notes can only be read on a Mac.",
   "Solum is still waiting for Apple Notes. Wait for it, or stop it first.",

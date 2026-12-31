@@ -54,7 +54,7 @@ Two header rules matter for wiring:
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
   `/api/task-runs` routes, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry` and the non-GET
-  `/api/sync*` routes (which are still behind the product gate below). A plain
+  `/api/sync*` routes (which are still behind the product gate below, `DEVICE_SYNC`). A plain
   loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
 
 ### 1.2 Columns
@@ -637,11 +637,12 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/backups/restore` | — | write | — | — | Prepares a restore at the next start (`confirm: true` + seen workspace/folder/digest); while in recovery-only mode it needs managed authority + `X-Solum-Request: 1` + exact workspace header |
 | DELETE | `/api/backups/restore/:id` | — | write | — | #385 | Cancels a waiting restore (managed authority + header in recovery-only mode, as above) |
 | GET | `/api/sync` | — | read | — | — | Device sync status |
-| POST | `/api/sync/look` | yes (managed) | read | — | — | Looks at the sync folder — needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
-| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| POST | `/api/sync/look` | yes (managed) | read | — | — | What a yes would mean: `{kinds, dir?}` → `{look}` with counts, what stays, and `seen`. Writes nothing. Needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
+| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync with `{dir, passphrase, name, kinds, seen}` of a look, 409 for any other — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| PATCH | `/api/sync` | yes (managed) | write | — | — | Other kinds: `{kinds, seen?}`. Fewer at once, more only with `seen` of a look. 403 without a yes; product gate 403 in this build |
 | DELETE | `/api/sync` | yes (managed) | write | — | — | Stops sync — needs managed authority; product gate 403 in this build |
-| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority; product gate 403 in this build |
-| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority and a yes that still holds (else 403); product gate 403 in this build |
+| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority and a yes that still holds (else 403); product gate 403 in this build |
 | POST | `/api/sync/conflicts/:id` | yes (managed) | write | — | — | Settles a sync conflict — needs managed authority; product gate 403 in this build |
 | GET | `/api/harness` | — | read | — | — | Standing model rules (harness) |
 | PUT | `/api/harness` | — | write | — | — | Saves the harness |
@@ -733,11 +734,11 @@ revoke and decline).
 12. **`DELETE /api/conversations/:id` is registered twice** (lines 2728, 2732). The first (which runs
     `refuseLegacyHome` before deleting) answers; the second is unreachable. Nothing to call differently — noted
     so a grep of `app.ts` is not read as two behaviours.
-13. **Non-GET `/api/sync*` needs managed authority and is still hard-disabled in this build.** Without the managed
+13. **Non-GET `/api/sync*` needs managed authority and is still switched off in this build by `DEVICE_SYNC`.** Without the managed
     launch credential, `X-Solum-Request: 1` and the exact current `X-Solum-Workspace` the answer is 403
     "Authenticated workspace sync request required." (401 with no launch credential, 409 for a stale workspace).
     With all three the product gate answers 403 "Device sync is not available in this build." `GET /api/sync`
-    still answers status. Do not wire sync controls until the build enables it.
+    still answers status, with `unavailable`. With the gate open, everything that sends still needs a yes (`agreed` in `sync.ts`).
 14. **`/api/task-runs*`, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry`** answer 403 to a
     plain loopback call: they require the managed launch credential **plus** `X-Solum-Request: 1` **plus** the
     exact `X-Solum-Workspace`. They are for the packaged/managed app only.
