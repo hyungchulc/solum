@@ -26,12 +26,34 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.click(button('Notices, 3 new'))
   const items=within(screen.getByRole('region',{name:'Notices'})).getAllByRole('listitem').map(item=>item.textContent)
-  expect(items).toEqual([expect.stringMatching(/^Nightly failedOut of reach/),expect.stringMatching(/^A memory page waits.*02-ltm\/a\.md in LLM Wiki, proposed by claude/),
+  // What waits for a yes comes before all news.
+  expect(items).toEqual([expect.stringMatching(/^A memory page waits.*02-ltm\/a\.md in LLM Wiki, proposed by claude/),expect.stringMatching(/^Nightly failedOut of reach/),
     expect.stringMatching(/^Search scored 41\.5%That is below your mark of 60%/),expect.stringMatching(/budget is used up\$10\.00 of \$10\.00/)])
   fireEvent.click(button('Open Memory')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
   expect(screen.queryByRole('region')).toBeNull()
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
+})
+
+it('lists everything that waits for a yes together, each with the way to its answer, and does not pop up for a task that the chat has just shown',async()=>{
+  const waiting:Notice[]=[{id:'t',at,seen:false,kind:'task_waiting',recordId:'record-1',title:'Compare two offers'},{id:'q',at,seen:false,kind:'agent_change',tool:'create_record'},
+    {id:'f',at,seen:false,kind:'forest_ask',agentId:'pickle',agent:'Pickle'},proposal,{id:'u',at,seen:true,kind:'agent_change',tool:'create_record',unclear:true}]
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  get.mockResolvedValue({notices:[failed('a',true),waiting[0]],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getByRole('status').textContent).toBe('')
+  get.mockResolvedValue({notices:[failed('a',true),...waiting],unchecked:[]})
+  rerender(<NoticeCenter fresh={3} popups={false} memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button(/^Notices/))
+  const panel=within(screen.getByRole('region',{name:'Notices'})),[asks,news]=panel.getAllByRole('list')
+  expect(panel.getAllByRole('heading').map(({textContent})=>textContent)).toEqual(['Notices','Waits for your yes','News'])
+  expect(within(asks!).getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,[...item.querySelectorAll('button')].at(-1)!.textContent])).toEqual([
+    ['A task waits for your yes','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['A memory page waits for your approval','Open Memory']])
+  expect(within(news!).getAllByRole('listitem')).toHaveLength(2)
+  fireEvent.click(button('Open the record')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')
 })
 
 it('rings once for an outage, whatever is added to it, and says since when, for which jobs and what to do',async()=>{
@@ -360,6 +382,18 @@ it('announces a completed local meeting only after winning its durable claim, ev
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
+})
+
+it('says how much of a meeting is left to follow up, and leads to it',async()=>{
+  const left:Notice={id:'meeting-summary:m',kind:'meeting_summary',recordId:'m',title:'Weekly',at,seen:false,todos:2,questions:1}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[left,{...left,id:'meeting-summary:n',recordId:'n',title:'Only a question',todos:0}],unchecked:[]});vi.spyOn(api,'claimMeetingNotice').mockResolvedValue({claimed:false})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle()
+  // One that the user has just saved comes without a message over the page.
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button('Notices, 2 new'));const list=within(screen.getByRole('region',{name:'Notices'}))
+  expect(list.getAllByText('A meeting has something to follow up')).toHaveLength(2);list.getByText('To-dos: 2 · Open questions: 1 · Weekly');list.getByText('Open questions: 1 · Only a question')
+  fireEvent.click(list.getAllByRole('button',{name:'Open Meetings'})[0]!);await settle();expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','m')
 })
 
 it('tells once what is due, at its time and after a restart, and leads to the record',async()=>{

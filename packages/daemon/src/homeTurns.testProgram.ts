@@ -7,7 +7,7 @@ import type { HomeConversationState, HomeLive } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
+export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
 /**
  * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
@@ -48,6 +48,7 @@ fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringif
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when)) ?? { say: ["Fine."] };
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
 (async () => {
+  if (part.refused) { line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }
   line({ type: "system", subtype: "init", tools: [] });
   const say = part.say ?? ["Fine."], raw = plans && part.raw, coded = plans && !raw;
   const pieces = raw ? [raw] : coded ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say;
@@ -83,6 +84,8 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   /** In this process. PATH has to be stubbed. */
   async open() {
     this.ctx = await createSolumContext({ workspaceDir: this.workspace, port: 0, seedDemo: false, cliPlace: { home: this.dir, env: { PATH: this.env.PATH } } });
+    // This computer may have no network where the tests run.
+    Object.assign(this.ctx.chatQueue, { network: () => "10.0.0.2" });
     this.server = createSolumServer(this.ctx);
     this.port = await new Promise((resolve) => this.server!.listen(0, "127.0.0.1", () => resolve((this.server!.address() as { port: number }).port)));
     this.key = this.ctx.workspaceKey;
@@ -110,7 +113,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     this.ctx?.closing?.abort();
     this.go();
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) await this.kill();
-    if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); }
+    if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
     rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });

@@ -189,7 +189,7 @@ export class ChatQueue {
     }
   }
 
-  /** Managed product Home no longer sends legacy queued chats automatically. Call only
+  /** What waits on Home is in its own queue (`home_next`), so this one no longer sends there. Call only
    * while holding exclusive workspace ownership, before starting any worker. Keep the
    * original messages and distinguish an attempt that may already have arrived. */
   holdLegacyForCanonicalHome(): void {
@@ -202,6 +202,45 @@ export class ChatQueue {
   /** Something says that the connection may be back, such as the window of the app. It is no more than a hint. */
   hint(): void {
     this.tries = this.notBefore = 0;
+  }
+
+  /** Whether it is time for another try. It looks only at this computer: a network that was not there before is worth one at once. */
+  due(): boolean {
+    const network = this.network();
+    if (this.seen !== undefined && network !== this.seen) this.hint();
+    this.seen = network;
+    // Without a network it would only fail. A clock that was set back does not make the wait longer.
+    return !!network && (this.now() >= this.notBefore || this.notBefore - this.now() > LONGEST_WAIT_MS);
+  }
+
+  /** The service was out of reach again, so the next try comes later. */
+  missed(): void {
+    this.notBefore = this.now() + Math.min(FIRST_WAIT_MS * 2 ** this.tries++, LONGEST_WAIT_MS);
+  }
+
+  /** Why one that waits on this yes is held now, if it is. Home asks this for the messages of its own queue. */
+  ended(consent: string): SolumText | undefined {
+    const state = this.consentState();
+    return consent === state.consent ? undefined : { key: this.consentReason(consent, state) };
+  }
+
+  /**
+   * What has to hold right before a request goes out for one that has waited: the yes, the same model and no further than when it was
+   * written, the budget, and none of the words that the user excludes. Throws with the reason, and whoever sent it holds it then.
+   */
+  requireAllowed({ consent, reach, chosen, modelId }: Pick<NewQueued, "consent" | "reach" | "chosen" | "modelId">, texts: readonly string[], to = reach.to[0]): void {
+    if (isIncognito(this.db)) throw new IncognitoError();
+    const ended = this.ended(consent);
+    if (ended) throw stopped(ended.key);
+    if (chosenNow(this.db, modelId) !== chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");
+    this.checkBudget(chosen);
+    if (hasExcludedWords(this.db, texts)) throw stopped("This goes out with words that you exclude, so Solum does not send it by itself.");
+    if (!to || !reach.to.some((other) => sameDestination(to, other)) || !staysWithin({ to: reach.to, ...bounds(this.db, reach.to, chosen) }, reach)) throw stopped(OTHERS);
+  }
+
+  /** The same for the whole choice of models, before the first of them is asked. */
+  async requireReach({ reach, chosen, message }: Pick<NewQueued, "reach" | "chosen" | "message">): Promise<void> {
+    if (!staysWithin(await reachOf(this.db, chosen, message, new Date(this.now())), reach)) throw stopped(OTHERS);
   }
 
   /** For the beginning of an incognito session. What is not out yet waits until its end. */
@@ -220,11 +259,7 @@ export class ChatQueue {
     try {
       // Whoever had claimed one is gone, because the lock goes with it.
       this.db.sqlite.prepare("UPDATE chat_queue SET state = 'held', claim = NULL, reason = ? WHERE state = 'sending'").run(JSON.stringify({ key: HELD.midway }));
-      const network = this.network();
-      if (this.seen !== undefined && network !== this.seen) this.hint();
-      this.seen = network;
-      // Without a network it would only fail. A clock that was set back does not make the wait longer.
-      if (!network || (this.now() < this.notBefore && this.notBefore - this.now() <= LONGEST_WAIT_MS)) return;
+      if (!this.due()) return;
       const missed = new Set<string>();
       while (!signal.aborted && !isIncognito(this.db)) {
         this.settle();
@@ -232,7 +267,7 @@ export class ChatQueue {
         if (!next) break;
         if (!await this.send(next, signal)) missed.add(next.chosen);
       }
-      if (missed.size) this.notBefore = this.now() + Math.min(FIRST_WAIT_MS * 2 ** this.tries++, LONGEST_WAIT_MS);
+      if (missed.size) this.missed();
       else this.tries = 0;
     } finally {
       release();
@@ -252,16 +287,10 @@ export class ChatQueue {
     if (!sqlite.prepare("UPDATE chat_queue SET state = 'sending', claim = ? WHERE id = ? AND state = 'waiting' AND consent = ?").run(claim, id, consent).changes) return true;
     const current: NonNullable<ChatQueue["current"]> = this.current = { id, conversationId, stop, out: false };
     const mine = "id = ? AND state = 'sending' AND claim = ?";
-    const allowed = (texts: readonly string[], to = reach.to[0]) => {
-      if (isIncognito(this.db)) throw new IncognitoError();
-      const state=this.consentState();
-      if (consent!==state.consent) throw stopped(this.consentReason(consent,state));
+    const allowed = (texts: readonly string[], to?: Destination) => {
       // No row means that the user took it back, or deleted the chat.
-      if (sqlite.prepare(`SELECT c.on_device FROM chat_queue JOIN conversations c ON c.id = conversation_id WHERE chat_queue.id = ? AND state = 'sending' AND claim = ?`).get(id, claim)?.on_device !== 0) throw stopped(HELD.chat);
-      if (chosenNow(this.db, queued.modelId) !== queued.chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");
-      this.checkBudget(queued.chosen);
-      if (hasExcludedWords(this.db, texts)) throw stopped("This goes out with words that you exclude, so Solum does not send it by itself.");
-      if (!to || !reach.to.some((other) => sameDestination(to, other)) || !staysWithin({ to: reach.to, ...bounds(this.db, reach.to, queued.chosen) }, reach)) throw stopped(OTHERS);
+      if (sqlite.prepare(`SELECT c.on_device FROM chat_queue JOIN conversations c ON c.id = conversation_id WHERE chat_queue.id = ? AND state = 'sending' AND claim = ?`).get(id, claim)?.on_device !== 0) throw isIncognito(this.db) ? new IncognitoError() : stopped(HELD.chat);
+      this.requireAllowed({ ...queued, consent, reach }, texts, to);
     };
     const check: QueueCheck = (texts, to) => { allowed(texts, to); current.out = true; };
     const hold = (reason: string | SolumText) => this.db.transaction(() => {
@@ -272,7 +301,7 @@ export class ChatQueue {
     const wait = () => sqlite.prepare(`UPDATE chat_queue SET state = 'waiting', claim = NULL WHERE ${mine}`).run(id, claim);
     try {
       allowed([queued.message]);
-      if (!staysWithin(await reachOf(this.db, queued.chosen, queued.message, new Date(this.now())), reach)) throw stopped(OTHERS);
+      await this.requireReach({ ...queued, reach });
       stop.signal.throwIfAborted();
       await this.answer(queued, { signal: AbortSignal.any([signal, stop.signal]), check, take: () => sqlite.prepare(`DELETE FROM chat_queue WHERE ${mine}`).run(id, claim).changes === 1 });
       return true;

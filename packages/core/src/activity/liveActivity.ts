@@ -4,6 +4,18 @@ export type LiveStatus = "running" | "waiting" | "done" | "failed" | "held" | "c
 
 export type LiveKind = "chat" | "queue" | "tool" | "job" | "inbox" | "import" | "recording" | "channel" | "task" | "task_worker";
 
+/** Why something waits, as it is known at this moment. */
+export type LiveWait =
+  /** For work that it needs, or that is at the same place. */
+  | { why: "after"; names: string[] }
+  /** For a place: so many may be at work at one time. */
+  | { why: "room"; most: number }
+  /** For an agent elsewhere to come for it. */
+  | { why: "agent"; name: string; /** When it was last here. */ seenAt?: string }
+  /** For a job that runs now. */
+  | { why: "job"; job: { id: string; type: string; name: string } }
+  | { why: "no_room" | "safe_mode" | "incognito" };
+
 export interface LiveWork {
   id: string;
   kind: LiveKind;
@@ -14,6 +26,7 @@ export interface LiveWork {
   /** Of an incognito chat. Then `task` is empty. */
   incognito?: true;
   status: LiveStatus;
+  waits?: LiveWait;
   /** Only some of the workers of a Task have given a result. */
   partial?: true;
   projectId?: string;
@@ -57,6 +70,8 @@ export interface LiveActivity {
   /** Only projects with a positively linked running background worker. */
   projects: LiveProject[];
   recent: LiveWork[];
+  /** Solum keeps this Mac from falling asleep by itself now. */
+  awake?: true;
 }
 
 export const emptyLiveActivity = (): LiveActivity => ({

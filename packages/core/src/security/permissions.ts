@@ -30,7 +30,7 @@ export const PERMISSION_CAPABILITIES = [
 ] as const;
 export type PermissionCapability = typeof PERMISSION_CAPABILITIES[number];
 /**
- * Only in the log, and no rule allows them. `change_solum`, of an agent over MCP: one change in this workspace, `create_record`,
+ * Only in the log, and no rule allows them. `change_solum`, of an agent over MCP: one change in this workspace, `create_record`, `change_record`,
  * `settings_change` or `run_job:<job>`. `device_right`, of a paired device: one right that the user gave it later or took away.
  */
 export type LoggedCapability = PermissionCapability | "change_solum" | "device_right";

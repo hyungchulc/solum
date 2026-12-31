@@ -1,6 +1,6 @@
 import { HIDDEN_KINDS } from './PrivateModeTry'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Api, ToolCall, ToolStep } from '../api'
+import type { AlwaysAllow, Api, ToolCall, ToolStep } from '../api'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
 import { AskPosition, type PositionDecision } from './AskPosition'
@@ -26,12 +26,19 @@ export function useMyTools(use:'chat'|'meeting',shown:boolean,connectedOnly=fals
   return {grant:mine?.grant,names:mine?.names??[],look}
 }
 
-/** `always` also lets this tool go without a question from now on, as it is described here. */
-export type Decision = boolean|'always'|PositionDecision
+/** `always` also lets this tool go without a question from now on, as it is described here, and `always-to` only for whoever gets this call. */
+export type Decision = boolean|'always'|'always-to'|PositionDecision
+export const isAlways = (decision:Decision|undefined) => decision==='always'||decision==='always-to'
 /** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
 export const toolActs = ({readOnly,outside}:Pick<ToolCall,'readOnly'|'outside'>) => !readOnly||!!outside
 /** For solumd. It takes such a tool only from a window that has shown the warning, as below. */
-export const alwaysOf = (call:ToolCall,decision:Decision) => decision==='always'?[{warned:toolActs(call)}] as const:[] as const
+export const alwaysOf = (call:ToolCall,decision:Decision):[AlwaysAllow]|[] => isAlways(decision)?[{warned:toolActs(call),...(toolActs(call)&&{covers:decision==='always'?'any' as const:'recipients' as const})}]:[]
+/** Why a tool that is allowed for good is asked about all the same. */
+const DOUBTS = {
+  other:'You have always allowed this. Solum asks all the same, because the call does not seem to come from what you have just written.',
+  unknown:'You have always allowed this. Solum asks all the same, because it could not find out whether the call fits what you have just written.',
+  again:'You have always allowed this. Solum asks all the same, because exactly this was done already for your message.',
+} as const
 
 /** The same for the chat in Home, where a model can also ask where the user is. */
 export const homeDecision = (call:ToolCall,decision:Decision):Parameters<Api['decideHomeCall']> => typeof decision==='object'
@@ -44,7 +51,7 @@ export function AllowCall(props:{call:ToolCall; model:string; busy:boolean; deci
 }
 
 function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
-  const {t} = useI18n(), acts = toolActs(call), warning = useRef<HTMLHeadingElement>(null), first = useRef<HTMLButtonElement>(null)
+  const {t} = useI18n(), acts = toolActs(call), warning = useRef<HTMLHeadingElement>(null), first = useRef<HTMLButtonElement>(null), to = call.to?.join(', ')??''
   /** Of this call only. The next one can be of another tool. */
   const [thinking,setThinking] = useState<string>(), sure = thinking===call.id
   useEffect(()=>{ if (sure) warning.current?.focus() },[sure])
@@ -55,15 +62,20 @@ function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:b
     {call.description && <p className="muted break-words">{call.description}</p>}
     {!!call.personal?.length&&<p>{t('Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.',{kinds:call.personal.map(kind=>t(HIDDEN_KINDS[kind])).join(', ')})}</p>}
     <p>{t(call.readOnly?'The server says that it changes nothing. Solum cannot check that.':'It may change something. This cannot be undone by Solum.')}{call.readOnly&&call.outside&&' '+t('It also says that the tool reaches outside.')}</p>
+    {call.doubt && <p>{t(DOUBTS[call.doubt])}</p>}
     {sure ? <div role="group" aria-labelledby={'always-'+call.id} className="space-y-2" onKeyDown={event=>{ if (event.key==='Escape') { event.stopPropagation();back() } }}>
       <h4 id={'always-'+call.id} ref={warning} tabIndex={-1}>{t('Always allow {tool} of {server}?',{tool:call.tool,server:call.server.name})}</h4>
-      <p>{t(acts?'Solum then uses it without showing you the call first, but only for this exact call under this same message. Any other input, or any other message, asks again. It can send, change or delete something, and nobody can take that back. Solum still asks once a tool has answered, because what it says can mislead the model, and always in a meeting.'
-        :'Solum then uses it without showing you the call first, but only for this exact call under this same message. Any other input, or any other message, asks again. What it gets goes to its server. Solum still asks once a tool of another server has answered.')}</p>
+      <p>{t(!acts?'From then on, Solum uses it in every message without showing you the call first. What it gets goes to its server. Solum still asks once a tool of another server has answered.'
+        :call.to?'From then on, Solum uses it in every message without showing you the call first. You choose whether only for calls that go to nobody but {to}, or for all, whoever gets them. It can send, change or delete something, and nobody can take that back.'
+        :'From then on, Solum uses it in every message without showing you the call first, whatever it is given. Solum cannot tell who gets it, so it can also send to anybody. It can send, change or delete something, and nobody can take that back.',{to})}</p>
+      {acts && <p>{t('Solum still asks when a call does not fit what you have just written, or when it cannot find that out, and always in a meeting. To find it out, the model gets one more short request before each such call.')}</p>}
       <p className="muted">{t('This is only for this tool of this server as it is described now. When the server says something else about it, it is off. You can take it back in Security.')}</p>
       <div className="actions"><button type="button" className="btn" disabled={busy} onClick={back}>{t('Back')}</button>
-        <button type="button" className={acts?'btn danger':'btn primary'} disabled={busy} onClick={()=>decide('always')}>{t('Allow it always')}</button></div>
+        {acts&&call.to ? <><button type="button" className="btn primary break-all" disabled={busy} onClick={()=>decide('always-to')}>{t('Always to {to}',{to})}</button>
+          <button type="button" className="btn danger" disabled={busy} onClick={()=>decide('always')}>{t('Always, to anybody')}</button></>
+          : <button type="button" className={acts?'btn danger':'btn primary'} disabled={busy} onClick={()=>decide('always')}>{t('Allow it always')}</button>}</div>
     </div> : <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>decide(false)}>{t('Do not allow')}</button>
-      <button ref={first} type="button" className="btn" disabled={busy} onClick={()=>setThinking(call.id)}>{t('Always allow this tool…')}</button>
+      {!call.doubt && <button ref={first} type="button" className="btn" disabled={busy} onClick={()=>setThinking(call.id)}>{t('Always allow this tool…')}</button>}
       <button type="button" className="btn primary" disabled={busy} onClick={()=>decide(true)}>{t('Allow once')}</button></div>}
   </div>
 }

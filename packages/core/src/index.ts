@@ -41,3 +41,4 @@ export * from "./team/index.js";
 export * from "./timeline/index.js";
 export * from "./transfer/index.js";
 export * from "./updates/index.js";
+export * from "./widgets/index.js";
