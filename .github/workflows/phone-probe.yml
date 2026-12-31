@@ -1,0 +1,93 @@
+name: Phone probe
+on:
+  push:
+    branches: [claude/phone-probe]
+permissions:
+  contents: read
+concurrency:
+  group: phone-probe
+  cancel-in-progress: true
+env:
+  CI: "1"
+  EXPO_NO_TELEMETRY: "1"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
+  MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true"
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: ios, runner: macos-latest, host: my-mac.solum.test}
+          - {platform: android, runner: ubuntu-latest, host: 10.0.2.2}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: pnpm/action-setup@v4
+        with: {version: 10}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - name: The computer
+        run: |
+          pnpm install --frozen-lockfile && pnpm --filter @solum/core build && pnpm --filter @solum/daemon build
+          mkdir -p /tmp/home && cd /tmp/home
+          if [ "${{ matrix.host }}" = 10.0.2.2 ]; then name=IP:10.0.2.2; else name=DNS:${{ matrix.host }}; echo "127.0.0.1 ${{ matrix.host }}" | sudo tee -a /etc/hosts; fi
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem -subj "/CN=probe" -addext "subjectAltName=$name" -addext "extendedKeyUsage=serverAuth" -addext "basicConstraints=critical,CA:TRUE"
+      - name: The app
+        working-directory: apps/mobile
+        run: |
+          pnpm install --frozen-lockfile
+          if [ ${{ matrix.platform }} = android ]; then node -e 'const f="app.json",c=JSON.parse(fs.readFileSync(f));c.expo.plugins.push("./probe/network.js");fs.writeFileSync(f,JSON.stringify(c))'; fi
+          pnpm exec expo prebuild --platform ${{ matrix.platform }} --no-install
+          if [ ${{ matrix.platform }} = ios ]; then
+            (cd ios && pod install | tail -3)
+            xcodebuild -workspace ios/Solum.xcworkspace -scheme Solum -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build -quiet build 2>&1 | grep -v "warning:" | tail -60
+            test -d ios/build/Build/Products/Release-iphonesimulator/Solum.app
+          else
+            (cd android && ./gradlew assembleRelease --no-daemon -q -PreactNativeArchitectures=x86_64 2>&1 | tail -60)
+            test -f android/app/build/outputs/apk/release/app-release.apk
+          fi
+      - name: Maestro
+        run: |
+          curl -fsSL -o /tmp/maestro.zip https://github.com/mobile-dev-inc/maestro/releases/latest/download/maestro.zip
+          unzip -q /tmp/maestro.zip -d "$HOME" && echo "$HOME/maestro/bin" >> "$GITHUB_PATH"
+      - name: Start the phone
+        working-directory: apps/mobile
+        run: |
+          (nohup node probe/home.mjs ${{ matrix.host }} /tmp/home > /tmp/home/log.txt 2>&1 &)
+          for i in $(seq 60); do test -f /tmp/home/ready && break; sleep 1; done; test -f /tmp/home/ready || { cat /tmp/home/log.txt; exit 1; }
+          if [ ${{ matrix.platform }} = ios ]; then
+            device=$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(fs.readFileSync(0)).devices;const all=Object.entries(d).filter(([k])=>k.includes("iOS")).flatMap(([k,v])=>v.map(x=>({...x,k})));const p=all.filter(x=>/^iPhone/.test(x.name)).at(-1);console.error(p.k,p.name);console.log(p.udid)')
+            xcrun simctl boot "$device" && xcrun simctl bootstatus "$device" -b | tail -1
+            xcrun simctl keychain booted add-root-cert /tmp/home/cert.pem
+            xcrun simctl install booted ios/build/Build/Products/Release-iphonesimulator/Solum.app
+          else
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+            tools=$ANDROID_HOME/cmdline-tools/latest/bin; image="system-images;android-35;google_apis;x86_64"
+            $tools/sdkmanager --install "$image" emulator platform-tools < /dev/null | tail -2
+            echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7 | tail -1
+            (nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/home/emulator.txt 2>&1 &)
+            timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'
+            echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+            $ANDROID_HOME/platform-tools/adb install android/app/build/outputs/apk/release/app-release.apk
+          fi
+      - name: What a person does
+        working-directory: apps/mobile
+        env:
+          PAGE: https://${{ matrix.host }}:9443/page
+        run: bash probe/run.sh ${{ matrix.platform }}
+      - if: always()
+        run: grep -v "^$" /tmp/home/log.txt | tail -60
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.platform }}
+          path: |
+            apps/mobile/probe-out
+            ~/.maestro/tests
+          retention-days: 3
