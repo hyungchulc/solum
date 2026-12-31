@@ -1261,9 +1261,16 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             boolean("approved")
                 && optional("always", boolean("always"))
                 && optional("warned", boolean("warned"))
+                && optional(
+                    "covers",
+                    fields
+                        .get("covers")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| matches!(v, "any" | "recipients")),
+                )
                 && fields
                     .keys()
-                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned"))
+                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned" | "covers"))
         }
         _ => false,
     }
@@ -1320,9 +1327,50 @@ fn live_query(query: &str) -> bool {
         && (1..=15).contains(&after.len())
         && after.bytes().all(|b| b.is_ascii_digit())
 }
+/// What a note or a change that an answer has made is now, and its Undo. solumd takes that back only while the record is just as the
+/// answer left it. Nothing else of a record.
+fn answer_receipt(request: &NativeRequest) -> bool {
+    if request.confirmed.unwrap_or(false)
+        || !request.workspace.as_deref().is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let Some(rest) = request.path.strip_prefix("/api/records/") else {
+        return false;
+    };
+    let id = transport::valid_request_id;
+    let parts: Vec<&str> = rest.split('/').collect();
+    match (request.method.as_str(), parts.as_slice(), request.body.as_deref()) {
+        ("GET", [record, look], None) => {
+            id(record) && look.strip_prefix("saved-note?receipt=").is_some_and(id)
+        }
+        ("GET", [record, "changes", receipt], None) => id(record) && id(receipt),
+        ("POST", [record, "saved-note", "undo"], Some(body)) => {
+            id(record)
+                && serde_json::from_str::<serde_json::Value>(body).ok().is_some_and(|body| {
+                    body.as_object().is_some_and(|fields| {
+                        fields.len() == 1
+                            && fields.get("receipt").and_then(|v| v.as_str()).is_some_and(id)
+                    })
+                })
+        }
+        ("POST", [record, "changes", receipt, "undo"], Some("{}")) => id(record) && id(receipt),
+        _ => false,
+    }
+}
+/// The rules that an answer was written with, by their numbers.
+fn rules_of_answer(query: &str) -> bool {
+    query.len() <= 512
+        && query
+            .split(',')
+            .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/recovery/errors" {
         return fault_note(request);
+    }
+    if request.path.starts_with("/api/records/") {
+        return answer_receipt(request);
     }
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
@@ -1350,6 +1398,9 @@ fn timeline_request(request: &NativeRequest) -> bool {
     // Which tools the user has switched on, for the grant that goes with a question.
     if path == "/api/mcp/servers" {
         return request.path == path;
+    }
+    if let Some(ids) = request.path.strip_prefix("/api/harness/versions?ids=") {
+        return rules_of_answer(ids);
     }
     if let Some(id) = path.strip_prefix("/api/timeline/picture/") {
         return request.path == path && transport::valid_request_id(id);
@@ -2744,6 +2795,49 @@ mod timeline_scope_tests {
                 None => "{}".into(),
             };
             assert!(!ask(Some(more), !context), "{path}");
+        }
+    }
+    #[test]
+    fn overlay_takes_back_what_an_answer_did_and_reaches_nothing_else_of_a_record() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let ask = |method: &str, path: String, body: Option<String>, confirmed: Option<bool>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path,
+                body,
+                workspace: Some("fixture".into()),
+                confirmed,
+            })
+        };
+        let receipt = format!(r#"{{"receipt":"{ID}"}}"#);
+        let undo = format!("/api/records/{ID}/saved-note/undo");
+        assert!(ask("POST", undo.clone(), Some(receipt.clone()), None));
+        for body in [None, Some("{}".into()), Some(r#"{"receipt":"other"}"#.into())] {
+            assert!(!ask("POST", undo.clone(), body, None));
+        }
+        assert!(!ask("POST", undo.clone(), Some(receipt.clone()), Some(true)));
+        for (method, path) in [
+            ("GET", format!("/api/records/{ID}")),
+            ("DELETE", format!("/api/records/{ID}")),
+            ("PATCH", format!("/api/records/{ID}")),
+            ("GET", format!("/api/records/{ID}/history")),
+            ("GET", format!("/api/records/{ID}/saved-note")),
+            ("GET", format!("/api/records/{ID}/saved-note?receipt={ID}&all=1")),
+            ("GET", format!("/api/records/{ID}/changes/{ID}/undo")),
+            ("POST", format!("/api/records/{ID}/changes/{ID}")),
+            ("POST", format!("/api/records/{ID}/todos/undo")),
+            ("GET", "/api/harness/versions".into()),
+            ("GET", "/api/harness/versions?ids=7&scope=chat".into()),
+            ("GET", "/api/harness/versions?ids=".into()),
+            ("POST", "/api/harness/versions/7/restore".into()),
+        ] {
+            let body = (method != "GET").then(|| receipt.clone());
+            assert!(!ask(method, path.clone(), body, None), "{method} {path}");
+        }
+        for covers in [r#""all""#, "true", "null"] {
+            let body = format!(r#"{{"approved":true,"always":true,"covers":{covers}}}"#);
+            assert!(!ask("POST", format!("/api/home/calls/{ID}"), Some(body), Some(true)), "{covers}");
         }
     }
     #[test]

@@ -9,5 +9,12 @@
   {"method": "PUT", "path": "/api/home/private-mode", "confirmed": true, "body": "{\"on\": true}"},
   {"method": "POST", "path": "/api/private-mode/try", "body": "{\"text\": \"What did I want to buy?\"}"},
   {"method": "POST", "path": "/api/home/ask", "confirmed": true, "body": "{\"message\": \"What did I want to buy?\", \"attachmentIds\": [], \"onDevice\": false, \"expectedRevision\": 2, \"web\": \"claude\", \"tools\": \"claude\", \"toolsGrant\": \"grant-of-the-chat\"}"},
-  {"method": "POST", "path": "/api/home/ask", "confirmed": true, "body": "{\"message\": \"What did I want to buy?\", \"attachmentIds\": [], \"onDevice\": false, \"expectedRevision\": 2, \"privateMode\": true, \"web\": \"claude\", \"tools\": \"claude\", \"toolsGrant\": \"grant-of-the-chat\"}"}
+  {"method": "POST", "path": "/api/home/ask", "confirmed": true, "body": "{\"message\": \"What did I want to buy?\", \"attachmentIds\": [], \"onDevice\": false, \"expectedRevision\": 2, \"privateMode\": true, \"web\": \"claude\", \"tools\": \"claude\", \"toolsGrant\": \"grant-of-the-chat\"}"},
+  {"method": "GET", "path": "/api/records/12345678-1234-4234-8234-123456789abc/saved-note?receipt=12345678-1234-4234-8234-123456789abc"},
+  {"method": "POST", "path": "/api/records/12345678-1234-4234-8234-123456789abc/saved-note/undo", "body": "{\"receipt\": \"12345678-1234-4234-8234-123456789abc\"}"},
+  {"method": "GET", "path": "/api/records/12345678-1234-4234-8234-123456789abc/changes/12345678-1234-4234-8234-123456789abc"},
+  {"method": "POST", "path": "/api/records/12345678-1234-4234-8234-123456789abc/changes/12345678-1234-4234-8234-123456789abc/undo", "body": "{}"},
+  {"method": "GET", "path": "/api/harness/versions?ids=7,12"},
+  {"method": "POST", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc", "confirmed": true, "body": "{\"approved\": true, \"always\": true, \"warned\": true, \"covers\": \"recipients\"}"},
+  {"method": "POST", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc", "confirmed": true, "body": "{\"approved\": true, \"always\": true, \"warned\": true, \"covers\": \"any\"}"}
 ]

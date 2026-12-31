@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { showWorkspace } from './api'
@@ -34,6 +34,20 @@ function answer({path,method,body}:Request):unknown {
   if(path==='/api/home/draft'){home={...home,draft:{...home.draft,...sent,modelId:sent.modelId??undefined,effort:sent.effort??undefined,privateMode:sent.privateMode||undefined,attachments:[],revision:sent.expectedRevision+1}};return {draft:home.draft}}
   if(path==='/api/home/private-mode'){home={...home,privateMode:sent.on?'conversation':undefined};return {privateMode:sent.on}}
   if(path==='/api/private-mode/try')return {text:sent.text,counts:{}}
+  if(path.includes('/saved-note'))return {state:method==='POST'?'trash':'new',title:'Oat milk'}
+  if(path.includes('/changes/'))return {state:method==='POST'?'undone':'current',title:'Call Ana',made:'edit',before:{status:'todo'},after:{status:'done'}}
+  if(path.startsWith('/api/harness/versions'))return {versions:[{id:7,scope:'all',text:'Answer in one line.',savedAt:new Date().toISOString()}]}
+  if(path.startsWith('/api/home/calls/')){home={...home,active:undefined};return {}}
+  if(path==='/api/home/ask'&&sent.message==='Tell Ana'){
+    home={...home,conversation:{id:'c'},active:{id:TURN,message:sent.message,onDevice:false,phase:'waiting',startedAt:new Date().toISOString(),modelId:'claude',
+      waiting:{id:TURN,server:{id:'mail',name:'Mail'},tool:'send',readOnly:false,input:{to:'ana@example.invalid'},to:['ana@example.invalid']}},draft:{...home.draft,value:'',revision:home.draft.revision+1}}
+    return {}
+  }
+  if(path==='/api/home/ask'&&sent.message==='I have called Ana'){
+    home={...home,conversation:{id:'c'},turns:[{createdAt:new Date().toISOString(),message:sent.message,reply:'Done.',modelUsed:'claude',context:[],files:[],rules:[7,12],
+      tools:[{server:'Solum',tool:'finish_task',outcome:'done',change:{recordId:TURN,receiptId:TURN,title:'Call Ana',made:'edit',type:'task'}}]}],draft:{...home.draft,value:'',revision:home.draft.revision+1}}
+    return {}
+  }
   if(path==='/api/home/ask'&&method==='POST'){
     home={...home,conversation:{id:'c'},turns:[{createdAt:new Date().toISOString(),message:sent.message,reply:'Oat milk.',modelUsed:'claude',context:[],files:[],
       tools:[{server:'solum',tool:'save_note',outcome:'done',savedNote:{recordId:TURN,title:'Oat milk',receiptId:TURN}}]}],draft:{...home.draft,value:'',privateMode:undefined,revision:home.draft.revision+1}}
@@ -75,6 +89,31 @@ it.each([['Quick Ask','/?timeline=window&quickAsk=1'],['Timeline','/?timeline=wi
   await screen.findByText('Saved as a note.')
   expect(asked.find(({path})=>path==='/api/home/ask')?.body).toMatchObject({message:'What did I want to buy?',privateMode:true,web:'claude',tools:'claude',toolsGrant:'grant-of-the-chat'})
   expect(closed()).toBe(false)
-  // What became of a saved note is for the main window. This one shows its name, and stays open.
-  expect([...new Set(refused)]).toEqual([shape({method:'GET',path:`/api/records/${TURN}/saved-note?receipt=${TURN}`})]);expect(screen.getByRole('group',{name:'Saved note'}).textContent).toBe('Oat milk')
+  // As on Home, a note that the answer has saved can be taken back right here.
+  fireEvent.click(await within(screen.getByRole('group',{name:'Saved note'})).findByRole('button',{name:'Undo'}))
+  await screen.findByText('“Oat milk” is in the trash.')
+  expect(asked.filter(({path})=>path.endsWith('/saved-note/undo'))).toEqual([expect.objectContaining({method:'POST',workspace:'fixture',body:{receipt:TURN}})])
+  expect(refused).toEqual([]);expect(closed()).toBe(false)
+})
+const ask=async(words:string)=>{
+  window.history.replaceState({},'','/?timeline=window&quickAsk=1');render(<DesktopRoot/>)
+  fireEvent.change(await field(),{target:{value:words}})
+  await waitFor(()=>expect(home.draft.value).toBe(words))
+  fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+}
+it('takes back a change of a record in Quick Ask, and shows the rules of the answer',async()=>{
+  await ask('I have called Ana')
+  fireEvent.click(await screen.findByRole('button',{name:'Undo: Call Ana'}))
+  await screen.findByText('Undone. “Call Ana” is as it was before.')
+  const rules=screen.getByText('Your rules in this answer (2)').closest('details')!
+  rules.open=true;fireEvent(rules,new Event('toggle'))
+  await screen.findByText('Answer in one line.')
+  expect(refused).toEqual([]);expect(closed()).toBe(false)
+})
+it.each([['Always to ana@example.invalid','recipients'],['Always, to anybody','any']])('takes “%s” for a tool in Quick Ask',async(button,covers)=>{
+  await ask('Tell Ana')
+  fireEvent.click(await screen.findByRole('button',{name:'Always allow this tool…'}))
+  fireEvent.click(await screen.findByRole('button',{name:button}))
+  await waitFor(()=>expect(asked.find(({path})=>path==='/api/home/calls/'+TURN)?.body).toEqual({approved:true,always:true,warned:true,covers}))
+  expect(refused).toEqual([]);expect(closed()).toBe(false)
 })

@@ -51,3 +51,16 @@ export function openLinksOutside(failure:(message:string)=>void):()=>void{
   document.addEventListener('click',click)
   return ()=>document.removeEventListener('click',click)
 }
+/** The window takes a drop itself (`dragDropEnabled` in tauri.conf.json), or no file would reach the page. What nobody here takes would then
+ * open in the place of Solum, so it is refused. */
+export function refuseStrayDrops():()=>void{
+  const stray=(event:DragEvent)=>{
+    const kinds=event.dataTransfer?.types??[],at=event.target instanceof Element?event.target:null
+    if(event.defaultPrevented||at?.closest('input[type="file"]'))return
+    if(!kinds.includes('Files')&&(!kinds.includes('text/uri-list')||at?.closest('input,textarea,[contenteditable]')))return
+    event.preventDefault()
+    if(event.dataTransfer)event.dataTransfer.dropEffect='none'
+  }
+  document.addEventListener('dragover',stray);document.addEventListener('drop',stray)
+  return ()=>{document.removeEventListener('dragover',stray);document.removeEventListener('drop',stray)}
+}
