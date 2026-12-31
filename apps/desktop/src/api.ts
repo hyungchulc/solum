@@ -213,7 +213,7 @@ export interface InboxState {
 }
 /** The user's own phones and other devices. */
 export interface DevicesState {
-  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Questions in the last 24 hours. */ asked:number; /** Whether it is kept awake now. Missing where that cannot be done. */ keepsAwake?:boolean}
   /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
   codeUntil?:string
   waiting:WaitingDevice[]

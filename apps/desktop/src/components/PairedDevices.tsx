@@ -9,7 +9,8 @@ import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './
 
 type Right = DevicesState['devices'][number]['may'][number]
 export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue', done:'Check off tasks that are due today or overdue',
-  ahead:'See the titles and times of the tasks and events of the next two weeks', files:'Send photos and files with a note' } as const satisfies Record<Right,MessageKey>
+  ahead:'See the titles and times of the tasks and events of the next two weeks', files:'Send photos and files with a note',
+  chat:'Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.' } as const satisfies Record<Right,MessageKey>
 const ORDER = Object.keys(RIGHTS) as Right[]
 const LOOK_MS = 3_000
 /** Funnel, the public way of Tailscale, cannot use this port. */
@@ -20,7 +21,7 @@ const serve = (port:number) => `tailscale serve --bg --https=${OUTSIDE} http://1
 export function PairedDevices() {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [state,setState] = useState<DevicesState>(), [lost,setLost] = useState('')
-  const [asking,setAsking] = useState(false), [port,setPort] = useState(''), [address,setAddress] = useState<string>()
+  const [asking,setAsking] = useState(false), [port,setPort] = useState(''), [address,setAddress] = useState<string>(), [most,setMost] = useState<string>()
   /** Only here, and only while it is good. */
   const [code,setCode] = useState<{text:string;until?:string}>()
   /** Once it is used, over or replaced, it is not kept either. */
@@ -52,7 +53,7 @@ export function PairedDevices() {
   },[api])
   const act = (work:()=>Promise<DevicesState>) => run('devices',async()=>shown(await work()))
   if (!state) return lost ? <p role="alert">{lost}</p> : null
-  const {door,waiting,wishes,devices} = state, given = address ?? door.address, may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
+  const {door,waiting,wishes,devices} = state, given = address ?? door.address, daily = most ?? String(door.questions), may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
   const chosen = (question:string,rights:Right[]) => rights.filter(right=>!off.has(question+' '+right))
   const question = (id:string,name:string,rights:Right[]) => <ul className="space-y-2">{rights.map(right=>{ const key = id+' '+right;return <li key={right} className="flex items-center gap-3">
     <Toggle label={t('{name} may: {what}',{name,what:t(RIGHTS[right])})} checked={!off.has(key)} disabled={!!busy} onChange={on=>setOff(now=>{ const next = new Set(now);if (on) next.delete(key); else next.add(key);return next })}/><span>{t(RIGHTS[right])}</span></li> })}</ul>
@@ -79,6 +80,15 @@ export function PairedDevices() {
             <span className="flex gap-2"><input className="field" type="url" spellCheck={false} placeholder={`https://my-mac.tail1234.ts.net:${OUTSIDE}`} value={given} disabled={!!busy} onChange={e=>setAddress(e.target.value)}/>
               <button className="btn" disabled={!!busy||given.trim()===door.address}>{t('Save')}</button></span></label>
         </form>
+        <form className="space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({questions:Number(daily)})).then(done=>{ if (done) setMost(undefined) }) }}>
+          <label className="block space-y-1"><span>{t('Questions a day from your devices')}</span>
+            <span className="flex gap-2"><input className="field" type="number" min={1} max={1000} required value={daily} disabled={!!busy} onChange={e=>setMost(e.target.value)}/>
+              <button className="btn" aria-label={`${t('Save')}: ${t('Questions a day from your devices')}`} disabled={!!busy||!daily||Number(daily)===door.questions}>{t('Save')}</button></span></label>
+          <p className="muted">{t('In the last 24 hours: {count}. Each one uses up your plans.',{count:door.asked})}</p>
+        </form>
+        {door.keepsAwake!==undefined && <div className="space-y-1">
+          <div className="flex items-center gap-3"><Toggle label={t('Keep this computer awake while devices are let in')} checked={door.awake} disabled={!!busy} onChange={awake=>void act(()=>api.changeDevices({awake}))}/><span>{t('Keep this computer awake while devices are let in')}</span></div>
+          <p className="muted" role="status">{t(door.keepsAwake?'Solum keeps this computer awake now, as long as it is on power.':'Only while it is on power. With the lid closed, and when you choose Sleep, it still falls asleep.')}</p></div>}
         <div><button className="btn primary" disabled={!!busy||!door.open||!door.address} onClick={()=>void run('devices',async()=>{ const next = await api.newDeviceCode();shown(next);setCode({text:next.code,until:next.codeUntil}) })}>{t('Pair a device')}</button></div>
         {code && good && <div role="group" aria-label={t('Code for pairing')} className="warning rounded-lg p-3 space-y-2">
           <p>{t('Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.',{time:stamp(code.until!,locale)})}</p>
