@@ -7,6 +7,7 @@ import { AnswerEvalCases, installHomeConversationSchema, updateSettings, withMod
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const GB = 1e9;
 let home: string, ctx: SolumContext, server: http.Server;
@@ -415,7 +416,7 @@ describe("model deletion references", () => {
   });
 
   it("deletes nothing while a model writes the summary of a meeting, and begins no summary while one is deleted", async () => {
-    await writeFile(path.join(home, "ollama"), "", { mode: 0o755 });
+    runnable(path.join(home, "ollama"), "");
     models = [chat];
     const meeting = ctx.db.createRecord({ type: "event", title: "PRIVATE MEETING", body: "## Transcript\n\n- [00:00:01] Solum: Ship on Friday.", provenance: "user_direct", properties: { meeting: true } });
     const summarize = async () => {

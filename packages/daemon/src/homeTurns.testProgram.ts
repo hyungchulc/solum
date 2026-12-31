@@ -92,7 +92,8 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
 
   /** A solumd of its own, that can be killed. */
   async start() {
-    this.port = 20_000 + Math.floor(Math.random() * 30_000);
+    // Below the numbers that a system gives to connections by itself. In those, another test can have the same one at that moment.
+    this.port = 12_000 + Math.floor(Math.random() * 20_000);
     const child = this.child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { ...this.env, SOLUM_PORT: String(this.port), SOLUM_WORKSPACE_DIR: this.workspace }, stdio: ["ignore", "ignore", "pipe"] });
     child.stderr!.on("data", (chunk) => this.log(String(chunk)));
     await until(async () => {
