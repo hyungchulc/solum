@@ -22,7 +22,7 @@ const FILE_B: PickedDriveFileView = {
 
 function makeClient() {
   return {
-    loadConfig: vi.fn<DrivePickedFilesClient['loadConfig']>(async () => ({ configured: true, appId: '123456789012' })),
+    loadConfig: vi.fn<NonNullable<DrivePickedFilesClient['loadConfig']>>(async () => ({ configured: true, appId: '123456789012' })),
     loadPicked: vi.fn<DrivePickedFilesClient['loadPicked']>(async () => ({ files: [FILE_A, FILE_B], count: 2, max: 200 })),
     removePicked: vi.fn<DrivePickedFilesClient['removePicked']>(async () => ({ removed: true, files: [FILE_B], count: 1, max: 200 })),
   }
@@ -550,5 +550,63 @@ describe('picked file validation', () => {
     expect(pickedFileRow({ fileId: 'ok_1' }, 3)).toEqual({ key: 'picked-3', fileId: 'ok_1' })
     expect(parsePickedView({ files: [], count: 4, max: 0 })).toEqual({ files: [], count: 4 })
     expect(parsePickedView({ files: 'x', count: 1.5, max: '200' })).toEqual({})
+  })
+})
+
+describe('choosing files in Google’s picker', () => {
+  const heading = 'Google Drive Picker files', button = () => screen.getByRole('button', { name: 'Choose files in Google Drive' })
+  const press = () => act(async () => { fireEvent.click(button()) })
+  const later = () => act(async () => { await vi.advanceTimersByTimeAsync(2600) })
+  function picking(pick: Record<string, unknown> = { state: 'waiting', until: '2099-01-01T00:00:00.000Z' }) {
+    const { loadConfig: _none, ...rest } = makeClient()
+    rest.loadPicked.mockResolvedValue({ files: [], count: 0, max: 200 })
+    return { ...rest, pick: vi.fn(async () => ({ until: '2099-01-01T00:00:00.000Z' })), answer: (now = pick, files = [FILE_A]) => rest.loadPicked.mockResolvedValue({ files, count: files.length, max: 200, pick: now }) }
+  }
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const show = async (client: DrivePickedFilesClient) => { await act(async () => { render(<DrivePickedFilesCard client={client} />) }) }
+
+  it('waits for the browser, then shows what was added and what this account could not read', async () => {
+    const client = picking()
+    await show(client)
+    // No configuration is needed for this picker, so none is spoken of. The setup in Google Cloud is.
+    expect(screen.queryByText('Not configured')).toBeNull()
+    screen.getByText(/turn on the Google Drive API and the Google Picker API/)
+    expect(client.pick).not.toHaveBeenCalled()
+    await press()
+    expect(client.pick).toHaveBeenCalledTimes(1)
+    screen.getByText('Choose the files in the browser. They appear here afterwards.')
+    client.answer(undefined, []); await later()
+    screen.getByText('Choose the files in the browser. They appear here afterwards.')
+    client.answer({ state: 'done', added: 1, unread: 2, over: 0, why: 'SECRET' }); await later()
+    screen.getByText('Files added: 1')
+    screen.getByText(/this Google account cannot read them: 2/)
+    screen.getByText('Quarterly Report.pdf')
+    expect(screen.getByRole('region', { name: heading }).textContent).not.toMatch(/file_a|SECRET/)
+    // It does not ask on.
+    const asked = client.loadPicked.mock.calls.length; await later(); expect(client.loadPicked.mock.calls.length).toBe(asked)
+  })
+
+  it('says why nothing was added', async () => {
+    const client = picking()
+    await show(client)
+    for (const [why, text] of [['closed', 'No file was chosen.'], ['late', 'Nobody came back from Google in time. Try again.'], ['failed', 'The files could not be added. Try again.']] as const) {
+      await press(); client.answer({ state: 'failed', why }, []); await later()
+      screen.getByText(text)
+    }
+    client.pick.mockRejectedValueOnce(new Error('https://accounts.google.com/?token=SECRET'))
+    await press()
+    screen.getByText('The page of Google could not be opened. Try again.')
+    expect(document.body.textContent).not.toContain('SECRET')
+  })
+
+  it('goes on waiting when the card is shown again, and offers nothing to a caller without a picker', async () => {
+    const client = picking()
+    client.answer(undefined, [])
+    await show(client)
+    screen.getByText('Choose the files in the browser. They appear here afterwards.')
+    cleanup()
+    await show(makeClient())
+    expect(screen.queryByRole('button', { name: 'Choose files in Google Drive' })).toBeNull()
   })
 })

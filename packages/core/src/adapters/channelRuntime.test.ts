@@ -677,6 +677,8 @@ describe("more than one chat of a messenger", () => {
     db = new OneDb({ workspaceDir });
     expect(db.sqlite.prepare("SELECT * FROM channel_connections ORDER BY channel").all()).toEqual(was);
     all.runtime = all.start();
+    // It is together with no other chat, because nobody has said so.
+    expect(all.runtime.status("imessage").chats).toEqual([expect.not.objectContaining({ joined: true })]);
     // Nothing from before is answered again, and the pause goes on without another word.
     other.ask();
     await all.check(); await all.check();
@@ -782,5 +784,155 @@ describe("more than one chat of a messenger", () => {
     expect(sent).toHaveLength(1);
     await expect(runtime.chats("imessage", like)).rejects.toThrow("saved password is gone");
     await expect(runtime.connect("imessage", { ...like, like: runtime.status("imessage").chats![0]!.id }, "mail", ["someone@else"])).rejects.toThrow("have changed");
+  });
+});
+
+describe("chats that the user has put together as their own", () => {
+  const signal = new AbortController().signal, NEED = "Look at them again before";
+  /** iMessage with one address and Telegram with another, as one runtime. `during` runs while an answer is being made. */
+  async function two(people: Record<"imessage" | "telegram", string[]> = { imessage: [PERSON], telegram: ["7"] }) {
+    const asked: AskedInChat[] = [], all = Object.fromEntries((["imessage", "telegram"] as const).map((id) => {
+      const rows: ChannelMessage[] = [], sent: string[] = [];
+      const connector: ChannelConnector = {
+        url: "", chats: async () => [{ id: "chat", name: id, people: people[id] }], people: async () => people[id], start: async () => String(rows.length),
+        receive: async (_chat, cursor) => ({ messages: rows.slice(Number(cursor)), cursor: String(rows.length) }), send: async (_chat, text) => { sent.push(text); },
+      };
+      return [id, { connector, sent, ask: (text: string) => rows.push({ id: `${id}${rows.length}`, sender: people[id][0]!, text, sentAt: ++now }) }];
+    })) as Record<"imessage" | "telegram", { connector: ChannelConnector; sent: string[]; ask(text: string): number }>;
+    const state: { during?: () => unknown } = {};
+    const start = () => new ChannelRuntime(db, async (message) => { asked.push(message); await state.during?.(); return { reply: `To ${message.text}` }; }, { imessage: () => all.imessage.connector, telegram: () => all.telegram.connector }, () => now);
+    const runtime = start(), ids: string[] = [];
+    for (const id of ["imessage", "telegram"] as const) { await runtime.connect(id, { url: "", password: "x" }, "chat", people[id]); ids.push(runtime.status(id).chats![0]!.id); }
+    const say = async (id: "imessage" | "telegram", text: string, by = runtime) => { all[id].ask(text); await by.run(signal); return asked.at(-1)!.earlier.map((turn) => turn.asked); };
+    return { ...all, asked, state, start, runtime, ids: ids as [string, string], say, chats: () => [...runtime.status("imessage").chats ?? [], ...runtime.status("telegram").chats ?? []].map(({ records, joined }) => [records, !!joined]) };
+  }
+
+  it("share what was said last from then on, and each answer goes only to where the question came from", async () => {
+    const { runtime, ids, say, imessage, telegram, start, chats } = await two();
+    await say("imessage", "before");
+    expect(await say("telegram", "apart")).toEqual([]);
+    runtime.join(ids, false);
+    expect(chats()).toEqual([[false, true], [false, true]]);
+    // Nobody had said yes to this when it was written.
+    expect(await say("imessage", "The heron is at noon.")).toEqual([]);
+    expect(await say("telegram", "When was it?")).toEqual(["The heron is at noon."]);
+    expect(await say("imessage", "And where?")).toEqual(["The heron is at noon.", "When was it?"]);
+    expect([imessage.sent, telegram.sent]).toEqual([["To before", "To The heron is at noon.", "To And where?"], ["To apart", "To When was it?"]]);
+    // Of all of them together, 12 turns and a day at most, and in no table.
+    for (let i = 0; i < 7; i++) { now += 40_000; await say("imessage", `i${i}`); now += 40_000; await say("telegram", `t${i}`); }
+    now += 40_000;
+    expect(await say("telegram", "all?")).toEqual(["i1", "t1", "i2", "t2", "i3", "t3", "i4", "t4", "i5", "t5", "i6", "t6"]);
+    for (const { name } of db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) expect(JSON.stringify(db.sqlite.prepare(`SELECT * FROM "${name}"`).all()), String(name)).not.toContain("heron");
+    now += DAY + 1;
+    expect(await say("imessage", "a day later")).toEqual([]);
+    // They are still together after a restart, with nothing from before it.
+    const again = start();
+    expect(await say("telegram", "new", again)).toEqual([]);
+    expect(await say("imessage", "newer", again)).toEqual(["new"]);
+  });
+
+  it("know nothing of each other the moment that one is taken out, disconnected, connected again or switched off", async () => {
+    const { runtime, ids, say, chats, imessage } = await two();
+    const share = async () => { runtime.join(ids, false); await say("imessage", "secret"); expect(await say("telegram", "?")).toEqual(["secret"]); };
+    await share();
+    expect([runtime.part(ids[1]), runtime.part(ids[1]), chats()]).toEqual([true, false, [[false, false], [false, false]]]);
+    expect([await say("telegram", "a"), await say("imessage", "b")]).toEqual([[], []]);
+    await share();
+    // Off is no end of it, but what was said is gone for both.
+    await runtime.setEnabled("telegram", false);
+    expect(await say("imessage", "c")).toEqual([]);
+    await runtime.setEnabled("telegram", true);
+    expect(await say("telegram", "d")).toEqual([]);
+    expect(await say("imessage", "e")).toEqual(["d"]);
+    await runtime.connect("imessage", { url: "", password: "x", like: ids[0] }, "chat", [PERSON]);
+    expect([chats(), await say("telegram", "f"), await say("imessage", "g")]).toEqual([[[false, false], [false, false]], [], []]);
+    runtime.join([ids[1], runtime.status("imessage").chats![0]!.id], false);
+    await say("imessage", "secret");
+    await runtime.disconnect("imessage");
+    expect([chats(), await say("telegram", "h"), imessage.sent.includes("To h")]).toEqual([[[false, false]], [], false]);
+  });
+
+  it.each(["taken out", "disconnected"])("drop an answer that was made with what is not shared any more, and make it again without, when one is %s", async (how) => {
+    const { runtime, ids, say, asked, telegram, state } = await two();
+    runtime.join(ids, false);
+    await say("imessage", "secret");
+    state.during = () => (how === "taken out" ? runtime.part(ids[0]) : runtime.disconnect("imessage"));
+    telegram.ask("What was it?");
+    await runtime.run(signal);
+    expect([asked.at(-1)!.earlier.map((turn) => turn.asked), telegram.sent]).toEqual([["secret"], []]);
+    state.during = undefined;
+    await runtime.run(signal);
+    expect([asked.at(-1)!.earlier, telegram.sent]).toEqual([[], ["To What was it?"]]);
+  });
+
+  it("have one switch for the records, which goes on only with a yes that names all of them", async () => {
+    const { runtime, ids, say, asked, chats } = await two();
+    runtime.setRecords("imessage", true);
+    // Without that yes, the one that had them loses them.
+    runtime.join(ids, false);
+    expect(chats()).toEqual([[false, true], [false, true]]);
+    for (const [only, named] of [[undefined, undefined], [ids[0], undefined], [ids[0], [ids[0]!]], [ids[0], [ids[0]!, "other"]]] as const) expect(() => runtime.setRecords("imessage", true, only, named)).toThrow(NEED);
+    expect(chats()).toEqual([[false, true], [false, true]]);
+    await say("telegram", "secret");
+    runtime.setRecords("imessage", true, ids[0], ids);
+    expect(chats()).toEqual([[true, true], [true, true]]);
+    // Another yes, so what was said under the old one is gone.
+    expect([await say("telegram", "x"), asked.at(-1)!.records]).toEqual([[], true]);
+    runtime.setRecords("telegram", false, ids[1]);
+    expect([chats(), await say("imessage", "y"), asked.at(-1)!.records]).toEqual([[[false, true], [false, true]], [], false]);
+    runtime.setRecords("telegram", true, ids[1], ids);
+    await say("imessage", "secret");
+    // As a version from before this would switch it, which knows nothing of the others. What the one read is not for the other then.
+    db.sqlite.prepare("UPDATE channel_connections SET consent = 'old', chat = json_set(chat, '$.records', json('false')) WHERE id = ?").run(ids[1]);
+    expect(await say("telegram", "z")).toEqual([]);
+    runtime.setRecords("telegram", true, ids[1], ids);
+    runtime.part(ids[0]);
+    expect(chats()).toEqual([[true, false], [true, false]]);
+    runtime.setRecords("telegram", false);
+    expect(chats()).toEqual([[true, false], [false, false]]);
+  });
+
+  it("are only connected ones with one address, and all that are together have to be named", async () => {
+    const group = await two({ imessage: [PERSON, "friend@example.com"], telegram: ["7"] });
+    expect(() => group.runtime.join(group.ids, false)).toThrow("Only chats with one address");
+    for (const ids of [[], [group.ids[1]], [group.ids[1], group.ids[1]], [group.ids[1], "gone"]]) expect(() => group.runtime.join(ids, false)).toThrow(NEED);
+    expect(group.chats()).toEqual([[false, false], [false, false]]);
+  });
+
+  it("stay together while two are left of three", async () => {
+    const { runtime, ids, telegram } = await two(), chat = (id: string) => ({ id, name: id, people: [id] });
+    telegram.connector.chats = async () => [chat("chat"), chat("8")];
+    telegram.connector.people = async (id) => (id === "chat" ? ["7"] : [id]);
+    await runtime.connect("telegram", { url: "", password: "", like: ids[1] }, "8", ["8"]);
+    const third = runtime.status("telegram").chats![1]!.id, joined = () => [...runtime.status("imessage").chats!, ...runtime.status("telegram").chats!].map((one) => !!one.joined);
+    runtime.join(ids, false);
+    expect(joined()).toEqual([true, true, false]);
+    // The user has to have seen the two that are together already.
+    expect(() => runtime.join([ids[0], third], false)).toThrow(NEED);
+    runtime.join([...ids, third], false);
+    expect(joined()).toEqual([true, true, true]);
+    runtime.part(ids[1]);
+    expect(joined()).toEqual([true, false, true]);
+    await runtime.disconnect("imessage");
+    // One alone is with nobody.
+    expect(runtime.status("telegram").chats!.map((one) => !!one.joined)).toEqual([false, false]);
+  });
+
+  it("pause, fail and look who is there each for itself, and forget all of it once Solum is incognito", async () => {
+    const { runtime, ids, say, imessage, telegram } = await two();
+    runtime.join(ids, false);
+    for (let i = 0; i < 13; i++) await say("imessage", String(i));
+    expect(await say("telegram", "calm")).toContain("11");
+    const problems = () => (["imessage", "telegram"] as const).map((id) => runtime.status(id).problem);
+    expect([imessage.sent.at(-1), telegram.sent, problems()]).toEqual([expect.stringMatching(/^I have paused here/), ["To calm"], [expect.stringContaining("so it has paused"), undefined]]);
+    telegram.connector.people = async () => ["7", "stranger"];
+    telegram.ask("?");
+    await runtime.run(signal);
+    expect([telegram.sent.length, problems()[1]]).toEqual([1, expect.stringContaining("people in this chat have changed")]);
+    telegram.connector.people = async () => ["7"];
+    beginIncognito(db, true);
+    await runtime.run(signal);
+    endIncognito(db);
+    expect(await say("telegram", "after")).toEqual([]);
   });
 });

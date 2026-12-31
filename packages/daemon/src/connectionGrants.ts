@@ -5,6 +5,7 @@ import {
   scopeStringsFor, scopeWordsFor, serviceScopeStrings, SheetsAdapterError, SheetsReadOnlyAdapter, SheetsReader, SlidesAdapterError, SlidesReadOnlyAdapter, SlidesReader, TasksAdapterError, TasksReadOnlyAdapter, TasksReader, workspaceKey,
   type ConnectionGrant, type ConnectionGrantInput, type ConnectionGrantStatus, type ConnectionRequestInput, type ConnectorCapability, type OneDb,
 } from "@solum/core";
+import { fromConnection } from "./agentView.js";
 import type { SolumContext } from "./app.js";
 import { googleConnectionOf, requireAccountOwner, type GoogleAccountCall } from "./connectors.js";
 import { pickedDriveFilesOf } from "./drivePicker.js";
@@ -418,11 +419,12 @@ async function callConnection(db: OneDb, agent: string, args: Input, broker = co
     throw new InputError("input must be an object with the fields of the action.");
   }
   try {
-    return await broker.connectionsCall({
+    const answer = await broker.connectionsCall({
       agentId: agent, connectorId, serviceId, action,
       ...(capability !== undefined && { capability: capability as ConnectorCapability }),
       ...(input !== undefined && { input }),
     }, current);
+    return answer.allowed ? { ...answer, ...fromConnection(db, action, answer.result) } : answer;
   } catch (error) {
     // A field of the action that Gmail or the adapter refuses is the caller's input, not a broken connection.
     if (error instanceof GmailAdapterError || error instanceof ContactsAdapterError || error instanceof CalendarAdapterError || error instanceof DriveAdapterError || error instanceof DocsAdapterError || error instanceof SheetsAdapterError || error instanceof SlidesAdapterError || error instanceof TasksAdapterError || error instanceof FormsAdapterError || error instanceof MeetAdapterError || error instanceof TypeError || error instanceof RangeError) throw new InputError(error.message);

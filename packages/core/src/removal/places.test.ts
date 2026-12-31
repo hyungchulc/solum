@@ -491,7 +491,8 @@ describe("what this list goes by", () => {
       "packages/core/src/recovery/recovery.ts",
       // Puts what one of the others in this list has written in the place of the old one (#830).
       "packages/core/src/replaceFile.ts",
-      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
+      // A full-size picture in the folder of an import, from where it moves to uploads/ (#131).
+      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseFrames.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",
@@ -537,7 +538,7 @@ describe("what this list goes by", () => {
       // Runs macOS's osascript with one of three fixed scripts that read Notes, Contacts and Mail, or open a draft in Mail, after a press of the user. It writes no file (#491, #490, #489).
       "packages/core/src/connectors/automation.ts",
       "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
-      // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
+      // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421). On Windows windowsSignature.ts looks at it (#760).
       "packages/core/src/onboarding/install.ts",
       // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
       "packages/core/src/onboarding/windowsPath.ts",
@@ -548,9 +549,13 @@ describe("what this list goes by", () => {
       // Asks Windows' own reg.exe for the time zone, and writes nothing (#830).
       "packages/core/src/scheduler/windowsZone.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
-      "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/security/passwordGate.ts",
+      // Asks Windows' own PowerShell with a fixed script who has signed a program, and writes nothing (#760).
+      "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
+      // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
+      "packages/daemon/src/movieFrames.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
@@ -564,7 +569,7 @@ describe("what this list goes by", () => {
       // Only reads the history folders of Claude Code and Codex (transcripts and sessions); never ~/.claude.json, config.toml, auth.json or any credential file (#622).
       "packages/core/src/agentHistory/records.ts", "packages/core/src/agentHistory/sources.ts",
       "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts",
-      ...["de", "es", "fr", "pt-BR", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
+      ...["de", "es", "fr", "pt-BR", "sv", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
     ]);
   });
 

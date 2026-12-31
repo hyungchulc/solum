@@ -75,6 +75,9 @@ interface Seen {
   bookmarked?: true;
 }
 
+/** Reprise names the small picture of a screen after the large one. */
+export const isThumbnail = (path: string) => /-thumb\.[^./]+$/.test(path);
+
 const EXTENSIONS: Record<string, string> = {
   "image/heic": ".heic", "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
   "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/flac": ".flac",
@@ -427,7 +430,7 @@ async function importItem(
   if (native && item.movie) keepMovie(record.id, item.movie, db);
 
   const file = await bringFile(record.id, item, options, staging, report);
-  // A picture that is only in a movie of old screens stays without one when Reprise kept no thumbnail beside it, or it is gone.
+  // A picture that is still only in a movie of old screens stays without one when Reprise kept no thumbnail beside it, or it is gone.
   if (item.movie && options.files && file !== "brought" && file !== "already") report.inMovies = (report.inMovies ?? 0) + 1;
   if (!onMemoryIndex) return;
   const indexKey = options.memoryIndexKey ?? "default";
@@ -498,7 +501,9 @@ function keepMovie(id: string, movie: { path: string; offset?: number }, db: One
 async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, staging: Staging | undefined, report: RepriseMigrationReport): Promise<"none" | "already" | "missing" | "brought"> {
   const from = item.meeting ? item.meeting.sound : item.picture;
   if (!files || !staging || !from) return "none";
-  if (db.getRecord(recordId)?.properties.repriseFile === from) return "already";
+  const before = db.getRecord(recordId)?.properties;
+  // A picture that came before Reprise moved it into a movie, or out of that movie, is larger than the thumbnail that is left there.
+  if (before?.repriseFile === from || (item.movie && (before?.repriseFrame || (typeof before?.repriseFile === "string" && !isThumbnail(before.repriseFile))))) return "already";
   try {
     const found = await copyRepriseFile(files, item.meeting ? "sound" : "picture", from, staging.part, signal);
     if (!found) {

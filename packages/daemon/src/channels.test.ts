@@ -841,6 +841,29 @@ describe("iMessage", () => {
       expect((await call("POST", "/api/channels/imessage/chats", { like: second })).status).toBe(404);
     });
 
+    it("puts them together as one person only with a yes to both, and takes them apart again", async () => {
+      await addSecond();
+      const chats = await ids(), join = (body: object) => call("POST", "/api/channels/together", body), states = async () => (await channel()).chats.map(({ records, joined }: { records: boolean; joined?: true }) => [records, joined]);
+      for (const [body, status] of [[{ chats }, 400], [{ records: true }, 400], [{ chats: [chats[0]], records: false }, 400], [{ chats: [...chats, "gone"], records: false }, 400]] as const) expect((await join(body)).status).toBe(status);
+      expect(await states()).toEqual([[false, undefined], [false, undefined]]);
+      const joined = await join({ chats, records: false });
+      expect(joined.data.channels.find(({ id }: { id: string }) => id === "imessage").chats).toMatchObject([{ joined: true }, { joined: true }]);
+      const read = (body: object) => call("PATCH", `/api/channels/imessage/chats/${chats[0]}`, { records: true, ...body });
+      expect((await read({})).data).toMatchObject({ error: expect.stringContaining("put together with others"), text: { key: expect.stringContaining("put together with others") } });
+      expect((await call("PATCH", "/api/channels/imessage", { records: true })).status).toBe(400);
+      expect(await states()).toEqual([[false, true], [false, true]]);
+      expect((await read({ with: chats })).status).toBe(200);
+      expect(await states()).toEqual([[true, true], [true, true]]);
+      expect((await call("DELETE", `/api/channels/together/${chats[1]}`)).status).toBe(200);
+      expect((await call("DELETE", `/api/channels/together/${chats[1]}`)).status).toBe(404);
+      expect(await states()).toEqual([[true, undefined], [true, undefined]]);
+      expect(ctx.db.listAudit().filter(({ action }) => action === "settings_change").map(({ target }) => target)).toEqual(expect.arrayContaining(["put 2 chats together as one person", "take a chat out of those that are together"]));
+      // The chat with somebody else in it can be connected, but not be put together.
+      mac.chats.push({ guid: "iMessage;+;group", displayName: "", participants: [{ address: OWNER }, { address: MAIL }] });
+      expect((await call("POST", "/api/channels/imessage", { like: chats[0], chat: "iMessage;+;group", people: [OWNER, MAIL] })).status).toBe(200);
+      expect((await join({ chats: await ids(), records: false })).data.error).toContain("one address");
+    });
+
     it("names who else writes, once, without a word of it, and sends nothing there", async () => {
       mac.write("zanzibar-heron", { ...fromMail, attachments: [{ mimeType: "application/pdf", transferName: "zanzibar.pdf" }] });
       mac.write("zanzibar", { chat: "SMS;-;+15550100", service: "SMS", handle: { address: "+15550100", service: "SMS" } });

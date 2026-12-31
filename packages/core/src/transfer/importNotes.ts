@@ -136,7 +136,7 @@ interface Written {
 interface Said extends Comments {
   heading: string;
 }
-const HEADINGS: Record<Language, string> = { en: "Comments", ko: "댓글", ja: "コメント", "zh-Hans": "评论", "zh-Hant": "留言", es: "Comentarios", "pt-BR": "Comentários", fr: "Commentaires", de: "Kommentare" };
+const HEADINGS: Record<Language, string> = { en: "Comments", ko: "댓글", ja: "コメント", "zh-Hans": "评论", "zh-Hant": "留言", es: "Comentarios", "pt-BR": "Comentários", fr: "Commentaires", de: "Kommentare", sv: "Kommentarer" };
 const withComments = (body: string, said?: Said) => (said && (said.page || said.lines) ? [body, `## ${said.heading}`, said.page, said.lines].filter(Boolean).join("\n\n") : body);
 
 const isCopy = ({ title, named }: Written) => title !== named;

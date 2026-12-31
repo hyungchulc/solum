@@ -36,6 +36,7 @@ export const NOTE_WORDS = {
   "pt-BR": { decisions: "Decisões", todos: "A fazer", questions: "Perguntas em aberto", points: "Pontos principais", who: "Quem", due: "Prazo", inferred: "deduzido", unfound: "não encontrado na gravação" },
   fr: { decisions: "Décisions", todos: "À faire", questions: "Questions ouvertes", points: "Points principaux", who: "Qui", due: "Échéance", inferred: "déduit", unfound: "introuvable dans l’enregistrement" },
   de: { decisions: "Entscheidungen", todos: "Zu erledigen", questions: "Offene Fragen", points: "Wichtigste Punkte", who: "Wer", due: "Frist", inferred: "abgeleitet", unfound: "nicht in der Aufnahme gefunden" },
+  sv: { decisions: "Beslut", todos: "Att göra", questions: "Öppna frågor", points: "Huvudpunkter", who: "Vem", due: "Slutdatum", inferred: "antaget", unfound: "hittades inte i inspelningen" },
 } as const satisfies Record<Language, Record<NotePart | "who" | "due" | "inferred" | "unfound", string>>;
 type Words = Record<keyof typeof NOTE_WORDS.en, string>;
 
