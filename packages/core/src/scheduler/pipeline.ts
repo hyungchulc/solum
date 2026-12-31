@@ -279,7 +279,7 @@ export class Pipelines {
       id: runId, jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, startedAt,
       // The last moment that is known.
       finishedAt: [startedAt, ...steps.flatMap(({ startedAt: from, finishedAt: to }) => [from, to])].filter((at) => at !== undefined).sort().at(-1)!,
-      status: restored ? "stopped" : "error",
+      status: restored ? "stopped" : "error", ...(!restored && { problems: [] }),
       summary: [restored ? "This run was still going on when the backup was made that you restored." : "Solum was stopped or could not go on in the middle of this run.", head].filter(Boolean).join("\n"),
       metrics: runMetrics(steps), ...(all.length && { steps: all.length }),
     };

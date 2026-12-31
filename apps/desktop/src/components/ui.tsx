@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, ExternalLink, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
 import { formatMoment, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText } from '../i18n/said'
@@ -119,6 +119,12 @@ export function Toggle({checked,onChange,label,disabled}:{checked:boolean; onCha
     onClick={()=>onChange(!checked)} className="toggle">
     <span className="toggle-thumb"/>
   </button>
+}
+
+/** A file of docs/. The app has no such folder with it, so it leads to the repository. */
+export function GuideLink({file}:{file:string}) {
+  const {t} = useI18n()
+  return <a className="inline-flex items-center gap-1 text-accent hover:underline" href={`https://github.com/hyungchulc/solum/blob/main/docs/${file}`} target="_blank" rel="noreferrer">{t('Open the guide on GitHub')}<ExternalLink/></a>
 }
 
 export function CopyText({text}:{text:string}) {

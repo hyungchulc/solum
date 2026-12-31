@@ -332,5 +332,19 @@ export function secretSpans(text: string): { start: number; end: number }[] {
 
 export const scrubSecrets = (text: string): string => removeSecrets(text).text;
 
+/**
+ * The same for JSON. A line break in its text is two characters, a backslash and an n, so a label or a key at the start of a line
+ * looks like the end of a word there. So each text in it is looked at as it was said, and then the whole, because a name can be the
+ * label of its value. What is no JSON is looked at as text.
+ */
+export function scrubJson(json: string): string {
+  const said = (value: unknown): unknown => (typeof value === "string" ? scrubSecrets(value) : Array.isArray(value) ? value.map(said)
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, one]) => [scrubSecrets(name), said(one)])) : value);
+  try {
+    json = JSON.stringify(said(JSON.parse(json)));
+  } catch { /* Damaged, and still looked at below. */ }
+  return scrubSecrets(json);
+}
+
 /** The address of a capture, or nothing when it carries a secret, since a link without it would no longer work. */
 export const cleanCaptureUrl = (url: string | undefined): string | undefined => (url !== undefined && scrubSecrets(url) === url ? url : undefined);

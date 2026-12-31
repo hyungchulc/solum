@@ -520,7 +520,7 @@ describe('Settings window integration',()=>{
     try {showWorkspace('key');await apiOf('key').signIn('codex')} finally {vi.unstubAllGlobals()}
     expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/codex/sign-in',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'key','X-Solum-Request':'1'}}))
   })
-  it('disables exactly the settings that solumd refuses',()=>{
+  it('shows no control for a setting that solumd refuses, because it could only be looked at',()=>{
     modal()
     const disabled:string[]=[]
     for(const item of settingsTabs){
@@ -528,8 +528,8 @@ describe('Settings window integration',()=>{
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
     expect((screen.getAllByRole('tab')).length).toBe(9)
-    // Collection stays unauthorized and has no switch, so Settings shows no control for it.
-    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path => path !== 'privacy.telemetryCollectionAuthorized').sort())
+    expect(disabled).toEqual([])
+    for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })
   it('keeps a refused draft visible while retaining the saved value and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement

@@ -36,6 +36,26 @@ it('says of an answer that was stopped, and has its place in the conversation, t
   expect(log().textContent).toContain('Herons are gr');expect(log().textContent).not.toContain('**')
 })
 
+describe('Home after months',()=>{
+  const turns=Array.from({length:230},(_,i)=>homeTurnFixture('Question '+(i+1),{id:i+1,reply:'Answer '+(i+1),onDevice:i===0}))
+  it('draws only the end of the conversation, brings earlier messages when asked, keeps the place, and goes back to the end with a question of the user',async()=>{
+    const daemon=mockHomeNext({turns});render(view('Home'))
+    await screen.findByText('Answer 230',undefined,soon)
+    expect(log().querySelectorAll('article')).toHaveLength(50);expect(screen.queryByText('Answer 180')).toBeNull()
+    // One that stays here is further up, so the sentence about what goes along still says so.
+    expect(screen.getByText(/except the ones that you kept on this computer/)).toBeTruthy()
+    let height=5000;Object.defineProperties(log(),{scrollHeight:{get:()=>height},clientHeight:{get:()=>300}})
+    log().scrollTop=20;fireEvent.scroll(log())
+    fireEvent.click(button('Earlier messages'));height=9000
+    await screen.findByText('Answer 131',undefined,soon)
+    expect(log().querySelectorAll('article')).toHaveLength(100);expect(screen.queryByText('Answer 130')).toBeNull();expect(log().scrollTop).toBe(4020)
+    // The next looks bring nothing more by themselves.
+    await act(async()=>{await new Promise(done=>setTimeout(done,1700))});expect(log().querySelectorAll('article')).toHaveLength(100)
+    await ask('Home','A new one');await waitFor(()=>expect(daemon.ask).toHaveBeenCalled())
+    await waitFor(()=>expect(log().querySelectorAll('article').length).toBeLessThanOrEqual(51),soon)
+  },15_000)
+})
+
 describe.each(places)('%s during an answer',place=>{
   it('takes the next message at once, shows it as waiting, and both are answered in their order without another press',async()=>{
     const daemon=mockHomeNext();render(view(place))

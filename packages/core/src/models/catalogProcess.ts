@@ -33,6 +33,8 @@ export async function findExecutables(command:string,env:NodeJS.ProcessEnv=proce
   return [...found.values()];
 }
 
+/** `executable` is the file behind the path, for comparing. A chat starts the path itself, with a look at `key` right before that: Volta and
+ * mise have one file for all of their programs, which are links to it, and that file goes by the name that it was started with. */
 export interface CatalogIdentity{executable:string;key:string}
 export async function catalogIdentity(path:string):Promise<CatalogIdentity|undefined>{
   try{

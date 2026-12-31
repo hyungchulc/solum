@@ -116,7 +116,7 @@ import type { ToolCall, ToolStep, ToolYes } from '../../../packages/core/src/mod
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
-import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { ChatPart, Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
@@ -214,9 +214,12 @@ export interface InboxState {
   tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]
 }
+/** A network in which this computer is, by its numbers. `sure`: its router can be told from another one with the same ones. */
+export interface HomeNetworkShown { id:string;subnet:string;router:string;address:string;sure:boolean;yes:boolean }
 /** The user's own phones and other devices. */
 export interface DevicesState {
-  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Questions in the last 24 hours. */ asked:number; /** Whether it is kept awake now. Missing where that cannot be done. */ keepsAwake?:boolean}
+  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Questions in the last 24 hours. */ asked:number; /** Whether it is kept awake now. Missing where that cannot be done. */ keepsAwake?:boolean
+    /** The way in from the network at home. Missing while it is switched off. */ home?:{/** Whether it takes requests now, and where. */ open:boolean;at:string[];networks:HomeNetworkShown[];problem?:{error:string;text?:SolumText}}}
   /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
   codeUntil?:string
   waiting:WaitingDevice[]
@@ -658,7 +661,7 @@ export const api = {
   /** Stops it, or throws away what it has read. */
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
-  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
+  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string; most?:number}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
   /** What an export of everything would have now. */
   exportPlan: async() => (await request<{plan:ExportPlan}>('export/plan')).plan,
@@ -864,7 +867,8 @@ export const api = {
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
-  homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
+  /** Without a part, all of it, which can be years. */
+  homeConversation: (part?:ChatPart,signal?:AbortSignal) => request<HomeConversationState>('home/conversation'+(part?'?'+new URLSearchParams(Object.entries(part).flatMap(([name,value]):[string,string][]=>value===undefined?[]:[[name,String(value)]])):''),'GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
   askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
@@ -1018,6 +1022,10 @@ export const api = {
   signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
   devices: () => request<DevicesState>('devices'),
   changeDevices: (change:Partial<DeviceDoor>) => request<DevicesState>('devices','PATCH',change),
+  homeNetworks: async() => (await request<{networks:HomeNetworkShown[]}>('devices/home','GET',undefined,undefined,ASKED)).networks,
+  /** A yes to exactly the network that was shown. */
+  letHomeIn: (network:string) => post<DevicesState>('devices/home',{network}),
+  closeHome: () => request<DevicesState>('devices/home','DELETE'),
   newDeviceCode: () => post<DevicesState&{code:string}>('devices/code'),
   /** A yes to exactly the device that was shown, for what is switched on. */
   allowDevice: (device:string,may:DeviceRight[]) => post<DevicesState>('devices/waiting/'+id(device),{may}),
@@ -1170,7 +1178,6 @@ export const api = {
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
   createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
-  localSearchSession: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<LocalSearchSnapshot>('search/session/'+id(sessionId)+'?'+new URLSearchParams({workspace:workspaceKey}),'GET',undefined,signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
     request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number}>('search','POST',{...filters,query,save},signal),

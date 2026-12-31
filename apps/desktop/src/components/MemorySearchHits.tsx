@@ -17,10 +17,10 @@ function Score({hit}:{hit:MemorySearchHit}) {
   </Disclosure>
 }
 
-export function MemorySearchHits({hits,open,selected,onSelect}:{hits:MemorySearchHit[];open:(hit:MemorySearchHit)=>void;selected?:{path:string;line?:number};onSelect?:(hit:MemorySearchHit)=>void}) {
+export function MemorySearchHits({hits,open}:{hits:MemorySearchHit[];open:(hit:MemorySearchHit)=>void}) {
   const {t} = useI18n()
   return <ol className="search-hits">{hits.map((hit,i)=><li key={hit.path+':'+hit.line+':'+i} className="card space-y-1">
-    <div className="flex items-center gap-2"><button type="button" className="memory-hit break-words" data-selected={selected?.path===hit.path&&selected.line===hit.line||undefined} onFocus={()=>onSelect?.(hit)} onClick={()=>open(hit)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
+    <div className="flex items-center gap-2"><button type="button" className="memory-hit break-words" onClick={()=>open(hit)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
     <p className="break-words">{hit.excerpt}</p><Score hit={hit}/>
   </li>)}</ol>
 }

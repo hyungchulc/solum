@@ -457,3 +457,14 @@ describe("What is due", () => {
     expect(await list(at(7))).toEqual([]);
   });
 });
+
+it("says once for each network that devices cannot come in from there, while the user lets them in from another one", async () => {
+  const home = { on: true, key: "k", salt: "s", networks: ["home"] }, set = (more: object) => db.setSetting("devices.home", { ...home, ...more });
+  set({}); expect(await kinds()).toEqual([]);
+  set({ away: { id: "cafe", since: "2030-01-01T00:00:00.000Z" } }); expect(await list()).toMatchObject([{ id: "devices-elsewhere:cafe", kind: "devices_elsewhere", at: "2030-01-01T00:00:00.000Z", seen: false }]);
+  await notices.markSeen(["devices-elsewhere:cafe"]);
+  set({}); expect(await kinds()).toEqual([]);
+  set({ away: { id: "cafe", since: "2030-01-02T00:00:00.000Z" } }); expect(await kinds()).toEqual([["devices-elsewhere:cafe", true]]);
+  set({ away: { id: "train", since: "2030-01-02T00:00:00.000Z" } }); expect(await kinds()).toEqual([["devices-elsewhere:train", false]]);
+  set({ on: false, away: { id: "train", since: "2030-01-02T00:00:00.000Z" } }); expect(await kinds()).toEqual([]);
+});

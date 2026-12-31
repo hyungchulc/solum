@@ -395,6 +395,9 @@ export function isExcluded(kind: SyncKind, { row }: SyncDoc, rules: ExclusionRul
   return !evaluateIngestFilter({ kind: "capture", appName, bundleId, site, title: row.title as string, body: row.body as string }, rules).allowed;
 }
 
+/** The texts in JSON as they were said. In the JSON itself, a line break is an n in front of the next word. */
+const textsIn = (value: unknown): string[] => (typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(textsIn) : []);
+
 export type HeldBack = "excluded" | "secret";
 /**
  * Why something that is chosen does not go all the same. Asked with what goes, right before it does. A chat counts as a whole: one with a
@@ -402,8 +405,9 @@ export type HeldBack = "excluded" | "secret";
  */
 export function heldBack(kind: SyncKind, doc: SyncDoc, rules: ExclusionRules): HeldBack | undefined {
   const { title, body, tags, properties } = doc.row, said = [title, body, tags, properties, ...(doc.turns ?? []).flatMap(({ message, reply, files, web }) => [message, reply, files, web])].filter((text) => typeof text === "string").join("\n");
-  if (isExcluded(kind, doc, rules) || !evaluateIngestFilter({ kind: "notification", title: "", body: said }, rules).allowed) return "excluded";
-  return scrubSecrets(said) !== said ? "secret" : undefined;
+  const inside = [tags, properties, ...(doc.turns ?? []).flatMap(({ files, web }) => [files, web])].flatMap((json) => (typeof json === "string" ? textsIn(JSON.parse(json)) : []));
+  if (isExcluded(kind, doc, rules) || !evaluateIngestFilter({ kind: "notification", title: "", body: [said, ...inside].join("\n") }, rules).allowed) return "excluded";
+  return [said, ...inside].some((text) => scrubSecrets(text) !== text) ? "secret" : undefined;
 }
 
 export interface Difference { field: string; mine: unknown; theirs: unknown }
