@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findWhisper, fromHelp, heardParts, linesOf, readsLikeWhisper, whisperArguments, whisperEnvironment, whisperFolder, whisperLanguage, whisperPlaces, type WhereWhisper } from "./whisper.js";
 import { fakeWhisper, WHISPER_HELP } from "./whisper.testProgram.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-whisper-test-"))); });
@@ -48,8 +49,8 @@ describe("where whisper.cpp is", () => {
     expect((await findWhisper(here(), dir, [program], first.program)).program).toBe(first.program);
   });
   it("is not started under its old name until the file itself reads like it", async () => {
-    const other = fakeWhisper(join(dir, "other"), "main"), trace = join(dir, "started"), script = other.program.replace(/\.exe$/i, "");
-    writeFileSync(script, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(trace)}, "");\n`); chmodSync(script, 0o755);
+    const trace = join(dir, "started"); mkdirSync(join(dir, "other"));
+    const other = { program: runnable(join(dir, "other", "main"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(trace)}, "");\n`) };
     expect(await findWhisper(here(), dir, [other.program])).toEqual({ some: false });
     expect(existsSync(trace)).toBe(false);
     if (process.platform === "win32") return; // There the file is the small .exe of the tests, which has no such words.
