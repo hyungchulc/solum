@@ -35,7 +35,7 @@ it('says with every request to solumd that it may start the program',async()=>{
 it('says how to install the program, and installs nothing',async()=>{
   await open({version:null})
   // Into a place of its own and with a link where Solum always looks: the Python of Homebrew refuses a plain `pip install`.
-  screen.getByText(/^python3 -m venv (\S+) && \1\/bin\/python -m pip install "agent-memory-forest==1\.0\.0b6" && mkdir -p ~\/\.local\/bin && ln -sf \1\/bin\/forest ~\/\.local\/bin\/forest$/)
+  screen.getByText(/^python3 -m venv --clear (\S+) && \1\/bin\/python -m pip install "agent-memory-forest==1\.0\.0b6" && mkdir -p ~\/\.local\/bin && ln -sf \1\/bin\/forest ~\/\.local\/bin\/forest$/)
   expect(screen.queryByRole('form')).toBeNull()
   const again = vi.spyOn(api,'forest').mockRejectedValueOnce(new Error('No answer'))
   fireEvent.click(screen.getByRole('button',{name:'Look again'})); expect((await screen.findByRole('alert')).textContent).toBe('No answer')

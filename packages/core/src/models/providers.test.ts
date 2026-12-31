@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, saysNotReached } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, saysNotReached } from "./providers.js";
 import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
 import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
@@ -358,6 +358,7 @@ describe("detectAvailableModels", () => {
     try {
       for (const [host, kind] of [
         ["gpu.lan:11434", "api"], ["https://10.0.0.5", "api"], ["127.0.0.1.example.com", "api"], ["localhost", "local"], ["[::1]:11434", "local"], ["0.0.0.0", "local"],
+        [":11434", "local"], ["http://:11434", "local"], ["::", "local"], ["[::]", "local"], ["http://[::]:11434", "local"], ["::1", "local"], ["fd00::7", "api"],
       ] as const) {
         vi.stubEnv("OLLAMA_HOST", host);
         expect((await detectAvailableModels()).find(({ id }) => id === "ollama/small"), host).toMatchObject({ kind });
@@ -366,6 +367,17 @@ describe("detectAvailableModels", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("reaches an Ollama that listens everywhere on this computer, at the port that was set", () => {
+  for (const [host, url] of [
+    ["", "http://127.0.0.1:11434/x"], ["  ", "http://127.0.0.1:11434/x"], [":11434", "http://127.0.0.1:11434/x"], [":8080", "http://127.0.0.1:8080/x"], [":", "http://127.0.0.1:11434/x"], ["http://:11434", "http://127.0.0.1:11434/x"], ["http://:8080/", "http://127.0.0.1:8080/x"],
+    ["::", "http://127.0.0.1:11434/x"], ["[::]", "http://127.0.0.1:11434/x"], ["[::]:8080", "http://127.0.0.1:8080/x"], ["0.0.0.0:8080", "http://127.0.0.1:8080/x"], ["localhost", "http://127.0.0.1:11434/x"],
+    ["::1", "http://[::1]:11434/x"], ["::1/", "http://[::1]:11434/x"], ["gpu.lan:80", "http://gpu.lan/x"], ["gpu.lan:8080/v1?a=b", "http://gpu.lan:8080/x"], ["fd00::7", "http://[fd00::7]:11434/x"], ["gpu.lan", "http://gpu.lan:11434/x"], [" 192.0.2.4 ", "http://192.0.2.4:11434/x"], ["https://gpu.lan", "https://gpu.lan/x"],
+  ]) {
+    vi.stubEnv("OLLAMA_HOST", host);
+    expect(ollamaUrl("/x").href, host).toBe(url);
+  }
 });
 
 describe("generateAssistantReply", () => {

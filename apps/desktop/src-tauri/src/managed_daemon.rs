@@ -716,12 +716,56 @@ fn configure_daemon_env(command: &mut Command, home: &Path, work: &Path, port: u
 
 /// Where Ollama answers, when the person has set that for the apps of this computer (`launchctl setenv
 /// OLLAMA_HOST …` on a Mac). solumd counts every other computer as one that things leave to. An address
-/// with a name or a password in it stays out, and Ollama is then asked on this computer.
+/// with a name or a password in it stays out, and so does one that solumd could not read (`ollamaUrl` in
+/// providers.ts). Ollama is then asked on this computer, as when nothing is set.
 fn ollama_host(value: Option<std::ffi::OsString>) -> Option<String> {
     let value = value?.into_string().ok()?;
     let value = value.trim();
     let plain = |byte: u8| byte.is_ascii_graphic() && byte != b'@';
-    (!value.is_empty() && value.len() <= 255 && value.bytes().all(plain)).then(|| value.to_owned())
+    if value.len() > 255 || !value.bytes().all(plain) {
+        return None;
+    }
+    let address = match value.split_once("://") {
+        Some((scheme, rest))
+            if ["http", "https"]
+                .iter()
+                .any(|known| scheme.eq_ignore_ascii_case(known)) =>
+        {
+            rest
+        }
+        Some(_) => return None,
+        None => value,
+    };
+    let address = address.split('/').next().unwrap_or_default();
+    is_host_and_port(address).then(|| value.to_owned())
+}
+
+/// A name or an address with or without a port, or the port alone, which means this computer.
+fn is_host_and_port(address: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    if address.is_empty() || address.parse::<Ipv6Addr>().is_ok() {
+        return !address.is_empty();
+    }
+    let (host, port) = match address.strip_prefix('[').map(|rest| rest.split_once(']')) {
+        Some(Some((host, port))) if host.parse::<Ipv6Addr>().is_ok() => ("", port),
+        Some(_) => return false,
+        None => address.split_at(address.find(':').unwrap_or(address.len())),
+    };
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let is_port = |text: &str| digits(text) && (text.is_empty() || text.parse::<u16>().is_ok());
+    // What ends in a number is read as an address of four numbers, never as a name.
+    let last = host
+        .trim_end_matches('.')
+        .rsplit('.')
+        .next()
+        .unwrap_or_default();
+    let is_number =
+        !last.is_empty() && (digits(last) || last.starts_with("0x") || last.starts_with("0X"));
+    (port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+        && (!is_number || host.parse::<Ipv4Addr>().is_ok())
 }
 
 fn launch(
@@ -1858,12 +1902,52 @@ mod tests {
     #[test]
     fn passes_on_only_a_plain_address_of_ollama() {
         let read = |value: &str| ollama_host(Some(value.into()));
-        for address in ["0.0.0.0", "192.0.2.4:11434", "http://studio.local:11434", "[::1]:11434"] {
+        for address in [
+            "0.0.0.0",
+            "192.0.2.4:11434",
+            "http://studio.local:11434",
+            "[::1]:11434",
+            "studio",
+            "3090box",
+            "HTTPS://studio.local/",
+            // Only a port, and all addresses of this computer.
+            ":11434",
+            "http://:11434",
+            "::",
+            "[::]",
+            "[::]:11434",
+            "::1",
+            "fd00::7",
+        ] {
             assert_eq!(read(address).as_deref(), Some(address));
         }
         assert_eq!(read(" 192.0.2.4 ").as_deref(), Some("192.0.2.4"));
-        for refused in ["", "  ", "http://me:secret@studio.local", "a b", "a\nb", "ä.local"] {
-            assert_eq!(read(refused), None);
+        for refused in [
+            "",
+            "  ",
+            "http://me:secret@studio.local",
+            "a b",
+            "a\nb",
+            "ä.local",
+            "http://",
+            "http:///x",
+            "ftp://studio.local",
+            "studio:port",
+            "studio:99999",
+            "studio:+1",
+            "a:b:c",
+            "[::1",
+            "[studio]:1",
+            "[::1]11434",
+            "::1:x",
+            "192.0.2.4.5",
+            "999.0.2.4",
+            "studio.0x1",
+            "stu|dio",
+            "\"0.0.0.0\"",
+            "studio?a=b",
+        ] {
+            assert_eq!(read(refused), None, "{refused}");
         }
         assert_eq!(read(&"a".repeat(256)), None);
         assert_eq!(ollama_host(None), None);

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { isIPv6 } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FORGETTING_CLIS } from "../incognito/clis.js";
@@ -879,11 +880,13 @@ function endOf(code: number | null, stderr: string): string {
 
 /** The one address of Ollama that Solum talks to. */
 export function ollamaUrl(path: string) {
-  const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
-  const url = new URL(host.includes("://") ? host : `http://${host}`);
-  if (!url.port && !host.includes("://")) url.port = "11434";
-  // Ollama uses this address to listen everywhere. It is not one to connect to.
-  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  const set = process.env.OLLAMA_HOST?.trim() || "127.0.0.1:11434";
+  const [, scheme, host] = /^(.*?:\/\/)?([^/]*)/.exec(set) as unknown as [string, string | undefined, string], bare = isIPv6(host);
+  // Ollama takes a port alone and an IPv6 address without brackets as well.
+  const url = new URL((scheme ?? "http://") + (bare ? `[${host}]` : host.replace(/^(?=:\d*$)/, "127.0.0.1")));
+  if (!scheme && (bare || !/:\d+$/.test(host))) url.port = "11434";
+  // Ollama uses these addresses to listen everywhere. They are none to connect to.
+  if (url.hostname === "0.0.0.0" || url.hostname === "[::]") url.hostname = "127.0.0.1";
   // The name of this computer is the address that only ever means this computer, whatever a resolver says.
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return new URL(path, url);

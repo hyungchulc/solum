@@ -6,8 +6,8 @@ import { errorText } from '../i18n/said'
 import { CopyText, Disclosure, StatusPill, errorMessage, useAction } from './ui'
 
 const FOREST = '"agent-memory-forest==1.0.0b6"', PLACE = '~/.local/share/agent-memory-forest-program'
-/** Into a place of its own, because the Python of Homebrew and of most kinds of Linux refuses `pip install`. The link is in a folder where Solum always looks. */
-const INSTALL = `python3 -m venv ${PLACE} && ${PLACE}/bin/python -m pip install ${FOREST} && mkdir -p ~/.local/bin && ln -sf ${PLACE}/bin/forest ~/.local/bin/forest`
+/** Into a place of its own, because the Python of Homebrew and of most kinds of Linux refuses `pip install`. The link is in a folder where Solum always looks. `--clear`, because after a try with a Python that was too old the place keeps that one. */
+const INSTALL = `python3 -m venv --clear ${PLACE} && ${PLACE}/bin/python -m pip install ${FOREST} && mkdir -p ~/.local/bin && ln -sf ${PLACE}/bin/forest ~/.local/bin/forest`
 const ON_WINDOWS = `py -m pip install ${FOREST}`
 
 type Open = {root:string; name:string; timezone:string; main?:boolean; conversations?:ForestAnswers['conversations']; earlier?:boolean; keeper?:ForestAnswers['keeper']}

@@ -342,6 +342,38 @@ describe("an export of everything", () => {
     expect(json(out, "data/settings.json").memoryForest).toEqual({ folder: "/forest", name: "Solum", main: true, conversations: "all", keeper: "other" });
   });
 
+  it("masks what looks like a secret in the JSON of programs as it was said, on every line and at any depth", async () => {
+    await everything();
+    // In the text of JSON a line break is two characters, and the second would be the first letter of the label.
+    const said = `The service refused.\npassword: SECRETxx22\nghp_SECRET${"a1B2".repeat(8)}\nAKIASECRET1234567890\ntoken=SECRETa1b2c3d4e5f6`, quote = JSON.stringify(said);
+    const deep = JSON.stringify({ key: "{name}: {reason}", params: { name: "Words", reason: { key: "{reasons}", params: { reasons: [{ key: "said", params: { said } }] } } } });
+    db.sqlite.prepare("INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, problems) VALUES (?, 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', ?, '{}', ?)").run("r", said, `[${quote},${deep}]`);
+    // One that is cut off is still looked at as text.
+    db.sqlite.prepare("INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, problems) VALUES ('cut', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', '', '{}', ?)").run('["failed with password=SECRETxx22');
+    db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state, summary, problem, log) VALUES ('r', 0, 'backup', 's', '{}', 'error', ?, ?, ?)").run(said, deep, said);
+    db.sqlite.prepare("INSERT INTO model_usage (id, at, model, task, reason, status, error, why, input_tokens, cached_input_tokens, output_tokens, usage_source, duration_ms) VALUES ('u', '', 'claude', 'chat', ?, 'error', ?, ?, 0, 0, 0, 'unknown', 1)").run(said, said, `[${deep}]`);
+    new Conversations(db).add(undefined, turn("hello", "there", { routing: { task: "chat", mode: "auto", reason: said, why: [JSON.parse(deep)], skipped: [{ model: "claude", reason: said, asked: true }] } }));
+    db.sqlite.prepare("INSERT INTO chat_queue (id, conversation_id, message, model, chosen, web, files, consent, reach, state, reason, created_at) SELECT 1, id, 'later', 'claude', 'claude', 0, '[]', '', '{}', 'held', ?, '' FROM conversations").run(quote);
+    db.sqlite.exec("INSERT INTO answer_eval_cases (id, created_at, updated_at, question, cited, model, expectation, source, run_with, on_device) VALUES ('c', '', '', 'q', '{}', 'claude', '{}', '{}', 'claude', 0)");
+    db.sqlite.prepare("INSERT INTO answer_eval_results (case_id, at, outcome, model, answer, problem) VALUES ('c', '', 'error', 'claude', ?, ?)").run(said, deep);
+    db.sqlite.exec("INSERT INTO app_plugins (id, dir, manifest, digest, granted, enabled) VALUES ('p', '/p', '{}', '', '[]', 0)");
+    // Here a name can be the label too.
+    db.sqlite.prepare("INSERT INTO app_plugin_storage (plugin_id, key, value) VALUES ('p', 'last', ?)").run(JSON.stringify({ said: [said], login: { password: "SECRETxx22" }, count: 3 }));
+
+    const out = await run();
+    for (const path of files(out.folder)) expect([path, /SECRET.*/.exec(readFileSync(join(out.folder, path), "latin1"))?.[0]]).toEqual([path, undefined]);
+    const masked = "The service refused.\npassword: [redacted]\n[redacted]\n[redacted]\ntoken=[redacted]";
+    const [first, cut] = ["r", "cut"].map((id) => json(out, "data/job-runs.json").find((row: any) => row.id === id));
+    expect([first.summary, JSON.parse(first.problems)]).toEqual([masked, [masked, JSON.parse(deep.replace(quote, () => JSON.stringify(masked)))]]);
+    expect(cut.problems).toBe('["failed with password=[redacted]');
+    expect(JSON.parse(json(out, "data/job-run-steps.json")[0].problem).params.reason.params.reasons[0].params.said).toBe(masked);
+    expect(json(out, "data/usage.json")[0]).toMatchObject({ reason: masked, error: masked, why: [{ params: { name: "Words" } }] });
+    expect(json(out, "data/chat-messages.json")[0].routing).toMatchObject({ mode: "auto", reason: masked, skipped: [{ model: "claude", reason: masked, asked: true }] });
+    expect(JSON.parse(json(out, "data/chat-queue.json")[0].reason)).toBe(masked);
+    expect(json(out, "data/answer-test-results.json")[0]).toMatchObject({ answer: masked, problem: { key: "{name}: {reason}" } });
+    expect(json(out, "data/app-plugin-storage.json")[0].value).toEqual({ said: [masked], login: { password: "[redacted]" }, count: 3 });
+  });
+
   it("is of one moment, and what is deleted for good while it runs is in none of its files", async () => {
     for (let i = 0; i < 20; i++) { note(`r${i}`, `body ${i}`); attach(`r${i}`, `f${i}.txt`, "x".repeat(300_000)); }
     let asked = 0;
