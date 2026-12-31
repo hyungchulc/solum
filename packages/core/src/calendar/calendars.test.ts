@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { Devices } from "../adapters/devices.js";
 import { OneDb } from "../db/oneDb.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -176,6 +177,17 @@ it("keeps the record of an event that begins to repeat", async () => {
   fake.put("a.ics", calendar(ics("a", "Lesson", "RRULE:FREQ=WEEKLY;COUNT=3")));
   await again(id);
   expect([records().map(({ startAt }) => startAt!.slice(0, 10)), records()[0]!.id, trash()]).toEqual([["2026-03-10", "2026-03-17", "2026-03-24"], record, []]);
+});
+
+it("gives a paired device each time of a repeating event in the next two weeks, as the app has it, and nothing but title and time", async () => {
+  fake.put("a.ics", calendar(ics("a", "Lesson", "RRULE:FREQ=WEEKLY\r\nEXDATE;TZID=America/New_York:20260309T090000\r\nLOCATION:Private place\r\nDESCRIPTION:Private text\r\nATTENDEE:mailto:bo@example.com", "DTSTART;TZID=America/New_York:20260302T090000\r\nDURATION:PT1H")));
+  fake.put("b.ics", calendar(ics("b", "Trip", "DTEND;VALUE=DATE:20260404", "DTSTART;VALUE=DATE:20260301")));
+  await connect();
+  // The clocks change there in between.
+  const { items } = new Devices(db, () => NOW + 24 * 3_600_000 * 7).ahead({ id: "d1", name: "Phone" });
+  expect(items.map(({ id, ...item }) => [records().some((one) => one.id === id), item])).toEqual([
+    [true, { type: "event", title: "Trip", allDay: true, startAt: "2026-03-01", endAt: "2026-04-03", done: false }],
+    [true, { type: "event", title: "Lesson", allDay: false, startAt: "2026-03-16T13:00:00.000Z", endAt: "2026-03-16T14:00:00.000Z", timeZone: "America/New_York", done: false }]]);
 });
 
 it("leaves alone what it cannot read, and says so", async () => {

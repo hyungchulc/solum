@@ -97,6 +97,7 @@ import type { Nowhere, Position } from '../../../packages/core/src/connectors/po
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
+import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
@@ -170,7 +171,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 /** What the user said about an answer. `id` is of the rating. */
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
-export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, RetrievalQuestion, SavedEvalCase }
 export type HiddenKind = OutboundKind
 export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -953,7 +954,10 @@ export const api = {
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
   /** The text of a file. The exact words are in it only while the user has them kept. */
   exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
-  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  answerSources: (rating:string) => request<{model:string;records:Record<string,string>}>('rated-answers/'+id(rating)+'/sources'),
+  retrievalQuestions: () => request<{questions:RetrievalQuestion[]}>('retrieval-questions'),
+  deleteRetrievalQuestion: (key:string) => request<{deleted:boolean}>('retrieval-questions/'+id(key),'DELETE'),
+  evalCases: () => request<{cases:SavedEvalCase[];records:Record<string,string>}>('eval-cases'),
   addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
   changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
   deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
