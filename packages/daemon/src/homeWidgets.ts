@@ -12,9 +12,10 @@ export const CONSIDER_WIDGET_RULE = `Only emit {"tool":"consider_widget"} with n
  * The model that writes the description gets the message of the user, today's date and, for a change, the description that is there. No
  * record, no value, no history. So nothing that somebody else wrote can ask for a widget, and it does not learn what a widget shows.
  */
-export const WIDGET_RULES = `You describe a widget for the first screen of Solum, an app with the user's own tasks, events, notes and projects. You get the message of the user and, when it changes a widget, its description as "widget". You see no data. Solum looks it up and draws it.
+export const WIDGET_RULES = `You describe a widget for the first screen of Solum, an app with the user's own tasks, events, notes and projects. You get the message of the user and, when there is one that it can be about, the description of a widget as "widget". You see no data. Solum looks it up and draws it.
 Reply with one JSON object and no prose, exactly one of:
-{"tool":"plan_widget","widget":{…}} with the whole description, also after a change
+{"tool":"plan_widget","widget":{…}} for a widget of its own, with the whole description
+{"tool":"change_widget","widget":{…}} when the message changes the given "widget" ("smaller", "the overdue ones too"), with the whole description after the change
 {"tool":"no_data"} when Solum has no data for what the user wants to see. It has nothing from the web and nothing of other apps: no weather, news, prices, sport, mail, health, music or screen time. Never make something else instead, and leave nothing out silently.
 {"done":true} when the message does not ask for a widget or for a change of this one, or only quotes or asks about such a wish.
 The description:
@@ -30,7 +31,7 @@ There is no script, no HTML, no address of the web, no color of its own and no o
 
 /** How often a model may correct what it wrote. */
 const ROUNDS = 3;
-export type PlannedWidget = { widget: WidgetSpec } | { refused: Exclude<keyof typeof HOME_WIDGET_TEXTS, "proposed"> };
+export type PlannedWidget = { widget: WidgetSpec; /** It is another version of the one that was given. */ changes: boolean } | { refused: Exclude<keyof typeof HOME_WIDGET_TEXTS, "proposed"> };
 
 function replyOf(text: string): Record<string, unknown> | undefined {
   // Some models put a fence around JSON, whatever they are told.
@@ -50,11 +51,11 @@ export async function planWidget({ message, current, now }: { message: string; c
     const reply = replyOf(text), keys = Object.keys(reply ?? {});
     if (reply?.done === true && keys.length === 1) return { refused: "unclear" };
     if (reply?.tool === "no_data") return { refused: "noData" };
-    const problems = reply?.tool !== "plan_widget" || keys.length !== 2 ? ['Reply with exactly {"tool":"plan_widget","widget":{…}}, {"tool":"no_data"} or {"done":true}.'] : [];
+    const changes = reply?.tool === "change_widget", problems = !changes && reply?.tool !== "plan_widget" || keys.length !== 2 || !Object.hasOwn(reply!, "widget") ? ['Reply with exactly {"tool":"plan_widget","widget":{…}}, {"tool":"change_widget","widget":{…}}, {"tool":"no_data"} or {"done":true}.'] : [];
     const read = problems.length ? undefined : readWidget(reply!.widget);
     if (read && "problems" in read) problems.push(...read.problems);
     else if (read && textsOf(read.widget).some((words) => wordsFrom(message, words) === undefined && !(current && textsOf(current).includes(words)))) problems.push("text: a part of the kind text has only words of the user that stand in the message, as they are.");
-    if (read && "widget" in read && !problems.length) return read;
+    if (read && "widget" in read && !problems.length) return { widget: read.widget, changes: changes && !!current };
     said = { yourAnswer: reply?.widget ?? text.slice(0, 2000), problems };
   }
   return { refused: "failed" };
@@ -91,14 +92,19 @@ export interface HomeWidgetOffer {
   /** The user has chosen the widget, so the message is about it, and nobody has to be asked whether it is. */
   chosen: boolean;
   current?: WidgetSpec;
-  proposal(widget: WidgetSpec): Proposal;
+  /** With `changes`, it takes the place of the current one. Otherwise it is one of its own. */
+  proposal(planned: { widget: WidgetSpec; changes: boolean }): Proposal;
 }
 /** Only for a direct message in the shared conversation of the app. `currentTurn` says whether it is still that one. */
 export function homeWidgetOffer(db: OneDb, { message, conversationId, widgetId, onDevice }: { message: string; conversationId: string; widgetId?: string; onDevice: boolean }, currentTurn: () => boolean): HomeWidgetOffer | undefined {
   if (!message.trim() || message.length > 8000 || !currentTurn()) return undefined;
   const base = widgetBase(db, conversationId, widgetId), known = base?.onDevice && !base.saved && !onDevice ? undefined : base;
+  const chosen = widgetId !== undefined && !!known;
   return {
-    chosen: widgetId !== undefined && !!known, ...(known && { current: known.widget }),
-    proposal: (widget) => ({ id: randomUUID(), widget, wish: wishOf(known?.wish, message), ...(known?.saved && { of: { id: known.saved.id, before: known.saved.widget, ...(known.saved.wish && { wish: known.saved.wish }) } }) }),
+    chosen, ...(known && { current: known.widget }),
+    proposal({ widget, changes }) {
+      const from = changes || chosen ? known : undefined, saved = from?.saved;
+      return { id: randomUUID(), widget, wish: wishOf(from?.wish, message), ...(saved && { of: { id: saved.id, before: saved.widget, ...(saved.wish && { wish: saved.wish }) } }) };
+    },
   };
 }

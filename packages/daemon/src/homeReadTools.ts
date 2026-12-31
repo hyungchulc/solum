@@ -213,7 +213,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       return modelId===LOCAL_MODEL?undefined:last.reply;
     });
     if(!planned||!last)return;
-    if("widget" in planned)return {proposal:offer.proposal(planned.widget)};
+    if("widget" in planned)return {proposal:offer.proposal(planned)};
     steps.push({server:"Solum",tool:"plan_widget",input:{},outcome:"unused",text:HOME_WIDGET_TEXTS[planned.refused]});
     return {directReply:{...last,reply:HOME_WIDGET_TEXTS[planned.refused]}};
   };

@@ -35,7 +35,7 @@ async function say(message: string, more: { widget?: string; modelId?: string; o
 }
 const CONSIDER = { tool: "consider_widget" };
 const bills = (more: object = {}): WidgetSpec => ({ version: 1, title: "Bills", size: "medium", parts: [{ kind: "check_list", query: { types: ["task"], tags: ["bills"], limit: 5, ...more } }] });
-const plan = (widget: object) => ({ tool: "plan_widget", widget });
+const plan = (widget: object, tool = "plan_widget") => ({ tool, widget }), change = (widget: object) => plan(widget, "change_widget");
 const proposalIn = (data: { tools?: ToolStep[] }) => data.tools?.find(({ widgetProposal }) => widgetProposal)?.widgetProposal;
 const add = (title: string, more: object = {}) => ctx.db.createRecord({ type: "task", title, status: "todo", provenance: "user_direct", ...more }).id;
 const widgets = async () => (await call("GET", "/api/widgets")).data.widgets;
@@ -93,7 +93,7 @@ describe("a widget from the chat", () => {
   it("goes on with what the chat has shown, and with a saved one as the thing to change", async () => {
     model(CONSIDER, plan(bills()));
     const first = proposalIn((await say("My bills as a widget")).data)!;
-    let asked = model(CONSIDER, plan(bills({ limit: 3 })));
+    let asked = model(CONSIDER, change(bills({ limit: 3 })));
     const second = proposalIn((await say("only three")).data)!;
     expect(second).toEqual({ id: expect.any(String), widget: bills({ limit: 3 }), wish: "My bills as a widget\nonly three" });
     expect(asked()[1]).toContain('"widget":{"version":1,"title":"Bills"');
@@ -106,6 +106,11 @@ describe("a widget from the chat", () => {
     expect(asked()).toHaveLength(1);
     expect(third).toMatchObject({ widget: { size: "small" }, wish: "My bills as a widget\nonly three\nmake it smaller", of: { id: second.id, before: bills({ limit: 3 }), wish: second.wish } });
     expect((await widgets())[0].widget.size).toBe("medium");
+    // Another wish right after it is a widget of its own, and takes the place of none.
+    model(CONSIDER, plan({ version: 1, title: "Clock", size: "small", parts: [{ kind: "clock" }] }));
+    expect(proposalIn((await say("and a clock as another widget")).data)).toEqual({ id: expect.any(String), wish: "and a clock as another widget", widget: { version: 1, title: "Clock", size: "small", parts: [{ kind: "clock" }] } });
+    model(CONSIDER, change({ version: 1, title: "Clock", size: "medium", parts: [{ kind: "clock" }] }));
+    expect(proposalIn((await say("wider")).data)).toMatchObject({ wish: "and a clock as another widget\nwider", widget: { title: "Clock", size: "medium" } });
     // An earlier one of this chat, by its button.
     asked = model(plan({ ...bills(), size: "large" }));
     expect(proposalIn((await say("larger", { widget: first.id })).data)).not.toHaveProperty("of");
