@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { initializeI18n } from './i18n'
 import { layRows, pointer } from './rowPointer'
 import { WorkspaceApi } from './workspace'
+import { runnable } from '../../../scripts/testing/stand-in.mjs'
+import { surroundings } from '../../../scripts/testing/stoppable.mjs';
 
 // The app's own code against the real solumd, with a program that stands in for a model.
 let dir: string, bin: string, daemon: ChildProcess, api: Api, data: Bootstrap
@@ -30,7 +32,7 @@ beforeEach(async () => {
     fs.appendFileSync(dir + "/asked", fs.readFileSync(0, "utf8") + "\\n");
     while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     console.log(JSON.stringify({ type: "result", is_error: false, result: "Have a good day." }));`)
-  chmodSync(join(bin, 'claude'), 0o755)
+  runnable(join(bin, 'claude'))
   const free = createServer().listen(0, '127.0.0.1')
   await once(free, 'listening')
   const { port } = free.address() as AddressInfo
@@ -38,7 +40,7 @@ beforeEach(async () => {
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })
@@ -53,7 +55,8 @@ afterEach(async () => {
   const gone = once(daemon, 'exit')
   daemon.kill('SIGKILL'); await gone
   vi.unstubAllGlobals()
-  rmSync(dir, { recursive: true, force: true })
+  // On Windows a stand-in that has just ended can hold its folder for a moment.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 async function show() {
@@ -301,7 +304,7 @@ const python = process.platform === 'win32' ? '' : execFileSync('sh', ['-c', 'co
 
 it.skipIf(!python)('adds a pass in the forest only by a yes to what is shown, and shows with the run what became of each page', async () => {
   const root = join(realpathSync(dir), 'forest'), fixtures = join(import.meta.dirname, '../../../packages/core/fixtures')
-  for (const [name, file] of [['forest', 'forest.cjs'], ['claude', 'model.cjs']]) { writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(fixtures, file), 'utf8')); chmodSync(join(bin, name), 0o755) }
+  for (const [name, file] of [['forest', 'forest.cjs'], ['claude', 'model.cjs']]) { writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(fixtures, file), 'utf8')); runnable(join(bin, name)) }
   symlinkSync(python, join(bin, 'python3'))
   for (const folder of ['.forest/setup', '03 mtm', '04 stm']) mkdirSync(join(root, folder), { recursive: true })
   writeFileSync(join(root, 'forest.toml'), ''); writeFileSync(join(root, '04 stm/kiln.md'), 'Blue.\n'); writeFileSync(join(root, '.forest/setup/solum.json'), JSON.stringify({ name: 'Solum', answers: {} }))

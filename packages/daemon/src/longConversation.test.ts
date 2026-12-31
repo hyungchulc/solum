@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http, { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tokensOf } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const WINDOW = 4096;
 let dir: string, ctx: SolumContext, server: Server, ollama: Server;
@@ -34,7 +35,7 @@ const text=(${REPLY})(system,prompt);
 if(prompt.includes("BREAK-OFF")&&!fs.existsSync(${JSON.stringify(join(dir, "mended"))})){console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:"Half of an ans"}]}}));process.exit(1)}
 ${name === "claude" ? 'console.log(JSON.stringify({type:"result",is_error:false,result:text}))' : 'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}))'};
 `);
-    chmodSync(join(dir, name), 0o755);
+    runnable(join(dir, name));
   }
 }
 async function open() {
@@ -57,11 +58,11 @@ beforeEach(async () => {
     return res.end(JSON.stringify({ message: { content: reply(system, prompt) } }));
   });
   await listen(ollama);
-  for (const [key, value] of [["HOME", dir], ["PATH", dir], ["CODEX_HOME", dir], ["OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`], ["SOLUM_CREDENTIALS", "file"]] as const) vi.stubEnv(key, value);
+  for (const [key, value] of [["HOME", dir], ["USERPROFILE", dir], ["PATH", dir], ["CODEX_HOME", dir], ["OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`], ["SOLUM_CREDENTIALS", "file"]] as const) vi.stubEnv(key, value);
   commands();
   await open();
 });
-afterEach(async () => { await stop(server); await stop(ollama); ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await stop(server); await stop(ollama); ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, ...(body !== undefined && { body: JSON.stringify(body) }) });

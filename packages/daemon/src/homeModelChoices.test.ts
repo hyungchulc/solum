@@ -1,24 +1,25 @@
-import {chmodSync,existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import http,{type Server} from "node:http";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,expect,it,vi} from "vitest";
 import {allowLearnOnce,OPENCODE_TERMS_VERSION,updateSettings} from "@solum/core";
 import {createSolumContext,createSolumServer,type SolumContext} from "./app.js";
+import { ending, removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined,ollama:Server|undefined;
 afterEach(async()=>{
  for(const peer of [server,ollama])if(peer){peer.closeAllConnections();await new Promise<void>(resolve=>peer.close(()=>resolve()));}
- ctx?.db.close();vi.restoreAllMocks();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true});
+ ctx?.db.close();vi.restoreAllMocks();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true, maxRetries: 10});
 });
 it("returns only workspace-scoped passive model choices and avoids discovery on ordinary Timeline polls or draft typing",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-timeline-model-catalog-"));
  vi.stubEnv("CODEX_HOME",dir);
  writeFileSync(join(dir,"models_cache.json"),JSON.stringify({token:"fixture-private-envelope",models:[{slug:"fixture-codex",visibility:"list",supported_reasoning_levels:[{effort:"high"}],service_tiers:[{id:"priority"}]}]}));
- vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");
  const invoked=join(dir,"invoked"),metadata=join(dir,"metadata");
  for(const name of ["claude","codex","agy","grok","ollama"]){
    const file=join(dir,name);writeFileSync(file,`#!${process.execPath}
-const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);chmodSync(file,0o755);
+const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);runnable(file);
  }
  let discoveries=0;
  ollama=http.createServer((req,res)=>{
@@ -69,7 +70,7 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  const edited=await call("PATCH","/api/home/draft",{value:"draft text only",onDevice:false,modelId:"claude",effort:"low",attachmentIds:[],expectedRevision:picked.data.draft.revision});
  expect(edited.status).toBe(200);expect(discoveries).toBe(initial+3);
  // A cache entry expires. No app/provider call is sent; a new passive check observes removal.
- rmSync(join(dir,"claude"));
+ removeProgram(join(dir,"claude"+ending));
  const realNow=performance.now.bind(performance);vi.spyOn(performance,"now").mockImplementation(()=>realNow()+31_000);
  const refreshed=await call("GET","/api/home/models");
  expect(refreshed.data.models.find((m:{id:string})=>m.id==="claude")).toMatchObject({available:false});
@@ -80,8 +81,8 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
 
 it("marks a model that may learn for the window that cannot ask about it, only while there is no yes",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-home-model-learns-"));
- vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
- writeFileSync(join(dir,"opencode"),"#!/bin/sh\nexit 1\n",{mode:0o755});
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+ runnable(join(dir,"opencode"),`#!${process.execPath}\nprocess.exit(1);`);
  ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
  server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
  const address=server.address() as {port:number};

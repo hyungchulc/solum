@@ -1,13 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HomeConversationState, HomeLive } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
+export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
 /**
  * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
@@ -46,6 +48,7 @@ if (judged) {
 }
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringify(name)}, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown: args.includes("--include-partial-messages") }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when)) ?? { say: ["Fine."] };
+if (plans && JSON.parse(input).offer?.tool === "plan_task") { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(part.task ?? { done: true }), usage: { input_tokens: 5, output_tokens: 2 } })); process.exit(0); }
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
 (async () => {
   if (part.refused) { line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }
@@ -60,7 +63,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   if (part.dies) process.exit(3);
   line(part.error ? { type: "result", is_error: true, result: part.error, api_error_status: 500 } : { type: "result", is_error: false, result: pieces.join(""), usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01 });
 })();`);
-    chmodSync(file, 0o755);
+    runnable(file);
   }
 
   play(parts: Part[]) { writeFileSync(path.join(this.dir, "play.json"), JSON.stringify(parts)); }
@@ -79,7 +82,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   /** Which messages a program has got to answer. */
   asked() { return this.runs().map(({ asked }) => asked); }
   log(text: string) { appendFileSync(path.join(this.dir, "log.txt"), text); }
-  get env() { return { PATH: path.join(this.dir, "bin"), HOME: this.dir, USERPROFILE: this.dir, TMPDIR: this.dir, OLLAMA_HOST: "127.0.0.1:9" }; }
+  get env() { return { ...surroundings, PATH: path.join(this.dir, "bin"), HOME: this.dir, USERPROFILE: this.dir, TMPDIR: this.dir, TEMP: this.dir, OLLAMA_HOST: "127.0.0.1:9" }; }
 
   /** In this process. PATH has to be stubbed. */
   async open() {
@@ -93,7 +96,8 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
 
   /** A solumd of its own, that can be killed. */
   async start() {
-    this.port = 20_000 + Math.floor(Math.random() * 30_000);
+    // Below the numbers that a system gives to connections by itself. In those, another test can have the same one at that moment.
+    this.port = 12_000 + Math.floor(Math.random() * 20_000);
     const child = this.child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { ...this.env, SOLUM_PORT: String(this.port), SOLUM_WORKSPACE_DIR: this.workspace }, stdio: ["ignore", "ignore", "pipe"] });
     child.stderr!.on("data", (chunk) => this.log(String(chunk)));
     await until(async () => {

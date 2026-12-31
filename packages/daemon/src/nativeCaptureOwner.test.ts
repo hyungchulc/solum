@@ -45,7 +45,8 @@ async function empty(){
   expect(db.listRecords()).toEqual([]);
   expect(await new RecordSearch(db).search("nightjar")).toEqual([]);
 }
-describe("owned capture pipe boundary",()=>{
+// Only a Mac captures, and the pipes and time limits here are those of its helper.
+describe.skipIf(process.platform==="win32")("owned capture pipe boundary",()=>{
   it("explicit arm + persisted opt-in + permission, private pre-pixel grant and final commit write searchable Korean OCR",async()=>{
     const transport=fake();
     expect(await transport.captureOnce()).toBe(false);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const example = resolve(import.meta.dirname, "../../../../examples/memory-plugin-markdown");
 
@@ -22,7 +23,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function store(): Promise<{ store: MemoryStore; mainPath: string }> {
@@ -154,7 +155,8 @@ describe("Markdown folder memory plugin example (#71)", () => {
     await opened.write("big.md", texts[0]!);
     let writing = true;
     const seen = new Set<string>();
-    const reader = (async () => { while (writing) seen.add(await readFile(join(notes, "big.md"), "utf8")); })();
+    // Windows puts nothing in the place of a file that is open, so the reader closes it for a moment there, as every program does.
+    const reader = (async () => { while (writing) { seen.add(await readFile(join(notes, "big.md"), "utf8")); if (process.platform === "win32") await new Promise((resolve) => setTimeout(resolve, 5)); } })();
     for (let i = 0; i < 10; i++) await Promise.all(texts.map((text) => opened.write("big.md", text)));
     writing = false;
     await reader;
@@ -165,6 +167,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     expect((await readdir(notes)).sort()).toEqual(["big.md", "folder.md"]);
   });
 
+  // Windows has no file modes. Who may read a file there is #239.
   it.skipIf(process.platform === "win32")("keeps the permissions of a note, and makes new ones private", async () => {
     const notes = join(dir, "notes");
     await mkdir(notes);
@@ -220,6 +223,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     expect(await opened.read("a.md")).toBe("new");
   });
 
+  // Windows has no such names.
   it.skipIf(process.platform === "win32")("lists only names that the other calls take", async () => {
     const notes = join(dir, "notes");
     await mkdir(join(notes, "back\\slash"), { recursive: true });
@@ -247,6 +251,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     }
   };
 
+  // These are the access rules of a Mac.
   it.skipIf(process.platform === "win32")("does not change a note whose access rules would be lost", async (context) => {
     const notes = join(dir, "notes");
     await mkdir(notes);
@@ -265,7 +270,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     await mkdir(bin);
     await writeFile(join(notes, "a.md"), "old");
     // Stands in for a file system with access rules, which a test computer may not have.
-    await writeFile(join(bin, "ls"), `#!/bin/sh\ncat "$2" >> '${join(dir, "seen")}'\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n`, { mode: 0o755 });
+    runnable(join(bin, "ls"), `#!/bin/sh\ncat "$2" >> '${join(dir, "seen")}'\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n`);
     await useNotesFolder(notes);
     const { store: opened } = await store();
     process.env.PATH = bin + ":" + before;

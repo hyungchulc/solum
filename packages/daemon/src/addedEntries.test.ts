@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { AddedEntry, AddedList, ExtensionTarget, TakenEntry } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { ending, removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, home: string, ctx: SolumContext, server: http.Server;
 const at = { claude: ".claude.json", codex: ".codex/config.toml", cursor: ".cursor/mcp.json", grok: ".grok/config.toml", gemini: ".gemini/settings.json", opencode: ".config/opencode/opencode.json" };
@@ -19,11 +20,11 @@ const MINE: Record<Cli, string> = {
   grok: "", gemini: '{\r\n  // colours\r\n  "theme": "dark"\r\n}\r\n', opencode: '{ "$schema": "https://opencode.ai/config.json" }\n',
 };
 /** A stand-in that does with its file what Claude Code does. `more` runs first, with the verb and the name. */
-const claude = (more = "") => put(join(dir, "bin", "claude"), `#!${process.execPath}
+const claude = (more = "") => runnable(join(dir, "bin", "claude"), `#!${process.execPath}
   const fs = require("node:fs"), [, , , verb, , , name, value] = process.argv, file = process.env.HOME + "/.claude.json"; ${more}
   const all = JSON.parse(fs.readFileSync(file, "utf8")); all.mcpServers ??= {};
   if (verb === "remove") delete all.mcpServers[name]; else all.mcpServers[name] = JSON.parse(value);
-  fs.writeFileSync(file, JSON.stringify(all, null, 2));`, 0o755);
+  fs.writeFileSync(file, JSON.stringify(all, null, 2));`);
 
 async function open() {
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, cliPlace: { home, env: { PATH: join(dir, "bin") } } });
@@ -34,11 +35,11 @@ async function close() { server.closeAllConnections(); await new Promise((resolv
 beforeEach(async () => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-added-"))); home = join(dir, "home");
   for (const cli of Object.keys(at) as Cli[]) put(file(cli), MINE[cli]);
-  claude();
+  mkdirSync(join(dir, "bin")); claude();
   put(join(dir, "mine", "notes", "SKILL.md"), "---\nname: notes\ndescription: Makes notes.\n---\nDo it.\n");
   await open();
 });
-afterEach(async () => { await close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -57,7 +58,7 @@ async function installSkill(folders = ["agents", "claude"]) {
 }
 const list = async () => (await call("GET", "removal")).data.added as AddedList;
 const takeOut = (digest: string, workspace = join(dir, "workspace")) => call("POST", "removal/added", { workspace, digest });
-const short = (entries: AddedEntry[]) => entries.map(({ name, programs, file, goes }) => [name, programs.join(), file.slice(home.length + 1), goes]);
+const short = (entries: AddedEntry[]) => entries.map(({ name, programs, file, goes }) => [name, programs.join(), file.slice(home.length + 1).replaceAll("\\", "/"), goes]);
 const why = (entries: { notes: { message: string }[] }[]) => entries.map(({ notes }) => notes.map(({ message }) => message).join(" "));
 const done = (taken: TakenEntry[]) => taken.map(({ name, programs, ok, problem }) => [name, programs.join(), ok || problem!.message]);
 const CHANGED = (path: string) => `${path} was changed by something else at this moment, so Solum has not touched it. Look at it again.`;
@@ -87,7 +88,7 @@ it("takes out everything that Solum has added, as it was shown, and leaves each 
   // Solum's own list stays, so the entries can go back in from there.
   expect((await call("GET", "extensions")).data.state.items.map(({ name }: { name: string }) => name)).toEqual(["docs", "notes"]);
   const audit = JSON.stringify((await call("GET", "security")).data.audit);
-  expect(audit).toContain(`take out what Solum has added to other programs: server docs (${file("claude")})`);
+  expect(audit).toContain(`take out what Solum has added to other programs: server docs (${JSON.stringify(file("claude")).slice(1, -1)})`);
   expect(JSON.stringify([data, entries]) + audit).not.toContain("tell-nobody-1");
 }, 20_000);
 
@@ -154,7 +155,7 @@ it("names each file that it cannot use, destroys none, and does the others", asy
   put(elsewhere, read("grok")); rmSync(file("grok")); symlinkSync(elsewhere, file("grok"));
   rmSync(file("opencode")); symlinkSync(join(dir, "nowhere"), file("opencode"));
   // Claude Code is not installed any more, and only its own command changes its file.
-  rmSync(join(dir, "bin", "claude"));
+  removeProgram(join(dir, "bin", "claude" + ending));
   const before = { codex: read("codex"), cursor: read("cursor"), grok: read("grok"), claude: read("claude") };
   const { entries, digest } = await list(), of = (name: string) => why(entries.filter(({ programs }) => programs[0] === name))[0];
   expect(entries.map(({ goes }) => goes)).toEqual(entries.map(() => false));
@@ -177,7 +178,9 @@ it("goes on behind a link that was there when Solum wrote", async () => {
   put(real, MINE.codex, 0o640); rmSync(file("codex")); symlinkSync(real, file("codex"));
   await install("docs", ["codex"]);
   expect(done((await takeOut((await list()).digest)).data.taken)).toEqual([["docs", "Codex", true]]);
-  expect([readFileSync(real, "utf8"), realpathSync(file("codex")), statSync(real).mode & 0o777]).toEqual([MINE.codex, real, 0o640]);
+  expect([readFileSync(real, "utf8"), realpathSync(file("codex"))]).toEqual([MINE.codex, real]);
+  // Windows has no file modes.
+  if (process.platform !== "win32") expect(statSync(real).mode & 0o777).toBe(0o640);
 });
 
 it("says for each one what has failed in the middle, and goes on with the rest at the next press", async () => {
@@ -203,7 +206,7 @@ it.skipIf(process.getuid?.() === 0)("leaves a file and a folder that are read-on
   await install("docs", ["codex", "grok"]);
   chmodSync(file("codex"), 0o400);
   const { taken } = (await takeOut((await list()).digest)).data;
-  expect(done(taken)).toEqual([["docs", "Codex", `Solum could not write ${file("codex")}: EACCES`], ["docs", "Grok", true]]);
+  expect(done(taken)).toEqual([["docs", "Codex", `Solum could not write ${file("codex")}: ${process.platform === "win32" ? "EPERM" : "EACCES"}`], ["docs", "Grok", true]]);
   expect(read("codex")).toContain("[mcp_servers.docs]");
 });
 

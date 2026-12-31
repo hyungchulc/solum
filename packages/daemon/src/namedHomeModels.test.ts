@@ -1,17 +1,18 @@
-import {chmodSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,expect,it,vi} from "vitest";
 import {createSolumContext,createSolumServer,type SolumContext} from "./app.js";
 import type {Server} from "node:http";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined;
 afterEach(async()=>{
  if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
- ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true});
+ ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true, maxRetries: 10});
 });
 it("pins exact Fast model and effort across real canonical CAS and iterative read tools without a second session or stale mode replay",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-exact-home-"));
- vi.stubEnv("HOME",dir);vi.stubEnv("CODEX_HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("CODEX_HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
  const catalog=join(dir,"models_cache.json"),log=join(dir,"args.json"),modelId="codex/fixture-model/fast";
  const models=(fast:boolean)=>JSON.stringify({models:[{slug:"fixture-model",visibility:"list",supported_reasoning_levels:[{effort:"high"}],service_tiers:fast?[{id:"priority"}]:[]}]});
  writeFileSync(catalog,models(true));
@@ -20,7 +21,7 @@ const fs=require("node:fs"),log=${JSON.stringify(log)};
 fs.readFileSync(0,"utf8");const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];calls.push(process.argv.slice(2));fs.writeFileSync(log,JSON.stringify(calls));
 const text=JSON.stringify(calls.length===1?{tool:"search_records",query:"fixture-heron"}:{answer:"Fixture found [R1]."});
 console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));`);
- chmodSync(join(dir,"codex"),0o755);
+ runnable(join(dir,"codex"));
  ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
  ctx.db.createRecord({type:"note",title:"fixture-heron",body:"Fixture only",provenance:"user_direct"});
  server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
@@ -53,14 +54,14 @@ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",tex
 },20_000);
 it("answers with an exact version and Fast that are the default, and asks nobody else once they are gone",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-exact-default-"));
- vi.stubEnv("HOME",dir);vi.stubEnv("CODEX_HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("CODEX_HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
  const catalog=join(dir,"models_cache.json"),log=join(dir,"args.json"),modelId="codex/fixture-model/fast";
  const models=(fast:boolean)=>JSON.stringify({models:[{slug:"fixture-model",visibility:"list",supported_reasoning_levels:[{effort:"high"}],service_tiers:fast?[{id:"priority"}]:[]}]});
  writeFileSync(catalog,models(true));
  for(const name of ["codex","claude"]){writeFileSync(join(dir,name),`#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(log)};if(process.argv.includes("--help"))process.exit(0);
 fs.readFileSync(0,"utf8");const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];calls.push([${JSON.stringify(name)},...process.argv.slice(2)]);fs.writeFileSync(log,JSON.stringify(calls));
-console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Fixture answer"}}));console.log(JSON.stringify({type:"turn.completed"}));`);chmodSync(join(dir,name),0o755);}
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Fixture answer"}}));console.log(JSON.stringify({type:"turn.completed"}));`);runnable(join(dir,name));}
  ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
  server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
  const call=async(method:string,path:string,body?:unknown)=>{

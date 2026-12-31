@@ -1,17 +1,18 @@
-import {chmodSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import type {Server} from "node:http";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,expect,it,vi} from "vitest";
 import {createSolumContext,createSolumServer,type SolumContext} from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined;
 afterEach(async()=>{
  if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
- ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true});
+ ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true, maxRetries: 10});
 });
 it("lets the model distinguish same-title records from daily memory and read the actual matched page's bounded body",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-memory-selection-"));
- vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
  const log=join(dir,"model-log"),fake=join(dir,"claude"),day=new Date().toISOString().slice(0,10),actual="Capture today's notes in your daily journal.",decoy="One DB note is not the daily memory.";
  const decisions=[
   JSON.stringify({tool:"search_records",query:"Welcome to Solum",type:"note"}),
@@ -29,7 +30,7 @@ const raw=fs.readFileSync(0,"utf8"),system=fs.readFileSync("instructions.txt","u
 const calls=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,"utf8")):[];
 calls.push({prompt:JSON.parse(raw),system});fs.writeFileSync(file,JSON.stringify(calls));
 console.log(JSON.stringify({type:"result",is_error:false,result:${JSON.stringify(decisions)}[calls.length-1]??"UNEXPECTED"}));`);
- chmodSync(fake,0o755);
+ runnable(fake);
  ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
  const daily=join(ctx.memoryHub.rootDir,"05-daily"),stm=join(ctx.memoryHub.rootDir,"04-stm");mkdirSync(daily,{recursive:true});mkdirSync(stm,{recursive:true});
  writeFileSync(join(daily,day+".md"),"# Welcome to Solum\n\n"+actual+"\n");
