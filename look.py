@@ -15,7 +15,7 @@ for program in programs:
     tests += [(program, name) for name in re.findall(r"^(\S+): test$", listed, re.M) if name + ": test" not in ignored]
 post(f"{len(programs)} programs, {len(tests)} tests")
 program = next(p for p in programs if "/earlier-" in p)
-skip = {"1": ["never_ends"], "2": ["kills_one"], "3": ["ends_a_service"], "4": [], "5": ["never_ends", "kills_one"]}[copy]
+skip = []
 words = [word for name in skip for word in ("--skip", name)]
 import threading
 state = {"since": time.time(), "round": 0}
