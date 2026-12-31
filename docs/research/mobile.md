@@ -174,12 +174,14 @@ Tried on 2026-12-31 with [the first app](../../apps/mobile/README.md), Expo SDK 
 | 1. The app in this repository, with `quickCapture.ts` and the texts | Yes | Yes |
 | 2. Pairing, a note, and a note without a connection | Yes | Yes |
 | 3. A widget from a description | Not tried yet, [#768](https://github.com/hyungchulc/solum/issues/768) | Not tried yet |
-| 4. A page shared into Solum | @SHARE_IOS | @SHARE_ANDROID |
+| 4. A page shared into Solum | Not seen yet. The app shows up as built, and Safari of the simulator did not open its menu for the test | Yes, with its title |
 | 5. An encrypted notification | Not tried yet, [#772](https://github.com/hyungchulc/solum/issues/772) | Not tried yet |
 
 What it taught:
 
 - **`expo-sharing` leaves out the title** of a shared page on both systems. A small patch adds it. On Android the package comes built already, so a patch does nothing until it is built from its source.
+- **A page that can be pulled is another page** for React Native than one that cannot. So the page began anew at the moment of the pairing, and a half written note was gone. Now it can always be pulled, and what is half written is on the disk.
+- **The engine has no `Intl.Locale`,** so the app was in English on a Korean phone.
 - **The packages need their own lockfile** and the layout of npm (`nodeLinker: hoisted`), or the desktop app and solumd install all of React Native.
 - **On Android 15 the keyboard lies over the page.** The system does not make the window smaller any more.
 - **A free Apple Account** puts the app on one's own iPhone from a Mac with Xcode, [for 7 days at a time](https://developer.apple.com/support/compare-memberships/). Whether it also allows the storage that the share extension needs has not been tried.
