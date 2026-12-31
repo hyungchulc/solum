@@ -9,6 +9,7 @@ import { Notices } from "../notices.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import type { ChannelAttachment } from "./channelAttachments.js";
 import { ChannelRuntime, type AskedInChat } from "./channelRuntime.js";
+import { channelWords } from "./channelWords.js";
 import { updateSettings } from "../settings/settings.js";
 import { ChannelError, type ChannelConnector, type ChannelMessage } from "./channels.js";
 
@@ -433,6 +434,21 @@ describe("the pause", () => {
     // It counts anew.
     await fast(chat, 5);
     expect(chat.sent).toHaveLength(19);
+  });
+
+  it.each([["de", "Ich habe hier angehalten", "2 Nachrichten"], ["fr", "Je me suis arrêté", "2 messages"], ["es", "He hecho una pausa", "2 mensajes"], ["pt-BR", "Fiz uma pausa", "2 mensagens"], ["zh-Hans", "先暂停", "2 条"], ["zh-Hant", "先暫停", "2 則"]] as const)("pauses in the language of the app: %s", async (language, paused, left) => {
+    updateSettings(db, { general: { language } });
+    const chat = talk();
+    await chat.connect();
+    await fast(chat, 13);
+    await chat.live(60_000);
+    expect(chat.sent.at(-1)).toContain(paused);
+    expect(channelWords(db, "").left(2)).toContain(left);
+    // As the computer has it, when the app follows that. What is written in Korean or Japanese decides for itself.
+    updateSettings(db, { general: { language: "system" } });
+    const { resolvedOptions } = Intl.DateTimeFormat.prototype;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), locale: language }; });
+    try { expect([channelWords(db, "ok").paused, channelWords(db, "네").paused]).toEqual([expect.stringContaining(paused), expect.stringContaining("멈췄어요")]); } finally { vi.restoreAllMocks(); }
   });
 
   it("says how many it has left out when solumd was started again meanwhile, in the language of the app", async () => {
