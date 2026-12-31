@@ -6956,4 +6956,9 @@ export const zhHant: LoadedTexts = {
   "What the agent says about it": "代理程式給的理由",
   "Allow": "允許",
   "Allow: {what}": "允許：{what}",
+  "Your AI programs": "你的 AI 程式",
+  "Which one answers?": "由哪個回答？",
+  "More": "更多",
+  "These need no account. Solum Local cannot answer questions.": "這些不需要帳號。Solum Local 無法回答問題。",
+  "With Auto and Quota off, the one you choose above answers every message.": "關閉 Auto 和 Quota 後，上面選擇的那一個會回答每則訊息。",
 }

@@ -6955,4 +6955,9 @@ export const es: LoadedTexts = {
   "What the agent says about it": "Lo que dice el agente",
   "Allow": "Permitir",
   "Allow: {what}": "Permitir: {what}",
+  "Your AI programs": "Tus programas de IA",
+  "Which one answers?": "¿Cuál responde?",
+  "More": "Más",
+  "These need no account. Solum Local cannot answer questions.": "No necesitan cuenta. Solum Local no puede responder preguntas.",
+  "With Auto and Quota off, the one you choose above answers every message.": "Con Auto y Quota desactivados, responde a cada mensaje el que elijas arriba.",
 }

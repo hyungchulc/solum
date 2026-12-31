@@ -1226,9 +1226,14 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
 
-  it('starts with Auto when more than one AI is signed in', async () => {
+  it('starts with Auto switched on, and a program that really answers chosen, when more than one AI is signed in', async () => {
     const {settings,complete}=first(unset('auto','claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:true}])
-    await waitFor(()=>expect(tile(/^Auto/).checked).toBe(true))
+    const autoBox=()=>screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement
+    await waitFor(()=>expect(autoBox().checked).toBe(true))
+    // Auto and Quota are no tiles between the programs any more.
+    expect(screen.queryByRole('radio',{name:/^Auto/})).toBeNull()
+    expect(screen.queryByRole('radio',{name:/^Quota/})).toBeNull()
+    expect(tile(/^Claude/).checked).toBe(true)
     next();done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto'}})
@@ -1256,7 +1261,8 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
     cleanup()
     first(local('qwen4','gemma5'),[{id:'claude',name:'Claude',signedIn:false}])
-    await waitFor(()=>expect(tile(/^Auto/).checked).toBe(true))
+    // Two models that can answer: Auto is a switch below the programs, and the first one is chosen.
+    await waitFor(()=>expect((screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement).checked).toBe(true))
     cleanup()
     // Somebody who is signed in comes first.
     first(local('qwen4'),[{id:'claude',name:'Claude',signedIn:true}])

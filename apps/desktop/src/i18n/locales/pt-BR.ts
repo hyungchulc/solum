@@ -6955,4 +6955,9 @@ export const ptBR: LoadedTexts = {
   "What the agent says about it": "O que o agente diz",
   "Allow": "Permitir",
   "Allow: {what}": "Permitir: {what}",
+  "Your AI programs": "Seus programas de IA",
+  "Which one answers?": "Qual responde?",
+  "More": "Mais",
+  "These need no account. Solum Local cannot answer questions.": "Estes não precisam de conta. O Solum Local não consegue responder perguntas.",
+  "With Auto and Quota off, the one you choose above answers every message.": "Com Auto e Cota desligados, o que você escolher acima responde a cada mensagem.",
 }
