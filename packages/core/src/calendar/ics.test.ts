@@ -384,6 +384,7 @@ describe("ICS VTODO task parsing (#144)", () => {
       percentComplete: 40,
       recurrence: "FREQ=WEEKLY;INTERVAL=2",
       sequence: 3,
+      alarms: [{ after: -15 * 60_000, of: "start" }],
     });
   });
 
