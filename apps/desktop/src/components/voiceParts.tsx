@@ -46,16 +46,10 @@ export function useAlive(on: boolean, gone: () => void) {
   }, [on, gone, api])
 }
 
-/** What helps when nobody could listen: the yes of the user, or the one of macOS. */
-export function VoiceHelp({ note, asks, refresh, forget, tell }: { note?: TalkNote | VoiceNote; asks?: boolean; refresh: () => Promise<void>; forget: () => void; tell: (note: VoiceNote) => void }) {
-  const { t } = useI18n(), api = useApi()
-  const [failure, setFailure] = useState('')
+/** The yes of macOS, or the way to it in its settings. Its question comes only after this press, and takes the window away for that. */
+export function SpeechHelp({ note, tell }: { note?: TalkNote | VoiceNote; tell: (note: VoiceNote) => void }) {
+  const { t } = useI18n(), [failure, setFailure] = useState('')
   useEffect(() => setFailure(''), [note])
-  const allow = async () => {
-    setFailure('')
-    try { await api.updateSettings({ general: { voiceElsewhere: true } }); await refresh(); forget() } catch (problem) { setFailure(errorMessage(problem)) }
-  }
-  /** macOS shows its question only after this press, and takes the window away for that. */
   const permit = async () => {
     setFailure('')
     try {
@@ -65,9 +59,24 @@ export function VoiceHelp({ note, asks, refresh, forget, tell }: { note?: TalkNo
     } catch (problem) { setFailure(errorMessage(problem)) }
   }
   return <>
-    {asks && <> <button type="button" className="btn" onClick={() => void allow()}>{t('Allow it for voice input')}</button></>}
     {note === WHY_NOT.permission && <> <button type="button" className="btn" onClick={() => void permit()}>{t('Allow speech recognition')}</button></>}
     {note === WHY_NOT.denied && <> <a className="btn" href={SPEECH_SETTINGS}>{t('Open System Settings')}</a></>}
+    {failure && <span role="alert" className="block">{failure}</span>}
+  </>
+}
+
+/** What helps when nobody could listen: the yes of the user, or the one of macOS. */
+export function VoiceHelp({ note, asks, refresh, forget, tell }: { note?: TalkNote | VoiceNote; asks?: boolean; refresh: () => Promise<void>; forget: () => void; tell: (note: VoiceNote) => void }) {
+  const { t } = useI18n(), api = useApi()
+  const [failure, setFailure] = useState('')
+  useEffect(() => setFailure(''), [note])
+  const allow = async () => {
+    setFailure('')
+    try { await api.updateSettings({ general: { voiceElsewhere: true } }); await refresh(); forget() } catch (problem) { setFailure(errorMessage(problem)) }
+  }
+  return <>
+    {asks && <> <button type="button" className="btn" onClick={() => void allow()}>{t('Allow it for voice input')}</button></>}
+    <SpeechHelp note={note} tell={tell}/>
     {failure && <p role="alert">{failure}</p>}
   </>
 }

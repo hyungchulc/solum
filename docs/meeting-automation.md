@@ -95,24 +95,59 @@ and whoever comes gets a new one.
 
 | What happens | Before | Now |
 |---|---|---|
-| A recording and the captions at once | Each opened a microphone of its own. | One stream for both, where the engine takes a track (Chromium from version 135). WebKit, and so the Mac app, has no way to give its speech recognition a stream. There each still has one of its own, because help in a meeting that is being recorded is what the captions are for, and Solum says so before the press. The recording already tells when it hears nothing. One capture for both needs the native audio owner. |
+| A recording and the captions at once | Each opened a microphone of its own. | One stream for both, where the engine takes a track (Chromium from version 135), and in the Mac app, where its [helper](#the-captions-of-the-mac-app-492) recognizes the speech. The engine of WebKit takes no stream. It is used only where the helper cannot do it, after a yes, and Solum then says before the press that it opens the microphone once more. |
 | One of them stops | The other went on, with its own microphone. | The other goes on with the shared one. The last one to leave stops the tracks. A paused recording keeps it. |
 | The permission is taken away | A recording ended only if the track did, and said that the microphone was gone. | Where the engine reports it (`permissions`), everybody ends at once and says why. A return of the permission starts nothing. |
-| The device is gone (`ended`) | The recording ended and kept what it had. | The same, and the captions on the same stream end too. An engine with a microphone of its own has to report `audio-capture`; one that only ends takes what the system has in its next round (not tried on a Mac). |
-| The device is muted, or another one is plugged in (`mute`, `devicechange`) | "no sound" after ten seconds. The recording stays with the device that it began with. | Unchanged. |
+| The device is gone (`ended`) | The recording ended and kept what it had. | The recording and the captions go on with the one that the computer has then, and say which one that is. Solum tries six times, a second apart. If there is none, or the answer is no, they end and keep what they have. The moment without a microphone is silence in the recording, with the sound of the others at its place. If it was longer than five seconds, it is not in the recording, as after a sleep, and that is said. A spoken message goes on too, and is not sent by itself, because a moment of it is missing. A conversation ends. An engine with a microphone of its own has to report `audio-capture`; one that only ends takes what the system has in its next round (not tried on a Mac). |
+| The list of devices changes (`devicechange`) | Nobody looked. | A device that is not in the list any more counts as gone, also when nobody said so. One that is only new changes nothing: the recording stays with the one that it has. |
+| Nothing comes from the device, not even silence | The missing time was said. | After ten seconds it is opened once more, and the missing time is still said. The sound of the others in that time is missing too. |
+| The device is muted | "no sound" after ten seconds. | Unchanged. |
 | The computer sleeps | A recording went on after it, and what came later moved up without a word. | It still goes on, because nobody ended it. How much is missing is said while it records and at the end. It is not cut into the sound, so the times of a transcript after it are that much too early. The captions go on after it with their next round. |
 | Another workspace | Both ended. | Unchanged. |
 | Incognito begins or ends | A recording ended, the captions listened on. A hidden window noticed only when it was shown again. | Both end, also in a hidden window that uses the microphone. The captions can be started again by hand in a session, because nothing of them is stored. |
 
-Nothing starts again by itself after any of these ends. The owner is one per window: another window of Solum has its own, and
+Nothing starts again by itself after any of these ends. Going on with another device is no new start: it is the same hold, and it ends with the last who has it. The owner is one per window: another window of Solum has its own, and
 only the recording is held to one for all windows, by its lease in `solumd`. A window that only shows captions must not listen
 itself.
 
 The [sound of the others](#the-sound-of-the-others) is no second microphone: the helper never opens one. What is missing on the native
-side: one capture for a recording and the on-device recognition on macOS, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
+side: words while somebody still speaks, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
 the indicator of the system goes off.
 
 **A signed app.** Tauri switches the hardened runtime on for every build with a signing identity, also with the ad hoc one (`APPLE_SIGNING_IDENTITY=-`). There macOS gives the microphone only to an app with the entitlement `com.apple.security.device.audio-input`, and refuses it without asking otherwise, so `Entitlements.plist` has it. It allows nothing by itself: macOS still asks the user. A local build without an identity has no hardened runtime. The special signing for native capture has no entitlement at all, so the microphone does not work in it.
+
+## The captions of the Mac app (#492)
+
+`macCaptions.ts` has the shape of the engine of a browser, so `speech.ts` uses it like one. It listens to the shared stream, and gives
+what is said to the helper of the Mac in pieces, by the same route as a [spoken message](#speaking-a-message-184). A piece ends with a
+pause of 1.2 seconds, after four seconds with a pause of 0.3 seconds, and after fifteen seconds at the quietest moment of the last five. No
+sound of speech is dropped between two pieces. While something is said or waits, the captions show "…".
+
+- One piece at a time, in their order. While the helper writes down a recording, what is said waits. When more than eight pieces wait, the
+  oldest one is left out. "[…]" stands for what was left out or not understood. Noise without words gives no line.
+- Three requests without an answer, or a no of macOS, end the listening with the reason.
+- Not in incognito, because the helper needs the sound in a file for a moment.
+
+The words come later than from an engine that hears them live, by the pause and the time of the helper. How long that is, and how much it
+costs the Mac in an hour, was not tried.
+
+**Excluded apps (#15).** While the captions of the Mac app listen and the list of excluded apps is not empty, the page asks twice a second
+which app is in front (`app_in_front`, NSWorkspace, no permission, and nothing of its windows). A line goes by the apps that were in front
+while it was said, however late its words come. If one of them is on the list, the line stays on the screen, and no model gets it. The names are
+only in the memory of the page (the last 1000 changes), and go when nobody listens.
+
+- The page keeps with each piece when it was heard, also when it waits for the helper for minutes. A piece has 0.8 seconds before the first
+  word and the pause after the last one, and between two looks both apps count, so an app that comes or goes within about a second and a half
+  of the words counts for them too.
+- The engine of a browser does not say when something was said. There all counts from two seconds before the line before it came. If that
+  engine is later than this, an app from the time between is missed. An app that is in front for less than half a second can be missed
+  everywhere.
+- What is not known is left out too, and the line says so: a look that fails or has no answer for three seconds, and a sleep. The next look
+  goes on. In a Mac app where it never works, no line goes to a model while the list has an app. Outside of the Mac app nobody can say
+  which app is in front, so there nothing is left out, and nothing promises it.
+- `solumd` gets these lines as `apart` ones, because an excluded word can begin in one of them and go on in the next. It looks for the words
+  as it was said, and as it reads without these lines. Between two lines that go out, the model reads "(kept back by the user)" in the place
+  of each one that stays here, also of one with an excluded word.
 
 ## Speaking a message (#184)
 

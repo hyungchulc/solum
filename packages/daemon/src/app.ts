@@ -3155,9 +3155,11 @@ function askRecords({ ctx, body, signal }: RouteCall) {
 /** With the model that the app named, so there is no default that could be another one by now. */
 /** Refused when it is too much instead of being cut, because a part of it can miss the word that the user has excluded. */
 function captionLines(body: Input) {
-  const before = optStrings(body, "before") ?? [], after = optString(body, "after");
-  if (before.length > CONTEXT_LINES || [...before, after ?? ""].join("").length > CAPTION_LIMITS.characters) throw new InputError("before and after are too long.");
-  return { lines: optStrings(body, "lines") ?? [], before, after };
+  const lines = optStrings(body, "lines") ?? [], before = optStrings(body, "before") ?? [], after = optString(body, "after"), apart = body.apart ?? [];
+  // Refused and not passed over, because a line that is not known to stay here would go out.
+  if (!Array.isArray(apart) || !apart.every((index) => Number.isSafeInteger(index) && index >= -before.length && index < lines.length)) throw new InputError("apart must be a list of places in lines and before.");
+  if (before.length > CAPTION_LIMITS.lines || before.filter((_, index) => !apart.includes(index - before.length)).length > CONTEXT_LINES || [...before, after ?? ""].join("").length > CAPTION_LIMITS.characters) throw new InputError("before and after are too long.");
+  return { lines, before, after, apart: apart as number[] };
 }
 
 function translateLines({ ctx, body, signal }: RouteCall) {

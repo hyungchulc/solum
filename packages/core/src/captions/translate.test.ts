@@ -42,7 +42,10 @@ it("counts an answer that does not fit the lines as a failure", async () => {
 it("does not send lines with excluded words, and says which", async () => {
   claude('["하나", "넷"]');
   expect(await translateCaptions(db, { lines: ["one", "your verification code is", "482913", "four"], to: "ko-KR", modelId: "claude" })).toEqual({ translations: ["하나", null, null, "넷"], modelUsed: "claude" });
-  expect([asked()!.includes('["one","four"]'), asked()!.includes("482913")]).toEqual([true, false]);
+  // The model reads that something was between the two, and may give that back or not.
+  expect([asked()!.includes('["one","(kept back by the user)","(kept back by the user)","four"]'), asked()!.includes("482913")]).toEqual([true, false]);
+  claude('["하나", "(비공개)", "", "넷"]');
+  expect((await translateCaptions(db, { lines: ["one", "your verification code is", "482913", "four"], to: "ko-KR", modelId: "claude" })).translations).toEqual(["하나", null, null, "넷"]);
   rmSync(join(dir, "asked"));
   expect(await translateCaptions(db, { lines: ["482913"], before: ["the verification", "code is"], to: "ko-KR", modelId: "claude" })).toEqual({ translations: [null] });
   expect(asked()).toBeUndefined();

@@ -92,6 +92,8 @@ Accepted: macOS gives the permission to everything that Solum starts, so a tool 
 | **Never by itself in a browser** | A browser uses the microphone for more than calls. There the user is asked. |
 | **ScreenCaptureKit, and no tap of Core Audio** | For a tap, nobody can ask whether the permission is there: without it there is only silence. |
 | **Only the call app, or nothing** | The sound of the whole computer has music, messages and other people in it. |
+| **The captions of the Mac app use the helper for spoken messages, in pieces** | It takes the stream that a recording has, and keeps the sound on the Mac. The engine of WebKit takes no stream and may send the sound to Apple. The price is that the words come after each pause. A helper that hears live would need a second capture or the sound of the window as a stream. |
+| **On with the next microphone, but only when the one before is gone** | A headset that is only plugged in would change the sound in the middle for nothing: the microphone that the recording has still hears the user. |
 | **Mixed in solumd, into the one file** | The recording, its transcript and its summary stay what they are. Who spoke cannot be told from it. |
 
 ## Architecture Decision Records (ADRs)
