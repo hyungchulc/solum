@@ -1,4 +1,6 @@
 import { setImmediate } from "node:timers/promises";
+import { questionDates, type QuestionDate } from "../models/questionDates.js";
+import { datesOf, isNewer } from "./lineDates.js";
 
 export interface SearchablePage {
   path: string;
@@ -13,7 +15,12 @@ export interface RankedPage<P> {
   line: number;
   /** Where the first match starts in that line. */
   at: number;
+  /** Other lines that match about as well, the best first. */
+  also: Place[];
 }
+
+/** A line, counted from 0, and where the first match starts in it. */
+export interface Place { line: number; at: number }
 
 const RUNS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+|(?:(?![\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}\p{M}])+/gu;
 const SPACELESS = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
@@ -57,6 +64,18 @@ function subject(query: string): string {
   const words = (query.normalize("NFC").match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map(plain);
   const telling = words.filter((word) => !FILLER.has(word));
   return (telling.length ? telling : words).join(" ");
+}
+
+/**
+ * Pairs of a query that are the end of a word with a particle, such as "세는" of "월세는" or "賃は" of "家賃は", and
+ * pairs of hiragana, which mostly are grammar. Another line says the same thing with other ones, so they do not decide which line is meant.
+ */
+function endings(query: string): Set<string> {
+  const words = query.normalize("NFC").match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+  return new Set([
+    ...words.flatMap((word) => word.match(/(?<=\p{Script=Hangul})\p{Script=Hangul}[은는이가을를에의로와과도만]$/u) ?? []),
+    ...queryTerms(query).filter((term) => /^[\p{Script=Han}\p{Script=Katakana}ー\p{Script=Hiragana}]\p{Script=Hiragana}$/u.test(term)),
+  ]);
 }
 
 /** The terms that a page has to match, without repeats. */
@@ -123,10 +142,13 @@ export async function countPages(pages: readonly SearchablePage[]): Promise<void
   }
 }
 
-/** The same ranking for all pages. Finding the line to cite takes a while, so `cite` does it for one page when asked. */
+/**
+ * The same ranking for all pages. Finding the line to cite takes a while, so `cite` does it for one page when asked. `first` is only the
+ * first of the lines that say most, for a ranking that looks at the words around it: which value is the newest does not make a page fit better.
+ */
 export function scorePages<P extends SearchablePage>(query: string, pages: readonly P[]) {
   const wanted = queryTerms(query);
-  if (!wanted.length || !pages.length) return { ranked: [], cite: () => ({ line: 0, at: 0 }) };
+  if (!wanted.length || !pages.length) return { ranked: [], first: () => 0, cite: () => ({ line: 0, at: 0, also: [] }) };
 
   // The same words come back on every page, so each one is compared with the query once.
   const known = new Map<string, number[] | null>();
@@ -163,7 +185,12 @@ export function scorePages<P extends SearchablePage>(query: string, pages: reado
       return { page, score };
     })
     .sort((a, b) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1));
-  return { ranked, cite: (page: SearchablePage) => bestLine(page.content, matches, rarity) };
+  const ends = endings(query), telling = wanted.some((word) => !ends.has(word)), said = questionDates(query);
+  const weights = rarity.map((value, i) => (telling && ends.has(wanted[i]!) ? value * ENDING_SHARE : value));
+  return {
+    ranked, first: (page: SearchablePage) => linesOf(page.content, matches, rarity).reduce((best, each) => (each.value > best.value ? each : best), { value: 0, line: 0 }).line,
+    cite: (page: SearchablePage) => bestLines(page, linesOf(page.content, matches, weights), said),
+  };
 }
 
 /** The text around a match, without half a character at either end. */
@@ -172,20 +199,60 @@ export function excerptAround(line: string, at: number): string {
   return line.slice(start, start + 280).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "").trim();
 }
 
-function bestLine(content: string, matches: (term: string) => number[] | null, rarity: number[]) {
-  let best = { value: 0, line: 0, at: 0 };
+const ENDING_SHARE = 0.1;
+/** From this share of the best line on, lines match equally well, and then the newest one counts. */
+const EQUAL = 0.9;
+/** From this one on, a line is worth showing beside it. */
+const ALSO = 0.6;
+const MOST_ALSO = 2;
+
+interface Matched extends Place { value: number; heading: boolean }
+
+/** Each line with a word of the query, and how much it says. */
+function linesOf(content: string, matches: (term: string) => number[] | null, weights: readonly number[]): Matched[] {
+  const found: Matched[] = [];
   for (const [line, text] of content.split(/\r?\n/).entries()) {
-    const matched = rarity.map(() => 0);
+    const matched = weights.map(() => 0);
     let first = -1;
     for (const { term, at } of terms(text)) {
-      const found = matches(term);
-      if (!found) continue;
+      const strengths = matches(term);
+      if (!strengths) continue;
       if (first < 0) first = at;
-      found.forEach((value, i) => { matched[i] = Math.max(matched[i]!, value); });
+      strengths.forEach((value, i) => { matched[i] = Math.max(matched[i]!, value); });
     }
+    if (first < 0) continue;
+    const heading = /^#/.test(text);
     // Between a heading and a line of text that match equally, the text says more.
-    const value = matched.reduce((sum, match, i) => sum + match * rarity[i]!, 0) * (/^#/.test(text) ? 0.99 : 1);
-    if (value > best.value) best = { value, line, at: first };
+    found.push({ line, at: first, heading, value: matched.reduce((sum, match, i) => sum + match * weights[i]!, 0) * (heading ? 0.99 : 1) });
   }
-  return { line: best.line, at: best.at };
+  return found;
+}
+
+/** The line that says most, the newest of equals, or of those of the time that the query names. Notes grow at their end, so an old value stands above the new one. */
+function bestLines({ content, path }: SearchablePage, found: Matched[], said: readonly QuestionDate[]): Place & { also: Place[] } {
+  const most = found.reduce((highest, { value }) => Math.max(highest, value), 0);
+  let equal = found.filter(({ value }) => value >= most * EQUAL);
+  if (equal.some(({ heading }) => !heading)) equal = equal.filter(({ heading }) => !heading);
+  if (!equal.length) return { line: 0, at: 0, also: [] };
+  const texts = content.split(/\r?\n/), dates = datesOf(texts, path), newest = (among: Matched[]) => among.reduce((best, each) => (isNewer(dates[each.line], dates[best.line]) ? each : best));
+  const best = newest(ofTime(equal, ({ line }) => dates[line], said)), also: Matched[] = [];
+  const seen = new Set([texts[best.line]!.trim()]);
+  let rest = found.filter((each) => !each.heading && each !== best && each.value >= most * ALSO);
+  while (rest.length && also.length < MOST_ALSO) {
+    const highest = rest.reduce((high, { value }) => Math.max(high, value), 0), next = newest(rest.filter(({ value }) => value >= highest * EQUAL));
+    rest = rest.filter((each) => each !== next);
+    const text = texts[next.line]!.trim();
+    if (!seen.has(text)) also.push(next);
+    seen.add(text);
+  }
+  const place = ({ line, at }: Place): Place => ({ line, at });
+  return { ...place(best), also: also.map(place) };
+}
+
+/** Those from the time that a query names, or what held then, because it was written before. All of them when it names none. */
+function ofTime<T>(all: T[], dateOf: (item: T) => string | undefined, said: readonly QuestionDate[]): T[] {
+  const then = all.filter((item) => said.some(({ since, until }) => { const date = dateOf(item); return !!date && date >= since.slice(0, date.length) && date <= until.slice(0, date.length); }));
+  if (then.length || !said.length) return then.length ? then : all;
+  const last = said.reduce((latest, { until }) => (until > latest ? until : latest), ""), before = all.filter((item) => { const date = dateOf(item); return !!date && date <= last; });
+  return before.length ? before : all;
 }

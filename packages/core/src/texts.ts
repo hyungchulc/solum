@@ -47,13 +47,18 @@ export const RUN_TEXTS = [
   "Kept the sound of {count} that are bookmarked or have no transcript.",
   "Removed {count} records from the trash.",
   "Skipped. The connected memory is maintained outside Solum.",
-  "{pages} memory pages and {proposals} pending proposals.",
+  "Skipped. The disk is almost full, so this waits until there is room.",
+  "Things for today: {count}.",
+  "Nothing is due and nothing waits for you today.",
+  "The model did not write its lines, so this is the list alone.",
+  "Skipped. The day of this brief is over.",
   "No daily notes to compact.",
   "Saved {name} with {records} records and {memory} memory files.",
   "Removed {count} older backups.",
   "Damaged and kept: {count} older backups. Check them in Settings.",
-  "The highlights are up to date.",
-  "Compacted {notes} daily notes into {facts} highlights for owner review.",
+  "Nothing new to keep.",
+  "Collected {count} new lines from {notes} daily notes for your review. No model has judged them.",
+  "They are on one page with what was still waiting for you.",
   "{grounded}/{count} answers cited stored evidence. Rejected {rejected} untrusted sources.",
   "{passed}/{count} saved cases passed.",
   "{count} saved cases got no answer.",
@@ -64,6 +69,10 @@ export const RUN_TEXTS = [
   "{model} answered with {count} characters.",
   "Nothing is new there since the last time, so no model was asked.",
   "The model found nothing to change in the forest.",
+  "{done} of {count} days are done. It goes on the next time.",
+  "The pass came to its limit before anything was finished, so nothing was put into the forest. It tries again the next time.",
+  "Earlier parts of this pass stayed.",
+  "Pages that were left out, because they made something worse or somebody else has changed them meanwhile: {count}. The log says which.",
   "Added {added} pages, changed {changed} and took out {removed}.",
   "Solum was stopped while it put the pages into the forest. All of them are as they were before.",
   "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.",
@@ -117,7 +126,7 @@ export const STEP_TEXTS = [
   "Deletes items of the trash and their files",
   "Deleted from the trash",
   "Collect daily notes",
-  "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Steps after it work with these lines.",
+  "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Pages with text from your screen are left out. Steps after it work with these lines.",
   "Daily notes of the memory in use",
   "Lines for later steps, only while this runs",
   "Daily notes",
@@ -127,7 +136,7 @@ export const STEP_TEXTS = [
   "The lines from “Collect daily notes”",
   "Duplicates removed",
   "Propose highlights",
-  "Puts up to 30 of these lines on one page of highlights for the day. It is only a proposal, and you decide about it in Memory.",
+  "Puts up to 30 of these lines on one page of highlights, each with the note it is from, when no night has proposed them before and no page has them. While an earlier page still waits for you, they are added to it. It is only a proposal, and you decide about it in Memory. No model judges the lines.",
   "A proposal for one memory page",
   "Highlights",
   "New proposals",
@@ -167,11 +176,11 @@ export const STEP_TEXTS = [
   "To do",
   "Problems",
   "Write the daily record of the forest",
-  "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+  "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
   "The raw turns of every agent and the pages of the forest. They go to the model.",
   "Pages of days in the forest",
   "File the daily record of the forest",
-  "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+  "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
   "Pages about subjects in the forest",
   "Tidy the forest",
   "Has the model work through what the forest lists as due: pages that are too long, twice there or out of date. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
@@ -179,6 +188,7 @@ export const STEP_TEXTS = [
   "Pages changed",
   "Pages taken out",
   "Kept back from the model",
+  "Days still to do",
   "Your own prompt",
   "Sends your prompt to the model that you picked. It gets nothing else of yours: no files, records, memory, rules or tools. The answer is kept with the run and nowhere else.",
   "Your prompt",
@@ -387,6 +397,7 @@ export const ERROR_TEXTS = [
   "Another model would receive the message. Nothing more was sent.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
+  "The model for the brief was changed meanwhile, so nothing was sent.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",
   "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.",
   "{reason} It may have arrived, so Solum does not send it again by itself.",
@@ -495,6 +506,9 @@ export const ERROR_TEXTS = [
   "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.",
   "The forest has found {count} problems. The log of this step has them.",
   "The pass has made something in the forest worse, so nothing of it was put there. The log says what: {count}",
+  "The pass went into the forest in part, and then it could not go on. {reason}",
+  "The pass came to its limit before anything was finished, {count} nights in a row. Choose another model for this step, or look at its log.",
+  "Somebody else keeps changing the forest while the pass is at work, so nothing of this part was put there: {path}",
   "There is a link in the forest, and Solum does not follow links there: {path}",
   "The pass has changed something that is not its to change, so nothing was put into the forest: {path}",
   "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}",
@@ -654,7 +668,7 @@ export const ERROR_TEXTS = [
   "A chat is connected already. Disconnect it first.",
   "This chat was changed or switched off meanwhile, so it was not switched on.",
   "Only the first part of an answer was sent. Solum does not send it again.",
-  "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.",
+  "This chat went back and forth so often that Solum may be answering itself or another program, so it has paused. Write there again after a minute, or switch the chat off and on, to go on.",
   "The people in this chat have changed. Look at it again before you connect it.",
   "The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.",
   "The saved password is gone. Connect this chat again.",
@@ -785,6 +799,11 @@ export const ERROR_TEXTS = [
   "This list has more tasks than Solum can take in.",
   "This task cannot be changed at the server.",
   "Solum cannot write to this list. Either it is not chosen, or the server only lets you read it.",
+  "A task that repeats needs a due date, because it counts from there.",
+  "Solum does not know this way to repeat a task.",
+  "The list that this task came from repeats it, so Solum does not change how.",
+  "Solum does not know this rule well enough to move all of it. Change only this one.",
+  "Only an open task that Solum repeats can be skipped.",
   "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.",
   "This calendar is connected already.",
   "Write your name at the calendar server and its password.",
@@ -847,7 +866,6 @@ export const ERROR_TEXTS = [
   "This library of Reprise is damaged, or it is not one.",
   "No library of Reprise was found there.",
   "Solum may not read this library. Allow it in the settings of your computer, and try again.",
-  "There is not enough free space to read this library.",
   "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.",
   "Reprise changed this library meanwhile. Quit Reprise and try again.",
   "Stale request: an import from Reprise is running already.",
@@ -1163,6 +1181,12 @@ export const ERROR_TEXTS = [
   "The subject must be one line of at most {count} characters.",
   "The text must have at most {count} characters.",
   "Write a subject or a text.",
+  "This needs {neededBytes}, and {freeBytes} are free.",
+  "The disk is almost full, so this waits until there is room.",
+  "The disk is full, so this could not be done. Make room, and try again.",
+  "The disk was full, so this backup was thrown away. Make room, and try again.",
+  "The disk became almost full while this backup was made, so it was thrown away.",
+  "The disk is almost full, so this recording was ended. What was recorded until then is kept.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
@@ -1178,10 +1202,18 @@ export interface SolumText {
 export const MOMENT = "resetsAt";
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/** Params with these names are numbers of bytes. Whoever shows them says them as a size. */
+export const SIZES: ReadonlySet<string> = new Set(["neededBytes", "freeBytes"]);
+export function sizeText(bytes: number, locale = "en-US"): string {
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+  const step = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(Math.max(1, bytes)) / 3)));
+  return new Intl.NumberFormat(locale, { style: "unit", unit: units[step], unitDisplay: step ? "short" : "long", maximumFractionDigits: step ? 1 : 0 }).format(bytes / 1000 ** step);
+}
+
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();

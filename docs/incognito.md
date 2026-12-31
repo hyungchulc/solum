@@ -20,7 +20,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Recording a meeting | Refused. One that is running is ended, and what came until then is kept. |
 | Scheduled jobs | None starts, also not by hand. One with steps ends early, also a pass in a Memory Forest, of which nothing gets there then. One of an app plugin is stopped at once. Any other one ends its present work. Both runs are noted. What was missed is caught up once afterwards. |
 | Calendars | Solum does not read them by itself. One that is being read is stopped: the events that are in stay, and the rest comes afterwards. **Read now**, and a calendar that you add or choose, still read it. |
-| Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. |
+| Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. What Solum remembered of a chat there is forgotten when a session begins. |
 | Messages that wait for a connection | They wait on, and Solum sends them afterwards. One that was already on its way when the session began may have arrived, so it is held for you. A message of an incognito chat never waits: when its model cannot be reached, a model on this computer answers if you have chosen that, and else Solum says so. |
 | Feedback on answers, ratings and saved answer eval cases (#230, #390) | Not taken: a rating is not saved, changed or removed, an eval case is not saved, changed or removed, and a run of the saved cases asks no case and keeps no result. The list of rated answers can still be read. |
 | Live activity on the Dashboard | A chat is shown only as "Incognito" with its model while it is answered, and is not among what has just finished. It is only in memory in any case. |
@@ -51,6 +51,7 @@ Besides that, in a session:
 
 - the row of the session itself, until you leave it,
 - in the log of permissions and in the security audit, that an agent has read something through MCP: the time, the way in, the agent's own name, the name of the tool and the scope of its grant, never what it asked or got. Without it, an agent could read unseen just then. Changes that you make to what is allowed are there too, and so is that a plugin was started. When you look at the permissions for the first time, it notes what was allowed before,
+- when Solum tells that a task is due or an event begins: the id of the record, its date and the moment. The message itself has no title then. Without it, it would come again,
 - a counter that makes permissions for a capture from before invalid (`native_capture_policy`),
 - a message that was on its way for a connection when the session began is marked as held, or as waiting again,
 - that solumd is running, by the time of a small file in `recovery/`, so that the next start knows of a crash and about when it was. The log of errors gets nothing,

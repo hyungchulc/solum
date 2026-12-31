@@ -2,8 +2,10 @@
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 
 const MARKER: &[u8] = b"SOLUM_MANAGED_READY ";
+const PROGRESS: &[u8] = b"SOLUM_MANAGED_PROGRESS ";
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const MAX_LINE: usize = 4096;
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -118,6 +120,8 @@ impl LaunchChallenge {
             used: 0,
             seen: 0,
             state: Ok(ReceiptState::Pending),
+            progress: None,
+            news: false,
         })
     }
 }
@@ -149,6 +153,65 @@ struct Receipt {
     port: u16,
 }
 
+/// What a start is doing. Only these fixed names, so nothing that belongs to
+/// the user can come through here.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartStep {
+    /// Another service still holds the workspace.
+    Lock,
+    /// The prepared copy of a backup is checked.
+    Restore,
+    /// It takes the place of the workspace.
+    Exchange,
+    /// SQLite checks the database.
+    Database,
+    /// The database is damaged, and a sound backup is looked for.
+    Recover,
+    /// The database is opened, with what a new version changes in it.
+    Open,
+    Memory,
+    Start,
+}
+impl StartStep {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lock => "lock",
+            Self::Restore => "restore",
+            Self::Exchange => "exchange",
+            Self::Database => "database",
+            Self::Recover => "recover",
+            Self::Open => "open",
+            Self::Memory => "memory",
+            Self::Start => "start",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartProgress {
+    pub step: StartStep,
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+    pub percent: Option<u64>,
+    pub bytes: Option<u64>,
+    /// How long this step may say nothing, because it cannot say how far it is.
+    pub quiet: Option<Duration>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressLine {
+    version: u32,
+    digest: String,
+    step: StartStep,
+    done: Option<u64>,
+    total: Option<u64>,
+    percent: Option<u64>,
+    bytes: Option<u64>,
+    quiet: Option<u64>,
+}
+
 /// Bounded streaming protocol matcher. Feed only the owned child's stdout.
 /// Arbitrary ordinary log lines are ignored. A line claiming to be a receipt
 /// but failing validation is terminal; never scan for a later replacement.
@@ -160,6 +223,8 @@ pub struct ReceiptMatcher {
     used: usize,
     seen: usize,
     state: Result<ReceiptState, ReceiptError>,
+    progress: Option<StartProgress>,
+    news: bool,
 }
 
 impl ReceiptMatcher {
@@ -181,6 +246,15 @@ impl ReceiptMatcher {
                     self.state = self.validate(json);
                     break;
                 }
+                let line = &self.line[..self.used];
+                let progress = line.strip_prefix(PROGRESS).and_then(|x| self.advance(x));
+                if progress.is_some() && progress != self.progress {
+                    // It says something new, so it is no flood of output. The
+                    // same again is one, and no sign of life either.
+                    self.progress = progress;
+                    self.news = true;
+                    self.seen -= self.used + 1;
+                }
                 self.used = 0;
             } else if self.used == MAX_LINE {
                 self.state = Err(ReceiptError::LineLimit);
@@ -199,6 +273,36 @@ impl ReceiptMatcher {
             self.state = Err(ReceiptError::MissingReceipt);
         }
         self.state
+    }
+
+    /// The newest progress that was not taken yet. It proves nothing about
+    /// readiness; it only tells a slow start from a silent one.
+    pub fn take_progress(&mut self) -> Option<StartProgress> {
+        std::mem::take(&mut self.news)
+            .then_some(self.progress)
+            .flatten()
+    }
+
+    /// Anything that is not exactly a progress line of this launch counts as
+    /// ordinary output.
+    fn advance(&self, json: &[u8]) -> Option<StartProgress> {
+        let line: ProgressLine = serde_json::from_slice(json).ok()?;
+        let counted = line.done.unwrap_or(0) <= line.total.unwrap_or(0);
+        if line.version != 1
+            || line.digest.as_bytes() != self.digest
+            || !counted
+            || line.percent.unwrap_or(0) > 100
+        {
+            return None;
+        }
+        Some(StartProgress {
+            step: line.step,
+            done: line.done,
+            total: line.total,
+            percent: line.percent,
+            bytes: line.bytes,
+            quiet: line.quiet.map(Duration::from_secs),
+        })
     }
 
     fn validate(&self, json: &[u8]) -> Result<ReceiptState, ReceiptError> {
@@ -376,6 +480,74 @@ mod tests {
         assert_eq!(m.push(&vec![b'x'; MAX_LINE + 1]), Ok(ReceiptState::Matched));
     }
 
+    fn progress(rest: &str) -> String {
+        format!("SOLUM_MANAGED_PROGRESS {{\"version\":1,\"digest\":\"{DIGEST}\",{rest}}}\n")
+    }
+
+    #[test]
+    fn progress_is_told_once_and_is_no_receipt() {
+        let mut m = matcher();
+        let line = progress(
+            "\"step\":\"restore\",\"done\":12000,\"total\":86000,\"percent\":14,\"bytes\":9,\"quiet\":60",
+        );
+        assert_eq!(m.push(line.as_bytes()), Ok(ReceiptState::Pending));
+        assert_eq!(
+            m.take_progress(),
+            Some(StartProgress {
+                step: StartStep::Restore,
+                done: Some(12000),
+                total: Some(86000),
+                percent: Some(14),
+                bytes: Some(9),
+                quiet: Some(Duration::from_secs(60)),
+            })
+        );
+        assert_eq!(m.take_progress(), None);
+        // The same words again are no news.
+        assert_eq!(m.push(line.as_bytes()), Ok(ReceiptState::Pending));
+        assert_eq!(m.take_progress(), None);
+        assert_eq!(
+            m.push(progress("\"step\":\"open\"").as_bytes()),
+            Ok(ReceiptState::Pending)
+        );
+        assert_eq!(m.take_progress().map(|p| p.step), Some(StartStep::Open));
+        assert_eq!(
+            m.push(receipt(1, DIGEST, 123, 47821).as_bytes()),
+            Ok(ReceiptState::Matched)
+        );
+    }
+
+    #[test]
+    fn progress_of_another_launch_or_form_is_ordinary_output() {
+        for bad in [
+            progress("\"step\":\"open\"").replace(DIGEST, &"0".repeat(64)),
+            progress("\"step\":\"open\"").replace("\"version\":1", "\"version\":2"),
+            progress("\"step\":\"/Users/somebody\""),
+            progress("\"step\":\"restore\",\"done\":2,\"total\":1"),
+            progress("\"step\":\"restore\",\"percent\":101"),
+            progress("\"step\":\"open\",\"message\":\"text\""),
+            "SOLUM_MANAGED_PROGRESS \n".to_string(),
+        ] {
+            let mut m = matcher();
+            assert_eq!(m.push(bad.as_bytes()), Ok(ReceiptState::Pending), "{bad}");
+            assert_eq!(m.take_progress(), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_long_start_is_not_cut_off_by_the_output_limit_but_a_repeat_is() {
+        let mut m = matcher();
+        for done in 0..2000 {
+            let line = progress(&format!(
+                "\"step\":\"restore\",\"done\":{done},\"total\":2000"
+            ));
+            assert_eq!(m.push(line.as_bytes()), Ok(ReceiptState::Pending));
+        }
+        let mut m = matcher();
+        let same = progress("\"step\":\"open\"").repeat(1000);
+        assert_eq!(m.push(same.as_bytes()), Err(ReceiptError::OutputLimit));
+    }
+
     #[test]
     fn invalid_expectation_rejected() {
         assert!(matches!(
@@ -390,7 +562,11 @@ mod tests {
 }
 
 #[cfg(unix)]
+mod earlier;
+#[cfg(unix)]
 mod owned;
+#[cfg(unix)]
+pub use earlier::{earlier_service, waiting_restore, EarlierService, Ended, WaitingRestore};
 #[cfg(unix)]
 pub use owned::{
     start_owned, start_owned_authenticated, start_owned_authenticated_cancellable,

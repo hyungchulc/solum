@@ -2,6 +2,7 @@ import {useEffect,useId,useRef,useState} from 'react'
 import type {GoogleAccountSignInDto} from '../api'
 import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
+import {useLedHere} from '../openedConnection'
 import {maskedAccountLabel} from './GoogleStatusCard'
 import {StatusPill} from './ui'
 import {COPY as PERMISSIONS,GoogleAccountPermissions} from './GoogleAccountPermissions'
@@ -64,14 +65,16 @@ const readAllowed=(service:AccountServiceView|undefined)=>!!service&&service.rea
 type Attempt={accountId:string;serviceId:string;address:string;until:string;scopes:string[];consentScopes:string[];opened:boolean}
 
 export function GoogleAccountsPanel({workspaceKey,managed}:{workspaceKey:string;managed:boolean}) {
-  const {locale}=useI18n(),copy=COPY[locale],panel=useId(),[open,setOpen]=useState(false)
-  return <section className="space-y-3">
+  const {locale}=useI18n(),copy=COPY[locale],panel=useId(),[open,setOpen]=useState(false),[first,setFirst]=useState<string>()
+  // A notice about an account opens it here.
+  const led=useLedHere('google',undefined,account=>{setOpen(true);setFirst(account)})
+  return <section className="space-y-3" ref={led} tabIndex={-1}>
     <button className="btn" type="button" aria-expanded={open} aria-controls={panel} onClick={()=>setOpen(value=>!value)}>{copy.workspace}</button>
-    {open&&<div id={panel}>{managed?<GoogleAccountManager key={workspaceKey} workspaceKey={workspaceKey}/>:<p role="status" className="muted">{copy.packaged}</p>}</div>}
+    {open&&<div id={panel}>{managed?<GoogleAccountManager key={workspaceKey+(first??'')} workspaceKey={workspaceKey} first={first}/>:<p role="status" className="muted">{copy.packaged}</p>}</div>}
   </section>
 }
 
-function GoogleAccountManager({workspaceKey}:{workspaceKey:string}) {
+function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:string}) {
   const api=useApi(),{t,locale}=useI18n(),copy=COPY[locale]
   const [rows,setRows]=useState<AccountRow[]>(),[selectedId,setSelectedId]=useState(''),[serviceId,setServiceId]=useState('')
   const [failed,setFailed]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[notice,setNotice]=useState<CopyKey>(),[problem,setProblem]=useState(false)
@@ -90,9 +93,9 @@ function GoogleAccountManager({workspaceKey}:{workspaceKey:string}) {
   useEffect(()=>{
     const gen=++generation.current,controller=new AbortController()
     setRows(undefined);setFailed(false);setLoading(true);setSelectedId('');setServiceId('');setForm(undefined);setSecret('');setClientId('');setAttempt(undefined);setConfirm(false);setPermissions(false);setBusy(false);lock.current=false
-    void reload(controller.signal,()=>generation.current===gen).finally(()=>{if(generation.current===gen)setLoading(false)})
+    void reload(controller.signal,()=>generation.current===gen,first).finally(()=>{if(generation.current===gen)setLoading(false)})
     return()=>{++generation.current;controller.abort();active.current?.abort();lock.current=false}
-  },[api,workspaceKey])
+  },[api,workspaceKey,first])
   const run=async(work:(current:()=>boolean,signal:AbortSignal)=>Promise<void>)=>{
     if(lock.current||loading)return
     lock.current=true;const gen=generation.current,current=()=>generation.current===gen,controller=new AbortController();active.current=controller

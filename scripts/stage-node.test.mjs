@@ -57,16 +57,16 @@ test('never overwrites an existing output; removes partial output if a required 
   await assert.rejects(stageNodeRelease(archive,output,spec),/LICENSE/);
   await assert.rejects(lstat(output),/ENOENT/);
 }));
-test('CLI only accepts the pinned macOS release targets',()=>within(async root=>{
+test('CLI only accepts the pinned release targets',()=>within(async root=>{
   const {archive}=await fixture(root),output=join(root,'new runtime');
-  for(const target of ['linux-x64','../bad','darwin-arm64']){
+  for(const target of ['linux-arm64','../bad','darwin-arm64','linux-x64']){
     const result=spawnSync(process.execPath,[script,target,archive,output],{encoding:'utf8'});
     assert.notEqual(result.status,0); await assert.rejects(lstat(output),/ENOENT/);
   }
   const link=join(root,'stage-node.mjs'); await symlink(script,link);
   const linked=spawnSync(process.execPath,[link,'darwin-arm64',archive,output],{encoding:'utf8'});
   assert.notEqual(linked.status,0); assert.match(linked.stderr,/size/);
-  assert.deepEqual(Object.keys(NODE_RELEASE.targets).sort(),['darwin-arm64','darwin-x64']);
+  assert.deepEqual(Object.keys(NODE_RELEASE.targets).sort(),['darwin-arm64','darwin-x64','linux-x64']);
 }));
 
 test('capture headers are opt-in exact members of the same authenticated snapshot',()=>within(async root=>{

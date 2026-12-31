@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { enrollMeetingCompletion } from "./meetingCompletion.js";
+import { assertRoomToStart, isLastRoom, NoSpaceError } from "../db/diskSpace.js";
 import type { OneDb } from "../db/oneDb.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { workspaceKey } from "../db/workspaceKey.js";
@@ -144,6 +145,7 @@ export class Recordings {
     if (mine?.lease === lease) return { record: this.db.getRecord(mine.recordId)!, lease };
     const before = this.state(now.getTime());
     if (before?.alive) throw told(Error, "Another recording is still running. End it first.");
+    assertRoomToStart(this.db);
     if (before) this.finish();
     const row: Row = { recordId: randomUUID(), lease, attachmentId: randomUUID(), bytes: 0, startedAt: now.toISOString(), heardAt: now.toISOString() };
     const { live } = this.files(row);
@@ -213,6 +215,7 @@ export class Recordings {
 
   private mine(lease: string): Row {
     const row = this.row();
+    if (!row && isLastRoom(this.db)) throw told(NoSpaceError, "The disk is almost full, so this recording was ended. What was recorded until then is kept.");
     if (!row || row.lease !== lease) throw told(Error, "Stale recording: it was ended somewhere else. What came until then is kept.");
     return row;
   }
@@ -229,6 +232,16 @@ export class Recordings {
       if (row?.recordId !== recordId) throw told(Error, "Stale recording: it was ended somewhere else. What came until then is kept.");
       return this.finish(now.getTime() - Date.parse(row.heardAt) < ALIVE_MS ? now : new Date(row.heardAt));
     });
+  }
+
+  /**
+   * A recording that is running goes on when everything else that can wait has stopped: nobody can say it again, and an hour of it
+   * takes 115 MB. It ends, whole and as an attachment, before the disk is so full that this could fail.
+   */
+  endOnLastRoom(now = new Date()): boolean {
+    const running = isLastRoom(this.db) ? this.row() : undefined;
+    if (running) this.end(running.recordId, now);
+    return !!running;
   }
 
   /**

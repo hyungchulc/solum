@@ -6,6 +6,7 @@ import { classifyTask, runRouted, sameDestination, type Routing } from "../model
 import type { TaskAdmission, TaskBudget, TaskPlan, TaskWorkerPlan } from "./taskAdmission.js";
 import { TaskWorkerNotSent, type WorkerReceipt } from "./taskDispatch.js";
 import { cutResult, taskOutcome } from "./taskResults.js";
+import { afterWorking } from "./workTime.js";
 
 /** Why no model put the results of a Task together. */
 export type TaskAnswerWhy = "not_approved" | "changed" | "cancelled" | "budget" | "no_results" | "not_sent" | "no_answer" | "interrupted";
@@ -51,13 +52,15 @@ export async function askTaskAnswer(db: OneDb, payload: TaskAnswerPayload, plan:
     return { outcome: receipt ? taskOutcome(receipt) : "not_run", ...(result !== undefined && { result: cutResult(result, most), ...(result.length > most && { cut: true as const }) }) };
   });
   let gone = false;
+  // Its deadline is working time, as that of a worker: a timer of the call would count a sleep of the computer.
+  const over = new AbortController(), time = afterWorking(deadlineMs, () => over.abort());
   try {
     const reply = await runRouted(db, {
       usedFor: "agent_task", about: [{ kind: "task", count: 1 }, { kind: "answer", names: plan.workers.map(({ role }) => role) }], modelId: destination.model, task: classifyTask(request), bare: true,
       textLength: payload.system.length + prompt.length,
       run: async (modelId, _standing, send) => {
         if (modelId !== destination.model) throw new TaskWorkerNotSent();
-        const { text, usage } = await send({ system: payload.system, prompt }, { signal, timeoutMs: deadlineMs, check: (actual) => {
+        const { text, usage } = await send({ system: payload.system, prompt }, { signal: AbortSignal.any([signal, over.signal]), timeoutMs: 2 ** 31 - 1, check: (actual) => {
           if (!sameDestination(actual, destination)) throw new TaskWorkerNotSent();
           admit(actual);
           gone = true;
@@ -71,5 +74,5 @@ export async function askTaskAnswer(db: OneDb, payload: TaskAnswerPayload, plan:
     // Certain only when it never came to the send, or when the program itself proves that nobody took it.
     if (!gone || (error as { unsent?: true }).unsent) throw new TaskWorkerNotSent();
     throw error;
-  }
+  } finally { time.clear(); }
 }

@@ -265,6 +265,14 @@ describe('Settings window integration',()=>{
     expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
     select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
   })
+  it('sets when Solum tells what is due, and hides the times while it does not',async()=>{
+    modal()
+    const names=['Hour for a whole day','Minutes before a task is due','Minutes before an event begins'], values=()=>names.map(name=>(screen.queryByLabelText(name) as HTMLInputElement|null)?.value)
+    expect(values()).toEqual(['9','0','10'])
+    const hour=screen.getByLabelText('Hour for a whole day');fireEvent.change(hour,{target:{value:'7'}});fireEvent.blur(hour);await saved();expect(stored.general.dueDayHour).toBe(7)
+    fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
+    expect(values()).toEqual([undefined,undefined,undefined])
+  })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));expect(document.documentElement.dataset.theme).toBe('dark');await saved()
@@ -607,7 +615,7 @@ describe('Settings window integration',()=>{
   it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
     stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
     expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
-    expect(screen.getByText(/^This choice counts only in incognito/)).toBeTruthy()
+    expect(screen.getByText(/Home does not wait for a connection: nothing is sent later by itself\.$/)).toBeTruthy()
     fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{

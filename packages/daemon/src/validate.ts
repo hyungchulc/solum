@@ -1,4 +1,4 @@
-import type { DashboardWidgetSpec, MemoryLayer, RecordStatus, RecordType } from "@solum/core";
+import type { DashboardWidgetSpec, MemoryLayer, RecordStatus, RecordType, RepeatInput } from "@solum/core";
 
 export class InputError extends Error {}
 
@@ -77,6 +77,14 @@ export function optDate(input: Input, key: string): string | undefined {
   const value = optString(input, key);
   if (value !== undefined && Number.isNaN(Date.parse(value))) throw new InputError(`${key} must be a date.`);
   return value;
+}
+
+/** How a task repeats, as somebody says it. What there is beside that comes from the task. */
+export function optRepeat(input: Input, key: string): RepeatInput | undefined {
+  if (input[key] === undefined || input[key] === null) return undefined;
+  const value = asObject(input[key], key), extra = Object.keys(value).find((name) => name !== "rule" && name !== "fromDone");
+  if (extra !== undefined) throw new InputError(`${key} has no "${extra}".`);
+  return { rule: reqString(value, "rule"), ...(optBoolean(value, "fromDone") && { fromDone: true }) };
 }
 
 export function parseWidgets(value: unknown): DashboardWidgetSpec[] {

@@ -5,6 +5,12 @@ const calendar = (lines: string[], crlf = "\r\n") =>
   ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Example//EN", ...lines, "END:VCALENDAR"].join(crlf);
 
 describe("ICS calendar feed parser", () => {
+  it("knows which guests have said no", () => {
+    const event = (...lines: string[]) => parseIcs(calendar(["BEGIN:VEVENT", "UID:a", "DTSTART:20261229T090000Z", ...lines, "END:VEVENT"])).events[0]!;
+    expect(event("ATTENDEE;PARTSTAT=declined:MAILTO:Bob@Example.com", "ATTENDEE;PARTSTAT=ACCEPTED:mailto:ann@example.com", "ATTENDEE;PARTSTAT=DECLINED:mailto:cy@example.com").declinedBy).toEqual(["bob@example.com", "cy@example.com"]);
+    expect(event("ATTENDEE:mailto:ann@example.com").declinedBy).toBeUndefined();
+  });
+
   it("parses events with text fields and UTC, local and all-day times", () => {
     const ics = calendar([
       "X-WR-CALNAME:Work & Life",

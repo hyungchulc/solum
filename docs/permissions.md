@@ -239,7 +239,12 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
     read, `memory_search` passes an `only` filter for it, `resources/list` paginates over the visible pages only, and
     `resources/read` / `memory_read` are refused with the store's reason. A `tags` scope reads the page to see its
     YAML front matter `tags:` (a page without one has no tags) and then decides; hits, timeline entries, resources and
-    list changes are filtered the same way. `subscriptions/listen` requires the same active grant: only subscribed
+    list changes are filtered the same way. The filter always comes before a limit: a search goes on until the limit is
+    reached or no hits are left, and `memory_timeline` with a `limit` gives the newest entries of what the agent may see,
+    with a `note` when there are older ones (`keep: "oldest"` gives the oldest). A connected Agent Memory Forest ranks
+    over all of its pages, so `memory_search` with a `folders` scope is refused there with words that say so and what to
+    do instead, never with an empty list. No answer says how many pages were left out or what they are called.
+    `subscriptions/listen` requires the same active grant: only subscribed
     URIs inside the scope are acknowledged, a `folders` scope hears `resources/list_changed` only when a page of its
     folders changes (a `tags` scope hears no list change, because that would need every page read on each look), and
     a closed grant or a new or changed grant ends the stream with `notifications/cancelled` ("revoked", "switched off",

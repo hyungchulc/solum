@@ -50,4 +50,7 @@ it('claims nothing about the record when solumd cannot be asked, and says in Kor
 it('shows the year and the time that were understood', async () => {
   vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Report', after: { title: 'Report', startAt: new Date('2027-01-07T14:00').toISOString(), endAt: null } })
   show(answer({ made: 'create', type: 'event' })); expect(await screen.findByText(/Event date: Jan 7, 2027, 2:00/)).toBeTruthy()
+  cleanup()
+  vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Rent', after: { title: 'Rent', dueAt: '2027-02-01', repeat: { rule: 'FREQ=MONTHLY;BYMONTHDAY=1', at: '2027-02-01', series: 't1' } } })
+  show(answer({ made: 'create' })); expect(await screen.findByText('Repeats: Every month: Day 1')).toBeTruthy()
 })

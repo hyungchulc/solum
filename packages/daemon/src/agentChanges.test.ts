@@ -67,6 +67,18 @@ async function stdio(name?: string) {
   return async (tool: string, args: object) => (await say(requestOf(tool, args))).result as Told;
 }
 
+it("shows how a task would repeat, and refuses what could not be made before it asks", async () => {
+  const wanted = { type: "task", title: "Bins", dueAt: "2030-01-04", repeat: { rule: "INTERVAL=2;FREQ=WEEKLY" }, agent: "codex" };
+  for (const bad of [{ repeat: { rule: "FREQ=HOURLY" } }, { dueAt: undefined }, { type: "note" }, { repeat: "weekly" }]) await expect(tool("db_create_record", { ...wanted, ...bad }).then(({ isError, content }) => { if (isError) throw new Error(content[0]!.text); })).rejects.toThrow();
+  expect(await asks()).toEqual([]);
+  expect(await status("db_create_record", wanted)).toBe("waiting");
+  const [ask] = await asks();
+  expect(ask).toMatchObject({ change: { record: { repeat: { rule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", at: "2030-01-04" } } } });
+  await answer(ask!, "once");
+  const [made] = titled("Bins");
+  expect(made!.repeat).toMatchObject({ rule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", series: made!.id });
+});
+
 it("makes nothing before a yes, shows exactly what it is, and does it once, whoever says yes or asks again", async () => {
   const wanted = { type: "task", title: "Water the ferns", body: "Twice", tags: ["home"], agent: "codex" };
   const first = await tool("db_create_record", wanted);
@@ -187,7 +199,7 @@ it("keeps what a stop left unclear, tells the agent and the user, and does nothi
   const wanted = { jobId: "brief", agent: "codex" };
   await tool("scheduler_run", wanted); await tool("db_create_record", note("Waits", "codex"));
   const job = (await asks()).find(({ change }) => change.kind === "job")!;
-  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub, "status").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
+  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub.getAdapter("memory-forest"), "listProposals").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
   const answered = answer(job, "once").catch(() => undefined);
   await vi.waitFor(() => expect(hub).toHaveBeenCalled());
   expect(await status("scheduler_run", wanted)).toBe("doing");
@@ -216,7 +228,7 @@ it("uses up no yes for what did not begin: a record that cannot be written, a jo
   ctx.db.sqlite.exec("CREATE TRIGGER cut BEFORE UPDATE ON agent_asks WHEN NEW.state = 'done' BEGIN SELECT RAISE(ABORT, 'Cut'); END");
   expect((await answer(record!, "once")).status).toBeGreaterThanOrEqual(400); expect(titled("Whole")).toEqual([]);
   ctx.db.sqlite.exec("DROP TRIGGER cut");
-  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub, "status").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
+  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub.getAdapter("memory-forest"), "listProposals").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
   const running = ctx.scheduler.runJobNow("brief", ctx.memoryHub); await vi.waitFor(() => expect(hub).toHaveBeenCalled());
   expect((await answer(job!, "once")).data.error).toBe("Job is already running"); goOn(); await running; hub.mockRestore();
   ctx.scheduler.halt();

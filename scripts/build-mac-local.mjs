@@ -24,7 +24,7 @@ export function dmgArchLabel(arch = process.arch) {
   throw new Error(`Unsupported macOS architecture: ${arch}`);
 }
 export function nodeArchiveUrl(target) {
-  if (!Object.hasOwn(NODE_RELEASE.targets, target)) throw new Error(`Unknown Node target: ${target}`);
+  if (!target.startsWith('darwin-') || !Object.hasOwn(NODE_RELEASE.targets, target)) throw new Error(`Unknown Node target: ${target}`);
   return `https://nodejs.org/dist/v${NODE_RELEASE.version}/node-v${NODE_RELEASE.version}-${target}.tar.gz`;
 }
 export function bundleOverlayConfig(stagedRelDir) {
