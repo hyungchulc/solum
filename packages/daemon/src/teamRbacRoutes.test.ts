@@ -8,7 +8,7 @@ import { RETRIEVAL_RBAC_REASONS, Team, type Access, type RetrievalAccessPolicy, 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
-import type { TeamRbacEvaluation, TeamRbacStatus, TeamSearchResult } from "./teamRbacRoutes.js";
+import { MEMBER_SESSION_HEADER, teamMemberSessions, type TeamRbacEvaluation, type TeamRbacStatus, type TeamSearchResult } from "./teamRbacRoutes.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
@@ -1353,5 +1353,297 @@ describe("team search API (POST /api/team/search)", () => {
     expect(allAudit()).toHaveLength(auditsBefore);
     expect(policyRows()).toEqual(policiesBefore);
     expect(membershipRows()).toEqual(membershipsBefore);
+  });
+});
+
+describe("team member session search (#607)", () => {
+  const SEARCH = "/api/team/search";
+  const EVERYONE: Access[] = [{ who: "everyone" }];
+  const tagPolicy: RetrievalAccessPolicy = {
+    roleHierarchy: ["guest", "member", "manager", "director", "ceo"],
+    allow: [
+      { allowedRoles: ["ceo"] },
+      { allowedGroups: ["marketing"], tags: ["marketing"] },
+      { tags: ["public"] },
+    ],
+    explicitDeny: [
+      { tags: ["payroll", "salary", "hr-confidential"], allowedRoles: ["marketing_intern"] },
+      { tags: ["payroll", "salary", "hr-confidential"], allowedGroups: ["marketing"] },
+    ],
+  };
+  const RECORDS = {
+    payroll: { title: "2026 salary table", body: "The salary plan for 2026, SALARY-SECRET-A.", tags: ["payroll", "salary", "confidential"] },
+    campaign: { title: "Q1 campaign", body: "The campaign plan for the quarter, CAMPAIGN-C.", tags: ["marketing"] },
+    faq: { title: "Public FAQ", body: "The plan to answer questions publicly, PUBLIC-D.", tags: ["public"] },
+  } as const;
+  const PAGES = {
+    payroll: { path: "02-ltm/finance/payroll/2026.md", body: "---\ntags: [payroll, salary]\n---\n# 2026 salary table\n\nThe salary plan for 2026, SALARY-SECRET-P1.\n" },
+    campaign: { path: "02-ltm/marketing/campaigns/q1.md", body: "---\ntags: [marketing]\n---\n# Q1 campaign\n\nThe campaign plan for the quarter, CAMPAIGN-P3.\n" },
+    launch: { path: "02-ltm/public/launch.md", body: "---\ntags: [public]\n---\n# Launch note\n\nThe launch plan for everyone, PUBLIC-P4.\n" },
+  } as const;
+  const SECRET_WORDS = ["SALARY", "HR-SECRET", "payroll", "02-ltm/finance"];
+  const ids = (items: readonly { id: string }[]) => items.map(({ id }) => id).sort();
+  const pageIds = (...names: (keyof typeof PAGES)[]) => names.map((name) => team.pageId(PAGES[name].path));
+  const logs = () => ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get() as { n: number };
+
+  /** A team with the CEO and the marketing intern, each with a verified Slack identity. */
+  function teamWithPeople() {
+    const people = setUpTeam();
+    team.link(people.ceo, { channel: "slack", id: "ceo" });
+    team.link(people.intern, { channel: "slack", id: "intern" });
+    return people;
+  }
+  async function seedDocuments() {
+    for (const [id, entry] of Object.entries(RECORDS)) {
+      ctx.db.createRecord({ id, type: "note", title: entry.title, body: entry.body, tags: [...entry.tags], startAt: "2030-01-01T09:00:00.000Z", provenance: "user_direct" });
+      team.file(`record:${id}`, { access: EVERYONE });
+    }
+    for (const entry of Object.values(PAGES)) {
+      const file = path.join(ctx.memoryHub.rootDir, entry.path);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, entry.body);
+      team.file(team.pageId(entry.path), { access: EVERYONE });
+    }
+  }
+  async function teamWithPolicy() {
+    const people = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(people.ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(people.intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+    return people;
+  }
+  /** A session issued by server code after the channel front end verified the sender (the synthetic fixture). */
+  function issueFor(externalId: string, ttlMs?: number) {
+    const result = teamMemberSessions(ctx).issue(ctx.db, { channel: "slack", externalId }, ttlMs === undefined ? {} : { ttlMs });
+    if (!result.ok) throw new Error(`Could not issue a member session: ${result.reason}`);
+    return result;
+  }
+  const internHits = () => ids([
+    { id: "record:campaign" }, { id: "record:faq" }, ...pageIds("campaign", "launch").map((id) => ({ id })),
+  ]);
+  const ceoHits = () => ids([
+    ...Object.keys(RECORDS).map((id) => ({ id: `record:${id}` })),
+    ...pageIds("payroll", "campaign", "launch").map((id) => ({ id })),
+  ]);
+
+  /** The plain (unmanaged) daemon server, as a shared server would be: the member session, not the managed owner proof, is the authority. */
+  async function withPlainServer<T>(run: (memberPort: number) => Promise<T>): Promise<T> {
+    const plain = createSolumServer(ctx);
+    await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+    const memberPort = (plain.address() as AddressInfo).port;
+    try {
+      return await run(memberPort);
+    } finally {
+      plain.closeAllConnections();
+      await new Promise<void>((resolve) => plain.close(() => resolve()));
+      ctx.port = port;
+    }
+  }
+
+  it("searches as the person bound server-side to the verified session, ignores own personId, logs team_search_member and audits actor team_member", async () => {
+    const { ceo, intern } = await teamWithPolicy();
+    const session = issueFor("intern");
+    const direct = await (await team.ask({ channel: "slack", id: "intern" })).search("plan", { limit: 10 });
+    expect(ids(direct)).toEqual(internHits());
+
+    await withPlainServer(async (memberPort) => {
+      // No X-Solum-Request header and no managed owner proof: the verified member session is the authority.
+      const run = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+      expect(run.status, JSON.stringify(run.data)).toBe(200);
+      const result = run.data as TeamSearchResult;
+      expect(ids(result.hits)).toEqual(internHits());
+      expect(result).toMatchObject({ heldCount: 4, policyId: "company-tags", policyRevision: 1 });
+      const answer = JSON.stringify(result);
+      for (const word of SECRET_WORDS) expect(answer).not.toContain(word);
+      expect(answer).not.toContain(session.token);
+
+      // A body personId equal to the bound person changes nothing: the server-bound identity is what is used.
+      const echoed = await send(memberPort, "POST", SEARCH, { personId: intern, query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+      expect(echoed.status, JSON.stringify(echoed.data)).toBe(200);
+      expect(ids((echoed.data as TeamSearchResult).hits)).toEqual(internHits());
+    });
+
+    // Two questions were logged as the bound intern's own, through the session's verified channel identity.
+    const [row] = team.log({ limit: 1 });
+    expect(row).toMatchObject({ personId: intern, channel: "slack", held: 4, policyId: "company-tags", policyRevision: 1, agent: "team_search_member" });
+    expect([...row!.given].sort()).toEqual(internHits());
+    for (const word of SECRET_WORDS) expect(JSON.stringify(row)).not.toContain(word);
+
+    // Each member search left one audit row naming the member, the session, the policy and only the exact returned ids.
+    const audits = allAudit();
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({ allowed: true, provenance: "user_direct", action: "team_search_member", actor: "team_member" });
+    expect(audits[0]!.target).toBe(`team search as person ${intern} (policy company-tags revision 1)`);
+    expect(audits[0]!.summary).toContain(`Member session ${session.sessionId}; person ${intern}; policy company-tags revision 1; returned 4 entries:`);
+    for (const id of internHits()) expect(audits[0]!.summary).toContain(id);
+    for (const word of SECRET_WORDS) expect(JSON.stringify(audits[0])).not.toContain(word);
+    expect(JSON.stringify(audits)).not.toContain(session.token);
+
+    // The owner's managed search-as preview is unchanged: body personId, X-Solum-Request: 1, actor workspace_owner.
+    const preview = await call("POST", SEARCH, { personId: ceo, query: "plan" }, ASKED);
+    expect(preview.status, JSON.stringify(preview.data)).toBe(200);
+    expect(ids((preview.data as TeamSearchResult).hits)).toEqual(ceoHits());
+    const afterPreview = allAudit();
+    expect(afterPreview[0]).toMatchObject({ action: "team_search_preview", actor: "workspace_owner", target: `team search-as preview as person ${ceo} (policy company-tags revision 1)` });
+    expect(team.log({ limit: 1 })[0]).toMatchObject({ personId: ceo, agent: "team_search_preview" });
+  });
+
+  it("refuses cross-member impersonation before any question, log, audit or content", async () => {
+    const { ceo } = await teamWithPolicy();
+    const session = issueFor("intern");
+    const logsBefore = logs().n, auditsBefore = allAudit().length;
+
+    await withPlainServer(async (memberPort) => {
+      for (const personId of [ceo, "no-such-person", 7, null]) {
+        const attempt = await send(memberPort, "POST", SEARCH, { personId, query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+        expect(attempt.status, JSON.stringify(personId)).toBe(403);
+        expect(attempt.data.error).toContain("cannot search as another person");
+        const refusal = JSON.stringify(attempt.data);
+        for (const word of [...SECRET_WORDS, "CAMPAIGN", "PUBLIC", "record:campaign", ceo]) expect(refusal).not.toContain(word);
+        expect(refusal).not.toContain(session.token);
+      }
+      // The same session still searches as its own bound person afterwards.
+      const own = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+      expect(own.status, JSON.stringify(own.data)).toBe(200);
+      expect(ids((own.data as TeamSearchResult).hits)).toEqual(internHits());
+    });
+
+    // Only the one legitimate member question was added; the impersonation attempts wrote nothing.
+    expect(logs().n).toBe(logsBefore + 1);
+    expect(allAudit()).toHaveLength(auditsBefore + 1);
+    expect(team.log({ limit: 5 }).some((row) => row.personId === ceo)).toBe(false);
+  });
+
+  it("refuses missing, malformed, unknown, expired, revoked, inactive and re-linked sessions with no question, log or audit", async () => {
+    const { ceo, intern } = await teamWithPolicy();
+    const logsBefore = logs().n, auditsBefore = allAudit().length;
+
+    await withPlainServer(async (memberPort) => {
+      // No session header: this is the owner preview path, which needs the app header and the managed owner proof.
+      expect((await send(memberPort, "POST", SEARCH, { personId: intern, query: "plan" }, {})).status).toBe(403);
+      expect((await send(memberPort, "POST", SEARCH, { personId: intern, query: "plan" }, ASKED)).status).toBe(403);
+      // Malformed and unknown tokens are 401.
+      for (const token of ["", "short", `${"A".repeat(43)} `, `${"A".repeat(43)}, ${"A".repeat(43)}`, "A".repeat(200), "B".repeat(43)]) {
+        const attempt = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: token });
+        expect(attempt.status, JSON.stringify(token)).toBe(401);
+        expect(JSON.stringify(attempt.data)).not.toContain(token.length > 20 ? token.slice(0, 20) : "unused-token");
+      }
+
+      // Expired: issued with a 1 ms lifetime and resolved after it passed.
+      const expiring = issueFor("intern", 1);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const expired = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: expiring.token });
+      expect(expired.status).toBe(401);
+      expect(expired.data.error).toContain("expired");
+
+      // Revoked: a revoked session token is 401.
+      const revocable = issueFor("intern");
+      expect(teamMemberSessions(ctx).revoke(revocable.token)).toBe(true);
+      const revoked = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: revocable.token });
+      expect(revoked.status).toBe(401);
+      expect(revoked.data.error).toContain("revoked");
+
+      // Inactive: the bound person is switched off → 403, and the same session works again once active.
+      const session = issueFor("intern");
+      team.setActive(intern, false);
+      const inactive = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+      expect(inactive.status).toBe(403);
+      expect(inactive.data.error).toContain("switched off");
+      team.setActive(intern, true);
+
+      // Re-linked identity: the session's verified identity now names the CEO — refused as ambiguous, not followed.
+      ctx.db.sqlite.prepare("UPDATE team_identities SET person_id = ? WHERE channel = 'slack' AND external_id = 'intern'").run(ceo);
+      const relinked = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+      expect(relinked.status).toBe(403);
+      expect(JSON.stringify(relinked.data)).not.toContain(ceo);
+      ctx.db.sqlite.prepare("UPDATE team_identities SET person_id = ? WHERE channel = 'slack' AND external_id = 'intern'").run(intern);
+
+      // Nothing of the refusals opened a question, log row or audit entry.
+      expect(logs().n).toBe(logsBefore);
+      expect(allAudit()).toHaveLength(auditsBefore);
+
+      // Back to normal: the session searches as the intern again.
+      const ok = await send(memberPort, "POST", SEARCH, { query: "plan" }, { [MEMBER_SESSION_HEADER]: session.token });
+      expect(ok.status, JSON.stringify(ok.data)).toBe(200);
+      expect(ids((ok.data as TeamSearchResult).hits)).toEqual(internHits());
+    });
+
+    expect(logs().n).toBe(logsBefore + 1);
+    expect(allAudit()).toHaveLength(auditsBefore + 1);
+  });
+
+  it("refuses every team admin route when a member session is presented, even with the managed owner proof, and changes or audits nothing", async () => {
+    const { ceo } = await teamWithPolicy();
+    const session = issueFor("intern");
+    const policiesBefore = policyRows(), membershipsBefore = membershipRows(), logsBefore = logs().n, auditsBefore = allAudit().length;
+    const member = { ...ASKED, [MEMBER_SESSION_HEADER]: session.token };
+
+    // Through the managed owner transport (taskAuthorized would be true without the member session header).
+    const attempts: [string, string, unknown][] = [
+      ["GET", "/api/team/rbac", undefined],
+      ["PUT", "/api/team/rbac/policy", { id: "member-policy", policy: ceoOnly }],
+      ["POST", "/api/team/rbac/policy/active", { id: "company-tags", active: false }],
+      ["DELETE", "/api/team/rbac/policy/company-tags", undefined],
+      ["PUT", `/api/team/rbac/memberships/${ceo}`, { roles: ["ceo"], groups: [] }],
+      ["PUT", "/api/team/rbac/memberships/ceo", { roles: [], groups: [] }],
+      ["DELETE", `/api/team/rbac/memberships/${ceo}`, undefined],
+      ["POST", "/api/team/rbac/evaluate", { personId: ceo, items: [{ id: "record:payroll", tags: ["payroll"] }] }],
+    ];
+    for (const [method, route, body] of attempts) {
+      const response = await call(method, route, body, member);
+      expect(response.status, `${method} ${route}`).toBe(403);
+      expect(String(response.data.error), `${method} ${route}`).toContain("team member session cannot");
+    }
+
+    // Without the managed owner proof (plain server) the admin routes refuse the member session too.
+    await withPlainServer(async (memberPort) => {
+      expect((await send(memberPort, "GET", "/api/team/rbac", undefined, member)).status).toBe(403);
+      expect((await send(memberPort, "PUT", `/api/team/rbac/memberships/${ceo}`, { roles: ["ceo"], groups: [] }, member)).status).toBe(403);
+      expect((await send(memberPort, "POST", "/api/team/rbac/evaluate", { personId: ceo, items: [] }, member)).status).toBe(403);
+    });
+
+    expect(policyRows()).toEqual(policiesBefore);
+    expect(membershipRows()).toEqual(membershipsBefore);
+    expect(logs().n).toBe(logsBefore);
+    expect(allAudit()).toHaveLength(auditsBefore);
+
+    // The owner without a member session still reads and changes the team as before.
+    expect((await ok("GET", "/api/team/rbac")).policy).toMatchObject({ id: "company-tags", revision: 1, active: true });
+  });
+
+  it("keeps the member search behind the local boundary, the workspace check, recovery-only refusal and only POST", async () => {
+    const { intern } = await teamWithPolicy();
+    const session = issueFor("intern");
+    const logsBefore = logs().n, auditsBefore = allAudit().length;
+    const auth = { [MEMBER_SESSION_HEADER]: session.token };
+
+    await withPlainServer(async (memberPort) => {
+      // Another website's Origin and another workspace are refused, as on every other route.
+      expect((await send(memberPort, "POST", SEARCH, { query: "plan" }, { ...auth, Origin: "https://evil.example" })).status).toBe(403);
+      expect((await send(memberPort, "POST", SEARCH, { query: "plan" }, { ...auth, "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+      // Only POST on this path.
+      for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+        expect((await send(memberPort, method, SEARCH, method === "GET" || method === "DELETE" ? undefined : { query: "plan" }, auth)).status, method).toBe(405);
+      }
+      // While the workspace waits for a recovery choice, no member search runs and no question is opened.
+      ctx.recoveryOnly = true;
+      try {
+        expect((await send(memberPort, "POST", SEARCH, { query: "plan" }, auth)).status).toBe(503);
+      } finally {
+        ctx.recoveryOnly = false;
+      }
+      expect(logs().n).toBe(logsBefore);
+      expect(allAudit()).toHaveLength(auditsBefore);
+
+      // This app's own origin with this workspace goes through.
+      const own = { ...auth, Origin: "tauri://localhost", "X-Solum-Workspace": ctx.workspaceKey };
+      const run = await send(memberPort, "POST", SEARCH, { query: "plan" }, own);
+      expect(run.status, JSON.stringify(run.data)).toBe(200);
+      expect((run.data as TeamSearchResult).policyId).toBe("company-tags");
+      expect(intern).toBeDefined();
+    });
+    expect(logs().n).toBe(logsBefore + 1);
+    expect(allAudit()).toHaveLength(auditsBefore + 1);
   });
 });
