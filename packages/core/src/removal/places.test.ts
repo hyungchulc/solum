@@ -433,25 +433,24 @@ describe("what this list goes by", () => {
    * then add the new place to `findPlaces`, and change what the app says.
    */
   it("holds for everything that writes a file", () => {
-    const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
+    const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"|from "\.\.\/replaceFile\.js"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
-      // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
       // Writes the handover file of one agent-history batch under forest/ (mode 0600), removed right after `forest intake` took it (#622).
       "packages/core/src/agentHistory/bootstrap.ts",
       // Opens the head of a history file O_RDONLY for its first timestamp; writes nothing (#622).
       "packages/core/src/agentHistory/sources.ts",
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
       "packages/core/src/appPlugins/enforcement.ts",
-      "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
+      // Copies the folder of an app plugin into a temporary folder.
+      "packages/core/src/appPlugins/process.ts",
       "packages/core/src/backup/backup.ts",
       // Which files of a prepared restore were checked, beside its copy in `restore/`, and gone with it (#726).
       "packages/core/src/backup/checked.ts",
       "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts",
-      // Opens the list of a folder in a chat O_RDONLY to know its files; writes nothing.
-      "packages/core/src/db/chatFiles.ts", "packages/core/src/db/oneDb.ts",
+      "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
       "packages/core/src/db/recovery.ts",
       // Opens a bounded, regular recovery journal O_RDONLY to derive the current consent fingerprint; no writes.
@@ -462,17 +461,21 @@ describe("what this list goes by", () => {
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
       "packages/core/src/extensions/skillFolders.ts",
-      // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
-      "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
       "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
-      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).
       "packages/core/src/onboarding/install.ts",
+      // Opens a file that is there already and no link, for the ones that read an app plugin, the list of a folder in a chat, a sealed recording (#13) or the
+      // models of Codex. Only staging.ts writes into what it gives, and only into its own note in the workspace (#830).
+      "packages/core/src/openPlain.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
+      // Puts what one of the others in this list has written in the place of the old one (#830).
+      "packages/core/src/replaceFile.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
@@ -523,6 +526,8 @@ describe("what this list goes by", () => {
       "packages/core/src/onboarding/windowsPath.ts",
       // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
       "packages/core/src/processTree.ts",
+      // Asks Windows' own reg.exe for the time zone, and writes nothing (#830).
+      "packages/core/src/scheduler/windowsZone.ts",
       "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",

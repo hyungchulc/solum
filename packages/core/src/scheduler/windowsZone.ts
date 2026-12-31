@@ -86,3 +86,18 @@ export function windowsZoneFollower(read: () => Promise<WindowsZone | undefined>
     now = said;
   }).catch(() => { /* It stays as it is, and is asked again. */ }).finally(() => { asking = undefined; });
 }
+
+/** Made when it is first needed, which is never on macOS and Linux. */
+let askWindows: (() => Promise<void>) | undefined;
+
+/**
+ * Node looks up the zone of this computer once and keeps it, also when the computer has travelled or was set to another one since.
+ * Taking the variable away, even one that is not there, makes it look again. One that is set stays, because it is a choice.
+ * On Windows Node never looks again, so Solum asks Windows itself. Only there it takes a moment, and gives something to wait for.
+ */
+export function followTimeZone(platform: NodeJS.Platform = process.platform): Promise<void> | undefined {
+  if (process.env.TZ !== undefined) return undefined;
+  if (platform === "win32") return (askWindows ??= windowsZoneFollower())();
+  delete process.env.TZ;
+  return undefined;
+}

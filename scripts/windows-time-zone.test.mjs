@@ -10,7 +10,8 @@ const skip = process.platform !== "win32" ? "Only Windows needs this." : !proces
 test("a new time zone of Windows counts without a restart", { skip }, async () => {
   delete process.env.TZ;
   const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone, at8 = (timeZone) => nextSlot("0 8 * * *", new Date("2030-01-10T00:00:00Z"), timeZone).toISOString();
-  const before = here(), { followTimeZone, nextSlot } = await import(new URL("../packages/core/dist/scheduler/cron.js", import.meta.url).href);
+  const before = here(), built = (name) => import(new URL(`../packages/core/dist/scheduler/${name}.js`, import.meta.url).href);
+  const { nextSlot } = await built("cron"), { followTimeZone } = await built("windowsZone");
   const tzutil = (...args) => execFileSync(join(process.env.SystemRoot, "System32", "tzutil.exe"), args, { encoding: "utf8", windowsHide: true }).trim();
   const saved = tzutil("/g"), away = saved.startsWith("Korea") ? ["Line Islands Standard Time", "Pacific/Kiritimati"] : ["Korea Standard Time", "Asia/Seoul"];
   await followTimeZone();

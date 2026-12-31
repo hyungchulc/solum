@@ -1,5 +1,4 @@
 import { told } from "../texts.js";
-import { windowsZoneFollower } from "./windowsZone.js";
 
 /** A five-field cron schedule: minute, hour, day of month, month, day of week. */
 interface Cron {
@@ -62,21 +61,6 @@ export const MOST_MISSED = 20;
 
 /** How far a zone is ahead of UTC at a moment, in milliseconds. */
 type Offset = (time: number) => number;
-
-/** Made when it is first needed, which is never on macOS and Linux. */
-let askWindows: (() => Promise<void>) | undefined;
-
-/**
- * Node looks up the zone of this computer once and keeps it, also when the computer has travelled or was set to another one since.
- * Taking the variable away, even one that is not there, makes it look again. One that is set stays, because it is a choice.
- * On Windows Node never looks again, so Solum asks Windows itself. Only there it takes a moment, and gives something to wait for.
- */
-export function followTimeZone(platform: NodeJS.Platform = process.platform): Promise<void> | undefined {
-  if (process.env.TZ !== undefined) return undefined;
-  if (platform === "win32") return (askWindows ??= windowsZoneFollower())();
-  delete process.env.TZ;
-  return undefined;
-}
 
 const machineOffset: Offset = (time) => -new Date(time).getTimezoneOffset() * 60_000;
 
