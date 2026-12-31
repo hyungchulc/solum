@@ -589,7 +589,7 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
 | POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (63)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal, updates of the app (71)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -635,6 +635,13 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/removal` | — | read | — | — | What Solum added to other programs (places), MCP URL, added entries — looks only |
 | POST | `/api/removal/added` | yes | write | — | — | Takes back what Solum added to other programs |
 | POST | `/api/removal/plan` | — | pure | — | — | Plans the removal steps for the chosen ids against the digest |
+| GET | `/api/updates` | — | pure | — | — | **#134** What solumd knows of newer versions of the app; asks nobody |
+| POST | `/api/updates/check` | — | write | — | — | Asks the one address of the build, needs `X-Solum-Request: 1`, as all of these but `waits` |
+| POST | `/api/updates/download` | — | write | — | — | Begins to get `{ version }` as it was shown; `DELETE` stops it and leaves nothing |
+| POST | `/api/updates/prepare` | — | write | — | — | Checks the archive again and makes a backup; answers `ready`, `waits` or `needsBackupFolder` |
+| POST | `/api/updates/go` | — | write | — | — | The last look at what is running, right before the app ends solumd |
+| POST | `/api/updates/waits` | — | pure | — | — | What is running now, for the way back to the version before |
+| POST | `/api/updates/seen` | — | write | — | — | What is new was read |
 | GET | `/api/backups` | — | read | — | — | Backup list, restore state, encryption state |
 | POST | `/api/backups` | — | write | — | — | Makes a backup now |
 | PUT | `/api/backups/encryption` | — | write | no secrets | — | Turns on backup encryption with `{ passphrase, seen }`; answers only `{ encryption: <id> }` (key material stays in memory/OS) |
