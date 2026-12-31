@@ -47,7 +47,7 @@ beforeEach(() => {
   fake = fakeOsascript(dir, world());
   notes = make();
 });
-afterEach(async () => { await notes.stop(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await notes.stop(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** What Node gives to every program on Windows, whatever it is told. */
 const ALWAYS = process.platform === "win32" ? ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"] : [];

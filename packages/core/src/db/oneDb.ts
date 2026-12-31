@@ -29,6 +29,7 @@ import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
 import { addColumn } from "./addColumn.js";
+import { told } from "../texts.js";
 export { addColumn };
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
@@ -406,6 +407,26 @@ function selectLegacySetting(key: string, candidates: LegacySetting[], now: stri
 }
 
 /**
+ * Which form the database has, as its `user_version`. A new table or column needs no other number, because an older Solum leaves alone
+ * what it does not know. Raise it by one with a change after which an older version would read something wrongly, lose it, or fail. Then
+ * an older one refuses to open the workspace, and going back to it after an update is refused before anything is replaced (#134).
+ */
+export const DATA_FORMAT = 1;
+/** Its name is what the app shows a sentence for when solumd ended with it. */
+export class NewerDataError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NewerDataError";
+  }
+}
+/** 0 for one from before there was such a number. */
+const formatOf = (sqlite: Pick<DatabaseSync, "prepare">) => Number(Object.values(sqlite.prepare("PRAGMA user_version").get()!)[0]);
+/** Asked before anything is written. */
+export function requireKnownFormat(sqlite: Pick<DatabaseSync, "prepare">): void {
+  if (formatOf(sqlite) > DATA_FORMAT) throw told(NewerDataError, "This workspace was last used with a newer version of Solum. Install that version again to open it.");
+}
+
+/**
  * Forward-migrates legacy `settings` table layouts to the current key/value/timestamp table. Original rows remain
  * in a non-colliding backup table. The schema, not just the presence of two columns, decides if migration is needed.
  */
@@ -699,7 +720,8 @@ export class OneDb {
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
-  readonly rights: DatabaseRights = "private";
+  /** Whether other accounts can read the files. On Windows it is unknown at first, and `lookAtRights` asks. */
+  rights: DatabaseRights = "private";
   /** True only for the opener that exclusively created this database. */
   readonly createdDatabase:boolean;
   private readonly persistent: boolean;
@@ -728,12 +750,13 @@ export class OneDb {
     }else this.createdDatabase=true;
     if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
+    // The timeout comes before the first read, because also that needs a lock that another program may hold while it opens or closes this.
+    try { this.sqlite.exec("PRAGMA busy_timeout = 5000"); requireKnownFormat(this.sqlite); } catch (error) { this.sqlite.close(); throw error; }
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.function("has_word", { deterministic: true }, (words, text) => (wordAt([...(words as string)], (text as string).normalize("NFC")) < 0 ? 0 : 1));
     this.sqlite.exec(
-      // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
-      "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+      "PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     // A database that could not be brought up to date is let go, so that it can be looked at, moved or replaced.
     try {
@@ -756,6 +779,11 @@ export class OneDb {
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     nameTheConnection(this);
+    if (formatOf(this.sqlite) < DATA_FORMAT) {
+      this.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT}`);
+      // Into the file itself, because the app reads it there while no solumd runs (`app_update.rs`).
+      this.sqlite.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
+    }
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
     if (this.hasPendingScrub) {
       try {

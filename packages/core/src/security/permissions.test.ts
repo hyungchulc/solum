@@ -21,7 +21,7 @@ beforeEach(() => {
   db = new OneDb({ workspaceDir: join(dir, "workspace") });
   store = new PermissionStore(db, clock);
 });
-afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("permissions center", () => {
   it("asks on first use with the exact capability and target, and writes nothing yet", () => {

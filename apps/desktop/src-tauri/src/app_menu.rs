@@ -87,7 +87,14 @@ const SHORTCUTS: Tell = Tell {
     key: None,
     front: true,
 };
-const TELLS: [&Tell; 4] = [&NOTE, &SETTINGS, &HELP, &SHORTCUTS];
+/// The same as in the menu of the tray.
+const UPDATES: Tell = Tell {
+    id: "menu-updates",
+    event: "solum:check-updates",
+    key: None,
+    front: true,
+};
+const TELLS: [&Tell; 5] = [&NOTE, &SETTINGS, &HELP, &SHORTCUTS, &UPDATES];
 
 #[derive(Debug)]
 enum Entry {
@@ -122,6 +129,21 @@ const MENU: [Group; 6] = [
                     "À propos de Solum",
                     "Über Solum",
                     "Om Solum",
+                ],
+            ),
+            Entry::Tell(
+                &UPDATES,
+                [
+                    "Check for updates",
+                    "업데이트 확인",
+                    "アップデートを確認",
+                    "检查更新",
+                    "檢查更新",
+                    "Buscar actualizaciones",
+                    "Buscar atualizações",
+                    "Rechercher des mises à jour",
+                    "Nach Updates suchen",
+                    "Sök efter uppdateringar",
                 ],
             ),
             Entry::Line,
@@ -678,6 +700,7 @@ mod tests {
                 vec![
                     "Solum",
                     "About Solum",
+                    "Check for updates",
                     "-",
                     "Settings…",
                     "-",
@@ -711,6 +734,7 @@ mod tests {
                 vec![
                     "Solum",
                     "Solum에 관하여",
+                    "업데이트 확인",
                     "-",
                     "설정…",
                     "-",
@@ -829,7 +853,7 @@ mod tests {
             assert_eq!(used.count(), 1, "{tell:?}");
         }
         assert_eq!(SETTINGS.key, Some("CmdOrCtrl+,"));
-        assert!(!NOTE.front && SETTINGS.front && HELP.front && SHORTCUTS.front);
+        assert!(!NOTE.front && SETTINGS.front && HELP.front && SHORTCUTS.front && UPDATES.front);
     }
 
     #[test]
@@ -837,6 +861,7 @@ mod tests {
         let page = [
             include_str!("../../src/App.tsx"),
             include_str!("../../src/nativeMenu.ts"),
+            include_str!("../../src/components/SettingsModal.tsx"),
         ]
         .join("\n");
         for tell in TELLS {

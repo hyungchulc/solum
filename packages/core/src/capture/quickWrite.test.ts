@@ -28,7 +28,7 @@ beforeEach(() => {
   answers("Thursday works for me.");
   updateSettings(db, { general: { quickWrite: true }, models: { defaultProvider: "claude" } });
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("what Quick write asks for", () => {
   it("is what the user says, and without that what is in front of them", () => {

@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.stubEnv("PATH", dir);
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const request = { system: "Be brief.", prompt: "What is Heron?" };
 /** Everything that a window could have seen, in its order. */

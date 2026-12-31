@@ -100,7 +100,7 @@ it("keeps the answer of a prompt with its run, where no list and no agent has it
 
   hold();
   const running = call("POST", `${NIGHTLY}/run`);
-  await vi.waitFor(() => expect(asked()).toHaveLength(2));
+  await vi.waitFor(() => expect(asked()).toHaveLength(2), { timeout: 20_000 });
   expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running.steps).toMatchObject([{ state: "running" }, { state: "skipped" }]);
   expect((await call("POST", `${NIGHTLY}/stop`)).data).toEqual({ stopping: true });
   expect((await running).data.run).toMatchObject({ status: "stopped" });

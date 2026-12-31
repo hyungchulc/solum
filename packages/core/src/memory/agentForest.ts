@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { access, readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type {
@@ -9,6 +8,7 @@ import { isBy, NOBODY } from "./authors.js";
 import { datesOf, isNewer } from "./lineDates.js";
 import { isDay, Newest } from "./newest.js";
 import { plain } from "./ranking.js";
+import { askInstalled } from "../startProgram.js";
 import { told } from "../texts.js";
 
 /** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
@@ -62,7 +62,7 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
 
 export function runForest(args: string[], signal?: AbortSignal, timeout = 60_000): Promise<unknown> {
   return new Promise((done, fail) => {
-    execFile("forest", args, { timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
+    askInstalled("forest", args, { texts: true, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
         fail(Object.assign(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."), { code: "missing" }));
         return;

@@ -17,7 +17,8 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  // After many records the thread that copies the log can still have it open for a moment.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const add = (id: string, body: string, more: Partial<CreateRecordInput> = {}) =>
