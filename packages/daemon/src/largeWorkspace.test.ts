@@ -27,6 +27,8 @@ const cameIn = (db: OneDb, many: number) => db.transaction(() => {
 async function start() {
   ctx = await createSolumContext({ workspaceDir: dir, port: 0 });
   server = createSolumServer(ctx);
+  // A slow computer indexes for as long as an idle connection is kept, and then the next request would go into one that is just being closed.
+  server.keepAliveTimeout = 60_000;
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
