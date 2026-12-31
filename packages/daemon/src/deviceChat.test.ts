@@ -9,7 +9,7 @@ import { turnFor } from "./deviceChat.js";
 import { DeviceServer } from "./deviceServer.js";
 import { homeConversation, HomeConversationStore } from "./homeConversation.js";
 import { HomeDesk, until, type Part } from "./homeTurns.testProgram.js";
-import { KeepAwake } from "./keepAwake.js";
+import { DevicesAwake } from "./devicesAwake.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -438,7 +438,7 @@ it("says from which device a turn came also when Solum ended right after it was 
 
 it("keeps this computer awake only on a Mac, only while devices are let in and the user wants it", async () => {
   const started: EventEmitter[] = [], killed: EventEmitter[] = [];
-  const awake = new KeepAwake("darwin", () => { const child = Object.assign(new EventEmitter(), { kill: () => killed.push(child) }); started.push(child); return child as never; });
+  const awake = new DevicesAwake("darwin", () => { const child = Object.assign(new EventEmitter(), { kill: () => killed.push(child) }); started.push(child); return child as never; });
   const devices = desk.ctx!.devices, server = new DeviceServer(devices, () => 0, awake), other = await freePort();
   // The one of this test has the port, and there it cannot be done.
   expect(desk.ctx!.deviceServer.status().keepsAwake).toBeUndefined();

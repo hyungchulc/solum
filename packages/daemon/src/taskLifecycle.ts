@@ -439,6 +439,8 @@ export class TaskLifecycle {
       catch{return false;}
     });
   }
+  /** Whether a Task works, which is a worker of it or the answer from what they brought. */
+  works():boolean { return this.hasRunningWorkers()||this.answers.anyAsking(); }
   /** Bounded read-only durable projection. LiveBoard's ephemeral chat entries and these stable Task ids are disjoint.
    * An unowned persisted running start (restart/crash) is uncertain, never a phantom live worker. */
   activity(projects:readonly LiveProject[],now=Date.now()):{live:LiveWork[];recent:LiveWork[]} {

@@ -1,9 +1,9 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,DeviceQuestions,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
+import { AnswerFeedbackStore,DeviceQuestions,LOCAL_MODEL,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
-import { choicesOf,NextMessages,NEXT_HELD,shownNext,type NewNext,type NextRow } from "./homeNext.js";
+import { choicesOf,NextMessages,NEXT_HELD,policyNow,shownNext,type NewNext,type NextRow,type Waits } from "./homeNext.js";
 
 type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
@@ -43,7 +43,11 @@ export class HomeConversationStore {
    if(activeBusy(row)&&(row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
     const turns=this.turnCount(row.conversation_id as string|null);
     if(turns>Number(row.active_turn_count??0)) this.answered(row);
-    else this.interrupt(row,{partial:String(row.active_partial??""),end:row.active_phase==="cancelling"?"stopped":"interrupted"});
+    else{
+     this.interrupt(row,{partial:String(row.active_partial??""),end:row.active_phase==="cancelling"?"stopped":"interrupted"});
+     // What waits for a connection was written after it, unless it needed none.
+     if(row.active_private!==1&&row.active_model!==LOCAL_MODEL)this.next.holdOffline(NEXT_HELD.closed);
+    }
    }
   });
  }
@@ -129,7 +133,7 @@ export class HomeConversationStore {
  claimNext(next:NextRow):{conversationId:string;message:string;files:string[]}|undefined{
   return this.db.transaction(()=>{
    const row=this.row(),now=this.next.get(next.id);
-   if(activeBusy(row)||isIncognito(this.db)||now?.state!=="waiting"||now.revision!==next.revision)return;
+   if(activeBusy(row)||isIncognito(this.db)||!now||now.state==="held"||now.state!==next.state||now.revision!==next.revision)return;
    const along=this.next.along(now),files=[...new Set([now,...along].flatMap(item=>item.files.map(({id})=>id)))];
    for(const {id} of [now,...along])this.next.take(id);
    const conversationId=this.begin(row,{...now,files,privateMode:now.help.privateMode},along.map(({id,message})=>({id,message})),Number(row.revision));
@@ -151,14 +155,16 @@ export class HomeConversationStore {
  }
  /** What the running turn answers now. */
  running(id:string):{message:string;files:string[]}|undefined{const row=this.row();return row.active_id===id?{message:saidIn(row),files:list(row.active_files)}:undefined;}
- /** A message that went out by itself and got no answer waits again, with the reason, because nobody was there to be told. */
- giveBack(id:string,next:NextRow,reason:string|SolumText):boolean{
+ /** A message that went out by itself and got no answer waits again, with the reason, because nobody was there to be told. One that
+  * nobody got can wait for a connection instead, with what it may do then, and what was sent after it stays behind it. */
+ giveBack(id:string,{number,...next}:SentMessage,to:{reason:string|SolumText}|{waits:Waits},after=0):boolean{
   return this.db.transaction(()=>{
    const row=this.row();
    if(isIncognito(this.db)||row.active_id!==id||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))return false;
    const ids=list(row.active_files),names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]);
    if(row.active_partial)this.db.markScrubNeeded();
-   this.next.insert({...next,help:{...next.help,...(row.active_private_mode===1&&{privateMode:true as const})},message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"held",reason,revision:next.revision+1});
+   this.next.insert({...next,...to,help:{...next.help,...(row.active_private_mode===1&&{privateMode:true as const})},number:number??this.next.placeAfter(after),message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"waits" in to?"offline":"held",revision:next.revision+1});
+   if("waits" in to)this.next.waitBehind();
    this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
    return true;
   });
@@ -260,6 +266,7 @@ export class HomeConversationStore {
  }
 }
 
+export type SentMessage=Omit<NextRow,"number"|"state">&{number?:number};
 export interface HomeAttempt {
  id:string;controller:AbortController;live:TurnLive;waiting?:ToolCall;tools?:ToolStep[];
  /** What was chosen for it. Only a message with the same choices can join it. */
@@ -268,6 +275,10 @@ export interface HomeAttempt {
  round?:AbortController;
  /** It has waited and went out by itself, so nobody gets its error. */
  next?:NextRow;
+ /** The same of one that was sent and went out at once, and the number of the last one that was there before it. */
+ sent?:SentMessage;after?:number;
+ /** Its request was stopped once and asked again, so nobody can say any more that no service has got it. */
+ again?:boolean;
 }
 /** Active controller belongs to this daemon, independent of HTTP client/window lifetime. */
 export class HomeConversationController {
@@ -278,7 +289,7 @@ export class HomeConversationController {
   // Solum has just started. The message before it may be over or not, and time has passed, so nothing goes out before the user says so.
   if(!this.store.busy)this.store.next.holdAll(NEXT_HELD.closed);
  }
- state(){return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live);}
+ state(){this.settle();return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live);}
  begin(id:string,choices:string,next?:NextRow):HomeAttempt{
   const {db}=this.ctx,controller=new AbortController(),live=new TurnLive(id,controller.signal,partial=>void db.writing(async()=>this.store.keepPartial(id,partial)).catch((error:Error)=>console.error(`An answer that is written could not be kept yet: ${error.message}`)));
   return this.attempt={id,controller,live,choices,next};
@@ -287,9 +298,31 @@ export class HomeConversationController {
  end(attempt:HomeAttempt,success:boolean,error?:unknown):void{
   const stopped=attempt.controller.signal.aborted,broke=error instanceof ModelError&&(error.kind==="timeout"||!!error.uncertain);
   const partial=stopped||broke?attempt.live.partial:"";
-  if(success||stopped||partial||!attempt.next||!this.store.giveBack(attempt.id,attempt.next,whyBack(error)))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
+  if(success||stopped||partial||!attempt.next||!this.store.giveBack(attempt.id,attempt.next,{reason:whyBack(error)}))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
   // What comes after it was most likely written with its answer in mind. When the user stops one, the next one goes on.
-  if(!success&&!stopped)this.store.next.holdAll(NEXT_HELD.before);
+  if(!success&&!stopped)this.holdBehind(attempt.next??attempt.sent);
+  this.over(attempt);
+ }
+ holdBehind(before?:{waits?:Waits}):void{
+  this.store.next.holdAll(NEXT_HELD.before);
+  // One that needs no connection has passed those that wait for it.
+  if(before?.waits!=="here")this.store.next.holdOffline(NEXT_HELD.before);
+ }
+ /** Nobody got it, so it waits for a connection in its place, and the next try comes later. */
+ wait(attempt:HomeAttempt,waits:Waits):boolean{
+  const sent=attempt.next??attempt.sent;
+  if(attempt.controller.signal.aborted||!sent||!this.store.giveBack(attempt.id,sent,{waits},attempt.after))return false;
+  this.ctx.chatQueue.missed();
+  this.over(attempt);
+  return true;
+ }
+ /** Holds what waits for a connection once the choice in the settings, or one about privacy, is not the one that it was sent with. */
+ settle():void{
+  if(isIncognito(this.ctx.db))return;
+  const policy=policyNow(this.ctx.db);
+  this.store.next.settle(({waits,policy:sent})=>waits&&waits!=="here"&&this.ctx.chatQueue.ended(waits.consent)||(sent!==policy?{key:NEXT_HELD.privacy}:undefined));
+ }
+ private over(attempt:HomeAttempt):void{
   attempt.live.end();
   if(this.attempt===attempt)this.attempt=undefined;
   queueMicrotask(()=>this.free?.());
@@ -301,6 +334,8 @@ export class HomeConversationController {
  free?:()=>void;
  /** One that waited is looked at right before it goes out. */
  going=false;
+ /** The next look at whether one that waits for a connection can go. */
+ look?:NodeJS.Timeout;
  /** Whether it goes into the running answer from here on. That is asked again, unless something outside can have been changed by it. */
  join(next:NextRow):boolean{
   const attempt=this.attempt;

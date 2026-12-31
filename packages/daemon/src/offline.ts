@@ -1,6 +1,6 @@
 import {
   Conversations, getSettings, inEnglish, homePolicy, requireHomePolicy, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
-  type AnswerQueued, type Reach, type SolumText,
+  type AnswerQueued, type Reach, type Routing, type SolumText,
 } from "@solum/core";
 import type { ChatParts, ChatQuestion, SolumContext } from "./app.js";
 import { refuse, HttpError } from "./refuse.js";
@@ -19,8 +19,16 @@ export async function writtenFor(ctx: SolumContext, { onDevice, chosen, message 
 /** `consent` is what the user had said about waiting when the message came in. Switched off and on again since, it is not for this one. */
 export interface WrittenFor { reach: Reach; consent: string }
 
+/** How a message of Home may wait for a connection, asked when it is sent. Without an answer it may not. */
+export async function waitsFor(ctx: SolumContext, question: Pick<ChatQuestion, "message" | "chosen" | "onDevice">, tools: string | undefined, consent: string): Promise<WrittenFor | "here" | undefined> {
+  if (question.onDevice || question.chosen === LOCAL_MODEL || (await placeOf(question.chosen)).at === "here") return "here";
+  return tools || hasExcludedWords(ctx.db, [question.message]) ? undefined : writtenFor(ctx, { ...question, files: [], history: [] }, consent);
+}
+
 function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files, localSearchSession, canonicalToken }: ChatQuestion, written: WrittenFor, tried: boolean) {
-  if(localSearchSession||canonicalToken)throw new HttpError(409,"This shared turn cannot wait for a connection. Retry when the model is available.");
+  // Home has a queue of its own, with an order for all that was sent there. Whoever runs the turn puts it back into that one.
+  if(canonicalToken)return chatQueue.consent()===written.consent?{queued:written}:null;
+  if(localSearchSession)throw new HttpError(409,"This shared turn cannot wait for a connection. Retry when the model is available.");
   const added = chatQueue.add({ ...written, message, modelId, chosen, web: !!web, conversationId, files: files.map(({ id, name }) => ({ id, name })) }, { tried });
   if (!added && conversationId !== undefined && !new Conversations(db).get(conversationId)) throw refuse(409, "This chat was deleted while Solum was answering.");
   return added;
@@ -29,8 +37,8 @@ function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web,
 /** Puts a message for a service behind one of its chat that still waits, so that they arrive in their order. */
 export async function queueBehind(ctx: SolumContext, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined) {
   const { conversationId, onDevice, chosen, web, message } = question;
-  const waits = () => conversationId !== undefined && ctx.chatQueue.waitsIn(conversationId);
-  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || !question.canonicalToken && isDashboardRequest(message)) return undefined;
+  const waits = () => conversationId !== undefined && !question.canonicalToken && ctx.chatQueue.waitsIn(conversationId);
+  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || isDashboardRequest(message)) return undefined;
   // Neither what nobody has allowed for the web, nor a model on this computer.
   if ((web && web !== chosen) || (await placeOf(chosen)).at === "here" || !waits()) return undefined;
   if (tools || excluded(ctx, question)) throw refuse(409, "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.");
@@ -80,10 +88,8 @@ export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuest
   for (const modelId of models) {
     try {
       const reply = await answer({ ...question, modelId, onDevice: true, standsIn: true, web: undefined, because }, signal, check);
-      if (!reply.routing) return reply;
-      // On Home the answer can come from the plan, which knows only that it was asked.
-      const why: SolumText[] = [{ key: because }, ...(reply.routing.why ?? []).filter(({ key }) => key !== because && key !== "Chosen by you.")];
-      return { ...reply, routing: { ...reply.routing, why, reason: why.map(inEnglish).join(" "), skipped: [{ model: question.chosen, reason: error.message }] } };
+      const { routing } = saying(because, reply);
+      return !routing ? reply : { ...reply, routing: { ...routing, skipped: [{ model: question.chosen, reason: error.message }] } };
     } catch (failure) {
       if (!(failure instanceof ModelError) || failure.kind !== "failed") throw failure;
       reasons.push({ key: "{name}: {reason}", params: { name: modelId, reason: reasonOf(failure) } });
@@ -91,6 +97,15 @@ export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuest
   }
   throw told(ModelError, "{reason} No model on this computer could answer instead. {reasons}", { reason, reasons });
 }
+
+/** On Home the answer can come from the plan, which knows only that it was asked. */
+function saying<T extends { routing?: Routing }>(because: typeof WAITED | typeof HERE | typeof HERE_ALONE, reply: T): T {
+  if (!reply.routing) return reply;
+  const why: SolumText[] = [{ key: because }, ...(reply.routing.why ?? []).filter(({ key }) => key !== because && key !== "Chosen by you.")];
+  return { ...reply, routing: { ...reply.routing, why, reason: why.map(inEnglish).join(" ") } };
+}
+/** An answer to a message that has waited says so. With Auto, why it was this model stays there too. */
+export const afterWaiting = <T extends { routing?: Routing }>(reply: T): T => saying(WAITED, reply);
 
 /** Sends one that has waited, as an ordinary message of its chat as it is now. */
 export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts, { conversationId, message, modelId, chosen, web, files }: Parameters<AnswerQueued>[0], { signal, check, take }: Parameters<AnswerQueued>[1]) {
