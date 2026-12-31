@@ -17,5 +17,6 @@ try {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 } finally {
-  await rm(dataDir, { recursive: true, force: true });
+  // A plugin has no way to close what it keeps open, and on Windows such a file cannot go before this program has ended.
+  await rm(dataDir, { recursive: true, force: true }).catch(() => console.error(`This temporary folder is still there: ${dataDir}`));
 }

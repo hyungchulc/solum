@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { replaceFileSync } from "../replaceFile.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 import { askProgram, StoreRefused, type StoreRun } from "./passwordGate.js";
@@ -37,6 +38,8 @@ const TIMEOUT_MS = 30_000;
  */
 const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
+  // Otherwise it can report on stderr how the loading of its own modules goes, and anything there counts as a failure.
+  "$ProgressPreference = 'SilentlyContinue'",
   "$utf8 = New-Object System.Text.UTF8Encoding($false)",
   "$outStream = [Console]::OpenStandardOutput()",
   "$writer = New-Object System.IO.StreamWriter($outStream, $utf8)",
@@ -45,7 +48,6 @@ const SCRIPT = [
   "  $source = @'",
   "using System;",
   "using System.Runtime.InteropServices;",
-  "using System.Runtime.InteropServices.ComTypes;",
   "public static class SolumCred {",
   "  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
   "  public struct CREDENTIAL {",
@@ -53,7 +55,7 @@ const SCRIPT = [
   "    public uint Type;",
   "    public string TargetName;",
   "    public string Comment;",
-  "    public FILETIME LastWritten;",
+  "    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;",
   "    public uint CredentialBlobSize;",
   "    public IntPtr CredentialBlob;",
   "    public uint Persist;",
@@ -161,8 +163,15 @@ export function findPowerShell(env: NodeJS.ProcessEnv = process.env): string | u
   return undefined;
 }
 
+/**
+ * What PowerShell is started with. It gets only its own modules, because it searches all that it is given when it starts: without this
+ * variable that took a minute on one computer, and some programs start solum-mcp without it.
+ */
+export const powerShellEnvironment = (tool: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath")), PSModulePath: join(dirname(tool), "Modules") });
+
 /** Both streams count on every exit; a message on stderr beside exit 0 still means the outcome is unknown. */
-const powerShell = (tool: string): PowerShellRun => (args, input) => askProgram(tool, args, input, "Windows Credential Manager could not be reached.", TIMEOUT_MS);
+const powerShell = (tool: string): PowerShellRun => (args, input) => askProgram(tool, args, input, "Windows Credential Manager could not be reached.", TIMEOUT_MS, powerShellEnvironment(tool));
 
 interface CredentialAnswer {
   ok: boolean;
@@ -191,6 +200,8 @@ function parseAnswer(stdout: string): CredentialAnswer {
   return answer as CredentialAnswer;
 }
 
+/** Once it has answered it is there. Each look compiles the helper anew, and every kind of password looks for itself. */
+let reached = false;
 /**
  * Whether this Windows computer can reach the Credential Manager through Windows PowerShell: `SystemRoot` holds
  * Windows PowerShell 5.1 and a `ping` request through it compiles the P/Invoke helper and returns its answer. The
@@ -200,11 +211,14 @@ function parseAnswer(stdout: string): CredentialAnswer {
 export async function credentialManagerAvailable(env: NodeJS.ProcessEnv = process.env, run?: PowerShellRun): Promise<boolean> {
   const tool = findPowerShell(env);
   if (!tool) return false;
+  if (reached && !run) return true;
   try {
     const result = await (run ?? powerShell(tool))(PS_ARGS, JSON.stringify({ op: "ping" }));
     if (result.status !== 0 || result.stderr.trim() !== "") return false;
     const answer = parseAnswer(result.stdout);
-    return answer.ok === true && answer.op === "ping";
+    const there = answer.ok === true && answer.op === "ping";
+    if (there && !run) reached = true;
+    return there;
   } catch {
     return false;
   }
@@ -495,7 +509,7 @@ export class WindowsCredentialVault implements SecretVault {
     try {
       writeFileSync(temporary, JSON.stringify(item) + "\n", { mode: 0o600, flag: "w" });
       try { chmodSync(temporary, 0o600); } catch { /* Checked by the mode above where the drive has modes. */ }
-      renameSync(temporary, this.entryFile(account));
+      replaceFileSync(temporary, this.entryFile(account));
     } finally {
       rmSync(temporary, { force: true });
     }

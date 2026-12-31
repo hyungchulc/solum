@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import { AnswerFeedbackStore } from "./answerFeedback.js";
 import { likeHome } from "./likeHome.testProgram.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, bin: string, db: OneDb, hub: MemoryHub, cases: AnswerEvalCases, ratings: AnswerFeedbackStore;
 const PAGE = "03-mtm/heron.md";
@@ -23,7 +24,7 @@ beforeEach(async () => {
   await hub.importEntries([{ path: PAGE, layer: "mtm", title: "Heron", content: "# Heron\nThe heron flies over the harbour on Friday at 7:40.", updatedAt: "2030-01-02T00:00:00Z" }], "test");
   ratings = new AnswerFeedbackStore(db); cases = new AnswerEvalCases(db);
 });
-afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 function rated(message = "When does the heron fly?", extra: Partial<NewTurn> = {}) {
   const conversation = new Conversations(db).add(undefined, { message, reply: "The heron flies on Monday.", modelUsed: "claude", onDevice: false, context: [], files: [], pages: [PAGE], rules: [4], ...extra })!;
@@ -37,7 +38,7 @@ function claude(text: string, then = "") {
     if (["auth", "login"].includes(process.argv[2])) process.exit(0);
     fs.appendFileSync(dir + "/asked", JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); ${then}
     console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(text)}, usage: { input_tokens: 3, output_tokens: 4 } }));`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
 }
 const asked = () => existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string) : [];
 

@@ -1,11 +1,13 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it as each } from "vitest";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
 import { StoreRefused } from "./passwordGate.js";
 
+/** Only a Mac has this keychain, and the folder beside it is checked by file modes, which Windows does not have. */
+const it = each.skipIf(process.platform === "win32");
 const SERVICE = "com.solum.credentials";
 const PATH = "/synthetic/keychain-db";
 

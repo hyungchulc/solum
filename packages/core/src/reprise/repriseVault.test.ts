@@ -55,7 +55,8 @@ it("reads an encrypted library of many pages and leaves nothing behind, in Repri
   let copy = "";
   await read({}, async (path) => {
     copy = path;
-    expect([statSync(path).mode & 0o777, statSync(dirname(path)).mode & 0o777]).toEqual([0o600, 0o700]);
+    // Windows has no file modes.
+    if (process.platform !== "win32") expect([statSync(path).mode & 0o777, statSync(dirname(path)).mode & 0o777]).toEqual([0o600, 0o700]);
     const db = new DatabaseSync(path, { readOnly: true });
     expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
     db.close();

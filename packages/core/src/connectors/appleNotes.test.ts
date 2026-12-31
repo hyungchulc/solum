@@ -49,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await notes.stop(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
+/** What Node gives to every program on Windows, whatever it is told. */
+const ALWAYS = process.platform === "win32" ? ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"] : [];
 describe("the script", () => {
   it("is valid JavaScript, always the same, and has no word that changes something", () => {
     expect(() => new Script(APPLE_NOTES_SCRIPT)).not.toThrow();
@@ -61,7 +63,7 @@ describe("the script", () => {
     try { await connect(); } finally { delete process.env.SOLUM_TEST_SECRET; }
     const query = "\"); $.exit(1); //' 우유\n";
     expect(await notes.search(query, never)).toMatchObject({ notes: [], all: 2 });
-    for (const run of asked().filter((line) => line.startsWith("run "))) expect(run.split(" ")[2]!.split(",").filter((name) => !["HOME", "USER", "LOGNAME", "PATH", "TMPDIR"].includes(name))).toEqual([]);
+    for (const run of asked().filter((line) => line.startsWith("run "))) expect(run.split(" ")[2]!.split(",").filter((name) => !["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", ...ALWAYS].includes(name))).toEqual([]);
   });
 });
 

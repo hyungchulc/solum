@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { TurnLive } from "./homeLive.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, servers: http.Server[], token: string, managed: number, open: number;
 
@@ -21,7 +22,7 @@ if (args[0] === "--help") { console.log('Options:\\n  --permission-mode <mode>  
 const input = fs.readFileSync(0, "utf8"), system = fs.readFileSync("instructions.txt", "utf8"), plans = input.startsWith("{");
 fs.appendFileSync(${JSON.stringify(join(dir, "runs.jsonl"))}, JSON.stringify({ mode: args[args.indexOf("--permission-mode") + 1], locked: args.includes("--tools"), plans, system }) + "\\n");
 console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? JSON.parse(input).capabilities.location ? '{"tool":"current_location"}' : '{"answer":"Written by the plan."}' : "Did it." }));`);
-  chmodSync(file, 0o755);
+  runnable(file);
 }
 const runs = () => existsSync(join(dir, "runs.jsonl")) ? readFileSync(join(dir, "runs.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { mode: string; locked: boolean; plans: boolean; system: string }) : [];
 const modes = () => runs().map(({ mode, locked, plans }) => `${plans ? "plan" : "answer"}: ${mode}${locked ? ", no tools" : ""}`);
@@ -42,7 +43,7 @@ afterEach(async () => {
   for (const server of servers) { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
   ctx.db.close();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, path: string, body?: unknown, port = managed) {

@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 beforeEach(async () => {
@@ -17,7 +18,7 @@ afterEach(async () => {
   await ctx.forest.bring().catch(() => {});
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
@@ -45,7 +46,7 @@ function installForest() {
     if (args[0] === "index") while (fs.existsSync(${JSON.stringify(join(dir, "hold"))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     if (args[0] === "doctor") say({ result: "passed", checks: [] }, 1);
     say({ ok: true, results: [] });`);
-  chmodSync(join(dir, "forest"), 0o755);
+  runnable(join(dir, "forest"));
 }
 const lines = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
 const answers = () => ({ root: join(dir, "made up"), name: "Solum", main: true, conversations: "all", earlier: false, keeper: "nobody" });

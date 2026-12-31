@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, normalize, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { encryptBackups, stopEncryptingBackups } from "../backup/encryption.js";
@@ -9,6 +9,7 @@ import { OneDb } from "../db/oneDb.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { updateSettings } from "../settings/settings.js";
 import { APP_NAMES, appFolders, findPlaces, planRemoval, trashCommand, type Computer, type PlaceKind } from "./places.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let base: string, home: string, workspace: string, db: OneDb, computer: Computer;
 beforeEach(() => {
@@ -21,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   try { db.close(); } catch { /* Closed by the test. */ }
-  rmSync(base, { recursive: true, force: true });
+  rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const put = (path: string, content = "x") => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, content); };
@@ -107,7 +108,7 @@ describe("the places of Solum", () => {
 
   it("know a workspace behind a link, and another one in the usual place", async () => {
     db.close();
-    symlinkSync(join(base, "disk"), join(base, "link"));
+    symlinkSync(join(base, "disk"), join(base, "link"), "dir");
     mkdirSync(join(base, "disk"));
     db = new OneDb({ workspaceDir: join(base, "link") });
     const { places } = await look();
@@ -237,7 +238,7 @@ describe("the places of Solum", () => {
   it("have what the system keeps for the app, but nothing of others", async () => {
     put(join(home, "Library/WebKit/dev.solum.app/LocalStorage/x"), "12345"); put(join(home, "Library/Preferences/dev.solum.app.plist")); put(join(home, "Library/Caches/solum-desktop/x"));
     put(join(home, "Library/WebKit/dev.solum.application/x")); put(join(home, "Library/Caches/com.example/x"));
-    expect((await of("app_data")).map(({ path, bytes }) => [path, bytes])).toEqual([
+    expect((await of("app_data")).map(({ path, bytes }) => [normalize(path), bytes])).toEqual([
       [join(home, "Library/WebKit/dev.solum.app"), 5], [join(home, "Library/Preferences/dev.solum.app.plist"), 1], [join(home, "Library/Caches/solum-desktop"), 1],
     ]);
   });
@@ -269,7 +270,7 @@ describe("what the user has connected", () => {
     for (const dir of [inside, cache(), `${inside}/`, `${cache()}/x/../wiki`, join(base, "link"), join(base, "lib/Caches/dev.solum.app/wiki"), join(home, "library/CACHES/Dev.Solum.App/wiki"), join(cache(), "not there now"), join(home, "Library")]) {
       memory(dir);
       const list = await look(), found = list.places.find(({ kind }) => kind === "app_data")!;
-      expect([dir, found.items, found.stays]).toEqual([dir, [], [dir.replace(/\/$/, "").replace("x/../", "")]]);
+      expect([dir, found.items, found.stays]).toEqual([dir, [], [resolve(dir)]]);
       expect(() => planRemoval(list, list.digest, [found.id])).toThrow("not Solum's");
     }
     // One with nearly the same name is another.
@@ -367,7 +368,10 @@ describe("the plan", () => {
     put(join(home, "Library/Caches/dev.solum.app/x")); put(join(workspace, "my.txt"));
     const list = await look(), [mine, cache] = list.places;
     const [one, two] = planRemoval(list, list.digest, [cache!.id, mine!.id]);
-    expect(one).toEqual({ kind: "app_data", folders: [{ from: join(home, "Library/Caches"), names: ["dev.solum.app"] }], commands: [`mv -n '${cache!.path}' ~/.Trash/'dev.solum.app (Caches)'`] });
+    expect(one).toEqual({ kind: "app_data", folders: [{ from: expect.any(String), names: ["dev.solum.app"] }],
+      // A path of Windows is none for a Mac, so it gets no command there.
+      ...(process.platform !== "win32" && { commands: [`mv -n '${cache!.path}' ~/.Trash/'dev.solum.app (Caches)'`] }) });
+    expect(normalize(one!.folders[0]!.from)).toBe(join(home, "Library/Caches"));
     // The workspace has the work of the user, so there is no command for it.
     expect(two).toEqual({ kind: "workspace", folders: [{ from: workspace, names: ["solum.db", "solum.db-shm", "solum.db-wal"] }], stays: ["my.txt"] });
     expect(planRemoval(list, list.digest, [])).toEqual([]);
@@ -385,7 +389,7 @@ describe("the plan", () => {
     const bin = join(base, "bin"), trash = join(base, "fake/.Trash");
     mkdirSync(bin); mkdirSync(trash, { recursive: true });
     // Stands in for the program of the system, and says exactly what it was given.
-    writeFileSync(join(bin, "gio"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`, { mode: 0o755 });
+    runnable(join(bin, "gio"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`);
     const names = ["-rf", "--", "two  words", "$(touch pwned)", "`touch pwned`", "$HOME", "~", "*", "a;touch pwned", "a&&touch pwned|x", "''", "'; touch pwned; '", '"', "#", "한글 é 日本", "%PATH%", "{a,b}", "🌲"];
     for (const [index, name] of names.entries()) {
       const path = join(base, `in${index}`, name), env = { ...process.env, HOME: join(base, "fake"), PATH: `${bin}:${process.env.PATH}` };
@@ -406,7 +410,7 @@ describe("the plan", () => {
   });
 
   it("gives commands that a shell reads as exactly one path, and changes nothing itself", async () => {
-    const odd = join(base, `it's $(touch pwned) "x" \`y\` ; rm`), trash = join(base, "fake/.Trash");
+    const odd = join(base, `it's $(touch pwned) ${process.platform === "win32" ? "x" : '"x"'} \`y\` ; rm`), trash = join(base, "fake/.Trash");
     put(join(odd, "x")); mkdirSync(trash, { recursive: true });
     const before = files(base), command = trashCommand({ path: odd, folder: true }, "darwin")!;
     expect(files(base)).toEqual(before);
@@ -438,7 +442,7 @@ describe("what this list goes by", () => {
    * then add the new place to `findPlaces`, and change what the app says.
    */
   it("holds for everything that writes a file", () => {
-    const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
+    const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"|from "\.\.\/replaceFile\.js"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
       // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
@@ -450,15 +454,15 @@ describe("what this list goes by", () => {
       "packages/core/src/agentHistory/sources.ts",
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
       "packages/core/src/appPlugins/enforcement.ts",
-      "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
+      // Copies the folder of an app plugin into a temporary folder.
+      "packages/core/src/appPlugins/process.ts",
       "packages/core/src/backup/backup.ts",
       // Which files of a prepared restore were checked, beside its copy in `restore/`, and gone with it (#726).
       "packages/core/src/backup/checked.ts",
       "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts",
-      // Opens the list of a folder in a chat O_RDONLY to know its files; writes nothing.
-      "packages/core/src/db/chatFiles.ts", "packages/core/src/db/oneDb.ts",
+      "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
       "packages/core/src/db/recovery.ts",
       // Opens a bounded, regular recovery journal O_RDONLY to derive the current consent fingerprint; no writes.
@@ -469,8 +473,7 @@ describe("what this list goes by", () => {
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
       "packages/core/src/extensions/skillFolders.ts",
-      // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
-      "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
       "packages/core/src/memory/forestCopy.ts",
@@ -478,11 +481,16 @@ describe("what this list goes by", () => {
       "packages/core/src/memory/forestIntake.ts",
       "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
-      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
+      "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).
       "packages/core/src/onboarding/install.ts",
+      // Opens a file that is there already and no link, for the ones that read an app plugin, the list of a folder in a chat, a sealed recording (#13) or the
+      // models of Codex. Only staging.ts writes into what it gives, and only into its own note in the workspace (#830).
+      "packages/core/src/openPlain.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
+      // Puts what one of the others in this list has written in the place of the old one (#830).
+      "packages/core/src/replaceFile.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
@@ -501,6 +509,8 @@ describe("what this list goes by", () => {
       "packages/daemon/src/programFolders.ts",
       // Makes the folder `.solum-speech-…` for that copy and its note in `locks`, and removes at a start what a note proves to be left of one.
       "packages/daemon/src/speechCopies.ts",
+      // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
+      "packages/daemon/src/spokenNotes.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -535,6 +545,8 @@ describe("what this list goes by", () => {
       "packages/core/src/processTree.ts",
       // Runs macOS's caffeinate with fixed arguments while a Task works, tied to the number of solumd, and asks its pmset for the power. Neither writes a file (#748).
       "packages/core/src/scheduler/keepAwake.ts",
+      // Asks Windows' own reg.exe for the time zone, and writes nothing (#830).
+      "packages/core/src/scheduler/windowsZone.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
@@ -543,6 +555,8 @@ describe("what this list goes by", () => {
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
       "packages/daemon/src/nativeSpeechOwner.ts",
+      // afconvert of macOS, which writes the sound of a spoken note for that helper into the folder incoming of the workspace, from where it goes at once (#771).
+      "packages/daemon/src/spokenNotes.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts and its texts in other languages only have a text key called provider.codex.

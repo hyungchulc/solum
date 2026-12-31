@@ -46,6 +46,7 @@ describe("schema", () => {
 });
 
 describe("rights", () => {
+  // Windows has no file modes. Who may read a file there is #239.
   it.skipIf(process.platform === "win32")("keeps a new and an older database from other accounts", () => {
     const rights = () => readdirSync(dir).filter((name) => name.startsWith("solum.db")).map((name) => [name, statSync(join(dir, name)).mode & 0o777]);
     const all = [["solum.db", 0o600], ["solum.db-shm", 0o600], ["solum.db-wal", 0o600]];
