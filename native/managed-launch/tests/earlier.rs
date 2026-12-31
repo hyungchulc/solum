@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -20,6 +21,9 @@ fn synthetic_service() {
         // As solumd, which has a handler of its own. Linux ends a stopped process that has none at once.
         // SAFETY: the handler does nothing, and this process has nothing else.
         unsafe { libc::signal(libc::SIGTERM, heard as *const () as libc::sighandler_t) };
+        if let Some(path) = std::env::var_os("SOLUM_TEST_READY") {
+            fs::write(path, b"fixture").unwrap();
+        }
         thread::sleep(Duration::from_secs(30));
     }
 }
@@ -83,22 +87,35 @@ fn iso(time: SystemTime) -> String {
     )
 }
 
+/// One stand-in at a time. A Mac of GitHub froze as a whole, within a few rounds, whenever the test that stops its stand-in
+/// ran beside the one that starts another process of the same program. Without either of the two it went on for a thousand.
+static ONE: Mutex<()> = Mutex::new(());
+
 /// A service whose own parent has ended, as solumd after a crash of the app.
-struct Orphan(i32);
+struct Orphan(i32, #[allow(dead_code)] MutexGuard<'static, ()>);
 impl Orphan {
     fn new() -> Self {
+        // A test that failed has ended its stand-in too.
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let scratch = Scratch::new();
+        let ready = scratch.0.join("ready");
         let output = Command::new("/bin/sh")
             .args(["-c", "\"$0\" \"$@\" >/dev/null 2>&1 & echo $!"])
             .arg(std::env::current_exe().unwrap())
             .args([SCRIPT, "--ignored", "--exact", "--test-threads=1"])
             .env("SOLUM_TEST_SERVICE", "1")
+            .env("SOLUM_TEST_READY", &ready)
             .stdin(Stdio::null())
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
-        let orphan = Self(text.trim().parse().unwrap());
-        // The shell is a moment before its program.
-        thread::sleep(Duration::from_millis(300));
+        let orphan = Self(text.trim().parse().unwrap(), one);
+        // The shell is a moment before its program, and macOS looks at a program that was just built before it lets it run.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !ready.exists() {
+            assert!(Instant::now() < deadline, "the stand-in did not start");
+            thread::sleep(Duration::from_millis(5));
+        }
         orphan
     }
     fn signal(&self, signal: i32) {
