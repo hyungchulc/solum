@@ -150,7 +150,7 @@ export interface ConversationTurn {
 }
 export type Unfinished = "stopped" | "interrupted";
 /** How much of a chat is asked for, see `Conversations.end`. */
-export interface ChatPart { last: number; from?: number; more?: number }
+export interface ChatPart { last: number; from?: number; more?: number; /** Only turns before this one. */ before?: number; /** Without those that stay on this computer. */ shared?: true }
 
 export interface EarlierMessage {
   from: "user" | "assistant";
@@ -243,12 +243,12 @@ export class Conversations {
    * The end of a chat, because the one on Home goes on for years: the `last` turns, or everything since the turn `from` with `more`
    * before it. `earlier` says how many come before these, and whether one of them stays on this computer.
    */
-  end(id: string, { last, from, more = 0 }: ChatPart): { turns: ConversationTurn[]; earlier: { count: number; here: boolean } } {
-    const { sqlite } = this.db, known = from !== undefined && sqlite.prepare("SELECT 1 FROM conversation_turns WHERE conversation_id = ? AND id = ?").get(id, from) ? from : undefined;
-    const first = sqlite.prepare("SELECT min(id) AS id FROM (SELECT id FROM conversation_turns WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?)")
-      .get(id, known ?? Number.MAX_SAFE_INTEGER, known === undefined ? last : more)!.id as number | null ?? known ?? Number.MAX_SAFE_INTEGER;
-    const { count, here } = sqlite.prepare("SELECT count(*) AS count, coalesce(max(on_device), 0) AS here FROM conversation_turns WHERE conversation_id = ? AND id < ?").get(id, first) as { count: number; here: number };
-    return { turns: sqlite.prepare("SELECT * FROM conversation_turns WHERE conversation_id = ? AND id >= ? ORDER BY id").all(id, first).map(toTurn), earlier: { count, here: here === 1 } };
+  end(id: string, { last, from, more = 0, before = Number.MAX_SAFE_INTEGER, shared }: ChatPart): { turns: ConversationTurn[]; earlier: { count: number; here: boolean } } {
+    const { sqlite } = this.db, OF = `FROM conversation_turns WHERE conversation_id = ?${shared ? " AND on_device = 0" : ""}`;
+    const known = from !== undefined && sqlite.prepare(`SELECT 1 ${OF} AND id = ?`).get(id, from) ? from : undefined;
+    const first = sqlite.prepare(`SELECT min(id) AS id FROM (SELECT id ${OF} AND id < ? ORDER BY id DESC LIMIT ?)`).get(id, known ?? before, known === undefined ? last : more)!.id as number | null ?? known ?? before;
+    const { count, here } = sqlite.prepare(`SELECT count(*) AS count, coalesce(max(on_device), 0) AS here ${OF} AND id < ?`).get(id, first) as { count: number; here: number };
+    return { turns: sqlite.prepare(`SELECT * ${OF} AND id >= ? AND id < ? ORDER BY id`).all(id, first, before).map(toTurn), earlier: { count, here: here === 1 } };
   }
 
   /** The number of the answer that came last. */

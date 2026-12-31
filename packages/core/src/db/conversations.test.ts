@@ -37,6 +37,8 @@ describe("Conversations", () => {
     expect(said({ last: 3, from, more: 5 })).toEqual(["Q3 Q4 Q5 Q6 Q7 Q8 Q9 Q10 Q11", 2, true]);
     expect(said({ last: 3, from, more: 50 })).toEqual([Array.from({ length: 11 }, (_, i) => `Q${i + 1}`).join(" "), 0, false]);
     expect(said({ last: 0 })).toEqual(["", 11, true]);
+    expect(said({ last: 2, before: from })).toEqual(["Q6 Q7", 5, true]);
+    expect(said({ last: 9, before: from, shared: true })).toEqual(["Q1 Q3 Q4 Q5 Q6 Q7", 0, false]);
     // The turn is of another chat or gone, so it is the end again and never all.
     expect(said({ last: 2, from: 9_999, more: 5 })).toEqual(["Q10 Q11", 9, true]);
     expect(chats.end(chats.add(undefined, turn("Other"))!.id, { last: 3 })).toMatchObject({ turns: [{ message: "Other" }], earlier: { count: 0, here: false } });
