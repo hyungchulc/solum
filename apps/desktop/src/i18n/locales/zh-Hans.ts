@@ -6775,5 +6775,4 @@ export const zhHans: LoadedTexts = {
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”上次读取于 {time}。之后那里的变动在这里缺失。",
   "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum 仍在处理新记录（还剩 {count} 条），因此这里可能缺少一些。请稍后再搜索。",
   "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum 仍在读取标题。在此之前，{count} 个页面以文件名显示。",
-  "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum 没有及时回应。操作可能仍已完成，请先查看，再重试。",
 }

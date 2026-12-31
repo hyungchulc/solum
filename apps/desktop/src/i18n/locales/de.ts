@@ -6775,5 +6775,4 @@ export const de: LoadedTexts = {
   "“{name}” was last read {time}. What has changed there since is missing here.": "„{name}“ wurde zuletzt gelesen: {time}. Was sich dort seitdem geändert hat, fehlt hier.",
   "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum geht noch neue Einträge durch (noch {count}), daher können hier welche fehlen. Suche gleich noch einmal.",
   "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum liest noch die Titel. Bis dahin stehen {count} Seiten mit ihrem Dateinamen in der Liste.",
-  "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum hat nicht rechtzeitig geantwortet. Vielleicht ist es trotzdem geschehen, also sieh nach, bevor du es noch einmal versuchst.",
 }
