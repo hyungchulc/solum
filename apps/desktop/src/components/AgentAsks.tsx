@@ -109,7 +109,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
       <p className="muted">{t('Nothing of this was changed, and it can no longer be allowed. After a day it is gone from here.')}</p>
       <ul className="divide-y">{expired.map(ask => <li key={ask.id} className="py-3 space-y-3">
         <h4>{t(TITLES[ask.change.kind])}</h4>
-        <p className="break-words">{agentWords(t, ask.way, ask.agent)}</p>
+        <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
         <About change={ask.change}/>
         <p className="muted text-xs">{t('Asked {time}.', { time: formatMoment(locale, ask.at) })} {t(ask.told ? 'The agent knows that nobody answered.' : 'The agent hears that nobody answered when it calls again.')}</p>
         <button type="button" className="btn" disabled={!!busy} aria-label={t('Let it ask again: {what}', { what: t(TITLES[ask.change.kind]) })} onClick={() => void clear(ask, 'This allows nothing yet. When the agent asks again, the question is here at once.')}>{t('Let it ask again')}</button>
