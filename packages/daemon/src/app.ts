@@ -3434,8 +3434,16 @@ async function changeDeviceDoor({ ctx, body }: RouteCall) {
 /** The code is in this one answer, and in no log. */
 function newDeviceCode({ ctx }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", "make a code for pairing a device");
-  const { text } = ctx.devices.newCode();
+  const { text } = ctx.deviceServer.newCode();
   return { code: text, ...deviceStatus(ctx) };
+}
+
+/** The way in from the network at home: a yes to the network that was shown, by its id. */
+async function letHomeIn({ ctx, body }: RouteCall) {
+  const network = reqString(body, "network");
+  authorizeUserAction(ctx, "settings_change", "let the user's own devices in from the network at home");
+  await ctx.deviceServer.home.letIn(network);
+  return deviceStatus(ctx);
 }
 
 /** Without a choice, all that was shown. */
@@ -3659,6 +3667,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/devices", ({ ctx }) => deviceStatus(ctx)),
   route("PATCH", "/api/devices", changeDeviceDoor),
   route("POST", "/api/devices/code", newDeviceCode),
+  // Before the routes of one device. To look at the networks starts two small programs of the system on macOS and Windows.
+  route("GET", "/api/devices/home", startsPrograms(async ({ ctx }) => ({ networks: await ctx.deviceServer.home.networks() }))),
+  route("POST", "/api/devices/home", letHomeIn),
+  route("DELETE", "/api/devices/home", async ({ ctx }) => { await ctx.deviceServer.homeOff(); return deviceStatus(ctx); }),
   route("POST", "/api/devices/waiting/:id", allowDevice),
   route("DELETE", "/api/devices/waiting/:id", ({ ctx, params }) => { ctx.devices.refuse(params[0]!); return deviceStatus(ctx); }),
   route("POST", "/api/devices/wishes/:id", allowDeviceWish),

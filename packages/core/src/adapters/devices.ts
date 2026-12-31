@@ -6,6 +6,7 @@ import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { applyView, beginsAt, DEFAULT_VIEW, isWithinDays } from "../db/recordViews.js";
 import { DueReminders } from "../reminders/due.js";
+import { Credentials } from "../security/credentials.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus } from "../types.js";
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS device_requests (
   device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE
 );`;
 const DOOR_KEY = "devices.door";
+export const DEVICE_HOME_KEY = "devices.home";
 export const DEVICES_PORT = 47824;
 
 const MINUTE = 60_000;
@@ -76,6 +78,20 @@ export interface DeviceDoor {
   /** Whether this computer is kept from falling asleep while devices are let in. */
   awake: boolean;
 }
+/** The second way in, from the network at home. The computer listens there only in a network that is in `networks`. */
+export interface DeviceHome {
+  on: boolean;
+  /** The name of its private key in `Credentials`, never the key. It stays when the way is closed, so that paired devices know the computer again. */
+  key: string;
+  /** Goes into the mark of each network, so that nobody reads from a mark which network it is. */
+  salt: string;
+  /** The marks of the networks to which the user has said yes. */
+  networks: string[];
+  /** Another network, in which it is closed now. For the notice. */
+  away?: { id: string; since: string };
+}
+/** How a device reaches this computer in the network at home, and by what it knows it. */
+export interface HomeReach { /** Each as `192.168.1.23:47824`. */ at: string[]; /** SHA-256 of the public key, in Base64url. */ key: string }
 export interface Device {
   id: string; name: string; may: DeviceRight[];
   /** Of each right that it has. */
@@ -126,6 +142,8 @@ export class Devices {
   readonly questions: DeviceQuestions;
   /** What devices may read in One DB, and change there. */
   readonly records: DeviceRecords;
+  /** Where the private key for the network at home is, see `DeviceHome`. */
+  readonly homeKeys: Credentials;
   /** One for each device, by its id. */
   private readonly wished = new Map<string, { id: string; more: DeviceRight[]; from: number }>();
   /** Since when the user is not asked, by the device and the right. */
@@ -139,6 +157,7 @@ export class Devices {
     addColumn(db, "devices", "reads", "TEXT");
     this.files = new DeviceFiles(db, now, (device) => this.used(device));
     this.questions = new DeviceQuestions(db, now);
+    this.homeKeys = new Credentials(db.workspaceDir, "credentials-devices");
     this.records = new DeviceRecords(db, {
       reads: (id) => this.get(id)?.reads ?? NO_READS, deciding: () => this.list().flatMap(({ reads }) => reads.tags ?? []),
       once: (id, request) => this.once(id, request), used: (device) => this.used(device),
@@ -156,16 +175,28 @@ export class Devices {
     this.db.setSetting(DOOR_KEY, door);
   }
 
+  home(): DeviceHome | undefined { return this.db.getSetting<DeviceHome>(DEVICE_HOME_KEY) ?? undefined; }
+
+  setHome(home: DeviceHome): void {
+    // A code names the ways that there were, so it ends with one.
+    if (home.on !== !!this.home()?.on) this.forget();
+    this.db.setSetting(DEVICE_HOME_KEY, home);
+  }
+
   forget(): void { this.code = undefined; this.asked.clear(); this.wished.clear(); }
 
-  /** The only code that is good from now on. It is in this one answer and nowhere else. */
-  newCode(): { text: string; until: string } {
+  /**
+   * The only code that is good from now on. It is in this one answer and nowhere else. `v` is what an app must understand at least: with an
+   * https address it is 1, as ever, and an app that knows nothing of the network at home goes there. Without one, only a newer app can use it.
+   */
+  newCode(home?: HomeReach): { text: string; until: string } {
     const { enabled, address } = this.door(), value = secret("pair"), from = this.now();
     if (!enabled) throw told(TypeError, "First let devices in.");
-    if (!address) throw told(TypeError, "First give the address at which your devices reach this computer.");
+    if (!address && !home?.at.length) throw told(TypeError, "First give the address at which your devices reach this computer, or let them in from your home network.");
     this.roomFor();
     this.code = { hash: hash(value), from };
-    return { text: `solum://pair?${new URLSearchParams({ v: "1", address, secret: value })}`, until: iso(from + DEVICE_LIMITS.codeMs) };
+    const ways = [...(address ? [["address", address]] : []), ...(home?.at.length ? [...home.at.map((at) => ["home", at]), ["key", home.key]] : [])];
+    return { text: `solum://pair?${new URLSearchParams([["v", address ? "1" : "2"], ...ways, ["secret", value]])}`, until: iso(from + DEVICE_LIMITS.codeMs) };
   }
 
   /** Until when the code of now is good. */
@@ -470,7 +501,7 @@ export class Devices {
 
 /** In a database that a restore has put in place. A device of then can have been ended since, so none is let in, and the door is closed. */
 export function endRestoredDevices(sqlite: DatabaseSync): void {
-  sqlite.prepare("DELETE FROM settings WHERE key = ?").run(DOOR_KEY);
+  for (const key of [DOOR_KEY, DEVICE_HOME_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
   for (const table of ["device_uploads", "device_requests", "devices"]) if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table)) sqlite.exec(`DELETE FROM ${table}`);
 }
 

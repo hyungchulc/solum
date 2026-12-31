@@ -140,6 +140,15 @@ it('says which connection has stopped, since when and what is missing, and leads
   openedConnection.set(undefined)
 })
 
+it('says that devices cannot come in from another network, and leads to where the user can allow it',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'d',at,seen:false,kind:'devices_elsewhere'}],unchecked:[]}); vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Your devices cannot come in from this network.*if you trust this network/)
+  fireEvent.click(button('Open Connections')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Connections')
+})
+
 it('says that a chat of a messenger has paused, and leads to its card',async()=>{
   vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'c',at,seen:false,kind:'channel_paused',name:'Telegram'}],unchecked:[]}); vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
