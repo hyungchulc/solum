@@ -16,6 +16,10 @@ This gate exists because of #327. These defects were green in CI and broken in `
 
 Green CI is necessary. It does not say the packaged app works.
 
+`scripts/mac-app.test.mjs` compares what can be compared without a Mac: each command that a page calls with the Rust command of that name and what
+it takes, each API of macOS with its text in `Info.plist` and its entitlement, and how the windows are set up. Add to it when a fault of this kind
+is found.
+
 ## When the packaged app must be checked
 
 Before a PR is merged, check the packaged app (a debug or release `.app` built from the PR's head; see
@@ -101,6 +105,11 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] A real chat turn succeeds with each installed CLI (Claude, Codex, Grok, Antigravity when present) using
   the Finder-launched `PATH`; Auto routing, memory and the default web search behave as Settings says.
 - [ ] One DB Board drag-and-drop moves a card and persists across a reload.
+- [ ] A file dropped from the Finder on the text field of Home is attached, and one dropped on a record of One DB too. Dropped anywhere else,
+  a file or a link changes nothing.
+- [ ] With system notifications on and the window closed to the menu bar for twenty minutes, a task that is due then is told in time.
+- [ ] Closed from full screen, the window goes and leaves no black screen behind.
+- [ ] In a signed build, **Allow on Mac** in Connections and the first recording each bring the question of macOS.
 - [ ] The Notices popover renders above the inspector; the system-notification switch is off by default and,
   once enabled, delivers generic text and a click opens the notices list with the window in front.
 - [ ] Settings, One DB, Memory, Scheduler, Security and quick capture open with zero console/CSP errors and
