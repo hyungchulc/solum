@@ -3,10 +3,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { enterIncognito } from "./incognito.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { movieFrameReader } from "./movieFrames.js";
+
+// Only the Mac app has this program.
+const it = test.skipIf(process.platform === "win32");
 
 /** A stand-in for the program of the Mac app, with its answers: a length of four bytes, and that many of a JPEG. */
 const PROGRAM = `#!${process.execPath}
