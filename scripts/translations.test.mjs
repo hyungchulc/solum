@@ -76,7 +76,7 @@ test("stops at a catalog or a file that it cannot read, before it writes anythin
 });
 
 test("reads the real catalogs, and says how it is used", () => {
-  assert.deepEqual(languagesOf(), ["zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de"]);
+  assert.deepEqual(languagesOf(), ["zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de", "sv"]);
   const english = readCatalog(join(ROOT, "apps/desktop/src/i18n/locales/en.ts"));
   // Every key of Korean, which the type checker holds to be all of them, is found in English.
   assert.deepEqual([...readCatalog(join(ROOT, "apps/desktop/src/i18n/locales/ko.ts")).keys()].sort(), [...english.keys()].sort());

@@ -32,8 +32,9 @@ beforeEach(async () => {
   for (const name of ["log", "warn", "error"] as const) vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); });
   workspaceDir = path.join(await mkdtemp(path.join(os.tmpdir(), "solum-devices-")), "workspace");
   await mkdir(workspaceDir);
-  port = await freePort();
   await start();
+  // After Solum has its own, or it can be the same one.
+  port = await freePort();
 });
 afterEach(async () => {
   vi.useRealTimers(); vi.restoreAllMocks();

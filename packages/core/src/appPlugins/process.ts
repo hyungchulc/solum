@@ -41,7 +41,7 @@ export const pluginArguments = (code: string, data: string, entry: string, apiVe
   "--input-type=module", "--eval", RUNNER, "--", pathToFileURL(join(code, entry)).href, data, String(apiVersion),
 ];
 
-interface Waiting { resolve(value: unknown): void; reject(error: Error): void }
+interface Waiting { resolve(value: unknown): void; reject(error: Error): void; /** Of its answer, in bytes. */ most: number }
 
 /**
  * One run of a plugin. It ends when nobody has used it for a while, when it breaks a rule, or when `stop` is called, and then for
@@ -64,6 +64,8 @@ export class PluginProcess {
   private idle?: NodeJS.Timeout;
   /** Records made for what it is at work on now. */
   created = 0;
+  /** What it had fetched for that. */
+  fetched = 0;
   private readonly killNow = () => { this.child?.kill("SIGKILL"); this.tidy(); };
 
   constructor(private readonly plugin: PluginCopy, private readonly answer: (method: string, params: unknown) => Promise<unknown>, private readonly onEnd: (fault?: AppPluginError) => void) {
@@ -107,16 +109,16 @@ export class PluginProcess {
   }
 
   /** Asks the plugin for something that the user wants from it, or has allowed it to do by itself. */
-  async call(method: string, params: unknown): Promise<unknown> {
+  async call(method: string, params: unknown, most: number = PLUGIN_LIMITS.messageBytes): Promise<unknown> {
     if (this.ended) throw this.ended;
     if (this.waiting.size >= PLUGIN_LIMITS.calls) throw told(AppPluginError, "{name} is still busy. Try again when it has answered.", { name: this.name });
-    if (!this.waiting.size) this.created = 0;
+    if (!this.waiting.size) this.created = this.fetched = 0;
     clearTimeout(this.idle);
     const id = this.next++;
     let timer: NodeJS.Timeout | undefined;
     try {
       return await new Promise((resolve, reject) => {
-        this.waiting.set(id, { resolve, reject });
+        this.waiting.set(id, { resolve, reject, most });
         timer = setTimeout(() => this.end(told(AppPluginError, "{name} did not answer within {seconds} seconds, so it was stopped.", { name: this.name, seconds: PLUGIN_LIMITS.answerMs / 1000 }), true), PLUGIN_LIMITS.answerMs);
         this.say({ id, method, params });
       });
@@ -147,7 +149,8 @@ export class PluginProcess {
     for (let from = 0; from < chunk.length && !this.ended;) {
       const at = chunk.indexOf(10, from), part = chunk.subarray(from, at < 0 ? chunk.length : at);
       this.buffered += part.length;
-      if (this.buffered > PLUGIN_LIMITS.messageBytes) return this.tooMuch();
+      // Only an answer with a file or its records can be larger, and only while it is waited for.
+      if (this.buffered > PLUGIN_LIMITS.messageBytes && this.buffered > Math.max(...[...this.waiting.values()].map(({ most }) => most))) return this.tooMuch();
       this.buffer.push(part);
       if (at < 0) return;
       const line = Buffer.concat(this.buffer).toString("utf8");
