@@ -33,7 +33,7 @@ function answer({path,method,body}:Request):unknown {
   if(path.startsWith('/api/timeline'))return {frames:[],older:false,newer:false}
   if(path==='/api/home/draft'){home={...home,draft:{...home.draft,...sent,modelId:sent.modelId??undefined,effort:sent.effort??undefined,privateMode:sent.privateMode||undefined,attachments:[],revision:sent.expectedRevision+1}};return {draft:home.draft}}
   if(path==='/api/home/private-mode'){home={...home,privateMode:sent.on?'conversation':undefined};return {privateMode:sent.on}}
-  if(path==='/api/capture')return {supported:false}
+  if(path.startsWith('/api/capture'))return {capture:{supported:false,state:'off',permission:'unknown'}}
   if(path==='/api/private-mode/try')return {text:sent.text,counts:{}}
   if(path.includes('/saved-note'))return {state:method==='POST'?'trash':'new',title:'Oat milk'}
   if(path.includes('/changes/'))return {state:method==='POST'?'undone':'current',title:'Call Ana',made:'edit',before:{status:'todo'},after:{status:'done'}}
