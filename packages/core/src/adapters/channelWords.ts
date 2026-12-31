@@ -40,6 +40,10 @@ const WORDS: Record<Language, { paused: string; left: (count: number) => string 
     paused: "Ich habe hier angehalten, weil wir in kurzer Zeit sehr oft hin und her geschrieben haben und ich vielleicht mit einem anderen Programm rede. Schreib mir in einer Minute oder später wieder, dann mache ich weiter.",
     left: (count) => count === 1 ? "Eine Nachricht von vorher bleibt hier ohne Antwort." : `${count} Nachrichten von vorher bleiben hier ohne Antwort.`,
   },
+  sv: {
+    paused: "Jag har pausat här, eftersom vi skrev fram och tillbaka väldigt ofta på kort tid och jag kanske pratar med ett annat program. Skriv till mig igen om en minut eller senare, så fortsätter jag.",
+    left: (count) => count === 1 ? "Ett tidigare meddelande blev här utan svar." : `${count} tidigare meddelanden blev här utan svar.`,
+  },
 };
 
 export const PAUSED_SENTENCES = Object.values(WORDS).map(({ paused }) => paused);

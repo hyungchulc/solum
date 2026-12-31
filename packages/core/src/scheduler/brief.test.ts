@@ -194,7 +194,7 @@ describe("the first lines by a model", () => {
     expect(asked()).toHaveLength(1);
   });
 
-  it.each([["zh-TW", "Traditional Chinese"], ["zh-CN", "Simplified Chinese"], ["pt-PT", "Brazilian Portuguese"], ["sv-SE", "English"]])("are asked for in the language of the computer: %s", async (locale, language) => {
+  it.each([["zh-TW", "Traditional Chinese"], ["zh-CN", "Simplified Chinese"], ["pt-PT", "Brazilian Portuguese"], ["sv-SE", "Swedish"]])("are asked for in the language of the computer: %s", async (locale, language) => {
     const { resolvedOptions } = Intl.DateTimeFormat.prototype;
     vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), locale }; });
     try {

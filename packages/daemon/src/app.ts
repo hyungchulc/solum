@@ -2453,6 +2453,7 @@ const CHAT_NOTICES: Record<Language, { failed: string; notes: string; none: stri
   "pt-BR": { failed: "Não consegui responder a isto. O Solum diz por quê em “Conexões”.", notes: "Do seu espaço de trabalho", none: "Não encontrei nenhuma nota para esta pergunta. Tente o nome de um projeto ou uma etiqueta." },
   fr: { failed: "Je n’ai pas pu répondre à cela. Solum dit pourquoi dans « Connexions ».", notes: "Depuis ton espace de travail", none: "Je n’ai trouvé aucune note pour cette question. Essaie le nom d’un projet ou une étiquette." },
   de: { failed: "Darauf konnte ich nicht antworten. Warum, sagt Solum unter „Verbindungen“.", notes: "Aus deinem Arbeitsbereich", none: "Zu dieser Frage habe ich keine Notiz gefunden. Versuch es mit dem Namen eines Projekts oder einem Tag." },
+  sv: { failed: "Jag kunde inte svara på detta. Solum säger varför under Anslutningar.", notes: "Från din arbetsyta", none: "Jag hittade ingen anteckning som passar den här frågan. Prova namnet på ett projekt eller en etikett." },
 };
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
