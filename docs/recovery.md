@@ -7,7 +7,27 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Recordings** write their audio to a file from the first seconds, and the next start (or the next recording) finishes one that nobody is making any more; a record of a meeting that was recorded always stays.
 - **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
+- **An answer that was being written** on Home is written down about every three seconds, a very long one less often, so a crash costs the last few seconds of it. After the start it stands below its message once, as not complete. Nothing is asked again by itself. The same message again takes its place, and anything else puts it into the conversation, marked as not complete (`conversation_turns.unfinished`). While Solum is incognito nothing of an answer is written down, see `docs/decisions.md`.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
+
+## When the disk is full
+
+solumd asks how much is free on the disk of the workspace once a minute, and every 10 seconds while there is little (#750). That is one call to the system (`statfs`) and reads no file. The code is in `packages/core/src/db/diskSpace.ts`.
+
+| Free | What happens |
+| --- | --- |
+| Below 10 GB, or below 5 % of the disk when that is less, but at least 4 GB | One notice, with what Solum uses by kind and a way to Settings → Advanced. It goes away at 1 GB more. |
+| Below 2 GB | Solum stops what can wait: captures, new recordings, scheduled backups, the sync from Reprise, and vectors for search by meaning. Chats, notes, and what the nightly run removes go on. It starts again by itself at 3 GB. |
+| Below 300 MB | A recording that is running ends too. |
+
+- **A recording that is running** goes on below 2 GB, because nobody can say a meeting again and an hour of it takes about 115 MB. The bar of the recording says so. Below 300 MB, solumd ends it while there is still room to make the file whole. What was recorded until then is kept as usual.
+- **Scheduled work** keeps its time open and is caught up once when there is room. The run says that the disk was almost full. A backup that is being made by the schedule is thrown away when it gets that far.
+- **What you start by hand** is refused with both numbers. A backup or restore is refused only when it does not fit itself, so a backup onto another disk works also then.
+- **The Timeline** names the time in which nothing was captured for this reason. The times are in the table `disk_space`. A restore ends a pause of the backup.
+- **Setup health**, `solum doctor` and the setup part of a problem report have a row for it.
+- **A disk that gives no number**, such as some network drives, stops nothing. A question that gets no answer is given up after 3 seconds and not asked again while it hangs.
+- **A write that finds the disk full** leaves no half file, and SQLite takes the whole transaction back.
+- macOS can free some space by itself that `statfs` does not count, so the Finder can show more than Solum.
 
 ## What the app says after a crash
 
@@ -19,7 +39,7 @@ The start after a stop that was not a clean one looks at what the run before had
 
 | What was cut off | How it is known | The way on |
 | --- | --- | --- |
-| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile |
+| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile, and what there was of its answer stands below it |
 | A Task | its start is noted, and no end | its record, with what is known of each worker |
 | A recording | it was not ended | Meetings. What was recorded until then is kept |
 | An import (Reprise, chats, notes), or the reading of a Notion workspace for one | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
@@ -145,7 +165,6 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 
 ## Still open
 
-- Keeping the part of an answer that had come when Solum stopped needs answers that are shown while they are written (#718).
 - A start that the app gives up because it went silent counts as an unclean stop here.
 - Sending a crash report is not built, and would be off until the user switches it on (#170).
 

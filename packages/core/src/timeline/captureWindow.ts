@@ -1,3 +1,4 @@
+import { spacePauses } from "../db/diskSpace.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { LinePlace, TimelineFrame, TimelineLine, TimelineLines, TimelineWindow } from "./timeline.js";
 
@@ -50,21 +51,26 @@ export function captureWindow(db: OneDb, place: TimelinePlace = {}, limit = 200)
     }));
     return { frames: newestFirst ? frames.reverse() : frames, more: rows.length > count };
   };
+  // Up to the frame that is known already, so that no pause falls between two parts.
+  const all = (window: TimelineWindow, from = window.frames[0]?.at ?? Infinity, until = window.newer ? window.frames.at(-1)?.at ?? -Infinity : Date.now()): TimelineWindow => {
+    const pauses = from <= until ? spacePauses(db, from, until) : [];
+    return { ...window, ...(pauses.length && { pauses }) };
+  };
   if ("before" in place) {
     const at = iso(place.before.at), { frames, more } = read(`${TIME} <= ? AND (${TIME} < ? OR id < ?)`, [at, at, place.before.id], true, most);
-    return { frames, older: more, newer: true };
+    return all({ frames, older: more, newer: true }, undefined, place.before.at);
   }
   if ("after" in place) {
     const at = iso(place.after.at), { frames, more } = read(`${TIME} >= ? AND (${TIME} > ? OR id > ?)`, [at, at, place.after.id], false, most);
-    return { frames, older: true, newer: more };
+    return all({ frames, older: true, newer: more }, place.after.at);
   }
   if (place.around === undefined) {
     const { frames, more } = read("1", [], true, most);
-    return { frames, older: more, newer: false };
+    return all({ frames, older: more, newer: false });
   }
   const at = iso(place.around), half = Math.floor(most / 2);
   const left = read(`${TIME} < ?`, [at], true, half), right = read(`${TIME} >= ?`, [at], false, most - half);
-  return { frames: [...left.frames, ...right.frames], older: left.more, newer: right.more };
+  return all({ frames: [...left.frames, ...right.frames], older: left.more, newer: right.more });
 }
 
 /** A moment, or a line up to which or from which on it goes. */

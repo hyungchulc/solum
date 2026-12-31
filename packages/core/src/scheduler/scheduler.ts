@@ -7,7 +7,7 @@ import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
-import type { RunLate, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
+import type { RunLate, SchedulerJob, SchedulerJobType, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { followTimeZone, isOnce, MOST_MISSED, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
 import { BRIEF_SCHEMA, runBrief } from "./brief.js";
 import { lockJob } from "./jobLock.js";
@@ -16,6 +16,7 @@ import { comingUp, isOwnEvent, lookAtPages, lookFor, LOOK_BACK_MS, seesPages, ty
 import { endOf, MAX_OWN_JOBS, newOwnId, nextTimes, OwnJobs, readOwnJob, stepOf, yesTo, type OwnJob, type OwnJobChat, type OwnJobPreview, type OwnJobSettings } from "./ownJobs.js";
 import { runOwnJob, type OwnJobReach } from "./ownRun.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
+import { isPausedForSpace } from "../db/diskSpace.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { inEnglish, textOf, told, type RUN_TEXTS } from "../texts.js";
@@ -27,6 +28,9 @@ type RunText = typeof RUN_TEXTS[number];
 const READ_ONLY: RunText = "Skipped. The connected memory is maintained outside Solum.";
 const OFF_NOW: RunText = "The plugin was stopped in the middle of this run.";
 const NOTHING: RunText = "The plugin says nothing about this run.";
+const NO_ROOM: RunText = "Skipped. The disk is almost full, so this waits until there is room.";
+/** What the scheduler does not begin on a disk that is almost full. All others need next to nothing, or make room. */
+const NEEDS_ROOM: ReadonlySet<string> = new Set<SchedulerJobType | StepKind>(["backup", "reprise_sync"]);
 const ALREADY: RunText = "Skipped. The job that does the same was running at that moment.";
 const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_id = scheduler_runs.id) AS steps FROM scheduler_runs";
 
@@ -147,7 +151,7 @@ const LATE_MS = 5 * 60_000;
  */
 const GAP_MS = 2 * 60_000;
 /** A stretch of time after `from` and up to `to`, in which the scheduler could not begin a job. */
-interface Hold { from: number; to: number; why: "asleep" | "busy" | "safe_mode" | "incognito" }
+interface Hold { from: number; to: number; why: "asleep" | "busy" | "safe_mode" | "incognito" | "no_room" }
 const HOLDS_KEPT = 50;
 /** What a run by the schedule was claimed for: its time, unless it waited for a change, and what there is to say when it begins too late. */
 interface Due { slot?: Date; /** What a job of the user waited for. */ happened?: Happened[]; late?: RunLate; /** When it begins, by the clock that the caller goes by. */ begins?: Date }
@@ -565,6 +569,7 @@ export class SchedulerEngine {
     else if (isIncognito(this.db)) hold("incognito");
     else if (isSafeMode(this.db.workspaceDir)) hold("safe_mode");
     else if (this.startedAt.size) hold("busy");
+    else if (isPausedForSpace(this.db)) hold("no_room");
   }
 
   /** What Solum knows of itself at a time that had no run. */
@@ -771,6 +776,8 @@ export class SchedulerEngine {
         if (!job || !isScheduled(job)) continue;
         // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
         if (this.resting()) continue;
+        // Its time stays open too, and is caught up once there is room.
+        if (NEEDS_ROOM.has(job.type) && isPausedForSpace(this.db)) continue;
         let due: Due | undefined;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);
@@ -920,6 +927,7 @@ export class SchedulerEngine {
   /** As a step, it must not run at the same time as the job that does the same. */
   private async runStep({ kind, prompt, pass }: PipelineStep, call: StepCall, signal: AbortSignal): Promise<StepEnd> {
     const { job } = STEPS[kind];
+    if (NEEDS_ROOM.has(kind) && isPausedForSpace(this.db)) return { state: "skipped", summary: NO_ROOM };
     const unlock = job ? lockJob(this.db, job) : () => {};
     if (!unlock) return { state: "skipped", summary: ALREADY };
     try {
@@ -964,7 +972,7 @@ export class SchedulerEngine {
     }
     const cut = !failed && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
     const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
-    const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === ALREADY).map(({ summary }) => summary);
+    const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === NO_ROOM || summary === ALREADY).map(({ summary }) => summary);
     const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
     return this.finish(job, {
       id: runId, startedAt, ...(late && { late }), ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),

@@ -4,7 +4,7 @@ import {tmpdir} from "node:os";
 import {describe,it,expect} from "vitest";
 import {Conversations} from "../db/conversations.js";
 import {OneDb} from "../db/oneDb.js";
-import {prepareHomeContinuity} from "./homeContinuity.js";
+import {prepareHomeContinuity,shortened} from "./homeContinuity.js";
 describe("single Home history continuity",()=>{
   it("preserves recent exchange across models; separates, validates and clears durable summaries",async()=>{
     const dir=await mkdtemp(join(tmpdir(),"solum-home-context-")),db=new OneDb({workspaceDir:dir});
@@ -65,6 +65,50 @@ describe("single Home history continuity",()=>{
       const again=prepareHomeContinuity(db,id!,false,4096)!;
       expect(again.summary?.text).toContain("Kept synopsis");
       expect(again.compact!.sourceIds[0]).toBe(small.compact!.sourceIds.at(-1)!+1);
+    }finally{db.close();await rm(dir,{recursive:true,force:true});}
+  });
+  it("shortens a synopsis that is too long at the end of a sentence, else of a word, and never within a character",()=>{
+    expect(shortened(" It fits. ",20)).toBe("It fits.");
+    expect(shortened("One sentence here. Two sentences here. Three",30)).toBe("One sentence here.");
+    expect(shortened("Rent was 3.5 thousand then. Later it was more",28)).toBe("Rent was 3.5 thousand then.");
+    // A sentence that ends too early would lose most of it.
+    expect(shortened("No. A very long sentence without any end to it at all",30)).toBe("No. A very long sentence");
+    expect(shortened("한 문장입니다. 두 번째 문장입니다. 세 번째",22)).toBe("한 문장입니다. 두 번째 문장입니다.");
+    expect(shortened("一つ目の文です。二つ目の文です。三つ目",18)).toBe("一つ目の文です。二つ目の文です。");
+    expect("東京都の会議は月曜日です".startsWith(shortened("東京都の会議は月曜日です",7))).toBe(true);
+    for(let limit=1;limit<12;limit++){
+      const cut=shortened("👩‍👩‍👧".repeat(3),limit);
+      expect(cut.length%8,String(limit)).toBe(0);
+      expect(/[\uD800-\uDBFF]$/.test(shortened("𠮷".repeat(9),limit))).toBe(false);
+    }
+  });
+  it("asks for clearly less than it takes, keeps one that is longer, and waits after two failures until there are new older turns",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"solum-long-synopsis-")),db=new OneDb({workspaceDir:dir});
+    try{
+      const chats=new Conversations(db);let id:string|undefined;
+      const add=(i:number)=>{id=chats.add(id,{message:`Decision ${i} ${"x".repeat(800)}`,reply:`Confirmed ${i} ${"y".repeat(800)}`,modelUsed:"claude",onDevice:false,context:[],files:[]})!.id;};
+      for(let i=0;i<20;i++)add(i);
+      const now=()=>prepareHomeContinuity(db,id!,false)!;
+      expect(now().compact!.most).toBe(2000);
+      now().failed();
+      expect(now().compact).toBeDefined();
+      now().failed();
+      expect(now().compact).toBeUndefined();
+      expect(now().pending).toBeGreaterThan(0);
+      add(20);
+      expect(now().compact).toBeDefined();
+      // One more try for each new older turn, not two.
+      now().failed();
+      expect(now().compact).toBeUndefined();
+      add(21);
+      const kept=now().save("A decision was made here. ".repeat(140),"claude")!;
+      expect(kept.text.length).toBeLessThan(3200);
+      expect(kept.text).toMatch(/A decision was made here\.$/);
+      expect(now().summary!.text).toContain("A decision was made here.");
+      // For a small window, less is asked for and less is taken.
+      const small=prepareHomeContinuity(db,id!,false,4096)!;
+      expect(small.compact!.most).toBe(409);
+      expect(small.save("Short. ".repeat(500),"ollama/small")!.text.length).toBeLessThan(409*1.5+200);
     }finally{db.close();await rm(dir,{recursive:true,force:true});}
   });
 });

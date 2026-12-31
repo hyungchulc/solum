@@ -175,7 +175,7 @@ export class ApiKeys {
   }
 
   /** Asks one chosen model once, see `askModel`. */
-  async ask(modelId: string, { web, tools, serviceTier, ...request }: ModelRequest, { signal, timeoutMs = 300_000, check, localOnly }: AskOptions = {}): Promise<ModelAnswer> {
+  async ask(modelId: string, { web, tools, serviceTier, ...request }: ModelRequest, { signal, timeoutMs = 300_000, check, localOnly, live }: AskOptions = {}): Promise<ModelAnswer> {
     const choice = apiChoice(modelId), refuse = (error: ModelError) => Object.assign(error, { unsent: true as const });
     if (!choice) throw refuse(told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId }));
     if (localOnly) throw refuse(told(ModelError, "It does not run on this computer."));
@@ -184,7 +184,7 @@ export class ApiKeys {
     if (!model || !chosen.includes(model.id)) throw refuse(told(ModelError, "You have not chosen the model “{model}” of {name} in the settings, or it is not offered for your key any more.", { model: choice.model, name: apiKeyLabel({ vendor, name }) }));
     // A level that the company does not name for this model is left to the model, as for one that has none.
     const effort = model.efforts?.find((level) => level === request.effort);
-    return this.during(slot, signal, (stopped) => askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => check?.()));
+    return this.during(slot, signal, (stopped) => askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => check?.(), live));
   }
 }
 

@@ -3,12 +3,13 @@ import { reasonOf, told, type SolumText } from "../texts.js";
 import type { Effort } from "../types.js";
 import { API_VENDORS, apiChoice, type ApiModel, type ApiVendorId } from "./apiVendors.js";
 import { limitText } from "./limits.js";
+import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
 import { ModelError, wasUnsent, type ModelAnswer, type ModelRequest } from "./providers.js";
 
 type Json = Record<string, any>;
 
 /** What has come of an answer so far. `end` is set by the event that closes it: without that, the rest is missing. */
-interface Reading { text: string; usage?: ModelAnswer["usage"]; end?: "done" | "cut" | "declined" }
+interface Reading extends Written { usage?: ModelAnswer["usage"]; end?: "done" | "cut" | "declined" }
 
 /** How one API is spoken to. The address is fixed here: neither a setting nor an environment variable leads a key elsewhere. */
 interface Api {
@@ -55,7 +56,8 @@ const responses: Pick<Api, "headers" | "ask" | "read"> = {
       ...(effort && { reasoning: { effort } }),
     },
   }),
-  read({ type, delta, response, ...event }, reading) {
+  read({ type, delta, response, item, ...event }, reading) {
+    if (type === "response.output_item.added" && item?.type === "reasoning") reading.doing = { kind: "thinking" };
     if (type === "response.output_text.delta" && typeof delta === "string") reading.text += delta;
     if (type === "response.refusal.delta") reading.end = "declined";
     if (type === "error") throw problemOf(event.error ?? event);
@@ -107,8 +109,9 @@ const APIS: Record<ApiVendorId, Api> = {
       // It has to have a limit. This is far longer than an answer in Solum, and what is not used costs nothing.
       body: { model: id, max_tokens: Math.min(maxTokens, 32_000), stream: true, ...(system && { system }), messages: [{ role: "user", content: prompt }], ...(effort && { output_config: { effort } }) },
     }),
-    read({ type, message, delta, usage, error }, reading) {
+    read({ type, message, delta, usage, error, content_block: block }, reading) {
       if (type === "error") throw problemOf(error);
+      if (type === "content_block_start" && /thinking/.test(block?.type)) reading.doing = { kind: "thinking" };
       if (type === "content_block_delta" && delta?.type === "text_delta" && typeof delta.text === "string") reading.text += delta.text;
       const now: Json | undefined = type === "message_start" ? message?.usage : type === "message_delta" ? usage : undefined;
       if (now) {
@@ -150,7 +153,10 @@ const APIS: Record<ApiVendorId, Api> = {
       if (error) throw problemOf(error);
       const [first] = Array.isArray(candidates) ? candidates as Json[] : [];
       // What it thinks on the way is not its answer.
-      for (const { text, thought } of (first?.content?.parts ?? []) as Json[]) if (typeof text === "string" && thought !== true) reading.text += text;
+      for (const { text, thought } of (first?.content?.parts ?? []) as Json[]) {
+        if (thought === true) reading.doing = { kind: "thinking" };
+        else if (typeof text === "string") reading.text += text;
+      }
       if (usage) reading.usage = { inputTokens: count(usage.promptTokenCount), cachedInputTokens: count(usage.cachedContentTokenCount), outputTokens: count(usage.candidatesTokenCount) + count(usage.thoughtsTokenCount) };
       const reason = promptFeedback?.blockReason ? "blocked" : first?.finishReason;
       if (reason) reading.end = reason === "STOP" ? "done" : reason === "MAX_TOKENS" || reason === "CONTINUATION" ? "cut" : "declined";
@@ -277,7 +283,7 @@ export const listApiModels = (call: ApiCall): Promise<ApiModel[]> => exchange(ca
 });
 
 /** Asks one model once. `began` is called with nothing left to wait for, and what it throws stops the request. */
-export async function askApi(call: ApiCall, model: ApiModel, request: ModelRequest, began: () => void): Promise<ModelAnswer> {
+export async function askApi(call: ApiCall, model: ApiModel, request: ModelRequest, began: () => void, live?: AnswerLive): Promise<ModelAnswer> {
   const { ask, read } = APIS[call.vendor];
   let refused: { error: unknown } | undefined;
   try {
@@ -285,8 +291,8 @@ export async function askApi(call: ApiCall, model: ApiModel, request: ModelReque
       const { path, body } = ask(model, request);
       call.signal?.throwIfAborted();
       try { began(); } catch (error) { refused = { error }; throw error; }
-      const response = await get(path, body), reading: Reading = { text: "" };
-      if (response.body) for await (const event of eventsIn(response.body as unknown as AsyncIterable<Uint8Array>)) read(event, reading);
+      const response = await get(path, body), report = reporter(live), reading: Reading = report.written;
+      if (response.body) for await (const event of eventsIn(response.body as unknown as AsyncIterable<Uint8Array>)) { read(event, reading); report.tell(); }
       const paid = reading.usage && { usage: reading.usage };
       // The connection can also end in good order in the middle of an answer.
       if (!reading.end) throw new TypeError("The answer has no end.");

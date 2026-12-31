@@ -3,6 +3,7 @@ import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { diskState } from "./db/diskSpace.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
@@ -62,6 +63,8 @@ export type Notice = {
   | { kind: "connection_stopped"; of: Outage["kind"] } & Omit<Outage, "id" | "kind">
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
+  /** There is little room where the workspace is. `paused`: so little that Solum has stopped what can wait. It is over when there is room again. */
+  | { kind: "disk_space"; paused: boolean; freeBytes?: number }
   /** Tasks that are due and events that begin. What came together is one message. */
   | ({ kind: "due" } & Pick<DueNotice, "when" | "records">)
   /** All that one check has found. Nothing was switched. */
@@ -102,7 +105,7 @@ export class Notices {
     const { notices: jobs, held } = this.jobs(now, told);
     const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
-    all.push(...this.newModels(now), ...this.brief(now));
+    all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
     all.push(...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
@@ -312,6 +315,12 @@ export class Notices {
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
         : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
+  }
+
+  /** One at a time. That something has stopped is news also to who knows that there is little room. */
+  private diskSpace(): Fresh[] {
+    const { low, paused, room } = diskState(this.db), at = paused ?? low;
+    return at ? [{ id: paused ? `disk:paused:${paused}` : `disk:low:${low}`, kind: "disk_space", at, paused: paused !== undefined, ...(room && { freeBytes: room.free }) }] : [];
   }
 
   /** What a check for new models has found and the user has not decided about, by what stands in its file. */
