@@ -147,6 +147,8 @@ export interface SolumContext {
   notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
+  /** This solumd has the lock of the workspace, so no other one works in it. A context without a server has none. */
+  holdsWorkspace?: boolean;
   /** Keeps a Mac from falling asleep by itself while a Task works. Only with `taskLifecycle`. */
   keepAwake?: KeepAwake;
   /** Where this Solum has something, on this computer. */
@@ -687,6 +689,7 @@ interface RouteCall {
   asked: boolean;
   /** Authenticated managed request, with explicit current workspace header. */
   taskAuthorized?: boolean;
+  memberSession?: string;
   /** The daemon runs as the packaged managed app, and this request came through its verified transport. */
   managed?: boolean;
   managedAuthenticated?: boolean;
@@ -4397,7 +4400,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, X-Solum-Member-Session, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);
@@ -4479,7 +4482,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
     const signal = !ctx.recoveryOnly && isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
     try {
-      return await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized, managed, managedAuthenticated });
+      return await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized, memberSession: req.headers["x-solum-member-session"] as string | undefined, managed, managedAuthenticated });
     } finally {
       // A look at a server can end what was allowed before, and that is not the user's doing.
       if (req.method !== "GET" && ALLOWS.test(url.pathname) && !/^\/api\/connectors\/google\/accounts(?:\/|$)/.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
