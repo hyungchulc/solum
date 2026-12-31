@@ -28,7 +28,7 @@ export interface ModelRequest {
   /** Standing instructions. */
   system: string;
   prompt: string;
-  /** Pictures of marked parts of a screen that the user asked about (#520). Only an Ollama model whose `/api/show` lists `vision` is given them. */
+  /** Pictures of marked parts of a screen that the user asked about (#520). Only a model whose own metadata says it sees pictures is given them: an Ollama model whose `/api/show` lists `vision`, or an official API model whose company's model list says it takes images. */
   images?: readonly ModelImage[];
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
   effort?: Effort;
@@ -55,7 +55,7 @@ export const MODEL_IMAGE_LIMITS = { count: 1, bytes: 1_500_000 } as const;
 
 /** Whether a model can positively be given pictures here, and whether it positively runs on this computer. */
 export interface ModelPictureSupport {
-  /** True only when the model's own metadata names vision; never inferred from a name. */
+  /** True only when the model's own metadata says it sees pictures (Ollama's `vision`, or an API company's image input); never inferred from a name. */
   seesPictures: boolean;
   /** True only when the model positively runs on this computer. */
   onThisComputer: boolean;
@@ -971,8 +971,8 @@ async function piecesOf(response: Response, live: AnswerLive): Promise<Json | nu
   return typeof last.error === "string" ? last : { ...last, message: { content: written.text } };
 }
 
-/** The pictures of a request as the bare Base64 that Ollama takes; anything over the bound or not a JPEG is refused before anything is sent. */
-function picturesOf(images: readonly ModelImage[] | undefined): string[] {
+/** The pictures of a request as the bare Base64 that every provider takes; anything over the bound or not a JPEG is refused before anything is sent. */
+export function picturesOf(images: readonly ModelImage[] | undefined): string[] {
   if (!images?.length) return [];
   if (images.length > MODEL_IMAGE_LIMITS.count) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
   return images.map(({ mimeType, dataBase64 }) => {
@@ -1087,7 +1087,7 @@ export async function askModel(
     modelId=exact.provider;
   }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const runner = runnerOf(modelId), cli = runner?.cli;
-  // Only Ollama can be given a picture here, and only a model its own metadata names as seeing pictures (checked in runOllama).
+  // Only Ollama goes through here with a picture, and only a model its own metadata names as seeing pictures (checked in runOllama). A model of a company's API with a key goes through `ApiKeys.ask`, which refuses it unless that company's model list says it takes images.
   if (request.images?.length && !modelId.startsWith(OLLAMA_PREFIX)) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();

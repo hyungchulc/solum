@@ -117,7 +117,7 @@ describe('protected native timeline window',()=>{
       await waitFor(()=>expect(button('Draw to ask').disabled).toBe(false))
       const area=await draw()
       expect(document.activeElement).toBe(area)
-      expect(screen.getByText(/A model on this computer that can see pictures also gets the picture of the marked part/)).toBeTruthy()
+      expect(screen.getByText(/A model that is listed as able to see pictures also gets the picture of the marked part/)).toBeTruthy()
       expect(button('Use this part').disabled).toBe(true)
       circle()
       expect(area.querySelectorAll('.timeline-draw-line')).toHaveLength(1)
@@ -128,7 +128,7 @@ describe('protected native timeline window',()=>{
       expect(take.mock.lastCall).toEqual(['moment',{region:{x:0.2,y:0.2,width:expect.closeTo(0.4),height:expect.closeTo(0.4)},picture:'/9j/'}])
       await waitFor(()=>expect(screen.queryByRole('application')).toBeNull())
       expect(document.activeElement).toBe(question())
-      expect(screen.getByText(/A model on this computer that can see pictures also gets the picture of the marked part/)).toBeTruthy()
+      expect(screen.getByText(/A model that is listed as able to see pictures also gets the picture of the marked part/)).toBeTruthy()
       // The user's own question stays.
       fireEvent.change(question(),{target:{value:'What is this?'}})
       await draw();circle();fireEvent.click(button('Use this part'))

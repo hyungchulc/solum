@@ -17,7 +17,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -1487,6 +1487,20 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
+/**
+ * Whether the chosen model positively sees pictures, from the metadata of where it comes from (#520): Ollama's `/api/show`
+ * on this computer, or the model list that the company itself gave for the user's API key. Never from a model's name.
+ * An API model runs in the cloud; anything that is not positively known is false.
+ */
+async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined): Promise<{ seesPictures: boolean; onThisComputer: boolean }> {
+  if (!modelId || isChoosing(modelId)) return { seesPictures: false, onThisComputer: false };
+  if (modelId.startsWith(OLLAMA_PREFIX)) return ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
+  const api = apiChoice(modelId);
+  if (!api) return { seesPictures: false, onThisComputer: false };
+  const seesPictures = new ApiKeys(ctx.db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true;
+  return { seesPictures, onThisComputer: false };
+}
+
 async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string): Promise<{ attached: string[]; images: ModelImage[]; crop?: { destination: "local" | "cloud" } }> {
   const base = await Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
@@ -1500,9 +1514,8 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   if (!wrote.includes(ANNOTATION_CROP_MARKER)) return { attached: base, images };
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
-  // Only an Ollama model can be given a picture here, and only one whose own metadata lists `vision` (asked right now).
-  const model = modelId && !isChoosing(modelId) && modelId.startsWith(OLLAMA_PREFIX) ? modelId.slice(OLLAMA_PREFIX.length) : undefined;
-  const support = model ? await ollamaPictureSupport(model) : { seesPictures: false, onThisComputer: false };
+  // Only a model whose own metadata says it sees pictures can be given one here (#520).
+  const support = await pictureSupportOf(ctx, modelId);
   const { privacy } = getSettings(ctx.db);
   const delivery = decideAnnotationCropDelivery({
     modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer, incognito: isIncognito(ctx.db),
