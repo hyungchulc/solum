@@ -34,7 +34,7 @@ it("keeps a private turn and the receipts of local tools on this device, and sen
     const doc = contents.read("chat", chat)!;
     expect(doc.turns).toHaveLength(1);
     expect(doc.turns![0]!.message).toBe("Shared");
-    expect(JSON.parse(doc.turns![0]!.tools as string)).toEqual([{ server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered", text: "" }, { server: "Solum", tool: "plan_job", input: { title: "Plan" }, outcome: "answered", text: "" }]);
+    expect(JSON.parse(doc.turns![0]!.tools as string)).toEqual([{ server: "Solum", tool: "save_note", input: {}, outcome: "answered", text: "" }, { server: "Solum", tool: "plan_job", input: {}, outcome: "answered", text: "" }]);
     expect(JSON.stringify(doc)).not.toContain("PRIVATE");
     const secret = chats.add(undefined, { message: "PRIVATE ONLY", reply: "Private", modelUsed: "solum-local", onDevice: true, context: [], files: [] })!.id;
     expect(contents.read("chat", secret)).toBeUndefined();
