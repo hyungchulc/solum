@@ -638,10 +638,11 @@ export const api = {
   stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
   goOnWithHistories: async(receipt:string,maker:{modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
   takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
-  importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** `views` are those of the preview that the user wants. */
+  importNotes: ({workspace,source,options}:NotesToImport,receipt:string,views:string[]) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt,views}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
   notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
-  readNotion: async(workspace:string,token:string) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token})).reading,
+  readNotion: async(workspace:string,token:string,everyComment:boolean) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token,everyComment})).reading,
   /** Stops it, or throws away what it has read. */
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
@@ -1008,10 +1009,16 @@ export const api = {
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
-  addInboxAgent: (kind:InboxKind,name:string) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name}),
+  /** `days` is for how long the token is good, 0 for one without an end. */
+  addInboxAgent: (kind:InboxKind,name:string,more:{days:number;icon?:string}) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name,...more}),
   /** The user's own note about the agent. Empty takes it away. */
   noteInboxAgent: (agent:string,note:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{note}),
-  renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
+  /** One of Solum's own, a small picture as a data address, or empty for the usual one. */
+  iconOfInboxAgent: (agent:string,icon:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{icon}),
+  /** Without `days`, the new token is good for as long as the one before was made for. */
+  renewInboxToken: (agent:string,days?:number) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token',{days}),
+  /** Makes a record of a file that an agent has sent. */
+  saveInboxFile: (file:string) => post<InboxState&{record:string}>('inbox/files/'+id(file)+'/save',{}),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
   finishedActivity: (before?:string) => request<import('../../../packages/core/src/activity/finishedWork').FinishedPage>('activity/finished'+(before?'?before='+encodeURIComponent(before):'')),

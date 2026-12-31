@@ -482,7 +482,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (23)
+### 3.10 App plugins, devices & agent inbox (24)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
@@ -505,12 +505,13 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | DELETE | `/api/devices/wishes/:id` | — | write | — | — | Refuses that |
 | PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
-| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "expired" \| "revoked" \| "restored"`, never the token value; `tokenEndsAt`, `tokenDays`, `icon`; files of an answer only by name, type and size; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
 | GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
-| POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
-| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`, empty takes it away); no agent gets it |
-| POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
+| POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent (`days` 0, 30, 90 or 365 until the token ends, `icon`): returns `token` **once** (the only answer that carries it) |
+| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`) or its `icon` (one of Solum's own or a small picture as a data address), empty takes it away; no agent gets it |
+| POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once), good for `days` or as long as the one before was made for |
+| POST | `/api/inbox/files/:id/save` | — | write | — | #487 | Makes a record in One DB of a file that an agent sent with an answer: `record`. The same press again gives the same record. Refused in incognito |
 | POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
 | DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |
 | GET | `/api/inbox/agents/:id/tasks` | — | read | — | — | Lists an agent's inbox tasks (`before`) |
@@ -622,9 +623,9 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
 | DELETE | `/api/sent` | — | write | — | — | Clears the sent log |
 | POST | `/api/notes/preview` | — | read | — | — | Previews a notes import from one of `path`, `files` or `notion` (the id of a finished reading; 409 when it is gone) |
-| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview; a `notion` reading is forgotten after it |
+| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview, and of its views those in `views` (identities; without it those with `ticked`); a `notion` reading is forgotten after it |
 | GET | `/api/notes/notion` | — | read | — | #277 | The last reading of a Notion workspace: `{ id, running, read, known, files, ready?, stopped?, error? }`, or null |
-| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
+| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token, everyComment? }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
 | DELETE | `/api/notes/notion/:id` | — | write | — | #277 | Stops a reading, or throws away what it has read |
 | POST | `/api/notes/export` | — | write | — | — | Exports notes to a folder |
 | GET | `/api/export/plan` | — | read | — | — | What a full data export would include |

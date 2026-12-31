@@ -3183,7 +3183,7 @@ function inboxStatus({ inbox, inboxServer, funnel }: SolumContext) {
 function addInboxAgent({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", INBOX_KINDS), name = reqString(body, "name");
   authorizeUserAction(ctx, "settings_change", `let the agent ${name} (${kind}) take tasks from the inbox`);
-  const { agent, token } = ctx.inbox.add(kind, name);
+  const { agent, token } = ctx.inbox.add(kind, name, { days: optCount(body, "days"), icon: optString(body, "icon") });
   return { id: agent.id, token, ...inboxStatus(ctx) };
 }
 
@@ -3486,13 +3486,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/local-agents/entries/preview", startsPrograms(previewAgentEntry)),
   route("POST", "/api/local-agents/entries/apply", startsPrograms(applyAgentEntry)),
   route("POST", "/api/inbox/agents", addInboxAgent),
-  route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the user's own note on", (inbox, id, _name, _ctx, body) => {
-    const note = optString(body, "note");
-    // An empty one takes the note away, so a missing one must not.
-    if (note === undefined) throw new InputError("note is required.");
-    inbox.setNote(id, note);
+  route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the icon of or the user's own note on", (inbox, id, _name, _ctx, body) => {
+    const note = optString(body, "note"), icon = optString(body, "icon");
+    // An empty one takes it away, so a missing one must not.
+    if (note === undefined && icon === undefined) throw new InputError("note or icon is required.");
+    if (icon !== undefined) inbox.setIcon(id, icon);
+    if (note !== undefined) inbox.setNote(id, note);
   })),
-  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
+  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id, _name, _ctx, body) => ({ id, token: found(inbox.renew(id, optCount(body, "days")), "Agent").token }))),
   route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id, name, ctx) => {
     const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "token_revoked");
     inbox.revoke(id);
@@ -3502,6 +3503,10 @@ const ROUTES: Route[] = [
     const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "removed");
     return { removed: inbox.remove(id), revokedConnections };
   })),
+  route("POST", "/api/inbox/files/:id/save", ({ ctx, params }) => {
+    assertNotIncognito(ctx.db);
+    return { ...found(ctx.inbox.saveFile(params[0]!), "File"), ...inboxStatus(ctx) };
+  }),
   route("GET", "/api/inbox/tasks/:id", ({ctx,params}) => ({task:found(ctx.inbox.task(params[0]!), "Task")})),
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),

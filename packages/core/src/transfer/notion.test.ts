@@ -360,6 +360,26 @@ describe("moving from an export of Notion in HTML", () => {
     expect([seen.counts.duplicate, db.countRecords()]).toEqual([1, 1]);
   });
 
+  it("takes comments that stand beside the text of a page, and keeps those of an earlier import that an export does not have", async () => {
+    const said = page(HOME, "Home", "<p>Text</p>").replace("</article>", `<div class="page-comments"><div class="comment"><p><strong>Kim</strong></p><p>Really?</p></div></div></article>`);
+    await bring({ [`Home ${HOME}.html`]: said });
+    expect(titled("Home").body).toBe("Text\n\n## Comments\n\n**Kim**\n\nReally?");
+    const { seen } = await bring({ [`Home ${HOME}.html`]: page(HOME, "Home", "<p>Text</p>") });
+    expect([planned(seen, "Home").action, titled("Home").body.includes("Really?"), seen.comments]).toEqual(["duplicate", true, undefined]);
+    await bring({ [`Home ${HOME}.html`]: page(HOME, "Home", "<p>Text, and more</p>") });
+    expect(titled("Home").body).toBe("Text, and more\n\n## Comments\n\n**Kim**\n\nReally?");
+  });
+
+  it("offers views by the columns of a table, because an export has none", async () => {
+    const table = (rows: string) => ({ [`Tasks ${TASKS}.html`]: page(TASKS, "Tasks", `<table class="collection-content"><thead><tr>${head("Title", "Name")}${head("Status", "Status")}${head("Date", "Due")}</tr></thead><tbody>${rows}</tbody></table>`) });
+    const row = (status: string) => `<tr id="${uuid(DESIGN)}"><td>Design</td><td><span class="status-value">${status}</span></td><td><time>@May 3, 2026</time></td></tr>`;
+    const { seen, views } = await bring(table(row("Done")));
+    expect([views, seen.views.map(({ name, suggested, ticked }) => [name, suggested, ticked])]).toEqual([undefined, [["Tasks · Board", true, undefined], ["Tasks · Calendar", true, undefined]]]);
+    // A status that Solum has no name for makes no columns of a board.
+    expect((await look(table(row("Going")))).views.map(({ kind }) => kind)).toEqual(["calendar"]);
+    expect((await look(table(""))).views).toEqual([]);
+  });
+
   it("leaves HTML alone that is no page of Notion", async () => {
     expect((await look({ "a.md": "# A", "b.html": page(HOME, "B", "") })).notes.map(({ title }) => title)).toEqual(["A"]);
     expect(readNotionPage("<html><body><p>Hi</p></body></html>", "x")).toBeUndefined();

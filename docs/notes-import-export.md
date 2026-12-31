@@ -53,7 +53,8 @@ In Notion: Settings → General → Export all workspace content, or Export in t
 The preview says for every page what comes over in another way and what does not come over, and "Save the whole list" puts all of it into a text file.
 
 - **In another way:** a status that Solum has no name for (it stays as a property), formulas and rollups (the values that they had), people (their names), columns of a page (one below the other), toggles (open lists), callouts (quotes), previews of websites (links) and equations (their TeX). From CSV, the kinds of columns are told from all values together: a select where all choices are "Yes" or "No" becomes a yes or no.
-- **Not at all:** other views, filters and sorting of a database, relations to pages that are not in the export (only the names), files that are not in it, colors and underlines. Links to pages that are not in the export still lead to Notion. Solum does not read comments. An export does not say who changed a page and when, unless a column does.
+- **Not at all:** views, filters and sorting of a database (an export has only the rows of one view, see [views](#views)), relations to pages that are not in the export (only the names), files that are not in it, colors and underlines. Links to pages that are not in the export still lead to Notion. An export does not say who changed a page and when, unless a column does.
+- **Comments** are in an HTML export only when it was made with them. Those within the text of a page come as text where they stand, and those beside it below "Comments" at its end. Notion does not describe the form that it writes them in, and nobody has tried this with a real export yet.
 - **Not certain:** two pages of one name can share a folder. When no link tells which of them a page belongs to, it comes without a page above it, and the preview says so.
 
 Notion gives every page an id. So Solum knows a page again when it was moved or renamed, and in the other format too. A row without a page of its own has an id only in HTML. In CSV it is known by its title, and one with a new title is a new record.
@@ -62,7 +63,7 @@ Notion gives every page an id. So Solum knows a page again when it was moved or 
 
 Without an export, Solum can read the pages through Notion's official API, with a token of your own that you can take back at any time.
 
-1. Open notion.so/my-integrations and make an internal connection for your workspace. Of its capabilities, leave only "Read content" on. With "Read user information" as well, people come with their names instead of an id.
+1. Open notion.so/my-integrations and make an internal connection for your workspace. Of its capabilities, leave only "Read content" on, and "Read comments" if you want those. With "Read user information" as well, people come with their names instead of an id.
 2. Open each page that you want at the top of its tree, and add the connection in the menu of the page (•••) under Connections. The pages below come along.
 3. Copy the token (`ntn_…`) into Import → "Or read a workspace from Notion directly".
 
@@ -73,10 +74,32 @@ All of the table above holds here too, and both ways know each other's pages by 
 What is different from an export:
 
 - **The token** goes only to `api.notion.com`, is kept only in memory, and is forgotten when the reading ends. For another import you give it again. Solum only reads: nothing in Notion is changed.
-- **Not given by Notion:** views, filters and sorting, views of a database that is elsewhere, databases with more than one source (their pages come, but not the table), buttons, blocks of AI, and more than 10,000 rows of one database. The preview names them where they were. Its people come without names when the connection may not see them, and relations to pages that it cannot see come as addresses.
+- **Views** of a database come too, see [below](#views).
+- **Comments** that are open come to the end of their page, with who wrote them and when (in UTC). Notion does not give resolved ones. Those beside a text have to be asked for paragraph by paragraph, about a third of a second each, so they are read only when you tick that, and then come below the words that they are about. Without the right to read comments, none come, and the preview says so. Comments are a part of the text of a record: what changed in Notion is brought up to date, unless you have changed the text here. What an earlier import has brought stays when a later one does not have it, such as an export or a reading without the tick.
+- **A database with more than one source** comes as a page with a database for each source below it. The preview names each source with its number of rows.
+- **Not given by Notion:** views of a database that is elsewhere, buttons, blocks of AI, and more than 10,000 rows of one database. The preview names them where they were. Its people come without names when the connection may not see them, and relations to pages that it cannot see come as addresses.
 - **Files** that Notion keeps are downloaded at once, because their addresses are good for an hour. Pictures and files from other websites stay links. One that does not come, or for which there is no room, is named.
 - **When only a part comes.** A page of which Notion did not give everything is not imported and not changed, and neither are the rows of such a database. The preview says so, and the next import can bring them. When Notion cannot be reached at all, there is nothing to import, instead of half of it.
 - **Copies** of a synced block are their own text in Solum.
+
+### Views
+
+A view of Notion becomes a saved view of One DB, called "Database · View", that shows the rows of its database by their tag. The preview lists each one with what it loses, and you can untick it. Two databases of one name have one tag, so their views show the rows of both.
+
+| In Notion | In One DB |
+| --- | --- |
+| Table, list | Table |
+| Board | Board, when its columns are a status, a priority or a type that Solum knows. Otherwise a table |
+| Gallery | Gallery |
+| Calendar, timeline | Calendar, when it goes by the date that Solum takes as due or as the start. Otherwise a table |
+| Chart, form, map, dashboard | Nothing. They are named |
+| Filter | A status, priority, type or tag, a property that is exactly something or is there at all, and a date that is empty or within the next week. All of them have to be true at once. "Or", "not", "contains", "more than", people and relations are left out and named, so the view shows more than in Notion |
+| Sorting | The first one |
+| Shown columns, groups within groups | Nothing. Columns that are hidden in Notion are named, because One DB shows them |
+
+A view comes once. When it changes in Notion, it is brought up to date, unless you have changed the same view here. One that you have deleted here comes back only when you tick it. For a database of which no view came, as from an export, Solum offers a board by its status and a calendar by its date, and makes them only when you tick them.
+
+Views and databases with several sources are read with version 2026-03-11 of the API, and everything else with 2022-06-28. All of this was tried with a made-up Notion and not yet with a real account.
 
 ## Chats from ChatGPT and Claude
 
