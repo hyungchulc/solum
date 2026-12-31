@@ -5048,7 +5048,7 @@ export const ko = {
   "A saved chat cannot become incognito. Start a new one.": "저장된 채팅은 시크릿으로 바꿀 수 없습니다. 새 채팅을 시작하세요.",
   "This chat is saved nowhere, and ends when you end it or when Solum stops.": "이 채팅은 어디에도 저장되지 않으며, 직접 끝내거나 Solum이 멈추면 사라집니다.",
   "Use my memory and records": "내 메모리와 기록 사용",
-  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum이 새 기록을 아직 살펴보고 있어서({count}개 남음) 여기에 빠진 기록이 있을 수 있습니다. 잠시 뒤에 다시 검색하십시오.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum이 새 기록을 아직 살펴보고 있어서({count}개 남음) 여기에 빠진 기록이 있을 수 있습니다. 잠시 뒤에 다시 검색하세요.",
   "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum이 제목을 아직 읽고 있습니다. 그때까지 페이지 {count}개는 파일 이름으로 표시됩니다.",
   "This chat is saved, so it cannot go on in incognito. Start a new one.": "이 채팅은 저장된 채팅이라 시크릿에서 이어 갈 수 없습니다. 새 채팅을 시작하세요.",
   "This chat is only in the memory of solumd until you leave incognito.": "이 채팅은 저장하지 않습니다. 시크릿을 끝내면 사라집니다.",
