@@ -255,7 +255,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
-- `RepriseCaptureController`: Clean interface + config for built-in OS screen/audio capture (staged native daemon hook; no separate Reprise app required).
+- `NativeCaptureWriter`: The last check and the transaction for a picture of the screen from the helper of the Mac app. `captureConsent.ts` in `packages/core/src/capture` holds the yes of the user. See [native-capture-ingest.md](native-capture-ingest.md).
 
 ### 3.7 MCP Server (`packages/daemon/src/mcp.ts`)
 - JSON-RPC 2.0 over HTTP (`POST /mcp`) and stdio (`solum-mcp`).
