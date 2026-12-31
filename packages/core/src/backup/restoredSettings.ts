@@ -210,7 +210,7 @@ export const RESTORED: {
     // The same for the location of this Mac.
     "appleLocation.connection": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
-    "devices.door": "now",
+    "devices.door": "now", "devices.home": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
     "sync.folder": "now", "ollama.downloads": "now",
     // So is the file that is used for each AI program.

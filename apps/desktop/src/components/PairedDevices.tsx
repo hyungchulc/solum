@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Smartphone } from 'lucide-react'
-import type { DevicesState } from '../api'
+import type { DevicesState, HomeNetworkShown } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
@@ -34,6 +34,27 @@ function DeviceReads({name,reads,busy,save}:{name:string;reads:Reads;busy:boolea
         <span className="flex gap-2"><input className="field" placeholder={t('Separate with commas')} value={given} disabled={busy} onChange={e=>setText(e.target.value)}/>
           <button className="btn" aria-label={`${t('Save')}: ${t('Tags')}`} disabled={busy||given===tags.join(', ')}>{t('Save')}</button></span></label></form>}
     {(!kinds.some(kind=>kind!=='mail')||tags?.length===0) && <p className="muted">{t('It can read nothing yet.')}</p>}
+  </div>
+}
+
+/** The way in from the network at home. A yes is for the network that is shown, and in another one it is asked for again. */
+function HomeWay({home,busy,look,letIn,close}:{home:DevicesState['door']['home'];busy:boolean;look:()=>Promise<HomeNetworkShown[]|undefined>;letIn:(network:string)=>Promise<boolean>;close:()=>void}) {
+  const {t,locale} = useI18n(), [found,setFound] = useState<HomeNetworkShown[]>(), here = home&&!home.open&&!home.problem ? home.networks.filter(({yes})=>!yes) : home ? [] : found??[]
+  const name = t('In my home network, without Tailscale')
+  return <div className="space-y-2">
+    <div className="flex items-center gap-3"><Toggle label={name} checked={!!home} disabled={busy} onChange={on=>{ setFound(undefined);if (on) void look().then(setFound); else close() }}/><span>{name}</span></div>
+    <p className="muted">{t('Everybody in this network can reach the door, and nobody comes in without your yes.')}</p>
+    {home?.open && <p role="status">{t('Open at {addresses}',{addresses:home.at.join(', ')})}</p>}
+    {home?.problem && <p role="alert">{errorText(home.problem.error,home.problem.text,locale)}</p>}
+    {(home ? !home.open&&!home.problem&&!home.networks.length : found?.length===0) && <p role="status">{t('Solum finds no home network now, so this way is closed.')}</p>}
+    {here.map(({id,subnet,router,sure})=><div key={id} role="group" aria-label={t('Network {subnet}, router {router}',{subnet,router})} className="warning rounded-lg p-3 space-y-2">
+      {home && <p>{t('This is another network, so this way is closed here.')}</p>}
+      <p className="break-words"><strong>{t('Network {subnet}, router {router}',{subnet,router})}</strong></p>
+      <p>{t('Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.')}</p>
+      {!sure && <p>{t('Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.')}</p>}
+      <p>{t('Your system may ask whether Solum or node may take connections. Allow it.')}</p>
+      <div className="actions">{!home && <button type="button" className="btn" disabled={busy} onClick={()=>setFound(undefined)}>{t('Cancel')}</button>}
+        <button type="button" className="btn primary" disabled={busy} onClick={()=>void letIn(id).then(done=>{ if (done) setFound(undefined) })}>{t('Let them in from here')}</button></div></div>)}
   </div>
 }
 
@@ -93,6 +114,7 @@ export function PairedDevices() {
         <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Let devices in')}</button></div>
       </form>}
       {door.enabled && <>
+        <HomeWay home={door.home} busy={!!busy} look={async()=>{ let found:HomeNetworkShown[]|undefined;await run('devices',async()=>{ found = await api.homeNetworks() });return found }} letIn={network=>act(()=>api.letHomeIn(network))} close={()=>void act(()=>api.closeHome())}/>
         <form className="space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({address:given.trim()})).then(done=>{ if (done) setAddress(undefined) }) }}>
           <p>{t('Lead a private https address to this port, one that only your own devices reach. With Tailscale, this command does it. Never use a public address or Tailscale Funnel for it.')}</p>
           <CopyText text={serve(door.port)}/>
@@ -109,7 +131,7 @@ export function PairedDevices() {
         {door.keepsAwake!==undefined && <div className="space-y-1">
           <div className="flex items-center gap-3"><Toggle label={t('Keep this computer awake while devices are let in')} checked={door.awake} disabled={!!busy} onChange={awake=>void act(()=>api.changeDevices({awake}))}/><span>{t('Keep this computer awake while devices are let in')}</span></div>
           <p className="muted" role="status">{t(door.keepsAwake?'Solum keeps this computer awake now, as long as it is on power.':'Only while it is on power. With the lid closed, and when you choose Sleep, it still falls asleep.')}</p></div>}
-        <div><button className="btn primary" disabled={!!busy||!door.open||!door.address} onClick={()=>void run('devices',async()=>{ const next = await api.newDeviceCode();shown(next);setCode({text:next.code,until:next.codeUntil}) })}>{t('Pair a device')}</button></div>
+        <div><button className="btn primary" disabled={!!busy||!door.open||!(door.address||door.home?.open)} onClick={()=>void run('devices',async()=>{ const next = await api.newDeviceCode();shown(next);setCode({text:next.code,until:next.codeUntil}) })}>{t('Pair a device')}</button></div>
         {code && good && <div role="group" aria-label={t('Code for pairing')} className="warning rounded-lg p-3 space-y-2">
           <p>{t('Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.',{time:stamp(code.until!,locale)})}</p>
           <p>{t('Scan the picture, or copy the text.')}</p>

@@ -211,9 +211,12 @@ export interface InboxState {
   tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]
 }
+/** A network in which this computer is, by its numbers. `sure`: its router can be told from another one with the same ones. */
+export interface HomeNetworkShown { id:string;subnet:string;router:string;address:string;sure:boolean;yes:boolean }
 /** The user's own phones and other devices. */
 export interface DevicesState {
-  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Questions in the last 24 hours. */ asked:number; /** Whether it is kept awake now. Missing where that cannot be done. */ keepsAwake?:boolean}
+  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Questions in the last 24 hours. */ asked:number; /** Whether it is kept awake now. Missing where that cannot be done. */ keepsAwake?:boolean
+    /** The way in from the network at home. Missing while it is switched off. */ home?:{/** Whether it takes requests now, and where. */ open:boolean;at:string[];networks:HomeNetworkShown[];problem?:{error:string;text?:SolumText}}}
   /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
   codeUntil?:string
   waiting:WaitingDevice[]
@@ -995,6 +998,10 @@ export const api = {
   signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
   devices: () => request<DevicesState>('devices'),
   changeDevices: (change:Partial<DeviceDoor>) => request<DevicesState>('devices','PATCH',change),
+  homeNetworks: async() => (await request<{networks:HomeNetworkShown[]}>('devices/home','GET',undefined,undefined,ASKED)).networks,
+  /** A yes to exactly the network that was shown. */
+  letHomeIn: (network:string) => post<DevicesState>('devices/home',{network}),
+  closeHome: () => request<DevicesState>('devices/home','DELETE'),
   newDeviceCode: () => post<DevicesState&{code:string}>('devices/code'),
   /** A yes to exactly the device that was shown, for what is switched on. */
   allowDevice: (device:string,may:DeviceRight[]) => post<DevicesState>('devices/waiting/'+id(device),{may}),

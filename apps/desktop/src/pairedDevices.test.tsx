@@ -10,7 +10,7 @@ import { WorkspaceApi } from './workspace'
 const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0,questions:50,awake:false,asked:0},waiting:[],wishes:[],devices:[]}
 const open:DevicesState = {...closed,door:{...closed.door,enabled:true,open:true,address:'https://mac.tail1.ts.net:9443'}}
 const waiting = [{id:'w1',name:'Phone',may:['note','today'] as const,check:'012345',until:'2026-12-01T00:05:00Z'},{id:'w2',name:'Phone',may:['today'] as const,check:'999999',until:'2026-12-01T00:05:00Z'}].map(one=>({...one,may:[...one.may]}))
-const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn(),allowDeviceWish:vi.fn(),refuseDeviceWish:vi.fn(),setDeviceRight:vi.fn(),setDeviceReads:vi.fn()}
+const api = {devices:vi.fn(),changeDevices:vi.fn(),newDeviceCode:vi.fn(),allowDevice:vi.fn(),refuseDevice:vi.fn(),endDevice:vi.fn(),homeNetworks:vi.fn(),letHomeIn:vi.fn(),closeHome:vi.fn(),allowDeviceWish:vi.fn(),refuseDeviceWish:vi.fn(),setDeviceRight:vi.fn(),setDeviceReads:vi.fn()}
 const click = async(name:string|RegExp,index=0) => act(async()=>{ fireEvent.click(screen.getAllByRole('button',{name})[index]!) })
 const show = async(state:DevicesState) => {
   api.devices.mockResolvedValue(state)
@@ -37,6 +37,35 @@ it('lets devices in only after saying what that opens, and makes a code only wit
   api.changeDevices.mockResolvedValueOnce(closed)
   await act(async()=>{ fireEvent.click(screen.getByRole('switch',{name:'Let devices in'})) })
   expect(api.changeDevices).toHaveBeenLastCalledWith({enabled:false})
+})
+
+const HOME = 'In my home network, without Tailscale', home = {id:'n1',subnet:'192.168.1.0/24',router:'192.168.1.1',address:'192.168.1.23',sure:true,yes:false}, noTailscale = {...open,door:{...open.door,address:''}}
+const inHome = (more:object):DevicesState => ({...noTailscale,door:{...noTailscale.door,home:{open:true,at:['192.168.1.23:47824'],networks:[{...home,yes:true}],...more}}})
+const on = (name:string) => screen.getByRole('switch',{name}).getAttribute('aria-checked')
+it('lets devices in from the home network only after a yes to the network that it shows, and then pairs without another address',async()=>{
+  await show(noTailscale)
+  expect([on(HOME),(screen.getByRole('button',{name:'Pair a device'}) as HTMLButtonElement).disabled]).toEqual(['false',true])
+  screen.getByText('Everybody in this network can reach the door, and nobody comes in without your yes.')
+  api.homeNetworks.mockResolvedValueOnce([home]); await turn(HOME)
+  const asked = within(screen.getByRole('group',{name:'Network 192.168.1.0/24, router 192.168.1.1'}))
+  asked.getByText(/Your yes counts only for this network/); expect(asked.queryByText(/cannot tell this router/)).toBeNull(); expect(api.letHomeIn).not.toHaveBeenCalled()
+  await click('Cancel'); expect([screen.queryByText(/Your yes counts only/),on(HOME)]).toEqual([null,'false'])
+  // One that it could take for another one.
+  api.homeNetworks.mockResolvedValueOnce([{...home,sure:false}]); await turn(HOME); screen.getByText(/cannot tell this router/)
+  api.letHomeIn.mockResolvedValueOnce(inHome({})); await click('Let them in from here')
+  expect(api.letHomeIn).toHaveBeenCalledExactlyOnceWith('n1')
+  screen.getByText('Open at 192.168.1.23:47824')
+  expect([on(HOME),screen.queryByText(/Your yes counts only/),(screen.getByRole('button',{name:'Pair a device'}) as HTMLButtonElement).disabled]).toEqual(['true',null,false])
+  api.closeHome.mockResolvedValueOnce(noTailscale); await turn(HOME); expect(api.closeHome).toHaveBeenCalledOnce(); expect(on(HOME)).toBe('false')
+  api.homeNetworks.mockResolvedValueOnce([]); await turn(HOME); screen.getByText('Solum finds no home network now, so this way is closed.')
+})
+it('says that it is closed in another network, and asks for that one anew',async()=>{
+  await show(inHome({open:false,at:[],networks:[{...home,id:'n2'}]}))
+  expect(on(HOME)).toBe('true'); within(screen.getByRole('group',{name:/^Network/})).getByText('This is another network, so this way is closed here.')
+  expect((screen.getByRole('button',{name:'Pair a device'}) as HTMLButtonElement).disabled).toBe(true)
+  api.letHomeIn.mockResolvedValueOnce(inHome({open:false,at:[],problem:{error:'Another program uses port 47824. Choose another one.',text:{key:'Another program uses port {port}. Choose another one.',params:{port:47824}}}}))
+  await click('Let them in from here'); expect(api.letHomeIn).toHaveBeenCalledExactlyOnceWith('n2')
+  expect(screen.getByRole('alert').textContent).toBe('Another program uses port 47824. Choose another one.')
 })
 
 it('shows the code only while it is good, and not when another window has made a newer one',async()=>{
