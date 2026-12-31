@@ -87,6 +87,8 @@ async function say(message: string) {
   return call("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: draft.revision });
 }
 const look = async (id: string) => (await call("GET", "/api/task-runs/" + id)).data;
+/** The One DB Task record as the app reads it. */
+const record = async (id: string) => (await call("GET", "/api/records?ids=" + encodeURIComponent(JSON.stringify([id])))).data.records[0] as { status: string; properties: Record<string, unknown> };
 /** The Task that Home proposes, with everything that the user is shown and approves. */
 async function propose() {
   const { status, data } = await say("Real work");
@@ -231,7 +233,7 @@ it("writes and sends nothing while Solum is incognito, and says what came of it 
 
 it("never asks twice when solumd dies during that request, and tells it once after the restart", async () => {
   set({ a: { says: "Result A" }, b: { says: "Result B" }, answer: { says: "Too late", after: "never" } });
-  const { runId, approve } = await propose();
+  const { runId, recordId, approve } = await propose();
   await approve();
   await vi.waitFor(() => expect(asked("answer")).toHaveLength(1), { timeout: 15_000 });
   expect((await look(runId)).answer.state).toBe("sending");
@@ -240,6 +242,8 @@ it("never asks twice when solumd dies during that request, and tells it once aft
   const { turn, receipt } = await told(runId);
   expect(receipt).toMatchObject({ why: "no_answer" });
   expect(turn.reply).toContain("두 번 요청하지 않습니다");
+  // Every worker returned its part, and that is now said in the chat: the Task that Home made is done.
+  expect((await record(recordId)).status).toBe("done");
   await stop("SIGKILL"); await start();
   expect((await told(runId)).turn.id).toBe(turn.id);
   expect(asked("answer")).toHaveLength(1);
@@ -247,7 +251,7 @@ it("never asks twice when solumd dies during that request, and tells it once aft
 
 it("tells after a restart what was known when solumd died while the workers ran", async () => {
   set({ a: { says: "Result A" }, b: { after: "never" } });
-  const { runId, approve } = await propose();
+  const { runId, recordId, approve } = await propose();
   void approve().catch(() => undefined);
   await vi.waitFor(async () => expect((await look(runId)).workerSummary).toMatchObject({ succeeded: 1, sending: 1 }), { timeout: 15_000 });
   await stop("SIGKILL"); await start();
@@ -255,6 +259,11 @@ it("tells after a restart what was known when solumd died while the workers ran"
   expect(receipt).toMatchObject({ why: "interrupted", workers: [{ state: "done" }, { state: "unclear" }] });
   expect(asked("worker")).toHaveLength(2);
   expect(asked("answer")).toEqual([]);
+  // A part is missing, so the Task stays open and says which part.
+  const open = await record(recordId);
+  expect(open.status).toBe("todo");
+  expect(String(open.properties.taskMissing)).toContain("Part b");
+  expect(String(open.properties.taskMissing)).toContain("unclear");
 }, 60_000);
 
 it("does not send when a worker used more than was planned, or when the user stopped the Task", async () => {
@@ -299,6 +308,40 @@ it("does not take the results for the answer to a message that is on its way, no
   release("reply");
   expect(await pending).toMatchObject({ status: 200, data: { reply: "About it" } });
   expect((await home()).turns.map(({ reply }: { reply: string }) => reply).slice(1)).toEqual(["Together", "About it"]);
+}, 60_000);
+
+it("closes the Task that Home made once its answer is in the chat, and an undo keeps it open", async () => {
+  set({ a: { says: "Result A" }, b: { says: "Result B" }, answer: { says: "Together" } });
+  const { runId, recordId, approve } = await propose();
+  expect((await record(recordId)).status).toBe("todo");
+  expect((await approve()).data.start).toBe("finished");
+  await told(runId);
+  expect((await record(recordId)).status).toBe("done");
+  // The run that is over keeps its admission: closing its Task does not hold it.
+  const closed = await look(runId);
+  expect(closed).toMatchObject({ start: "finished", run: { state: "admitted" } });
+  expect(closed.run.reason).toBeUndefined();
+  const changes = (await call("GET", `/api/records/${recordId}/history`)).data.changes as { id: number; before: Record<string, unknown>; receipt?: { id: string; from: { by: string }; state: string } }[];
+  const change = changes.find(({ receipt, before }) => receipt?.from.by === "home" && before.status === "todo");
+  expect(change?.receipt?.state).toBe("current");
+  // Undo brings it back, and it stays open after a restart: Solum does not close it a second time.
+  expect((await call("POST", `/api/records/${recordId}/changes/${change!.receipt!.id}/undo`, {})).status).toBe(200);
+  expect((await record(recordId)).status).toBe("todo");
+  await stop("SIGKILL"); await start();
+  await home();
+  expect((await record(recordId)).status).toBe("todo");
+  expect(asked("answer")).toHaveLength(1);
+}, 60_000);
+
+it("keeps the Task open and names what is missing when one of its workers failed", async () => {
+  set({ a: { says: "Result A" }, b: { fails: true }, answer: { says: "Only part a." } });
+  const { runId, recordId, approve } = await propose();
+  expect((await approve()).data.start).toBe("uncertain");
+  await told(runId);
+  const open = await record(recordId);
+  expect(open.status).toBe("todo");
+  expect(String(open.properties.taskMissing)).toContain("Part b");
+  expect(String(open.properties.taskMissing)).toContain("unclear");
 }, 60_000);
 
 it("does not call a Task unclear when a part could not start because the one before it never ran", async () => {
