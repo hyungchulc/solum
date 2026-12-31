@@ -3286,6 +3286,9 @@ export const en = {
   "Copies: its pages can go to another memory, and into an export.": "Copies: its pages can go to another memory, and into an export.",
   "Copies: its pages cannot be copied out from here.": "Copies: its pages cannot be copied out from here.",
   "How long: a page stays until somebody changes or deletes it.": "How long: a page stays until somebody changes or deletes it.",
+  "Another job works on the same things now. Try again when it is over.": "Another job works on the same things now. Try again when it is over.",
+  "A job is taking very long": "A job is taking very long",
+  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.",
   "How long: its own rules decide that.": "How long: its own rules decide that.",
   "How long: not known.": "How long: not known.",
   "How long, in its own words: {text}": "How long, in its own words: {text}",
@@ -6615,8 +6618,5 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
-  "Another job works on the same things now. Try again when it is over.": "Another job works on the same things now. Try again when it is over.",
-  "A job is taking very long": "A job is taking very long",
-  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.",
 } as const
 export type MessageKey = keyof typeof en

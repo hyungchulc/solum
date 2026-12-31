@@ -3286,6 +3286,9 @@ export const ja = {
   "Copies: its pages can go to another memory, and into an export.": "コピー: ページを別のメモリや書き出しに入れられます。",
   "Copies: its pages cannot be copied out from here.": "コピー: ここからページをコピーして取り出すことはできません。",
   "How long: a page stays until somebody changes or deletes it.": "保存期間: 誰かが変更または削除するまで残ります。",
+  "Another job works on the same things now. Try again when it is over.": "同じものを扱う別のジョブが実行中です。終わってからもう一度お試しください。",
+  "A job is taking very long": "時間がかかりすぎているジョブがあります",
+  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "「{job}」は同じ作業に 1 時間以上かかっているため、止まっている可能性があります。ほかのジョブは続きます。「ライブアクティビティ」で停止できます。",
   "How long: its own rules decide that.": "保存期間: そのメモリの規則が決めます。",
   "How long: not known.": "保存期間: わかりません。",
   "How long, in its own words: {text}": "保存期間、プラグイン自身の説明: {text}",
@@ -6617,7 +6620,4 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
-  "Another job works on the same things now. Try again when it is over.": "同じものを扱う別のジョブが実行中です。終わってからもう一度お試しください。",
-  "A job is taking very long": "時間がかかりすぎているジョブがあります",
-  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "「{job}」は同じ作業に 1 時間以上かかっているため、止まっている可能性があります。ほかのジョブは続きます。「ライブアクティビティ」で停止できます。",
 } satisfies Record<MessageKey, string>

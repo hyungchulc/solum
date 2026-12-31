@@ -3287,6 +3287,9 @@ export const ko = {
   "Copies: its pages can go to another memory, and into an export.": "복사: 페이지를 다른 메모리로 옮겨 담거나 내보낼 수 있습니다.",
   "Copies: its pages cannot be copied out from here.": "복사: 여기서는 페이지를 밖으로 복사할 수 없습니다.",
   "How long: a page stays until somebody changes or deletes it.": "보관 기간: 누군가 고치거나 지울 때까지 남습니다.",
+  "Another job works on the same things now. Try again when it is over.": "같은 것을 다루는 다른 작업이 실행 중입니다. 끝난 뒤에 다시 시도하십시오.",
+  "A job is taking very long": "작업 하나가 너무 오래 걸리고 있습니다",
+  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "“{job}” 작업이 같은 일에 한 시간 넘게 걸리고 있어 멈춰 있을 수 있습니다. 다른 작업은 계속 진행됩니다. 실시간 활동에서 중지할 수 있습니다.",
   "How long: its own rules decide that.": "보관 기간: 그 메모리의 규칙이 정합니다.",
   "How long: not known.": "보관 기간: 알 수 없습니다.",
   "How long, in its own words: {text}": "보관 기간, 플러그인의 설명: {text}",
@@ -6617,7 +6620,4 @@ export const ko = {
   "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
-  "Another job works on the same things now. Try again when it is over.": "같은 것을 다루는 다른 작업이 실행 중입니다. 끝난 뒤에 다시 시도하십시오.",
-  "A job is taking very long": "작업 하나가 너무 오래 걸리고 있습니다",
-  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "“{job}” 작업이 같은 일에 한 시간 넘게 걸리고 있어 멈춰 있을 수 있습니다. 다른 작업은 계속 진행됩니다. 실시간 활동에서 중지할 수 있습니다.",
 } satisfies Record<MessageKey, string>
