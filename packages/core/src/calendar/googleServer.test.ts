@@ -437,3 +437,37 @@ it("keeps the alarm of a task of Google in Solum, for as long as it is the same 
   fake.task({ ...fake.tasks.get("abc")!, due: `${day(4)}T00:00:00.000Z` }); await pass(); await pass();
   expect([fake.writes(), db.getRecord(id)!.dueAt, db.getRecord(id)!.properties.alarms]).toEqual([[], day(4), undefined]);
 });
+
+it("comes to the same dates at Google, here and worked out by hand, for made-up rows in many zones, over changes of the clocks and with whole days", async () => {
+  // Around the last Sundays of March and October, and the end of February. All of it within the time that Solum reads ahead.
+  const zones = ["Europe/Berlin", "America/New_York", "Asia/Seoul", "Australia/Lord_Howe", "UTC"], rules = ["FREQ=DAILY;COUNT=9", "FREQ=DAILY;INTERVAL=2;COUNT=7", "FREQ=WEEKLY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,TH;COUNT=8", "FREQ=MONTHLY;COUNT=4"], HOUR = 3_600_000;
+  const shown = (at: number, zone: string) => new Date(at).toLocaleString("sv-SE", { timeZone: zone }).replace(" ", "T"), moment = (wall: number, zone: string) => { for (let time = wall - 15 * HOUR; ; time += HOUR / 2) if (shown(time, zone) === new Date(wall).toISOString().slice(0, 19)) return time; };
+  fake.now = () => new Date(clock); clock = Date.parse("2027-02-01T00:00:00Z");
+  await calendars.close(); calendars = new Calendars(db, () => DEFAULT_EXCLUSION_RULES, { zone: "Asia/Seoul", now: () => new Date(clock), google: () => google });
+  await connect("calendar", true);
+  let seed = 5, changed = 0; const upTo = (most: number) => (seed = (seed * 48_271) % 2_147_483_647) % most, one = <T>(list: readonly T[]) => list[upTo(list.length)]!;
+  const mine = () => events().map(({ startAt, endAt = startAt }) => `${startAt} ${endAt}`).sort(), theirs = () => [...fake.events.values()].filter((event) => event.recurrence && event.status !== "cancelled").flatMap(({ id }) => fake.instances(id)).filter(({ status }) => status !== "cancelled").map((event) => {
+    const [from, to] = [event.start, event.end].map((time) => Object.values(time as Record<string, string>)[0]!) as [string, string];
+    return from.length === 10 ? `${from} ${new Date(Date.parse(to) - DAY).toISOString().slice(0, 10)}` : `${new Date(from).toISOString()} ${new Date(to).toISOString()}`;
+  }).sort();
+  for (let round = 0; round < 24; round++) {
+    fake.events.clear(); clock += 1000; fake.forgetsTokens = true;
+    const zone = one(zones), whole = upTo(4) === 0, first = Date.parse(one(["2027-02-27", "2027-03-10", "2027-03-25", "2027-04-01"])) + (whole ? 0 : (6 + upTo(16)) * HOUR), long = whole ? (1 + upTo(2)) * DAY : HOUR, time = (wall: number) => (whole ? { date: new Date(wall).toISOString().slice(0, 10) } : { dateTime: new Date(moment(wall, zone)).toISOString(), timeZone: zone });
+    fake.whenRowMoves = one(["keep", "drop"]); fake.event({ id: "row", summary: "x", start: time(first), end: time(first + long), recurrence: [`RRULE:${one(rules)}`] });
+    await pass(); fake.forgetsTokens = false; await pass();
+    const before = mine(); expect([round, before]).toEqual([round, theirs()]);
+    const at = upTo(before.length), record = events().sort((a, b) => (a.startAt! < b.startAt! ? -1 : 1))[at]!, scope = one(["one", "following", "all"] as const), step = one([0, 1, 7]) * DAY + (whole ? 0 : one([0, 1, -2]) * HOUR);
+    const wall = (value: string) => (whole ? Date.parse(value) : Date.parse(`${shown(Date.parse(value), zone)}Z`)), later = (value: string, by: number) => (whole ? new Date(wall(value) + by).toISOString().slice(0, 10) : new Date(moment(wall(value) + by, zone)).toISOString()), moved = (span: string) => { const [from, to] = span.split(" ") as [string, string]; return whole ? `${later(from, step)} ${later(to, step)}` : `${later(from, step)} ${new Date(Date.parse(later(from, step)) + long).toISOString()}`; };
+    const [startAt, endAt] = moved(`${record.startAt} ${record.endAt ?? record.startAt}`).split(" ") as [string, string];
+    clock += 1000;
+    const made = calendars.changeEvent(record.id, { op: "edit", scope, patch: { title: "y", startAt, endAt: endAt === startAt ? null : endAt } }, "desktop_ui", ME)!.id!;
+    await calendars.heard(account); await pass();
+    // A row with two days in a week cannot be moved to another day as a whole. Then nothing has changed there.
+    if (calendars.changeInfo(made)!.state === "failed") { expect([calendars.changeInfo(made)!.problem, theirs()]).toEqual(["cannot", before]); calendars.undoEvent(made, "desktop_ui"); await pass(); expect(mine()).toEqual(before); continue; }
+    const wanted = before.map((span, index) => ((scope === "one" ? index === at : scope === "all" || index >= at) ? moved(span) : span)).sort(); changed++;
+    expect([round, scope, mine(), theirs()]).toEqual([round, scope, wanted, wanted]);
+    clock += 1000; calendars.undoEvent(made, "desktop_ui"); await calendars.heard(account); await pass();
+    expect([round, mine(), theirs()]).toEqual([round, before, before]);
+  }
+  expect(changed).toBeGreaterThan(12);
+}, 60_000);
