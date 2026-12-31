@@ -588,7 +588,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
       for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
         const all = JSON.parse(tools as string) as McpToolChoice[];
-        save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
+        save.run(JSON.stringify(all.map(({ warned: _, targets: __, reach: ___, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
       }
     }
     // Neither are calendars. Their passwords are not in the backup either.

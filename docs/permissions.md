@@ -125,6 +125,39 @@ What looks like a key in a command is not written into the log. The rule itself 
 match exactly. `granted`, `revoked`, `began` and `found` stay for good, because they say since when something is as it is. Of `used`
 and `denied`, the last 1,000 of each subject kind stay, and beyond that the last one of each subject and actor.
 
+## A tool that is always allowed
+
+What **Always allow this tool…** means for a tool of an MCP server that changes something or reaches outside (#844). It is kept with the
+tool in `mcp_servers.tools`: `mode: "free"`, `warned`, and `reach`.
+
+- **The yes counts in every later message**, with any input, also after another tool has answered and after a restart. It ends when the
+  user takes it back or chooses "Ask before each call", when the server describes the tool in another way, and with a restore.
+- **How far it goes is chosen with it.** `reach` is `"any"`, or the list of those who get the call. The question carries `to` when its
+  input says who that is, and then offers **Always to {to}** first and **Always, to anybody** beside it. Without `to` there is only
+  **Allow it always**, and the warning says that Solum cannot tell who gets it. A second yes adds to the first one.
+- **Who gets a call** (`recipientsOf` in `packages/core/src/models/toolFit.ts`) is what stands in a field for that (`to`, `cc`, `bcc`, `recipients`,
+  `attendees`, `channel`, `chat_id` and the like), and every mail address or number that stands alone in any other field. A call that has
+  anybody else, or nobody, is not covered by a yes for Mia. That is compared and never asked of a model. A field that Solum does not know,
+  with a name instead of an address, is not recognized. The look below still sees it.
+- **What the user says now is worth more than a yes from before.** Right before each such call, the model of the chat gets one short
+  request (`fitsMessage`): the message, up to three earlier ones of the user, the tool, the input, and which parts of the input only a tool has
+  said. It does not get what the tools have answered, so a page cannot talk to it. It says whether the message asks for this call. There is
+  no list of words.
+- **Everything but a clear yes is a question**, with `doubt` saying why: `other`, it does not fit; `unknown`, nobody could find out (a limit,
+  no answer in 60 seconds, an answer that cannot be read, a model that may not be asked); `again`, exactly this call was made already
+  in this answer. After a no of the user, the same tool is asked about for the rest of the answer. Neither of these two needs a
+  request. A question with a `doubt` offers **Allow once** and **Do not allow**, because the yes for good is there already.
+- **What it costs.** One request with low effort for each call that would otherwise have been a question. It is counted in Usage like any
+  other, and is in the list of what was sent as "Whether a call fits the message". There is none for a tool that only reads, in a meeting, for
+  a call that is not covered, and for one that is asked about each time. When no tool has answered yet, the message and the model are the only source
+  of a call, but the look is made all the same: only its words can say "do not send anything".
+- **It is no proof.** A model can be wrong in both directions. An address that a tool has said for somebody whom the user has named can pass
+  when it looks right. Whoever wants more allows single recipients, or asks before each call.
+- **A yes from before this** has no `reach`, only `targets`. It stays what it was: the exact input under the exact message, before any
+  tool has answered. The next question offers the new one.
+- **For another window or device that shows the question:** `POST …/calls/:id` with `{ approved: true, always: true, warned: true, covers }`, where `covers`
+  is `"recipients"` or `"any"`. Without `covers`, as from a version that does not know it, the yes stays the narrow one of before.
+
 ## Changes of agents over MCP
 
 `db_create_record`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
@@ -313,9 +346,7 @@ Memory Forest grants and prompts, and `clearRestoredForestProposals` the proposa
   answer. No such call exists yet. Tools of MCP servers in the chat ask with a question of their own, which shows the
   exact input and offers Allow once, Always allow this tool and Do not allow. That yes covers the tool, as its server
   describes it now (its digest). For a tool that only reads and says that it does not reach outside, it covers any input.
-  **For a tool that changes something or reaches outside, it covers only the exact call that was shown — its input and the
-  tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
-  says not to send) asks again. The number of exact calls a tool may run is shown as `exact`. The call then goes through
+  For a tool that changes something or reaches outside, see [below](#a-tool-that-is-always-allowed). The call goes through
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
 - Reading asks nothing for what is not Memory Forest: an agent over MCP reads records, the timeline, meetings and
   settings as long as the switch for agents is on. Memory Forest pages and memory resources need the per-agent grant

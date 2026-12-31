@@ -96,7 +96,7 @@ import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, Keeper
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { AppleLocationStatus } from '../../../packages/core/src/connectors/appleLocation'
 import type { Nowhere, Position } from '../../../packages/core/src/connectors/position'
-import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { ToolCall, ToolStep, ToolYes } from '../../../packages/core/src/models/chatTools'
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
@@ -394,6 +394,8 @@ interface Reply {
 }
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
+/** A yes for good. `covers` is missing for a tool that only reads. */
+export interface AlwaysAllow { warned:boolean; covers?:ToolYes }
 interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
 /** The service was not reached, and the message waits, as the user has chosen in Settings. */
 interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
@@ -821,7 +823,7 @@ export const api = {
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   /** `where` belongs to a question about where the user is. */
-  decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean},where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
+  decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
   /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
   homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
@@ -835,9 +837,9 @@ export const api = {
       : post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
   /** A "Use once" for a model whose terms say that what is sent to it may learn: the next request to it may go out without a stored yes. Kept in memory of solumd only. */
   allowLearnOnce: (modelId:string) => post<{allowed:boolean}>('models/learn-once',{modelId}),
-  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
-  decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
-  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
+  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts, and `covers` what they chose there. */
+  decideCall: (call:string,approved:boolean,always?:AlwaysAllow) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:AlwaysAllow) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
   permissions: () => request<PermissionList>('permissions'),
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */

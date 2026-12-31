@@ -438,7 +438,7 @@ function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =>
   if (!columnsOf(sqlite, "mcp_servers").has("account")) writes.push(() => sqlite.exec("ALTER TABLE mcp_servers ADD COLUMN account TEXT"));
   return sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
     const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
-    const tools = backup.map(({ warned: _, targets: __, ...tool }) => {
+    const tools = backup.map(({ warned: _, targets: __, reach: ___, ...tool }) => {
       const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
       return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode), rank("ask"))]! };
     });

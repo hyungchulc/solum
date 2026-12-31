@@ -1,5 +1,6 @@
 import type { DeviceRight } from "../adapters/devices.js";
 import type { PluginGap } from "../appPlugins/sdk.js";
+import type { ToolReach } from "../models/toolFit.js";
 import type { SolumText } from "../texts.js";
 import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionSubjectKind } from "./permissions.js";
 
@@ -35,6 +36,8 @@ export interface Permission {
   outside?: true;
   /** Of a tool that acts: how many exact calls it may run without a question. Any other call asks again. */
   exact?: number;
+  /** Of a tool that acts, instead of that: in any message, for anybody or only for these. */
+  reach?: ToolReach;
   /** Of a server: how many of its tools are not allowed. */
   toolsOff?: number;
   /** Names only. */

@@ -86,7 +86,7 @@ it("asks before the call, makes it once, and keeps what it did with the chat", a
   expect((await ask({ modelId: undefined })).status).toBe(409);
 
   const { data: { waiting, tools } } = await ask();
-  expect([waiting, tools, log()]).toEqual([{ id: expect.any(String), server: { id, name: "Mail" }, tool: "send", readOnly: false, input: { to: "Kim" } }, [], []]);
+  expect([waiting, tools, log()]).toEqual([{ id: expect.any(String), server: { id, name: "Mail" }, tool: "send", readOnly: false, input: { to: "Kim" }, to: ["Kim"] }, [], []]);
   expect((await call("GET", "/api/conversations")).data.conversations).toEqual([]);
   // Two answers at the same time, as from two windows.
   const decide = () => call("POST", `/api/chat/calls/${waiting.id}`, { approved: true });
