@@ -21,7 +21,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, attachmentLine, ONLY_TEXT_HERE, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -47,7 +47,7 @@ import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
-import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
+import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
@@ -286,6 +286,7 @@ export async function createSolumContext(
     /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
+    /** Test seam: a build that offers device sync, whatever `DEVICE_SYNC` says. It is no yes to anything. */ deviceSync?: boolean;
     /** What the start is doing, for the window of the app. */ progress?: OnStart;
   } = {},
 ): Promise<SolumContext> {
@@ -449,7 +450,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -2208,7 +2209,7 @@ async function decideCall(call: RouteCall) {
   // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
   ctx.toolRuns.get(id)?.run.take?.(id, approved, body);
   if (approved && optBoolean(body, "always")) {
-    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
+    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false, optEnum(body, "covers", TOOL_YES));
     notePermissions(ctx, "user");
   }
   const chat = letGo(ctx, id);
@@ -3964,6 +3965,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/sync", syncStatus),
   route("POST", "/api/sync/look", startsPrograms(lookAtSync)),
   route("POST", "/api/sync", startsPrograms(startSyncing)),
+  route("PATCH", "/api/sync", startsPrograms(changeSync)),
   route("DELETE", "/api/sync", startsPrograms(stopSyncing)),
   route("POST", "/api/sync/now", startsPrograms(syncNow)),
   route("DELETE", "/api/sync/devices/:id", startsPrograms(forgetSyncDevice)),
@@ -4275,9 +4277,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const taskAuthorized = managedWorkspace;
   if (taskRoute && !taskAuthorized) throw new HttpError(403, "Authenticated workspace Task request required.");
   if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) {
-    if (!managedWorkspace) throw new HttpError(403, "Authenticated workspace sync request required.");
-    // The product gate: device sync is still staged off in this build (`FolderSync` is created disabled as well).
-    throw new HttpError(403, "Device sync is not available in this build.");
+    gateSync(ctx, managedWorkspace);
   }
   // Recovery-only mode deliberately has no usable database. No chat/Task route is
   // allowed above, so fail closed while permitting the owner's recovery choices.

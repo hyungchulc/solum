@@ -4,6 +4,7 @@ import {useApi} from '../workspace'
 import type {Api} from '../api'
 import {TaskReconciliationBlockerList,TaskReconciliationDetail,type TaskDetailChoice} from './TaskReconciliation'
 import { emptyLiveActivity, type LiveActivity as LiveActivityData, type LiveStatus, type LiveWork } from '../../../../packages/core/src/activity/liveActivity'
+import { waitText } from '../runText'
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import {LiveActivityDetail} from './LiveActivityDetail'
 import {modelName as nameOfModel} from '../modelChoice'
@@ -26,6 +27,7 @@ export function ActivityRow({ item, modelName, open, when }: {item:LiveWork;mode
     <StatusDot tone={item.partial?'warning':tones[item.status]} label={t(state)}/>
     <span className="min-w-0 live-row-copy"><span className="live-row-title">{item.incognito ? t('Incognito') : item.task}</span>
       <span className="muted">{who} · {t(state)}{item.overBudget&&<> · {t("Exceeded task budget")}</>}{when&&<> · <time dateTime={when}>{formatMoment(locale,when)}</time></>}</span>
+      {item.waits&&<span className="muted">{waitText(item.waits,t,locale)}</span>}
     </span><ChevronRight aria-hidden="true"/>
   </button></li>
 }

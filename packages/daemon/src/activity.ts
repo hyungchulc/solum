@@ -31,7 +31,7 @@ function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } 
       const item: LiveWork = {
         id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text, inboxTaskId:task.id,
         status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "silent" ? "uncertain" : task.state === "failed" ? "failed" : task.state==="cancelled"?"cancelled":"done",
-        startedAt: task.createdAt, ...(task.finishedAt && { finishedAt: task.finishedAt }),
+        startedAt: task.createdAt, ...(task.state === "waiting" && { waits: { why: "agent" as const, name: agent.name, ...(agent.lastSeenAt && { seenAt: agent.lastSeenAt }) } }), ...(task.finishedAt && { finishedAt: task.finishedAt }),
       };
       if (["waiting", "claimed", "silent"].includes(task.state)) live.push(item);
       else if ((task.state === "done" || task.state === "failed" || task.state==="cancelled") && task.claims>0 && task.finishedAt && Date.parse(task.finishedAt) >= since) recent.push(item);
@@ -51,11 +51,12 @@ function queueWork(ctx: SolumContext): LiveWork[] {
 }
 
 function jobWork(ctx: SolumContext): LiveWork[] {
-  return ctx.scheduler.runningJobs().filter(job=>job.owned===true).map((job) => ({
+  const waiting = (ctx.scheduler.waitingJobs?.() ?? []).map(({ id, name, since, waits }) => ({ id: "job-due-" + id, kind: "job" as const, jobId: id, agent: "Solum", task: name, status: "waiting" as const, waits, startedAt: since }));
+  return [...ctx.scheduler.runningJobs().filter(job=>job.owned===true).map((job) => ({
     id: "job-" + (job.runId??job.id), kind: "job" as const, jobId:job.id,...(job.runId&&{jobRunId:job.runId}),stoppable:job.stoppable===true, agent: "Solum", ...(job.model && { model: job.model }),
     task: job.step ? `${job.name}: ${job.step}` : job.name,
     status: "running" as const, startedAt: job.startedAt,
-  }));
+  })), ...waiting];
 }
 
 /** Everything that is running or waiting now, grouped by the projects it names. */

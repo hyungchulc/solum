@@ -1,4 +1,4 @@
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,10 +8,11 @@ import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
-import { hashOf, SyncContents } from "./contents.js";
+import { hashOf, SYNC_KINDS, SyncContents, type SyncKind } from "./contents.js";
 import { SYNC_FOLDER, SyncFolder } from "./folder.js";
-import { FolderSync, type SyncStart } from "./folderSync.js";
+import { FolderSync } from "./folderSync.js";
 
 const PASSPHRASE = "correct horse battery staple", LOCAL = () => ({ kind: "local" as const, reason: "a test" });
 const wait = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,8 +38,10 @@ class Device {
     this.db = new OneDb({ workspaceDir: this.db.workspaceDir });
     this.sync = new FolderSync(this.db, { filesystem: LOCAL, ...this.options });
   }
-  async join(passphrase = PASSPHRASE) {
-    await this.sync.start({ dir: this.folder, passphrase, name: this.name, expects: await this.sync.look(this.folder) as SyncStart["expects"] });
+  /** Looks, and says yes to exactly that. */
+  async join(passphrase = PASSPHRASE, wanted: readonly SyncKind[] = SYNC_KINDS) {
+    const { dir, kinds, seen } = await this.sync.look({ dir: this.folder, kinds: wanted });
+    await this.sync.start({ dir, passphrase, name: this.name, kinds, seen });
     await this.sync.run();
     return this;
   }
@@ -366,13 +369,13 @@ describe("the folder", () => {
   it("is not the workspace, not one that lacks its key, and not another one than was shown", async () => {
     const a = device("laptop"), uploads = join(a.db.workspaceDir, "uploads");
     mkdirSync(uploads);
-    for (const dir of [a.db.workspaceDir, root, uploads]) await expect(a.sync.look(dir)).rejects.toThrow("must not be the workspace");
-    for (const dir of [join(root, "missing"), "shared"]) await expect(a.sync.look(dir)).rejects.toThrow("a folder that is there");
-    await expect(new FolderSync(a.db, { filesystem: () => ({ kind: "synced", reason: "Dropbox" }) }).look(a.folder)).rejects.toThrow("Move it to a local folder first");
-    await expect(a.sync.start({ dir: a.folder, passphrase: PASSPHRASE, name: "", expects: "join" })).rejects.toThrow("Stale choice");
+    for (const dir of [a.db.workspaceDir, root, uploads]) await expect(a.sync.look({ dir, kinds: ["record"] })).rejects.toThrow("must not be the workspace");
+    for (const dir of [join(root, "missing"), "shared"]) await expect(a.sync.look({ dir, kinds: ["record"] })).rejects.toThrow("a folder that is there");
+    await expect(new FolderSync(a.db, { filesystem: () => ({ kind: "synced", reason: "Dropbox" }) }).look({ dir: a.folder, kinds: ["record"] })).rejects.toThrow("Move it to a local folder first");
+    await expect(a.sync.start({ dir: a.folder, passphrase: PASSPHRASE, name: "", kinds: ["record"], seen: "" })).rejects.toThrow("Stale choice");
     // Another device has begun, and its key has not arrived. A new one would lock it out.
     mkdirSync(join(a.folder, SYNC_FOLDER, "devices"), { recursive: true });
-    expect(await a.sync.look(a.folder)).toBe("wait");
+    expect(await a.sync.look({ dir: a.folder, kinds: ["record"] })).toMatchObject({ there: "wait" });
     await expect(a.join()).rejects.toThrow("Stale choice");
   });
 
@@ -484,13 +487,13 @@ describe("deleted for good", () => {
     const [a, b] = await two();
     a.note("one", "first"); a.note("other");
     await settle(a, b);
-    b.edit("one", "second");
+    b.edit("one", "the later text");
     await settle(b, a);
     const had = [...a.files().map((name) => a.path(name)), ...b.files().map((name) => b.path(name))];
     a.delete("one"); a.purge();
     await settle(a, b);
     expect([had.length, had.filter((path) => existsSync(path))]).toEqual([2, []]);
-    expect([b.db.getRecord("one"), b.trash.list().total, b.db.hasPendingScrub, readFileSync(b.db.dbPath, "latin1").includes("second")]).toEqual([null, 0, false, false]);
+    expect([b.db.getRecord("one"), b.trash.list().total, b.db.hasPendingScrub, readFileSync(b.db.dbPath, "latin1").includes("the later text")]).toEqual([null, 0, false, false]);
     // A device that comes later gets the rest.
     const c = await device("mini").join();
     expect([c.all(), c.body("other")]).toEqual([a.all(), "other"]);
@@ -516,7 +519,11 @@ describe("deleted for good", () => {
 
 describe("another workspace with the same past", () => {
   const copyOf = ({ db }: Device, name: string) => { db.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE)"); cpSync(db.workspaceDir, join(root, name), { recursive: true }); };
-  const putBack = (one: Device, name: string) => one.restart(() => { rmSync(one.db.workspaceDir, { recursive: true }); renameSync(join(root, name), one.db.workspaceDir); });
+  const putBack = (one: Device, name: string) => one.restart(() => {
+    // The folder itself stays, as in a restore: only what is in it is another state.
+    for (const item of readdirSync(one.db.workspaceDir)) rmSync(join(one.db.workspaceDir, item), { recursive: true });
+    for (const item of readdirSync(join(root, name))) renameSync(join(root, name, item), join(one.db.workspaceDir, item));
+  });
 
   it("is another device after a restore, and pushes nothing old over what is newer", async () => {
     const [a, b] = await two();
@@ -594,7 +601,8 @@ describe("leaving", () => {
     await a.sync.stop({ remove: false });
     const other = join(root, "elsewhere");
     mkdirSync(other);
-    await expect(a.sync.start({ dir: other, passphrase: PASSPHRASE, name: "", expects: "new" })).rejects.toThrow("Settle the open conflicts");
+    const shown = await a.sync.look({ dir: other, kinds: ["record"] });
+    await expect(a.sync.start({ ...shown, passphrase: PASSPHRASE, name: "" })).rejects.toThrow("Settle the open conflicts");
     expect(readdirSync(other)).toEqual([]);
     // It can be settled while sync is off, and that goes out once it is on.
     a.keep("theirs");
@@ -674,11 +682,12 @@ describe("private turns and local receipts", () => {
       { server: "Solum", tool: "task_results", input: { title: "work" }, outcome: "answered" as const, text: "", taskAnswer: { runId: "run-1", recordId: "task-1", title: "work", workers: [] } },
       { server: "mcp", tool: "search", input: { q: "x" }, outcome: "answered" as const, text: "Found" },
     ];
-    const shared = steps.map(({ savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, ...step }) => step);
+    // Which tool it was, and what became of it. Not what it was asked, and not what it said.
+    const shared = steps.map(({ server, tool, outcome }) => ({ server, tool, input: {}, outcome, text: "" }));
     const chat = a.chats.add(undefined, { message: "Make a note", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [], tools: steps })!.id;
     await settle(a, b);
     expect(b.chats.turns(chat)[0]!.tools).toEqual(shared);
-    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-|run-1|task-|note-1/);
+    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-|run-1|task-|note-1|buy milk|Found/);
     // This device keeps its own receipt.
     expect(a.chats.turns(chat)[0]!.tools![0]!.savedNote).toEqual({ recordId: "note-1", title: "buy milk", receiptId: "receipt-1" });
     // A document that comes in carrying a receipt is cut the same way.
@@ -690,12 +699,17 @@ describe("private turns and local receipts", () => {
   it("keeps the turn a saved-note receipt is bound to when the other version of the chat takes its place", async () => {
     const [a, b] = await two(), chat = a.say(undefined, "Start");
     installHomeConversationSchema(a.db);
-    a.db.sqlite.prepare("UPDATE home_conversation SET conversation_id = ?, initialized = 1 WHERE singleton = 1").run(chat);
     a.db.createRecord({ id: "note-saved", type: "note", title: "buy milk", body: "buy milk", provenance: "user_direct" });
     await settle(a, b);
+    // Receipts are made and shown on Home, which does not sync. Here one stands in a chat that does.
+    const onHome = <T>(work: () => T) => {
+      const home = a.db.sqlite.prepare("UPDATE home_conversation SET conversation_id = ?, initialized = 1 WHERE singleton = 1");
+      home.run(chat);
+      try { return work(); } finally { home.run(null); }
+    };
     a.chats.add(chat, { message: "Make a note: buy milk", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [],
       tools: [{ server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered", text: "", savedNote: { recordId: "note-saved", title: "buy milk", receiptId: "receipt-1" } }] });
-    a.db.transaction(() => a.trash.registerSavedNote("note-saved", "receipt-1", chat));
+    onHome(() => a.db.transaction(() => a.trash.registerSavedNote("note-saved", "receipt-1", chat)));
     a.say(chat, "On laptop");
     b.say(chat, "On desktop");
     await settle(a, b);
@@ -704,7 +718,7 @@ describe("private turns and local receipts", () => {
       theirs: [{ message: "On desktop", reply: "Reply to On desktop" }] }]);
     a.keep("theirs", "chat");
     expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Make a note: buy milk", "On desktop"]);
-    expect(a.trash.untouched("note-saved", "receipt-1")).toEqual({ state: "new", title: "buy milk" });
+    expect(onHome(() => a.trash.untouched("note-saved", "receipt-1"))).toEqual({ state: "new", title: "buy milk" });
     expect(a.db.sqlite.prepare("SELECT count(*) AS n FROM chat_note_origins").get()!.n).toBe(1);
     await settle(a, b);
     expect(b.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Make a note: buy milk", "On desktop"]);
@@ -713,7 +727,7 @@ describe("private turns and local receipts", () => {
     b.say(chat, "After");
     await settle(a, b);
     expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Make a note: buy milk", "On desktop", "After"]);
-    expect(a.trash.untouched("note-saved", "receipt-1")).toEqual({ state: "new", title: "buy milk" });
+    expect(onHome(() => a.trash.untouched("note-saved", "receipt-1"))).toEqual({ state: "new", title: "buy milk" });
     expect(a.all()).toEqual(b.all());
   });
 });
@@ -792,9 +806,169 @@ it("disabled product never sends private canonical turns, applies remote deletio
   expect(a.chats.turns(canonical)).toEqual(turns);
   expect(a.chats.turns(canonical).at(-1)?.message).toBe("PRIVATE SYNTHETIC TURN");
   expect(b.chats.get(canonical)).toBeNull();
-  await expect(a.sync.start({dir:a.folder,passphrase:PASSPHRASE,name:"laptop",expects:"join"})).rejects.toThrow("not available");
+  await expect(a.sync.start({dir:a.folder,passphrase:PASSPHRASE,name:"laptop",kinds:["record"],seen:""})).rejects.toThrow("not available");
   await expect(a.sync.stop({remove:true})).rejects.toThrow("not available");
   await expect(a.sync.forget(b.id)).rejects.toThrow("not available");
   expect(()=>a.sync.resolve(1,"theirs","fake")).toThrow("not available");
   expect(bytesOf(a.folder)).toEqual(before);
+});
+
+describe("the yes", () => {
+  const yes = (one: Device) => one.db.getSetting<{ yes?: object }>("sync.folder")?.yes;
+  /** Everything that is in the folder now, opened with its key. */
+  const opened = async (one: Device) => {
+    const folder = new SyncFolder(one.folder), key = made[0]!.key, said: string[] = [];
+    for (const id of (await folder.devices()).ids) for (const number of (await folder.list(id)).numbers) said.push(JSON.stringify(await folder.read(key, id, number)));
+    return said.join("\n");
+  };
+
+  it("needs a look first, writes nothing for it, and says what would go and what would stay", async () => {
+    const a = device("laptop", { rules: () => ({ ...DEFAULT_EXCLUSION_RULES, excludeApps: ["Bank"] }) }), before = filesIn(root);
+    a.note("one"); a.note("two", "x", { type: "task" }); a.note("bin"); a.delete("bin");
+    a.note("bank", "balance", { properties: { appName: "Bank" } }); a.note("code", "Your verification code is here"); a.note("key", "password: hunter2hunter2");
+    a.db.createRecord({ id: "screen", type: "capture", title: "Screen", provenance: "tool_output" });
+    const chat = a.say(undefined, "Shared"), home = a.say(undefined, "On Home");
+    a.chats.add(chat, { message: "PRIVATE", reply: "x", modelUsed: "solum-local", onDevice: true, context: [], files: [] });
+    a.db.sqlite.prepare("UPDATE home_conversation SET conversation_id = ?, draft = 'a draft'").run(home);
+    const all = await a.sync.look({ dir: a.folder, kinds: ["chat", "record"] });
+    expect(all).toMatchObject({ dir: a.folder, there: "new", kinds: ["record", "chat"], devices: 0, goes: { records: { note: 2, task: 1 }, trashed: 1, chats: 1, messages: 1 }, stays: { captures: 1, files: 0, home: 1, privateMessages: 1, drafts: 1, excluded: 2, secret: 1 } });
+    expect((await a.sync.look({ dir: a.folder, kinds: ["record"] })).goes).toMatchObject({ chats: 0, messages: 0 });
+    expect([a.db.getSetting("sync.folder"), filesIn(root).filter((path) => !path.includes("solum.db"))]).toEqual([null, before.filter((path) => !path.includes("solum.db"))]);
+    // The look for other kinds, or one from before this start, is no yes to these.
+    const start = { dir: all.dir, passphrase: PASSPHRASE, name: "" };
+    await expect(a.sync.start({ ...start, kinds: ["record"], seen: all.seen })).rejects.toThrow("Stale choice");
+    await expect(a.sync.start({ ...start, kinds: ["record", "chat"], seen: "" })).rejects.toThrow("Stale choice");
+    for (const kinds of [[], ["memory"], ["record", "settings"]] as unknown as SyncKind[][]) await expect(a.sync.look({ dir: a.folder, kinds })).rejects.toThrow("Nothing else can be synced yet");
+    a.restart();
+    await expect(a.sync.start({ ...start, kinds: ["record", "chat"], seen: all.seen })).rejects.toThrow("Stale choice");
+    expect(readdirSync(a.folder)).toEqual([]);
+  });
+
+  it("is for one place: not for another folder behind the same name", async () => {
+    const [a, b] = await two(), real = a.folder;
+    a.note("one");
+    renameSync(real, real + "-old"); cpSync(real + "-old", join(root, "other"), { recursive: true }); symlinkSync(join(root, "other"), real);
+    const before = filesIn(join(root, "other"));
+    await a.sync.run();
+    expect([a.status.problem?.error, filesIn(join(root, "other"))]).toEqual([expect.stringContaining("leads to another place"), before]);
+    rmSync(real); renameSync(real + "-old", real);
+    await settle(a, b);
+    expect([a.status.problem, b.body("one")]).toEqual([undefined, "one"]);
+  });
+
+  it("lets only the chosen kinds go and come, and the rest once that is chosen too", async () => {
+    const a = await device("laptop").join(PASSPHRASE, ["record"]), b = await device("desktop").join();
+    a.note("one"); const mine = a.say(undefined, "Mine only"), theirs = b.say(undefined, "Theirs");
+    await settle(a, b);
+    expect([b.body("one"), b.chats.get(mine), a.chats.get(theirs), a.status.toSend, a.status.kinds]).toEqual(["one", null, null, 0, ["record"]]);
+    expect(await opened(a)).not.toContain("Mine only");
+    // A deleted chat that never went leaves no trace of its end either.
+    const gone = a.say(undefined, "Gone"); await a.sync.run(); a.chats.delete(gone); await a.sync.run();
+    expect(await opened(a)).not.toContain(gone);
+    await expect(a.sync.change({ kinds: ["record", "chat"] })).rejects.toThrow("Stale choice");
+    await expect(a.sync.look({ dir: a.folder, kinds: ["chat"] })).rejects.toThrow("already on");
+    const look = await a.sync.look({ kinds: ["record", "chat"] });
+    expect(look).toMatchObject({ there: "on", dir: a.folder, goes: { chats: 1 } });
+    await a.sync.change(look); await settle(a, b);
+    expect([b.chats.get(mine)?.title, a.chats.get(theirs)?.title, a.all()]).toEqual(["Mine only", "Theirs", b.all()]);
+    // It was for that change, and is used up.
+    await a.sync.change({ kinds: ["chat"] });
+    await expect(a.sync.change(look)).rejects.toThrow("Stale choice");
+  });
+
+  it("can be made narrower at once, and what this device had written of the rest leaves its files", async () => {
+    const [a, b] = await two(), chat = a.say(undefined, "Shared before");
+    a.note("one"); await settle(a, b);
+    expect(await opened(a)).toContain("Shared before");
+    await a.sync.change({ kinds: ["record"] });
+    a.say(chat, "After"); a.edit("one", "still goes");
+    await settle(a, b);
+    expect([b.body("one"), b.chats.turns(chat).length, a.chats.turns(chat).length]).toEqual(["still goes", 1, 2]);
+    expect(await opened(a)).not.toMatch(/Shared before|After/);
+    await a.sync.change(await a.sync.look({ kinds: ["record", "chat"] })); await settle(a, b);
+    expect([b.chats.turns(chat).length, a.all()]).toEqual([2, b.all()]);
+  });
+
+  it.each(["stop", "narrower"] as const)("taken back while a file is being written keeps that file out (%s)", async (how) => {
+    const [a, b] = await two();
+    a.say(undefined, "Not any more");
+    const write = SyncFolder.prototype.write, before = filesIn(a.folder);
+    let done: Promise<void> | undefined;
+    vi.spyOn(SyncFolder.prototype, "write").mockImplementationOnce(function (this: SyncFolder, device, number, file, may) {
+      let asked = 0;
+      // Between the first question and the moment when the file gets its name.
+      return write.call(this, device, number, file, () => { if (++asked === 2) done = how === "stop" ? a.sync.stop({ remove: false }) : a.sync.change({ kinds: ["record"] }); may!(); });
+    });
+    await a.sync.run(); await done;
+    expect([filesIn(a.folder), a.status.on, a.status.files, a.chats.list().length]).toEqual([before, how !== "stop", 0, 1]);
+    await a.sync.run(); await settle(b);
+    expect([filesIn(a.folder), b.chats.list().length]).toEqual([before, 0]);
+  });
+
+  it("does not come back by itself: not in a copy of the workspace, not from a setting that says on", async () => {
+    const [a] = await two();
+    a.note("one"); await a.sync.run();
+    a.db.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    // The same path, the same content and the same key file, as on another computer.
+    a.restart(() => { const dir = join(root, "laptop"); cpSync(dir, dir + "-copy", { recursive: true }); renameSync(dir, dir + "-was"); renameSync(dir + "-copy", dir); });
+    const before = filesIn(a.folder);
+    a.note("two"); await a.sync.run();
+    expect([a.status.on, a.status.stopped, yes(a), filesIn(a.folder)]).toEqual([false, "moved", undefined, before]);
+    await a.join(); await a.sync.stop({ remove: false });
+    for (const wrong of [{ on: true }, { on: true, yes: { kinds: ["record"] } }]) {
+      a.db.setSetting("sync.folder", { ...a.db.getSetting<object>("sync.folder"), ...wrong });
+      const now = filesIn(a.folder);
+      a.note(`late ${JSON.stringify(wrong).length}`); await a.sync.run();
+      expect([a.status.on, filesIn(a.folder)]).toEqual([false, now]);
+    }
+  });
+
+  it("says what is left in the folder, and takes it away only when asked", async () => {
+    const [a] = await two();
+    a.note("one"); await a.sync.run();
+    const before = filesIn(a.folder);
+    await a.sync.stop({ remove: false });
+    expect([a.status, filesIn(a.folder)]).toEqual([expect.objectContaining({ on: false, kinds: [], files: 1, filesThere: true, bytes: expect.any(Number) as number }), before]);
+    await a.sync.stop({ remove: true });
+    expect([a.status.files, a.status.filesThere, a.files(), a.body("one")]).toEqual([0, false, [], "one"]);
+  });
+
+  it("holds back what looks like a secret or is excluded, until it is not any more", async () => {
+    let words: string[] = [];
+    const a = await device("laptop", { rules: () => ({ excludeApps: ["Bank"], excludeNotifications: { apps: [], keywords: words } }) }).join(), b = await device("desktop").join();
+    a.note("key", "api_key = sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"); a.note("bank", "balance", { properties: { appName: "Bank" } }); a.note("ordinary");
+    const chat = a.say(undefined, "my password: hunter2hunter2");
+    words = ["codename"]; a.note("word", "the Codename is Owl");
+    await settle(a, b);
+    expect([a.status.held, a.status.toSend, b.db.listRecords().map(({ id }) => id), b.chats.get(chat)]).toEqual([{ excluded: 2, secret: 2 }, 0, ["ordinary"], null]);
+    expect(await opened(a)).not.toMatch(/sk-proj|balance|hunter2|Codename|Title (key|bank|word)/);
+    a.edit("key", "it is in the keychain"); words = [];
+    // Deleted before it ever went: nobody else hears of it.
+    a.delete("bank"); a.purge();
+    await settle(a, b);
+    expect([a.status.held, b.body("key"), b.body("word")]).toEqual([{ excluded: 0, secret: 1 }, "it is in the keychain", "the Codename is Owl"]);
+    expect(await opened(a)).not.toContain('"bank"');
+  });
+
+  it("never touches the conversation on Home, whoever deletes or changes a chat with its id", async () => {
+    const [a, b] = await two(), chat = a.say(undefined, "Once an ordinary chat");
+    await settle(a, b);
+    a.db.sqlite.prepare("UPDATE home_conversation SET conversation_id = ?").run(chat);
+    a.say(chat, "HOME ONLY"); b.say(chat, "From there"); await settle(a, b);
+    b.chats.delete(chat); await settle(a, b);
+    expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Once an ordinary chat", "HOME ONLY"]);
+    expect([await opened(a), a.status.conflictCount]).toEqual([expect.not.stringContaining("HOME ONLY"), 0]);
+  });
+
+  it("does nothing while Solum is incognito, and nothing for a workspace of a team", async () => {
+    const [a] = await two();
+    a.note("one"); beginIncognito(a.db, true);
+    await a.sync.run();
+    expect([a.files(), a.status.toSend]).toEqual([[], 1]);
+    await a.sync.stop({ remove: false });
+    await expect(a.join()).rejects.toThrow("incognito");
+    endIncognito(a.db);
+    a.db.sqlite.exec("CREATE TABLE team_people (id TEXT); INSERT INTO team_people VALUES ('p')");
+    await expect(a.join()).rejects.toThrow("A team shares this workspace");
+  });
 });

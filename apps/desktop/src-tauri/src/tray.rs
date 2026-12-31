@@ -461,35 +461,27 @@ fn daemon_request(
     workspace: Option<&str>,
 ) -> Option<String> {
     if !tauri::is_dev() {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            use crate::managed_transport::TrayRequest;
-            let endpoint = match (method, path, body, workspace) {
-                ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
-                ("POST", "/api/reprise/toggle", Some(payload), Some(key))
-                    if valid_workspace(key) =>
-                {
-                    let enabled = match payload {
-                        r#"{"enabled":true}"# => true,
-                        r#"{"enabled":false}"# => false,
-                        _ => return None,
-                    };
-                    TrayRequest::Capture {
-                        workspace: key.into(),
-                        enabled,
-                    }
+        use crate::managed_transport::TrayRequest;
+        let endpoint = match (method, path, body, workspace) {
+            ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
+            ("POST", "/api/reprise/toggle", Some(payload), Some(key))
+                if valid_workspace(key) =>
+            {
+                let enabled = match payload {
+                    r#"{"enabled":true}"# => true,
+                    r#"{"enabled":false}"# => false,
+                    _ => return None,
+                };
+                TrayRequest::Capture {
+                    workspace: key.into(),
+                    enabled,
                 }
-                _ => return None,
-            };
-            return app
-                .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
-                .tray_request(endpoint);
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            let _ = (app, method, path, body, workspace);
-            return None;
-        }
+            }
+            _ => return None,
+        };
+        return app
+            .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
+            .tray_request(endpoint);
     }
     // Only explicit Tauri development uses the manually started dev daemon.
     plain_request(method, path, body, workspace)
