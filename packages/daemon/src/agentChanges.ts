@@ -134,7 +134,7 @@ function mayAsk({ db }: SolumContext, way: AgentWay): boolean {
  * is said once, and the call after that is a new question.
  */
 export function changeFor(ctx: SolumContext, tool: string, input: object, way: AgentWay, agent: string | undefined): object {
-  const change = CHANGES[tool]!, asks = new AgentAsks(ctx.db), key = digestOf([way, agent ?? null, tool, input]);
+  const change = CHANGES[tool]!, asks = new AgentAsks(ctx.db), key = digestOf([way, ctx.localAgent?.().id ?? agent ?? null, tool, input]);
   // While Solum is not open, nobody could answer or see that something has ended, so nothing of that is noted.
   const open = way !== "mcp_stdio" || recoveryStatus(ctx.workspaceDir).running;
   if (open) asks.settle();
@@ -151,31 +151,31 @@ export function changeFor(ctx: SolumContext, tool: string, input: object, way: A
     if (!open) throw new AgentAnswer("not_asked", "The user has to allow this in Solum first, and Solum is not open. Nothing was changed, and nothing waits. Call again when Solum is open.");
     if (row && asks.tell(row.id)) throw new AgentAnswer("expired", `The user did not answer this in time. The question from ${new Date(row.at).toISOString()} has ended, nothing was changed, and nothing waits. If it still matters, call again with the same arguments, and the user is asked anew. Otherwise leave it, or tell the user about it in your own chat.`);
     const { privacy, scheduler } = getSettings(ctx.db);
-    row = asks.add({ way, agent, tool, key, input, until: (now) => askUntil(privacy.agentAskWait, now, scheduler.timeZone) }) ?? undefined;
+    row = asks.add({ way, agent, ...(ctx.localAgent && { known: true as const }), tool, key, input, until: (now) => askUntil(privacy.agentAskWait, now, scheduler.timeZone) }) ?? undefined;
     if (!row) throw new AgentAnswer("not_asked", "The user has to allow this in Solum first, but too many changes wait or came in the last hour. Nothing was changed, and this one does not wait. Call again later.");
   }
   throw new AgentAnswer("waiting", `Nothing was changed yet. The user has to allow this in Solum first and has been asked. After a yes, Solum does exactly this by itself. It waits until ${new Date(row.until).toISOString()} at most. Call again with the same arguments to hear what became of it.`);
 }
 
 /** As it is now. Undefined when it can no longer be done, or is so already. */
-function look(ctx: SolumContext, { id, at, until, way, agent, tool, input }: AgentAskRow): AgentAsk | undefined {
+function look(ctx: SolumContext, { id, at, until, way, agent, known, tool, input }: AgentAskRow): AgentAsk | undefined {
   let change: AgentChange | undefined;
   try { change = CHANGES[tool]?.shown(ctx, input as never); } catch { /* It cannot be done any more. */ }
   if (!change) return undefined;
-  const ask = { id, at: new Date(at).toISOString(), until: new Date(until).toISOString(), way, ...(agent && { agent }), change };
+  const ask = { id, at: new Date(at).toISOString(), until: new Date(until).toISOString(), way, ...(agent && { agent }), ...(known && { known }), change };
   return { ...ask, digest: digestOf([ask, tool]) };
 }
 
 /** Only a job can be unclear, because anything else is made in one transaction. It can be gone by now. */
-function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, input }: AgentAskRow): UnclearAsk {
+function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, known, input }: AgentAskRow): UnclearAsk {
   const { jobId } = input as { jobId: string }, { type, name } = scheduler.jobNow(jobId)?.job ?? { type: "custom" as const, name: jobId };
-  return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), job: { id: jobId, type, name } };
+  return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), job: { id: jobId, type, name } };
 }
 
-function expiredAsk({ db, scheduler }: SolumContext, { id, at, way, agent, input, told: heard }: AgentAskRow): ExpiredAsk {
+function expiredAsk({ db, scheduler }: SolumContext, { id, at, way, agent, known, input, told: heard }: AgentAskRow): ExpiredAsk {
   const brief = input as AskBrief, job = brief.kind === "job" ? scheduler.jobNow(brief.jobId)?.job : undefined;
   return {
-    id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(heard && { told: true }),
+    id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(heard && { told: true }),
     // The job can be gone by now.
     change: brief.kind === "job" ? { kind: "job", job: { id: brief.jobId, type: job?.type ?? "custom", name: job?.name ?? brief.jobId } } : brief.kind === "event" ? { kind: "event", ...expiredTitle(db.getRecord(brief.recordId)) } : brief,
   };
@@ -193,12 +193,12 @@ function expiredAsks(ctx: SolumContext, rows: AgentAskRow[]): { expired?: Expire
 }
 
 /** A record that an agent added after a yes, or an event that it changed. `receiptId` is what Undo goes by. */
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string; changed?: true }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string; changed?: true }
 /** Of the last day, newest first. What came of an older one is in the history of its record. */
 function madeByAgents({ db }: SolumContext): AgentMade[] {
   const receipts = new ChangeReceipts(db), asks = new AgentAsks(db), of = (tool: string, idsOf: (row: AgentAskRow) => (string | undefined)[], changed?: true) => asks.done(tool).flatMap((row) => {
-    const [recordId, receiptId] = idsOf(row), { until, way, agent } = row, title = recordId && receiptId && receipts.look(recordId, receiptId).title;
-    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }), ...(changed && { changed }) }] : [];
+    const [recordId, receiptId] = idsOf(row), { until, way, agent, known } = row, title = recordId && receiptId && receipts.look(recordId, receiptId).title;
+    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }), ...(known && { known }), ...(changed && { changed }) }] : [];
   });
   return [...of("db_create_record", ({ id, result }) => [result, id]), ...of("db_change_event", ({ result }) => result?.split(" ") ?? [], true)].sort((a, b) => b.at.localeCompare(a.at));
 }

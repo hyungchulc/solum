@@ -286,6 +286,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
+  // Which agents on this computer are let in. That counts only here, and each needs a key that is in no backup and no export.
+  "local_agents",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
   "drive_picked_files",
   // Which connection has stopped, and since when. It is looked at again with every try, so it says nothing anywhere else (#721).

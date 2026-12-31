@@ -12,7 +12,7 @@ import { WorkspaceApi } from './workspace'
 /** From the bell to the card in Security, through the real calls of the app. The answers are those of solumd (`forestAsk.test.ts` there). */
 const at = '2026-12-30T10:00:00.000Z', inboxId = '743be33e-4ab0-49fa-8f34-1861eb5d8a6a'
 type Row = Record<string, unknown> & { agentId: string }
-let grants: Row[], prompts: Row[]
+let grants: Row[], prompts: Row[], choices: () => Response
 const data = { workspaceKey: 'key', models: [], audit: [], settings: DEFAULT_SOLUM_SETTINGS, exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } } } as unknown as Bootstrap
 const status = () => Response.json({ grants, prompts })
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -20,10 +20,12 @@ const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === '/api/agent-asks') return Response.json({ asks: [], unclear: [] })
   if (url === '/api/permissions') return Response.json({ recordedSince: at, permissions: [] })
   const found = /^\/api\/forest-grants(?:\/([^/]+)(?:\/(\w+))?)?$/.exec(url)
+  if (url === '/api/forest-grants/choices') return choices()
   if (!found) return Response.json({})
   const agentId = found[1] && decodeURIComponent(found[1]), body = init.body ? JSON.parse(init.body as string) : {}
   if (init.method === 'PUT') { grants = [{ agentId: agentId!, enabled: true, createdAt: at, updatedAt: at, ...body }, ...grants.filter(row => row.agentId !== agentId)]; prompts = prompts.filter(row => row.agentId !== agentId) }
   if (found[2] === 'revoke') grants = grants.map(row => row.agentId === agentId ? { ...row, enabled: false, revokedAt: at } : row)
+  if (found[2] === 'disable' || found[2] === 'enable') grants = grants.map(row => row.agentId === agentId ? { ...row, enabled: found[2] === 'enable', updatedAt: at } : row)
   if (found[2] === 'decline') prompts = prompts.map(row => row.agentId === agentId ? { ...row, state: 'declined', declinedAt: at } : row)
   return status()
 })
@@ -35,6 +37,7 @@ const click = async (name: string | RegExp, scope: HTMLElement = document.body) 
 const card = () => screen.getByRole('region', { name: 'Memory Forest access' })
 
 beforeEach(() => {
+  choices = () => Response.json({ folders: ['02-ltm', '02-ltm/projects', '05-daily', '../out'], tags: ['garden'], layers: ['ltm', 'daily'] })
   grants = []; prompts = [{ agentId: 'claude-code', agentName: 'claude-code', state: 'asked', askedAt: at }, { agentId: inboxId, agentName: 'Pickle', state: 'asked', askedAt: at, viaInbox: true }]
   vi.stubGlobal('fetch', send); showWorkspace('key'); act(() => initializeI18n().setPreference('en'))
 })
@@ -55,10 +58,10 @@ it('leads from the notice to the ask of that agent, and gives a yes for one fold
   await click('Allow… claude-code', ask)
   expect(document.activeElement!.textContent).toBe('Allow an agent')
   const scopes = screen.getByRole('radiogroup', { name: 'What may the agent read?' })
-  expect(within(scopes).getAllByRole('radio').map(radio => [radio.getAttribute('aria-checked'), radio.tabIndex])).toEqual([['false', 0], ['false', -1], ['false', -1]])
+  expect(within(scopes).getAllByRole('radio').map(radio => [radio.getAttribute('aria-checked'), radio.tabIndex])).toEqual([['false', 0], ['false', -1], ['false', -1], ['false', -1]])
   await click('Review access…'); expect(changes()).toEqual([])
   fireEvent.click(screen.getByRole('radio', { name: 'Only these folders' }))
-  fireEvent.change(screen.getByLabelText(/^Folders/), { target: { value: '02-ltm' } })
+  fireEvent.change(screen.getByLabelText(/^Folders \(/), { target: { value: '02-ltm' } })
   await click('Review access…')
   const confirm = screen.getByRole('group', { name: 'Confirm the Memory Forest access' })
   for (const words of ['Allow claude-code to read Memory Forest?', 'Folders: 02-ltm', 'Read only', 'Every program that gives this name']) expect(confirm.textContent).toContain(words)
@@ -96,4 +99,50 @@ it.each([['ko', '메모리 포레스트 접근', '스스로 밝힌 이름은 “
   expect(shown).not.toMatch(/Waits for your answer|It wants to read|Allow/)
   fireEvent.click(document.querySelector('.notices button')!); await settle()
   expect(document.querySelector('.notice-panel')!.textContent).toContain(words)
+})
+
+it('offers the folders, tags and layers that are in the memory, and still takes others', async () => {
+  await open(); await click('Allow… claude-code')
+  const pick = (name: string) => { fireEvent.click(screen.getByRole('radio', { name })) }, on = (group: string) => within(screen.getByRole('group', { name: group })).getAllByRole('button').map(one => [one.textContent, one.getAttribute('aria-pressed')])
+  pick('Only these folders')
+  // What could not be a scope is not offered.
+  expect(on('Folders in your memory now')).toEqual([['02-ltm', 'false'], ['02-ltm/projects', 'false'], ['05-daily', 'false']])
+  await click('05-daily'); expect((screen.getByLabelText(/^Folders \(/) as HTMLTextAreaElement).value).toBe('05-daily')
+  fireEvent.change(screen.getByLabelText(/^Folders \(/), { target: { value: '05-daily\n03-mtm' } }); await click('05-daily')
+  expect((screen.getByLabelText(/^Folders \(/) as HTMLTextAreaElement).value).toBe('03-mtm')
+  pick('Only pages with these tags'); expect(on('Tags in your memory now')).toEqual([['garden', 'false']])
+  pick('Only these layers'); expect(on('Layers of the memory')).toEqual([['Long term', 'false'], ['Daily', 'false']])
+  await click('Review access…'); expect(screen.getByRole('alert').textContent).toBe('Choose at least one layer.')
+  await click('Long term'); await click('Review access…')
+  expect(screen.getByRole('group', { name: 'Confirm the Memory Forest access' }).textContent).toContain('Layers: Long term')
+  await click('Allow access')
+  expect(changes().at(-1)).toEqual(['PUT', '/claude-code', { scope: { kind: 'layers', layers: ['ltm'] }, mode: 'read-only', agentName: 'claude-code' }, '1'])
+  expect(card().textContent).toContain('Layers: Long term')
+})
+
+it('says so when the memory cannot be listed, and a scope can be written all the same', async () => {
+  choices = () => Response.json({ error: 'No' }, { status: 500 })
+  await open(); await click('Allow… claude-code'); fireEvent.click(screen.getByRole('radio', { name: 'Only these folders' }))
+  expect(card().textContent).toContain('Solum could not list what is in your memory now.'); expect(screen.getByLabelText(/^Folders \(/)).toBeTruthy()
+})
+
+it('switches a permission off at once and on again as it was shown, and not one that is revoked or over', async () => {
+  const grant = { agentId: 'codex', agentName: 'codex', enabled: true, scope: { kind: 'folders', folders: ['02-ltm'] }, mode: 'propose', createdAt: at, updatedAt: at }
+  prompts = []; grants = [grant, { ...grant, agentId: 'gone', agentName: 'gone', enabled: false, revokedAt: at }, { ...grant, agentId: 'old', agentName: 'old', expiresAt: '2026-01-01T00:00:00.000Z' }]
+  await open()
+  expect(screen.getAllByRole('button', { name: /^Switch o/ }).map(one => one.getAttribute('aria-label'))).toEqual(['Switch off: codex'])
+  await click('Switch off: codex')
+  expect(changes()).toEqual([['POST', '/codex/disable', {}, '1']])
+  expect(document.activeElement!.textContent).toBe('Switched off. The next read from this agent is refused.')
+  expect(card().textContent).toContain('What you have chosen for it stays.'); expect(card().textContent).toContain('Folders: 02-ltm')
+  await click('Switch on: codex')
+  expect(changes().at(-1)).toEqual(['POST', '/codex/enable', { seen: at }, '1'])
+  expect(document.activeElement!.textContent).toBe('Switched on. The agent can read the scope shown from its next request.')
+})
+
+it('says of an agent on this computer that it is known by its key', async () => {
+  prompts = [{ agentId: inboxId, agentName: 'Claude Code', state: 'asked', askedAt: at, onThisComputer: true }]
+  await open()
+  const ask = within(card()).getByRole('heading', { name: `Claude Code (${inboxId})` }).closest('li')!
+  expect(ask.textContent).toContain('with a key of its own.'); expect(ask.textContent).not.toContain('calls itself')
 })

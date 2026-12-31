@@ -16,7 +16,7 @@ const TITLES = { record: 'Add a record', event: 'Change an event', job: 'Run a j
 const REACH = { one: 'It goes to the calendar “{calendar}” too, for this one time only.', following: 'It goes to the calendar “{calendar}” too, for this one and all that follow.', all: 'It goes to the calendar “{calendar}” too, for all times of this event.' } as const satisfies Record<string, MessageKey>
 /** The way in is what Solum knows. The name is only what comes with it. */
 export const AGENT_WAYS = { mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp' } as const satisfies Record<AgentAsk['way'], MessageKey>
-export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string) => `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
+export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string, known?: boolean) => known && name ? t('“{name}”, an agent on this computer that you have let in.', { name }) : `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
 const SETTINGS: Record<string, MessageKey> = {
   'appearance.theme': 'Theme', 'appearance.accent': 'Accent color', 'appearance.density': 'Interface density', 'appearance.textSize': 'Text size', 'appearance.sidebarDefaultOpen': 'Open sidebar by default',
   'appearance.inspectorDefaultOpen': 'Open inspector by default', 'appearance.reducedMotion': 'Reduce motion', 'appearance.highContrast': 'Increase contrast',
@@ -96,7 +96,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
     {(error || problem) && <p role="alert">{error || problem}</p>}
     {!!unclear.length && <ul className="divide-y">{unclear.map(ask => <li key={ask.id} className="py-3 space-y-3">
       <h3>{t(TITLES.job)}</h3>
-      <p className="break-words">{agentWords(t, ask.way, ask.agent)}</p>
+      <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
       <p className="break-words">{t('Job')}: {jobName(ask.job.id, ask.job.type, ask.job.name, t)}</p>
       <p className="text-warning">{t('Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.')}</p>
       <button type="button" className="btn" disabled={!!busy} aria-label={t('I have looked: {what}', { what: jobName(ask.job.id, ask.job.type, ask.job.name, t) })} onClick={() => void clear(ask, 'Solum no longer shows this. The agent can ask for it again.')}>{t('I have looked')}</button>
@@ -106,7 +106,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
       const title = t(TITLES[ask.change.kind])
       return <li key={ask.id} className="py-3 space-y-3">
         <h3>{title}</h3>
-        <p className="break-words">{agentWords(t, ask.way, ask.agent)}</p>
+        <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
         <What ask={ask} flag={data.settings.privacy.flagSuspiciousDirectives}/>
         <p className="muted text-xs">{t('Asked {time}. It waits until {until}.', { time: formatMoment(locale, ask.at), until: formatMoment(locale, ask.until) })}</p>
         <div className="actions">
@@ -120,7 +120,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
       <p className="muted">{t('Nothing of this was changed, and it can no longer be allowed. After a day it is gone from here.')}</p>
       <ul className="divide-y">{expired.map(ask => <li key={ask.id} className="py-3 space-y-3">
         <h4>{t(TITLES[ask.change.kind])}</h4>
-        <p className="break-words">{agentWords(t, ask.way, ask.agent)}</p>
+        <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
         <About change={ask.change}/>
         <p className="muted text-xs">{t('Asked {time}.', { time: formatMoment(locale, ask.at) })} {t(ask.told ? 'The agent knows that nobody answered.' : 'The agent hears that nobody answered when it calls again.')}</p>
         <button type="button" className="btn" disabled={!!busy} aria-label={t('Let it ask again: {what}', { what: t(TITLES[ask.change.kind]) })} onClick={() => void clear(ask, 'This allows nothing yet. When the agent asks again, the question is here at once.')}>{t('Let it ask again')}</button>
@@ -131,7 +131,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
       <h3>{t(heading)}</h3>
       <ul className="divide-y">{list.map(one => <li key={one.receiptId} className="py-2 space-y-1">
         <ChangeReceipt change={one} onUndone={refresh}/>
-        <p className="muted text-xs break-words">{agentWords(t, one.way, one.agent)} · {formatMoment(locale, one.at)}</p>
+        <p className="muted text-xs break-words">{agentWords(t, one.way, one.agent, one.known)} · {formatMoment(locale, one.at)}</p>
       </li>)}</ul>
     </div>)}
   </section>
