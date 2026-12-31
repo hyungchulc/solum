@@ -56,7 +56,7 @@ afterEach(async () => {
   const gone = once(daemon, 'exit')
   daemon.kill('SIGKILL'); await gone
   vi.unstubAllGlobals(); vi.restoreAllMocks()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 const press = async (name: string | RegExp, inside: HTMLElement = document.body) => { const button = await within(inside).findByRole('button', { name }); await act(async () => { fireEvent.click(button) }) }

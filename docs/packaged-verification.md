@@ -13,6 +13,12 @@ This gate exists because of #327. These defects were green in CI and broken in `
 | #318 | `card.draggable === true` in jsdom | Tauri's `dragDropEnabled` swallowed HTML5 drag events on the Board |
 | #325 | `.notice-panel` rendered in jsdom | The toolbar's `backdrop-filter` trapped it under the inspector and page buttons |
 | #323 | A test asserted Grok was "cannot use it yet" | Installed `grok` and `agy` were shown as unusable although they were signed in |
+| #479 | Quick Ask and Timeline with a daemon that answers everything | The native list of what their window may ask was not kept up, and one refusal closed the window |
+| #479 | Dropping files on Home and One DB in jsdom | The window took every drop for itself, so no file reached the page |
+
+`apps/desktop/src/packagedApp.test.tsx` and `overlayRequests.test.tsx` read both sides of what can drift like this: the commands and
+events, the rights of each window, what a window may ask of `solumd`, and what the native side says of one request that failed. They
+do not replace a look at the packaged app.
 
 Green CI is necessary. It does not say the packaged app works.
 
@@ -105,8 +111,8 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] A real chat turn succeeds with each installed CLI (Claude, Codex, Grok, Antigravity when present) using
   the Finder-launched `PATH`; Auto routing, memory and the default web search behave as Settings says.
 - [ ] One DB Board drag-and-drop moves a card and persists across a reload.
-- [ ] A file dropped from the Finder on the text field of Home is attached, and one dropped on a record of One DB too. Dropped anywhere else,
-  a file or a link changes nothing.
+- [ ] A file and a folder dropped from Finder on the message in Home and on the bar in One DB are added. One that is dropped
+  anywhere else does nothing, and Solum stays where it is.
 - [ ] With system notifications on and the window closed to the menu bar for twenty minutes, a task that is due then is told in time.
 - [ ] Closed from full screen, the window goes and leaves no black screen behind.
 - [ ] In a signed build, **Allow on Mac** in Connections and the first recording each bring the question of macOS.

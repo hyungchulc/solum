@@ -35,8 +35,6 @@ const EARLIER_GRACE: Duration = Duration::from_secs(6);
 // This is how long solumd may say nothing new, not how long the start may take.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
-/// More than any window has open. A page that asks without end is held up here.
-const MAX_WAITING: usize = 512;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
 #[cfg(target_os = "macos")]
@@ -176,15 +174,7 @@ struct Active {
 #[derive(Default)]
 struct Requests {
     active: Mutex<Active>,
-    turns: Turns,
     media: AtomicUsize,
-}
-/// How many go to solumd at once. The others wait here for their turn, as they do in a browser.
-struct Turns(tokio::sync::Semaphore);
-impl Default for Turns {
-    fn default() -> Self {
-        Self(tokio::sync::Semaphore::new(MAX_REQUESTS))
-    }
 }
 struct Lease {
     owner: Arc<Requests>,
@@ -218,7 +208,7 @@ impl Requests {
         if active.closed || active.early.iter().any(|(old, _)| old == &key) {
             return Err("The native request was stopped.");
         }
-        if active.live.len() >= MAX_WAITING || active.live.contains_key(&key) {
+        if active.live.len() >= MAX_REQUESTS || active.live.contains_key(&key) {
             return Err("Too many native requests.");
         }
         let (handle, reg) = AbortHandle::new_pair();
@@ -230,11 +220,6 @@ impl Requests {
             },
             reg,
         ))
-    }
-    async fn in_turn<T>(&self, work: impl std::future::Future<Output = T>) -> T {
-        // It is never closed.
-        let _turn = self.turns.0.acquire().await;
-        work.await
     }
     fn cancel(&self, key: RequestKey) {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -1228,19 +1213,23 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     fields.get("modelId").is_some_and(|v| v.is_null()) || model_id("modelId"),
                 )
                 && optional("effort", fields.get("effort").is_some_and(|v| v.is_null()) || effort())
+                && optional("privateMode", boolean("privateMode"))
                 && fields.keys().all(|k| {
                     matches!(
                         k.as_str(),
-                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort"
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort" | "privateMode"
                     )
                 })
         }
         ("POST", "/api/home/ask") => {
             revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
             && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId")) && optional("effort",effort())
-            // The compact composer offers no extra web/tool grant or arbitrary source ID.
-            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
+            && optional("privateMode",boolean("privateMode"))
+            // The same help as on Home: solumd checks the web, and the grant against the tools that are on. No arbitrary source ID.
+            && optional("web",model_id("web")) && optional("tools",model_id("tools")) && optional("toolsGrant",text("toolsGrant",256))
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"|"privateMode"|"web"|"tools"|"toolsGrant"))
         }
+        ("PUT", "/api/home/private-mode") => fields.len() == 1 && boolean("on"),
         ("POST", "/api/home/moment") => {
             fields
                 .get("id")
@@ -1272,9 +1261,16 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             boolean("approved")
                 && optional("always", boolean("always"))
                 && optional("warned", boolean("warned"))
+                && optional(
+                    "covers",
+                    fields
+                        .get("covers")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| matches!(v, "any" | "recipients")),
+                )
                 && fields
                     .keys()
-                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned"))
+                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned" | "covers"))
         }
         _ => false,
     }
@@ -1305,6 +1301,20 @@ fn fault_note(request: &NativeRequest) -> bool {
             })
         })
 }
+/// What private mode would take out of the words in the field. solumd answers it by itself and sends nothing.
+fn private_preview(request: &NativeRequest) -> bool {
+    request.method == "POST"
+        && request.workspace.as_deref().is_some_and(transport::valid_workspace)
+        && request
+            .body
+            .as_deref()
+            .filter(|body| body.len() <= 128 * 1024)
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .is_some_and(|body| {
+                body.as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.get("text").is_some_and(|v| v.as_str().is_some()))
+            })
+}
 /// The text of one running turn, and how much of it the window has already.
 fn live_query(query: &str) -> bool {
     let Some((turn, after)) = query
@@ -1317,12 +1327,56 @@ fn live_query(query: &str) -> bool {
         && (1..=15).contains(&after.len())
         && after.bytes().all(|b| b.is_ascii_digit())
 }
+/// What a note or a change that an answer has made is now, and its Undo. solumd takes that back only while the record is just as the
+/// answer left it. Nothing else of a record.
+fn answer_receipt(request: &NativeRequest) -> bool {
+    if request.confirmed.unwrap_or(false)
+        || !request.workspace.as_deref().is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let Some(rest) = request.path.strip_prefix("/api/records/") else {
+        return false;
+    };
+    let id = transport::valid_request_id;
+    let parts: Vec<&str> = rest.split('/').collect();
+    match (request.method.as_str(), parts.as_slice(), request.body.as_deref()) {
+        ("GET", [record, look], None) => {
+            id(record) && look.strip_prefix("saved-note?receipt=").is_some_and(id)
+        }
+        ("GET", [record, "changes", receipt], None) => id(record) && id(receipt),
+        ("POST", [record, "saved-note", "undo"], Some(body)) => {
+            id(record)
+                && serde_json::from_str::<serde_json::Value>(body).ok().is_some_and(|body| {
+                    body.as_object().is_some_and(|fields| {
+                        fields.len() == 1
+                            && fields.get("receipt").and_then(|v| v.as_str()).is_some_and(id)
+                    })
+                })
+        }
+        ("POST", [record, "changes", receipt, "undo"], Some("{}")) => id(record) && id(receipt),
+        _ => false,
+    }
+}
+/// The rules that an answer was written with, by their numbers.
+fn rules_of_answer(query: &str) -> bool {
+    query.len() <= 512
+        && query
+            .split(',')
+            .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/recovery/errors" {
         return fault_note(request);
     }
+    if request.path.starts_with("/api/records/") {
+        return answer_receipt(request);
+    }
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
+    }
+    if request.path == "/api/private-mode/try" {
+        return private_preview(request);
     }
     if request.method != "GET"
         || request.body.is_some()
@@ -1340,6 +1394,13 @@ fn timeline_request(request: &NativeRequest) -> bool {
     }
     if matches!(path, "/api/timeline" | "/api/timeline/lines") {
         return true;
+    }
+    // Which tools the user has switched on, for the grant that goes with a question.
+    if path == "/api/mcp/servers" {
+        return request.path == path;
+    }
+    if let Some(ids) = request.path.strip_prefix("/api/harness/versions?ids=") {
+        return rules_of_answer(ids);
     }
     if let Some(id) = path.strip_prefix("/api/timeline/picture/") {
         return request.path == path && transport::valid_request_id(id);
@@ -1647,24 +1708,29 @@ pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String
         .await.map_err(|_|"Download outcome uncertain.")??;
     Ok(Some(saved))
 }
+/// Only this request is refused. The connection of the window is fine, and daemonConnection.ts knows these words.
+const NOT_THIS_WINDOW: &str = "This window may not ask for that.";
 #[tauri::command]
 pub async fn managed_daemon_request(
     window: WebviewWindow,
     host: tauri::State<'_, ManagedDaemonHost>,
     request: NativeRequest,
 ) -> Result<NativeReply, String> {
+    let timeline = window.label() == crate::native_timeline::LABEL;
     if !trusted_window(&window)
         || !transport::valid_request_id(&request.request_id)
-        || (window.label() == crate::native_timeline::LABEL
-            && (!timeline_phase_allows(
+        || (timeline
+            && !timeline_phase_allows(
                 &request,
                 window.is_visible().unwrap_or(false),
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
-            ) || !timeline_request(&request)))
-        || quick_write_refuses(&window, &request)
+            ))
     {
         return Err("Invalid native caller or request.".into());
+    }
+    if (timeline && !timeline_request(&request)) || quick_write_refuses(&window, &request) {
+        return Err(NOT_THIS_WINDOW.into());
     }
     let key = RequestKey {
         window: window.label().to_owned(),
@@ -1679,13 +1745,10 @@ pub async fn managed_daemon_request(
         workspace: request.workspace,
         confirmed: request.confirmed.unwrap_or(false),
     };
-    let reply = Abortable::new(
-        host.requests.in_turn(transport::request(connection, input)),
-        reg,
-    )
-    .await
-    .map_err(|_| "The native request was stopped. Whether it finished is unknown.".to_owned())?
-    .map_err(|e| e.message().to_owned())?;
+    let reply = Abortable::new(transport::request(connection, input), reg)
+        .await
+        .map_err(|_| "The native request was stopped. Whether it finished is unknown.".to_owned())?
+        .map_err(|e| e.message().to_owned())?;
     let body =
         String::from_utf8(reply.body).map_err(|_| "Invalid daemon response text.".to_owned())?;
     Ok(NativeReply {
@@ -2409,43 +2472,6 @@ mod tests {
         assert!(host.close().is_none());
     }
     #[test]
-    fn more_requests_than_go_at_once_wait_for_their_turn() {
-        let requests = Arc::new(Requests::default());
-        let key = |number: usize| RequestKey {
-            window: "main".into(),
-            id: number.to_string(),
-        };
-        let open = Arc::new(tokio::sync::Semaphore::new(0));
-        let (began, seen) = std::sync::mpsc::channel();
-        let all: Vec<_> = (0..MAX_REQUESTS + 4)
-            .map(|number| {
-                let (lease, reg) = requests.begin(key(number)).unwrap();
-                let (requests, open, began) = (requests.clone(), open.clone(), began.clone());
-                tauri::async_runtime::spawn(async move {
-                    let _lease = lease;
-                    let work = requests.in_turn(async {
-                        began.send(number).unwrap();
-                        let _ = open.acquire().await.unwrap();
-                    });
-                    Abortable::new(work, reg).await.is_ok()
-                })
-            })
-            .collect();
-        let wait = Duration::from_secs(5);
-        for _ in 0..MAX_REQUESTS {
-            seen.recv_timeout(wait).unwrap();
-        }
-        assert!(seen.recv_timeout(Duration::from_millis(100)).is_err());
-        open.add_permits(1);
-        for _ in 0..4 {
-            seen.recv_timeout(wait).unwrap();
-        }
-        for one in all {
-            assert!(tauri::async_runtime::block_on(one).unwrap());
-        }
-        assert!(requests.active.lock().unwrap().live.is_empty());
-    }
-    #[test]
     fn cancellation_is_window_bound_and_early_cancel_is_consumed() {
         let requests = Arc::new(Requests::default());
         let key = |window: &str| RequestKey {
@@ -2561,8 +2587,10 @@ mod timeline_scope_tests {
             request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"effort":{invalid}}}"#));
             assert!(!timeline_request(&request));
         }
-        request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
-        assert!(!timeline_request(&request));
+        for bad in [r#""conversationId":"wrong""#, r#""localSearchSessionId":"wrong""#, r#""web":true"#, r#""tools":"""#, r#""toolsGrant":1"#, r#""privateMode":"yes""#] {
+            request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,{bad}}}"#));
+            assert!(!timeline_request(&request), "{bad}");
+        }
         request.path = "/api/home/moment".into();
         request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc"}"#.into());
         assert!(timeline_request(&request));
@@ -2738,6 +2766,80 @@ mod timeline_scope_tests {
         request.method = "DELETE".into();
         assert!(!timeline_request(&request));
     }
+    /// overlayRequests.test.tsx holds what the window asks for against the same file.
+    #[test]
+    fn everything_that_the_overlay_asks_for_is_let_through_and_no_more_of_it() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/overlay-requests.json")).unwrap();
+        let list = list.as_array().unwrap();
+        assert!(list.len() > 8);
+        for item in list {
+            let word = |key: &str| item.get(key).and_then(|v| v.as_str());
+            let path = word("path").unwrap();
+            let ask = |body: Option<String>, workspace: bool| {
+                timeline_request(&NativeRequest {
+                    request_id: "fixture".into(),
+                    method: word("method").unwrap().into(),
+                    path: path.into(),
+                    body,
+                    workspace: workspace.then(|| "fixture".into()),
+                    confirmed: item.get("confirmed").and_then(|v| v.as_bool()),
+                })
+            };
+            let context = path == "/api/timeline/context";
+            let body = word("body").map(str::to_owned);
+            assert!(ask(body.clone(), !context), "{path}");
+            assert!(!ask(body.clone(), context), "{path}");
+            let more = match &body {
+                Some(body) => body.replacen('{', r#"{"workspaceKey":"other","#, 1),
+                None => "{}".into(),
+            };
+            assert!(!ask(Some(more), !context), "{path}");
+        }
+    }
+    #[test]
+    fn overlay_takes_back_what_an_answer_did_and_reaches_nothing_else_of_a_record() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let ask = |method: &str, path: String, body: Option<String>, confirmed: Option<bool>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path,
+                body,
+                workspace: Some("fixture".into()),
+                confirmed,
+            })
+        };
+        let receipt = format!(r#"{{"receipt":"{ID}"}}"#);
+        let undo = format!("/api/records/{ID}/saved-note/undo");
+        assert!(ask("POST", undo.clone(), Some(receipt.clone()), None));
+        for body in [None, Some("{}".into()), Some(r#"{"receipt":"other"}"#.into())] {
+            assert!(!ask("POST", undo.clone(), body, None));
+        }
+        assert!(!ask("POST", undo.clone(), Some(receipt.clone()), Some(true)));
+        for (method, path) in [
+            ("GET", format!("/api/records/{ID}")),
+            ("DELETE", format!("/api/records/{ID}")),
+            ("PATCH", format!("/api/records/{ID}")),
+            ("GET", format!("/api/records/{ID}/history")),
+            ("GET", format!("/api/records/{ID}/saved-note")),
+            ("GET", format!("/api/records/{ID}/saved-note?receipt={ID}&all=1")),
+            ("GET", format!("/api/records/{ID}/changes/{ID}/undo")),
+            ("POST", format!("/api/records/{ID}/changes/{ID}")),
+            ("POST", format!("/api/records/{ID}/todos/undo")),
+            ("GET", "/api/harness/versions".into()),
+            ("GET", "/api/harness/versions?ids=7&scope=chat".into()),
+            ("GET", "/api/harness/versions?ids=".into()),
+            ("POST", "/api/harness/versions/7/restore".into()),
+        ] {
+            let body = (method != "GET").then(|| receipt.clone());
+            assert!(!ask(method, path.clone(), body, None), "{method} {path}");
+        }
+        for covers in [r#""all""#, "true", "null"] {
+            let body = format!(r#"{{"approved":true,"always":true,"covers":{covers}}}"#);
+            assert!(!ask("POST", format!("/api/home/calls/{ID}"), Some(body), Some(true)), "{covers}");
+        }
+    }
     #[test]
     fn timeline_has_only_history_reads() {
         let read = |path: &str, workspace: bool| NativeRequest {
@@ -2763,6 +2865,8 @@ mod timeline_scope_tests {
             "/api/attachments/12345678-1234-4234-8234-123456789abc/image",
             "/api/timeline/context?ignored=1",
             "/api/timeline/picture/../settings",
+            "/api/mcp/servers?all=1",
+            "/api/mcp/servers/12345678-1234-4234-8234-123456789abc",
             "/api/timeline/picture/abc",
         ] {
             assert!(!timeline_request(&read(path, true)), "{path}")

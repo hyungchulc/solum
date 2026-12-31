@@ -521,14 +521,7 @@ pub async fn request(connection: Connection, input: ApiRequest) -> Result<Reply,
         return Err(TransportError::InvalidRequest);
     }
     if input.body.as_ref().is_some_and(|b| b.len() > BODY_LIMIT) {
-        // What solumd says to one that comes from a browser. It is about this one request, and the connection goes on.
-        return Ok(Reply {
-            status: 413,
-            content_type: Some("application/json".into()),
-            content_range: None,
-            accept_ranges: None,
-            body: br#"{"error":"Request body is too large.","text":{"key":"Request body is too large."}}"#.to_vec(),
-        });
+        return Err(TransportError::TooLarge);
     }
     let mut builder = Request::builder()
         .method(input.method.as_str())
@@ -1109,16 +1102,12 @@ mod tests {
         worker.join().unwrap();
     }
     #[test]
-    fn a_file_that_is_too_large_gets_an_answer_and_ends_no_connection() {
+    fn a_file_that_is_too_large_has_a_word_of_its_own_and_is_not_sent() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut large = input();
         large.body = Some("a".repeat(BODY_LIMIT + 1));
-        let reply = tauri::async_runtime::block_on(request(mock_connection(&listener), large))
-            .unwrap_or_else(|error| panic!("{error:?}"));
-        assert_eq!(reply.status, 413);
-        let said: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
-        assert_eq!(said["error"], "Request body is too large.");
-        assert_eq!(said["error"], said["text"]["key"]);
+        let refused = tauri::async_runtime::block_on(request(mock_connection(&listener), large));
+        assert!(matches!(refused, Err(TransportError::TooLarge)));
         listener.set_nonblocking(true).unwrap();
         assert!(listener.accept().is_err(), "nothing is sent");
     }
