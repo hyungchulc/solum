@@ -539,9 +539,9 @@ describe("what this list goes by", () => {
       "packages/core/src/scheduler/keepAwake.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
-      "packages/daemon/src/nativeCapture.testPrograms.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
+      "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
