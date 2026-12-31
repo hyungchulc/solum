@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOME_WIDGET_TEXTS, SentLog, type ToolStep, type WidgetSpec } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext, server: http.Server;
@@ -13,7 +14,7 @@ beforeEach(async () => {
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, finishRestore: true }); server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
-afterEach(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -22,10 +23,10 @@ async function call(method: string, route: string, body?: unknown) {
 /** A stand-in for the model. It says these one after another, and keeps what it was asked. */
 function model(...replies: unknown[]) {
   const asked = join(dir, "asked.json"); writeFileSync(asked, "[]");
-  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+  runnable(join(dir, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), asked = JSON.parse(fs.readFileSync(${JSON.stringify(asked)}, "utf8"));
 asked.push(fs.readFileSync(0, "utf8")); fs.writeFileSync(${JSON.stringify(asked)}, JSON.stringify(asked));
-console.log(JSON.stringify({ type: "result", result: ${JSON.stringify(replies.map((reply) => JSON.stringify(reply)))}[asked.length - 1] ?? "too many" }));`, { mode: 0o755 });
+console.log(JSON.stringify({ type: "result", result: ${JSON.stringify(replies.map((reply) => JSON.stringify(reply)))}[asked.length - 1] ?? "too many" }));`);
   return () => JSON.parse(readFileSync(asked, "utf8")) as string[];
 }
 async function say(message: string, more: { widget?: string; modelId?: string; onDevice?: boolean } = {}) {
@@ -138,7 +139,7 @@ describe("a widget from the chat", () => {
     });
     await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
     vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
-    writeFileSync(join(dir, "ollama"), `#!${process.execPath}\nconsole.log("fixture");`, { mode: 0o755 });
+    runnable(join(dir, "ollama"), `#!${process.execPath}\nconsole.log("fixture");`);
     try {
       const here = { modelId: "ollama/small:latest", onDevice: true };
       replies = [CONSIDER, plan(bills())];

@@ -100,7 +100,8 @@ describe("a recording", () => {
   it("is a whole file at every moment, and an attachment of its record in the end", () => {
     const { record, lease } = recordings.start("Weekly", at(0));
     expect(record).toMatchObject({ type: "event", title: "Weekly", startAt: at(0).toISOString(), properties: { kind: "meeting" }, provenance: "user_direct" });
-    expect([statSync(live()).mode & 0o777, statSync(join(dir, "recordings")).mode & 0o777]).toEqual([0o600, 0o700]);
+    // Windows has no file modes.
+    if (process.platform !== "win32") expect([statSync(live()).mode & 0o777, statSync(join(dir, "recordings")).mode & 0o777]).toEqual([0o600, 0o700]);
     expect(recordings.add(lease, 0, audio(2), at(2))).toEqual({ bytes: 64_000 });
     expect(wave(live())).toEqual({ size: 64_044, data: 64_000, riff: 64_036, rate: 16_000, last: 1 });
     // The answer was lost, so the piece comes again, with more behind it. What is kept is not replaced, and not taken for something else.

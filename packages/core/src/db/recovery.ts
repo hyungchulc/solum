@@ -1,11 +1,12 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, rename } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { backupFolder, StaleBackupError, verifyFolder } from "../backup/backup.js";
 import { onDatabase, type OnStart, type StartProgress } from "../backup/progress.js";
 import { applyRestore, prepareRestore, restoreStatus, withRestoreLease } from "../backup/restore.js";
+import { replaceFile, replaceFileSync } from "../replaceFile.js";
 import { readBackupFolder } from "./backupFolderPointer.js";
 import { checkDatabaseIntegrity, type DatabaseIntegrityResult } from "./integrity.js";
 import { canonicalWorkspaceFolder, readWorkspaceIdentity, pinnedWorkspaceId } from "./workspaceIdentity.js";
@@ -140,7 +141,7 @@ function writeOwnFile(workspaceDir: string, path: string, text: string): void {
     writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, path);
+    replaceFileSync(tmp, path);
     try {
       const dir = openSync(workspaceDir, "r");
       try { fsyncSync(dir); } finally { closeSync(dir); }
@@ -267,10 +268,10 @@ async function resumeMoves(workspaceDir: string, journal: RecoveryJournal): Prom
     const to = join(dir, file);
     if (entry(to)) {
       // Both exist: the copy already in damagedDir is kept, the one still at the root gets its own name beside it.
-      await rename(at, `${to}.${randomUUID()}`);
+      await replaceFile(at, `${to}.${randomUUID()}`);
       continue;
     }
-    await rename(at, to);
+    await replaceFile(at, to);
   }
 }
 

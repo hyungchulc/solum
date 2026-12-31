@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AGENT_ASK_LIMITS, type AgentAsk, AgentAsks, beginRun, createBackup, endRun, getSettings, type ExpiredAsk, type NoticeList, type UnclearAsk, updateSettings, openMcp, type PermissionList, type PermissionLogEntry, prepareRestore } from "@solum/core";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { answerAsk, callerName, changeFor } from "./agentChanges.js";
 import { forestGrantsOf } from "./forestGrants.js";
@@ -59,7 +60,7 @@ const ticks = async (count: number) => { for (let tick = 0; tick < count; tick++
 
 /** The real program, as an agent starts it. */
 async function stdio(name?: string) {
-  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { PATH: dir, HOME: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace() } });
+  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { ...surroundings, PATH: dir, HOME: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: workspace() } });
   programs.push(program);
   const lines = createInterface({ input: program.stdout! })[Symbol.asyncIterator]();
   const say = async (message: object) => { program.stdin!.write(JSON.stringify(message) + "\n"); return JSON.parse((await lines.next()).value as string); };
@@ -125,6 +126,53 @@ it("takes no yes for good, and a rule that a database has from a test allows not
   expect((await answer(first!, "always")).status).toBe(400); expect(titled("First")).toEqual([]);
   expect((await answer(first!, "once")).status).toBe(200);
   expect([await status("db_create_record", { ...note("First", "codex"), body: "Once more" }), titled("First").length, (await list()).filter(({ kind }) => kind === "rule")]).toEqual(["waiting", 1, []]);
+});
+
+it("moves, finishes and opens a task after a yes that shows what it is and what it would be, goes on with one that repeats, and takes it back", async () => {
+  const task = ctx.db.createRecord({ type: "task", title: "Pay rent", dueAt: "2030-01-31", provenance: "user_direct" }), bins = ctx.db.createRecord({ type: "task", title: "Bins", dueAt: "2030-01-04", repeat: { rule: "FREQ=WEEKLY;BYDAY=FR" }, provenance: "user_direct" });
+  const say = async (args: object) => tool("db_change_task", { agent: "codex", ...args }), yes = async () => { const { data } = await answer((await asks())[0]!, "once"); expect(data.done).toBe(true); return data.made[0] as { receiptId: string; recordId: string }; };
+  const undo = async ({ receiptId, recordId }: { receiptId: string; recordId: string }) => (await call("POST", `/api/records/${recordId}/changes/${receiptId}/undo`, {}, { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey })).data;
+  for (const [args, words] of [[{ id: "none", done: true }, "no task"], [{ id: task.id }, "Give dueAt"], [{ id: task.id, dueAt: "soon" }, "dueAt"], [{ id: bins.id, dueAt: "2030-01-05" }, "Give scope"], [{ id: bins.id, dueAt: "" }, "needs a due date"]] as const) {
+    const { data } = await call("POST", "/mcp", requestOf("db_change_task", { agent: "codex", ...args })); expect(JSON.stringify(data)).toContain(words);
+  }
+  expect(await asks()).toEqual([]);
+  const wish = { id: task.id, dueAt: "2030-02-01T09:00:00+09:00", done: true };
+  expect(await status("db_change_task", { agent: "codex", ...wish })).toBe("waiting");
+  expect((await asks())[0]).toMatchObject({ agent: "codex", change: { kind: "task", task: { id: task.id, title: "Pay rent", dueAt: "2030-01-31" }, sends: false, changes: [{ field: "dueAt", from: "2030-01-31", to: "2030-02-01T00:00:00.000Z" }, { field: "status", from: "inbox", to: "done" }] } });
+  expect(ctx.db.getRecord(task.id)).toMatchObject({ status: "inbox", dueAt: "2030-01-31" });
+  const paid = await yes();
+  expect([ctx.db.getRecord(task.id)!.status, (await say(wish)).structuredContent.status]).toEqual(["done", "done"]);
+  // It is so already, and that asks nobody.
+  expect((await say({ id: task.id, done: true })).structuredContent).toMatchObject({ record: { status: "done" } });
+  expect([await undo(paid), ctx.db.getRecord(task.id)]).toMatchObject([{ state: "undone" }, { status: "inbox", dueAt: "2030-01-31" }]);
+
+  // One that repeats says when the next one comes, and a yes makes exactly that.
+  await say({ id: bins.id, done: true });
+  expect((await asks())[0]!.change).toMatchObject({ kind: "task", next: "2030-01-11", changes: [{ field: "status" }] });
+  const done = await yes(), all = () => titled("Bins").map(({ dueAt, status }) => `${dueAt} ${status}`).sort();
+  expect(all()).toEqual(["2030-01-04 done", "2030-01-11 todo"]);
+  await say({ id: bins.id, done: false });
+  expect((await asks())[0]!.change).toMatchObject({ takesNext: true, changes: [{ field: "status", from: "done", to: "todo" }] });
+  await answer((await asks())[0]!, "refuse");
+  expect([(await undo(done)).state, all()]).toEqual(["undone", ["2030-01-04 inbox"]]);
+  // The whole row on another day, or only this one.
+  await say({ id: bins.id, dueAt: "2030-01-05", scope: "series" });
+  expect((await asks())[0]!.change).toMatchObject({ scope: "series", changes: [{ field: "dueAt", from: "2030-01-04", to: "2030-01-05" }] });
+  const moved = await yes(); expect(ctx.db.getRecord(bins.id)!.repeat).toMatchObject({ rule: "FREQ=WEEKLY;BYDAY=SA", at: "2030-01-05" });
+  await undo(moved); expect(ctx.db.getRecord(bins.id)).toMatchObject({ dueAt: "2030-01-04", repeat: { rule: "FREQ=WEEKLY;BYDAY=FR", at: "2030-01-04" } });
+  await say({ id: bins.id, dueAt: "2030-01-05", scope: "one", done: true });
+  expect((await asks())[0]!.change).toMatchObject({ scope: "one", next: "2030-01-11" }); await yes(); expect(all()).toEqual(["2030-01-05 done", "2030-01-11 todo"]);
+
+  // Another date by then is another question, nothing waits for ever, and an agent that may change nothing asks for nothing.
+  await say({ id: task.id, dueAt: "2030-03-01" }); const [old] = await asks(); ctx.db.updateRecord(task.id, { dueAt: "2030-01-30" }, "desktop_ui");
+  expect((await answer(old!, "once")).status).toBe(409);
+  age(61); expect((await expired()).expired).toMatchObject([{ change: { kind: "task", title: "Pay rent" } }]);
+  expect(await status("db_change_task", { agent: "codex", id: task.id, dueAt: "2030-03-01" })).toBe("expired");
+  await call("PUT", "/api/incognito", {});
+  expect((await call("POST", "/mcp", requestOf("db_change_task", { id: task.id, done: true }))).data.error.message).toContain("takes no changes from agents");
+  await call("DELETE", "/api/incognito", { mark: (await call("GET", "/api/incognito")).data.incognito.mark });
+  await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" } });
+  expect((await call("POST", "/mcp", requestOf("db_change_task", { id: task.id, done: true }))).data.error).toBeTruthy(); expect(await asks()).toEqual([]);
 });
 
 it("runs a job only as it was shown, and changes the looks only from what they are", async () => {

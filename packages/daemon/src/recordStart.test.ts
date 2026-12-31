@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentInbox, OneDb, workspaceKey, type StartPlan } from "@solum/core";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 60_000 });
 
@@ -80,7 +81,7 @@ const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(bin, "
 setTimeout(() => process.exit(9), 30_000).unref();`);
   // Only that it is there. Its models come from the address below.
   writeFileSync(join(bin, "ollama"), `#!${process.execPath}\n`);
-  for (const name of ["claude", "ollama"]) chmodSync(join(bin, name), 0o755);
+  for (const name of ["claude", "ollama"]) runnable(join(bin, name));
   ollama = http.createServer((req, res) => {
     let text = "";
     req.on("data", (part) => { text += part; }).on("end", () => {

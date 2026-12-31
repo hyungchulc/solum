@@ -17,6 +17,7 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { signal, stoppable, surroundings } from "./testing/stoppable.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const core = pathToFileURL(path.join(repo, "packages/core/dist/index.js")).href;
@@ -135,14 +136,14 @@ async function fill(workspaceDir, { records, captures, chats, pages }) {
 }
 
 /** solumd says itself what it has taken, over a line that only this script gives it, so that this is the same on every system. */
-const COUNTER = `data:text/javascript,${encodeURIComponent('process.on("message", () => process.send({ cpu: process.cpuUsage(), rss: process.memoryUsage.rss() })); process.channel?.unref();')}`;
+const COUNTER = `data:text/javascript,${encodeURIComponent('process.on("message", (wish) => wish === "used" && process.send({ cpu: process.cpuUsage(), rss: process.memoryUsage.rss() })); process.channel?.unref();')}`;
 const used = (child) => new Promise((resolve) => { child.once("message", ({ cpu, rss }) => resolve({ cpuMs: (cpu.user + cpu.system) / 1_000, megabytes: rss / 1_048_576 })); child.send("used"); });
 
 async function start(workspaceDir, home) {
   const port = await freePort(), began = performance.now();
-  const child = spawn(process.execPath, ["--import", COUNTER, path.join(repo, "packages/daemon/dist/server.js")], {
+  const child = spawn(process.execPath, [...stoppable.args, "--import", COUNTER, path.join(repo, "packages/daemon/dist/server.js")], {
     // Only what Node needs. No CLI of the user is found, so none is asked.
-    env: { PATH: path.dirname(process.execPath), HOME: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(port) }, stdio: ["ignore", "ignore", "pipe", "ipc"],
+    env: { ...surroundings, PATH: path.dirname(process.execPath), HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(port) }, stdio: ["ignore", "ignore", "pipe", "ipc"],
   });
   let problem = "";
   child.stderr.on("data", (part) => { problem = (problem + part).slice(-2_000); });
@@ -158,9 +159,9 @@ async function start(workspaceDir, home) {
 }
 
 async function stop(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const gone = new Promise((resolve) => child.once("exit", resolve)), hard = setTimeout(() => child.kill("SIGKILL"), 10_000);
-  child.kill("SIGTERM");
+  signal(child, "SIGTERM");
   await gone;
   clearTimeout(hard);
 }
@@ -259,7 +260,7 @@ export async function measure(size, { rounds, idleMs }) {
     return { size, ...SIZES[size], idleMs, idleKeptRecords, results, uses };
   } finally {
     await stop(child);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   }
 }
 

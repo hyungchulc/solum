@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -6,16 +6,17 @@ import { askModel, OneDb, usePrograms, type ProgramView } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { diagnose, formatDoctorReport, sharedReport } from "./doctor.js";
+import { ending, removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let root: string, ctx: SolumContext, server: http.Server;
-const folder = (name: string) => join(root, name), codex = (name: string) => join(root, name, "codex");
+const folder = (name: string) => join(root, name), codex = (name: string) => join(root, name, "codex" + ending);
 const put = (name: string, command: string, version: string) => {
   mkdirSync(folder(name), { recursive: true });
-  writeFileSync(join(folder(name), command), `#!${process.execPath}
+  runnable(join(folder(name), command), `#!${process.execPath}
 if (process.argv[2] === "--version") { console.log(${JSON.stringify(version)}); process.exit(0); }
 if (process.argv[2] === "login") process.exit(0);
 require("node:fs").readFileSync(0);
-for (const line of [{ type: "item.completed", item: { type: "agent_message", text: ${JSON.stringify(name)} } }, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }]) console.log(JSON.stringify(line));`, { mode: 0o755 });
+for (const line of [{ type: "item.completed", item: { type: "agent_message", text: ${JSON.stringify(name)} } }, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }]) console.log(JSON.stringify(line));`);
 };
 async function start() {
   ctx = await createSolumContext({ workspaceDir: folder("workspace"), port: 0 });
@@ -33,7 +34,7 @@ beforeEach(async () => {
   vi.stubEnv("PATH", [folder("one"), folder("two")].join(delimiter)); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   await start();
 });
-afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => { await stop(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method = "GET", path = "/api/programs", body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${path}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Workspace": ctx.workspaceKey, ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
@@ -56,7 +57,7 @@ it("shows both programs with their versions, uses the chosen one, and still does
 
 it("says that a chosen program is gone, also in the setup check and in a terminal, and takes no other one", async () => {
   await call("PUT", "/api/programs/codex", { path: codex("two") });
-  rmSync(codex("two"));
+  removeProgram(codex("two"));
   expect(of((await call()).data.programs)).toMatchObject({ gone: codex("two"), found: [{ path: codex("one"), used: false }] });
   await expect(answer()).rejects.toThrow("Solum takes no other one by itself");
   const gone = { id: "cli.codex", status: "warn", message: "The program that you chose for this is gone. Choose one in Settings → Models. Solum takes no other one by itself." };
@@ -76,9 +77,10 @@ it("takes only a program that is there and is not another one, and only from the
   put("other", "codex", "codex-cli 9.0.0"); put("two", "agy", "2.1.400 (Claude Code)"); put("one", "cursor-agent", "grok 2.0.7 (11c359439e88)");
   expect((await call("GET", "/api/programs", undefined, {})).status).toBe(403);
   expect((await call("PUT", "/api/programs/codex", { path: codex("two") }, {})).status).toBe(403);
-  for (const [command, path, status] of [["codex", codex("other"), 409], ["codex", "/bin/sh", 409], ["codex", 3, 400], ["codex", undefined, 400], ["agy", join(folder("two"), "agy"), 409], ["cursor-agent", join(folder("one"), "cursor-agent"), 400], ["sh", "/bin/sh", 404]] as const) {
+  for (const [command, path, status] of [["codex", codex("other"), 409], ["codex", "/bin/sh", 409], ["codex", 3, 400], ["codex", undefined, 400], ["agy", join(folder("two"), "agy" + ending), 409], ["cursor-agent", join(folder("one"), "cursor-agent" + ending), 400], ["sh", "/bin/sh", 404]] as const) {
     expect((await call("PUT", `/api/programs/${command}`, { path })).status, `${command} ${path}`).toBe(status);
   }
-  expect(new OneDb({ workspaceDir: folder("workspace") }).getSetting("models.programs")).toBeNull();
+  const db = new OneDb({ workspaceDir: folder("workspace") });
+  try { expect(db.getSetting("models.programs")).toBeNull(); } finally { db.close(); }
   expect(of((await call()).data.programs, "cursor-agent")).toMatchObject({ meant: "cursor", choice: false, found: [{ is: "grok", version: "2.0.7" }] });
 });

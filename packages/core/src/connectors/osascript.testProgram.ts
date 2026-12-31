@@ -1,5 +1,6 @@
-import { chmodSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 /** How the app answers, when it does not do so with what it has. */
 export interface FakeEnd {
@@ -19,11 +20,11 @@ export interface FakeEnd {
  * behaves with these answers, and nothing about the real app.
  */
 export function fakeProgram<T extends FakeEnd>(dir: string, app: "Notes" | "Contacts" | "Mail", world: T, body: string) {
-  const program = join(dir, `osascript-${app}`), data = join(dir, `${app}.json`), log = join(dir, `${app}.log`);
+  const data = join(dir, `${app}.json`), log = join(dir, `${app}.log`);
   writeFileSync(log, "");
   const set = (next: T) => writeFileSync(data, JSON.stringify(next));
   set(world);
-  writeFileSync(program, `#!${process.execPath}
+  const program = runnable(join(dir, `osascript-${app}`), `#!${process.execPath}
 const fs = require("node:fs"), vm = require("node:vm")
 const [flag, language, how, script, ...more] = process.argv.slice(2)
 if (flag !== "-l" || language !== "JavaScript" || how !== "-e" || more.length) process.exit(64)
@@ -65,6 +66,5 @@ ${body}
   process.stdout.write(run([]) + "\\n")
 }
 `);
-  chmodSync(program, 0o755);
   return { program, log, set };
 }

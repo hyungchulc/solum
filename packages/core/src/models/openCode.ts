@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, parse } from "node:path";
 
 export { hasLearnConsent, isLearnModel, OPENCODE_LEARNS, OPENCODE_MODELS, OPENCODE_NOTES, OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
 
@@ -33,6 +33,8 @@ export const OPENCODE_CONFIG = JSON.stringify({
 export const openCodeEnv = (cwd: string): Record<string, string> => ({
   OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
   HOME: join(cwd, "home"), USERPROFILE: join(cwd, "home"), APPDATA: join(cwd, "config"), LOCALAPPDATA: join(cwd, "data"),
+  // Windows says the home folder in two parts as well, and Node adds those of the user when they are not given.
+  ...(process.platform === "win32" && { HOMEDRIVE: parse(cwd).root.slice(0, 2), HOMEPATH: join(cwd, "home").slice(2) }),
   XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"), XDG_CACHE_HOME: join(cwd, "cache"),
   TMPDIR: cwd, TMP: cwd, TEMP: cwd,
 });

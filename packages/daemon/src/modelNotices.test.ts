@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { getSettings, readModelUpdatesFile, updateSettings, type ModelUpdateSugg
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { lookForModels, startModelLooks } from "./modelUpdateRoutes.js";
+import { ending, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const DAY = 86_400_000;
 let dir: string, bin: string, ctx: SolumContext, server: http.Server;
@@ -37,7 +38,7 @@ beforeEach(async () => {
     writeFileSync(path.join(bin, name), `#!${process.execPath}
       require("node:fs").appendFileSync(${JSON.stringify(path.join(dir, "asked"))}, ${JSON.stringify(name)} + " " + process.argv.slice(2).join(" ") + "\\n");
       console.log("  --model <model>  Provide an alias for the latest model (e.g. 'opus' or 'sonnet')\\n  --effort <level>  low, high");`);
-    chmodSync(path.join(bin, name), 0o755);
+    runnable(path.join(bin, name));
   }
   for (const [key, value] of Object.entries({ PATH: bin, CODEX_HOME: path.join(dir, "codex"), OLLAMA_HOST: "127.0.0.1:1" })) vi.stubEnv(key, value);
   codexLists("gpt-5");
@@ -46,7 +47,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await close();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
@@ -88,7 +89,7 @@ it("looks once a day by itself, tells of a new model in the bell once, and asks 
 it("looks again when a program was updated, and when the clock was ahead", async () => {
   await lookForModels(ctx, signal);
   expect(await lookForModels(ctx, signal, later(1000))).toBe(false);
-  utimesSync(path.join(bin, "codex"), new Date(), new Date(Date.now() - 5000));
+  utimesSync(path.join(bin, "codex" + ending), new Date(), new Date(Date.now() - 5000));
   expect(await lookForModels(ctx, signal, later(1000))).toBe(true);
   expect(await lookForModels(ctx, signal, later(1000))).toBe(false);
   expect(await lookForModels(ctx, signal, later(-DAY))).toBe(true);

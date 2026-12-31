@@ -92,7 +92,10 @@ async function page(path: string, content: string) {
 const grant = (id: string, scope: object, more: object = {}) => call("PUT", `forest-grants/${id}`, { scope, ...more });
 const textOf = ({ result, error }: { result?: any; error?: { message: string } }) => error?.message ?? JSON.stringify(result.structuredContent ?? result);
 
-describe("agents on this computer", () => {
+/** Solum cannot add itself to an agent on Windows yet, and says so there. */
+const elsewhere = process.platform !== "win32";
+
+describe.runIf(elsewhere)("agents on this computer", () => {
   it("adds Solum to Claude Code by the command that was shown, and the agent reads only the folder that it may read", async () => {
     await page("02-ltm/garden.md", "# Garden\n\nThe ferns are in the shade.\n");
     await page("03-mtm/money.md", "# Money\n\nThe ferns cost nine euros.\n");
@@ -286,7 +289,7 @@ describe("agents on this computer", () => {
   });
 });
 
-describe("the launcher", () => {
+describe.runIf(elsewhere)("the launcher", () => {
   it("works while Solum is closed, is written again at each start, and says what to do when the app is gone", async () => {
     const id = await add("claude"), text = readFileSync(launcher(), "utf8");
     // As after an update that has put the app somewhere else.

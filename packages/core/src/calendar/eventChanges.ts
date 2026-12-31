@@ -70,6 +70,8 @@ export interface CalendarEventFacts {
   calendar: string;
   /** Changes go there, when they are one that Solum can write. */
   writes: boolean; open: boolean;
+  /** Google rings only before an event begins, and never after that. */
+  google?: true;
   repeats: boolean; guests: number;
   /** The last change of it, as long as there is something to say about it. */
   change?: CalendarChangeInfo;
@@ -94,11 +96,11 @@ type Touched = { record: string; receipt?: string }[];
 type Row = Record<string, string | number | null>;
 type Place = CalendarPlace & { href: string };
 
-const FIELDS_OF: Record<keyof EventFields, readonly Field[]> = { title: ["title"], notes: ["body"], when: ["startAt", "endAt"], location: ["location"] };
+const FIELDS_OF: Record<keyof EventFields, readonly Field[]> = { title: ["title"], notes: ["body"], when: ["startAt", "endAt"], location: ["location"], alarms: ["alarms"] };
 const guestDigest = (guests: readonly Guest[]) => createHash("sha256").update(JSON.stringify(guests.map(({ address, organizer }) => [address.toLowerCase(), !!organizer]))).digest("base64url").slice(0, 24);
-const formOf = (record: OneDbRecord, calendar: string) => eventFields({ ...record, location: record.properties.location }, calendar);
-/** The location as One DB has it, among the properties. */
-const placed = (properties: Record<string, unknown>, location: string) => { const { location: _, ...others } = properties; return { ...others, ...(location && { location }) }; };
+const formOf = (record: OneDbRecord, calendar: string) => eventFields({ ...record, location: record.properties.location, alarms: record.properties.alarms }, calendar);
+/** The location or the alarms as One DB has them, among the properties. */
+const placed = (properties: Record<string, unknown>, name: "location" | "alarms", value: unknown) => { const { [name]: _, ...others } = properties; return { ...others, ...(typeof value === "string" && value && { [name]: value }) }; };
 
 /**
  * Where an event is, for a change that an agent asks for. It needs only the database, because an agent can ask through a program of its own. Undefined for one that is in no
@@ -115,6 +117,9 @@ export function eventPlace({ sqlite }: OneDb, record: string): { calendar: strin
 }
 /** When a file is to be read again that was read before Solum looked at guests and alarms. */
 const UNSEEN = new Date(0).toISOString();
+/** The same for one that has changed while a change of Solum was on its way there. */
+const HELD = new Date(1).toISOString();
+const BUSY = "SELECT 1 FROM calendar_changes WHERE calendar_id = ?1 AND state IN ('sending', 'undoing') AND (json_extract(sent, '$.made.href') = ?2 OR json_extract(sent, '$.href') = ?2)";
 
 export class EventChanges {
   private readonly receipts: ChangeReceipts;
@@ -142,9 +147,14 @@ export class EventChanges {
     if (!guests && !repeats) this.db.sqlite.prepare("DELETE FROM calendar_event_facts WHERE calendar_id = ? AND uid = ?").run(calendar, uid);
     else this.db.sqlite.prepare("INSERT INTO calendar_event_facts VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET guests = excluded.guests, open = excluded.open").run(calendar, uid, guests, Number(open));
   }
-  /** The second half of a row that is being split. Until that is settled, it is no event of its own. */
-  isHalf(calendar: string, href: string): boolean {
-    return !!this.db.sqlite.prepare("SELECT 1 FROM calendar_changes WHERE calendar_id = ? AND state IN ('sending', 'undoing') AND json_extract(sent, '$.made.href') = ?").get(calendar, href);
+  /**
+   * Whether a file is in the middle of a change that was cut off, or is the second half of a row that is being split. Until that is settled, nothing of it comes in, or the
+   * times of the row would be there twice. It is read as soon as that is over.
+   */
+  holds(calendar: string, href: string): boolean {
+    const { sqlite } = this.db, busy = this.io.on(calendar) && !!sqlite.prepare(BUSY).get(calendar, href);
+    if (busy) sqlite.prepare("UPDATE calendar_files SET again_at = ? WHERE calendar_id = ? AND href = ?").run(HELD, calendar, href);
+    return busy;
   }
 
   /** The one place where the event is, when there is only one. */
@@ -160,12 +170,12 @@ export class EventChanges {
     const link = this.linkOf(record);
     if (!link) return null;
     const last = this.db.sqlite.prepare("SELECT * FROM calendar_changes WHERE calendar_id = ? AND uid = ? ORDER BY at DESC, rowid DESC LIMIT 1").get(link.calendar_id!, link.uid!) as Row | undefined;
-    return { calendar: link.name as string, writes: !!link.enabled && !!link.chosen && this.io.on(link.calendar_id as string), open: !!link.open, repeats: link.day !== "", guests: link.guests as number, ...(last && { change: this.infoOf(last) }) };
+    return { calendar: link.name as string, writes: !!link.enabled && !!link.chosen && this.io.on(link.calendar_id as string), open: !!link.open, repeats: link.day !== "", guests: link.guests as number, ...(link.kind === "google" && { google: true as const }), ...(last && { change: this.infoOf(last) }) };
   }
 
   private infoOf(row: Row): CalendarChangeInfo {
     const { op, scope } = JSON.parse(row.wanted as string) as Wanted, state = row.state === "sending" ? "waiting" : row.state as CalendarChangeInfo["state"];
-    return { id: row.id as string, title: row.title as string, at: row.at as string, op, scope, repeats: row.day !== "", state, ...(row.problem && { problem: row.problem as ChangeProblem }), undo: row.state === "waiting" || (row.state === "done" && row.sent !== null) || (row.state === "failed" && op === "edit"), guests: row.guests !== null && row.state === "done" };
+    return { id: row.id as string, title: row.title as string, at: row.at as string, op, scope, repeats: row.day !== "", state, ...(row.problem && { problem: row.problem as ChangeProblem }), undo: row.state === "waiting" || ((row.state === "done" || row.state === "sending") && row.sent !== null) || (row.state === "failed" && op === "edit"), guests: row.guests !== null && (row.state === "done" || row.state === "sending") };
   }
   info(id: string): CalendarChangeInfo | undefined { const row = this.db.sqlite.prepare("SELECT * FROM calendar_changes WHERE id = ?").get(id) as Row | undefined; return row && this.infoOf(row); }
   /** What has not got there, and what can still be taken back. Newest first. */
@@ -248,10 +258,10 @@ export class EventChanges {
   /** The same for another one of the row, as far as that had the same. What is right in the end comes with the file: this is only so that nobody has to wait for the server. */
   private alike(was: OneDbRecord, now: OneDbRecord, other: OneDbRecord | null, day: string, ownDay: string, names: readonly (keyof EventFields)[]): UpdateRecordInput | undefined {
     if (!other?.startAt || !was.startAt || !now.startAt) return undefined;
-    const patch: UpdateRecordInput = {}, place = now.properties.location;
+    const patch: UpdateRecordInput = {};
     if (names.includes("title") && other.title === was.title) patch.title = now.title;
     if (names.includes("notes") && other.body === was.body) patch.body = now.body;
-    if (names.includes("location") && (other.properties.location ?? null) === (was.properties.location ?? null)) patch.properties = placed(other.properties, typeof place === "string" ? place : "");
+    for (const name of ["location", "alarms"] as const) if (names.includes(name) && (other.properties[name] ?? null) === (was.properties[name] ?? null)) patch.properties = placed(patch.properties ?? other.properties, name, now.properties[name]);
     if (names.includes("when") && was.startAt.includes("T") === now.startAt.includes("T")) {
       const timed = was.startAt.includes("T"), zone = !timed ? "UTC" : typeof was.properties.timeZone === "string" ? was.properties.timeZone : this.options.zone(), wall = (value: string) => wallAt(Date.parse(value), zone), length = ({ startAt, endAt }: OneDbRecord) => (endAt ? Date.parse(endAt) - Date.parse(startAt!) : 0);
       const [from, mine] = [wall(was.startAt), wall(other.startAt)];
@@ -278,7 +288,8 @@ export class EventChanges {
       const row = this.db.sqlite.prepare("SELECT * FROM calendar_changes WHERE id = ?").get(id) as Row | undefined, info = row && this.infoOf(row);
       if (!row || !info?.undo) return false;
       const { op } = JSON.parse(row.wanted as string) as Wanted, touched = JSON.parse(row.touched as string) as Touched;
-      if (row.state !== "done") {
+      // One that is being sent can be there already, in part or in whole, so it is taken back there too.
+      if (row.state !== "done" && !(row.state === "sending" && row.sent !== null)) {
         this.back(touched, actor);
         this.db.sqlite.prepare("DELETE FROM calendar_changes WHERE id = ?").run(id);
         return true;
@@ -287,8 +298,8 @@ export class EventChanges {
       if (row.guests !== null && !guests) throw told(TypeError, "This event has guests, and the server may send them a message. Look at who that is before you change it.");
       if (row.guests !== null && isIncognito(this.db)) throw told(TypeError, "Solum is incognito, so nothing goes to the calendar now.");
       if (this.db.sqlite.prepare("SELECT 1 FROM calendar_changes WHERE calendar_id = ? AND uid IN (?, ?) AND id <> ? AND (state IN ('waiting', 'sending', 'undoing') OR (state = 'done' AND at > ?))").get(row.calendar_id!, row.uid!, this.sentOf(id)?.made?.uid ?? row.uid!, id, row.at!)) throw told(Error, "Stale choice: this event was changed once more since then. Take that back first.");
-      // Deleted ones come back at once. What an edit has changed comes back with the file.
-      if (op === "delete") this.back(touched, actor);
+      // Deleted ones come back at once. What an edit has changed comes back with the file, unless the file never had it.
+      if (op === "delete" || row.state === "sending") this.back(touched, actor);
       this.db.sqlite.prepare("UPDATE calendar_changes SET state = 'undoing', problem = NULL, guests = ?, at = ? WHERE id = ?").run(row.guests === null ? null : guests!, this.options.now().toISOString(), id);
       return true;
     });
@@ -311,7 +322,8 @@ export class EventChanges {
     const ids = step(() => (sqlite.prepare("SELECT id FROM calendar_changes WHERE calendar_id = ? AND state IN ('waiting', 'sending', 'undoing') ORDER BY at, rowid").all(calendar.id) as Row[]).map(({ id }) => id as string));
     let again = false;
     for (const id of ids ?? []) again = (await this.carryOut(server, calendar, id, step, signal)) || again;
-    return again;
+    const held = (sqlite.prepare("SELECT href FROM calendar_files WHERE calendar_id = ? AND again_at = ?").all(calendar.id, HELD) as Row[]).some(({ href }) => !sqlite.prepare(BUSY).get(calendar.id, href!));
+    return again || held;
   }
 
   private fail(id: string, problem: ChangeProblem): void {
@@ -333,7 +345,15 @@ export class EventChanges {
     const wanted = JSON.parse(row.wanted as string) as Wanted;
     if (row.state === "sending" && sent) {
       // It was cut off. When the file is what it was to become, it had arrived.
-      if (sent.after === undefined ? file === null : !!file && sameFile(file.text, sent.after)) { this.finish(calendar, id, { ...sent, etag: file?.etag }); return false; }
+      if (sent.after === undefined ? file === null : !!file && sameFile(file.text, sent.after)) { this.finish(calendar, id, { ...sent, etag: file?.etag, ...(sent.made && { made: { ...sent.made, etag: files.get(sent.made.href)?.etag } }) }); return false; }
+      // At a server where it takes several requests, it was begun. Nobody else has changed it since, so the rest follows, also when that is late: half of a change is what nobody has said yes to.
+      if (file?.etag && sent.after !== undefined && server.halfway?.(file.text, sent.before, sent.after)) {
+        const guests = this.open(file.text)?.guests ?? [];
+        // Somebody was invited in the middle of it, whom the user has not seen.
+        if (guests.length && guestDigest(guests) !== row.guests) { step(() => this.fail(id, "guests")); return false; }
+        if (!step(() => true)) return false;
+        return this.reach(server, calendar, id, sent, file.etag, files.get(sent.made?.href ?? "")?.etag, signal);
+      }
       const half = sent.made && files.get(sent.made.href);
       if (half) await this.erase(server, calendar, sent.made!.href, half.etag, signal);
       if (!step(() => { sqlite.prepare("UPDATE calendar_changes SET state = 'waiting', sent = NULL WHERE id = ?").run(id); return true; })) return false;
@@ -369,21 +389,35 @@ export class EventChanges {
       return next;
     });
     if (!ready || ready === "over") return false;
-    let halfEtag: string | undefined, half = false;
-    try {
+    let halfEtag: string | undefined;
+    if (ready.made) try {
       // First what is new, so that nothing is missing in between. When the rest does not follow, it goes again.
-      if (ready.made) { halfEtag = await server.write(calendar.href, ready.made.href, ready.made.text, null, signal); half = true; }
-      const etag = ready.after === undefined ? (await server.erase(calendar.href, href, file.etag, signal), undefined) : await server.write(calendar.href, href, ready.after, file.etag, signal);
+      halfEtag = await server.write(calendar.href, ready.made.href, ready.made.text, null, signal, href);
+    } catch (error) {
+      return this.refused(server, calendar, id, ready, server.halfway && {}, error as CalendarError, signal);
+    }
+    return this.reach(server, calendar, id, ready, file.etag, halfEtag, signal, !!ready.made);
+  }
+
+  /** Brings the file itself to what it is to become. */
+  private async reach(server: CalendarServer, calendar: Place, id: string, ready: Sent, version: string, halfEtag: string | undefined, signal: AbortSignal, half = false): Promise<boolean> {
+    try {
+      const etag = ready.after === undefined ? (await server.erase(calendar.href, ready.href, version, signal), undefined) : await server.write(calendar.href, ready.href, ready.after, version, signal);
       this.finish(calendar, id, { ...ready, etag, ...(ready.made && { made: { ...ready.made, etag: halfEtag } }) });
       return false;
     } catch (error) {
-      const { status = 0 } = error as CalendarError;
-      if (ready.after === undefined && (status === 404 || status === 410)) { this.finish(calendar, id, ready); return false; }
-      if (status !== 412 && !notTaken(status)) throw error;
-      if (half) await this.erase(server, calendar, ready.made!.href, halfEtag, signal);
-      this.db.transaction(() => { if (status === 412) sqlite.prepare("UPDATE calendar_changes SET state = 'waiting', sent = NULL WHERE id = ?").run(id); else this.fail(id, "refused"); });
-      return status === 412;
+      return this.refused(server, calendar, id, ready, half ? { ...(halfEtag && { etag: halfEtag }) } : undefined, error as CalendarError, signal);
     }
+  }
+  private async refused(server: CalendarServer, calendar: Place, id: string, ready: Sent, half: { etag?: string } | undefined, error: CalendarError, signal: AbortSignal): Promise<boolean> {
+    const { sqlite } = this.db, { status = 0 } = error;
+    if (ready.after === undefined && (status === 404 || status === 410)) { this.finish(calendar, id, ready); return false; }
+    if (status !== 412 && !notTaken(status)) throw error;
+    // It can have been begun there. The next pass looks how far it got.
+    if (status === 412 && server.halfway) return true;
+    if (half) await this.erase(server, calendar, ready.made!.href, half.etag, signal);
+    this.db.transaction(() => { if (status === 412) sqlite.prepare("UPDATE calendar_changes SET state = 'waiting', sent = NULL WHERE id = ?").run(id); else this.fail(id, error.cannot ? "cannot" : "refused"); });
+    return status === 412;
   }
 
   private async erase(server: CalendarServer, calendar: Place, href: string, etag: string | undefined, signal: AbortSignal): Promise<void> {
@@ -396,7 +430,8 @@ export class EventChanges {
     this.db.transaction(() => {
       const row = this.db.sqlite.prepare("SELECT * FROM calendar_changes WHERE id = ?").get(id) as Row | undefined;
       if (!row) return;
-      this.db.sqlite.prepare("UPDATE calendar_changes SET state = 'done', sent = ? WHERE id = ?").run(JSON.stringify(sent), id);
+      // The user can have taken it back while it was on its way. Then the next pass does that.
+      this.db.sqlite.prepare("UPDATE calendar_changes SET state = CASE state WHEN 'undoing' THEN state ELSE 'done' END, sent = ? WHERE id = ?").run(JSON.stringify(sent), id);
       this.relink(calendar.id, sent.links.map(({ record, href }, index) => ({ record, ...sent.next[index]!, href: sent.made && sent.next[index]!.uid === sent.made.uid ? sent.made.href : href })));
       this.settle(calendar, id, JSON.parse(row.wanted as string) as Wanted, sent.after, sent.etag ?? null, sent.href, sent.made);
     });
@@ -422,11 +457,12 @@ export class EventChanges {
     const { sqlite } = this.db, id = row.id as string, sent = this.sentOf(id), now = this.now();
     const over = (problem: ChangeProblem) => { this.db.transaction(() => sqlite.prepare("UPDATE calendar_changes SET state = 'done', problem = ?, sent = NULL WHERE id = ?").run(problem, id)); return false; };
     if (!sent) return over("changed");
-    if (row.guests !== null && now - Date.parse(row.at as string) > GUESTS_MS) { this.db.transaction(() => sqlite.prepare("UPDATE calendar_changes SET state = 'done', problem = 'late' WHERE id = ?").run(id)); return false; }
     const files = await server.files(calendar.href, [sent.href, ...(sent.made ? [sent.made.href] : [])], signal), file = files.get(sent.href), half = sent.made && files.get(sent.made.href);
     if (file === undefined || (sent.made && half === undefined)) return false;
     const back = !!file && sameFile(file.text, sent.before), still = sent.after === undefined ? file === null : !!file && (file.etag === sent.etag || sameFile(file.text, sent.after));
-    if (!back && (!still || (sent.made && (!half || !(half.etag === sent.made.etag || sameFile(half.text, sent.made.text)))))) return over("changed");
+    const begun = !back && !still && !!file && !!server.halfway && (server.halfway(file.text, sent.after, sent.before) || (sent.after !== undefined && server.halfway(file.text, sent.before, sent.after)));
+    if (!back && ((!still && !begun) || (sent.made && (!half || !(half.etag === sent.made.etag || sameFile(half.text, sent.made.text)))))) return over("changed");
+    if (!back && !begun && row.guests !== null && now - Date.parse(row.at as string) > GUESTS_MS) { this.db.transaction(() => sqlite.prepare("UPDATE calendar_changes SET state = 'done', problem = 'late' WHERE id = ?").run(id)); return false; }
     const guests = new Map([sent.before, file?.text].flatMap((text) => (text && this.open(text)?.guests) || []).map((guest) => [guest.address.toLowerCase(), guest]));
     if (guests.size && guestDigest([...guests.values()]) !== row.guests) return over("guests");
     if (!step(() => true)) return false;
@@ -438,7 +474,7 @@ export class EventChanges {
     } catch (error) {
       const { status = 0 } = error as CalendarError;
       if (status === 412) return true;
-      if (notTaken(status)) return over("refused");
+      if (notTaken(status)) return over((error as CalendarError).cannot ? "cannot" : "refused");
       throw error;
     }
     this.db.transaction(() => {

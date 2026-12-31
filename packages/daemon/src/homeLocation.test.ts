@@ -6,11 +6,12 @@ import { AppleLocation, coarse, positionText, updateSettings, type Position } fr
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, expireCall, type SolumContext } from "./app.js";
 import { parseHomeReadCall } from "./homeReadTools.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-home-location-"));
-  vi.stubEnv("HOME", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("SOLUM_CREDENTIALS", "file");
+  vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("SOLUM_CREDENTIALS", "file");
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0 });
   // solumd never asks macOS, so a made-up platform is all that it needs.
   ctx.appleLocation = new AppleLocation(ctx.db, "darwin");
@@ -21,7 +22,7 @@ afterEach(async () => {
   for (const { run, timer } of ctx.toolRuns.values()) { clearTimeout(timer); run.close(); }
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const APP = () => ({ "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey });
@@ -34,12 +35,12 @@ const ASKS = '{"tool":"current_location"}', answer = (text: string) => JSON.stri
 function model(...replies: string[]) {
   const log = join(dir, "got");
   rmSync(log, { force: true });
-  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+  runnable(join(dir, "claude"), `#!${process.execPath}
 const fs=require("node:fs");if(["auth","login"].includes(process.argv[2]))process.exit(0);
 const log=${JSON.stringify(log)},n=fs.existsSync(log)?fs.readFileSync(log,"utf8").trim().split("\\n").length:0,web=process.argv.includes("WebSearch");
 fs.appendFileSync(log,JSON.stringify({web,prompt:fs.readFileSync(0,"utf8"),system:fs.readFileSync("instructions.txt","utf8")})+"\\n");
 if(web)console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"WebSearch",input:{query:"weather 59.33 18.06"}}]}}));
-console.log(JSON.stringify({type:"result",is_error:false,result:${JSON.stringify(replies)}[n]??"UNEXPECTED"}));`, { mode: 0o755 });
+console.log(JSON.stringify({type:"result",is_error:false,result:${JSON.stringify(replies)}[n]??"UNEXPECTED"}));`);
 }
 const got = () => (existsSync(join(dir, "got")) ? readFileSync(join(dir, "got"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { web: boolean; prompt: string; system: string }) : []);
 async function ask(message: string, extra: object = {}) {
