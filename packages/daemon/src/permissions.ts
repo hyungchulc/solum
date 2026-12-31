@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   appPluginPermission, assertExecutionAllowed, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
+  placeOfSource,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -97,7 +98,7 @@ const dirs = ({ db }: SolumContext, key: string) => Object.entries(db.getSetting
 
 function memory(ctx: SolumContext): Found[] {
   const { memoryHub, forest } = ctx, { activeSystem } = getSettings(ctx.db).memory, info = forest.info();
-  const place = (kind: MemorySystemKind, dir: string) => ({ place: dir, inUse: activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
+  const place = (kind: MemorySystemKind, dir: string) => ({ place: placeOfSource(dir), inUse: activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
   return [
     ...dirs(ctx, CONNECTED_DIRS_KEY).map(([kind, dir]): Found => ({ id: placeId("folder", kind, dir), kind: "folder", name: MEMORY_NAMES[kind] ?? kind, level: "on", ...place(kind as MemorySystemKind, dir) })),
     ...dirs(ctx, PLUGIN_DIRS_KEY).map(([id, dir]): Found => ({ id: placeId("plugin", id, dir), kind: "plugin", name: id, level: "on", ...place(`custom:${id}`, dir) })),
@@ -195,7 +196,7 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
   const MEMORY_DIRS_KEY = CONNECTED_DIRS_KEY, MEMORY_PLUGINS_KEY = PLUGIN_DIRS_KEY;
   const gone = db.transaction(() => {
     const { [id]: dir, ...others } = Object.fromEntries(dirs(ctx, key));
-    if (dir !== item.place) return false;
+    if (dir === undefined || placeOfSource(dir) !== item.place) return false;
     if (plugin) db.setSetting(MEMORY_PLUGINS_KEY, others);
     else db.setSetting(MEMORY_DIRS_KEY, others);
     return true;

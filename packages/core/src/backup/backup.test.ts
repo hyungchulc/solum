@@ -686,7 +686,7 @@ describe("a restore", () => {
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
     chooseCapture(db, true);
     chooseSpeechProgram(db, { path: "/made/up/whisper-cli", digest: "0".repeat(64), quiet: true, noGpu: true }); expect(speechProgramChoice(db)).toBeDefined();
-    setHomeLook(db, "apple-mail", true);
+    setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);

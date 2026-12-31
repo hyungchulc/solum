@@ -7,6 +7,8 @@ export * from "./texts.js";
 export * from "./languages.js";
 export { mediaType } from "./mediaType.js";
 export * from "./notices.js";
+export * from "./pluginSource.js";
+export * from "./includedPlugins.js";
 export * from "./doctorReport.js";
 export * from "./problemReport.js";
 export { openPlain, openPlainSync, READ_NOW } from "./openPlain.js";

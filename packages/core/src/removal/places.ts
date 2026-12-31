@@ -14,6 +14,7 @@ import { meta } from "../memory/memoryForest.js";
 import { accountOfFolder } from "../models/accountIds.js";
 import { accountsFolder } from "../models/aiAccounts.js";
 import { canBeWithin } from "../paths.js";
+import { placeOfSource } from "../pluginSource.js";
 import { getSettings } from "../settings/settings.js";
 import { SYNC_FOLDER } from "../sync/folder.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
@@ -225,7 +226,7 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
     const stays = clashes(path, kind === "memory_notes" ? { ...yours, folders: yours.folders.filter((dir) => dir !== dirname(path)) } : yours);
     places.push(place(kind, path, "solum", { bytes: await sizeOf(path), items: stays.length ? [] : [{ path, folder: info.isDirectory() }], ...(stays.length && { stays }), ...more }));
   };
-  const connected = Object.entries(db.getSetting<Record<string, string>>(CONNECTED_DIRS_KEY) ?? {}), plugins = Object.entries(db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {});
+  const connected = Object.entries(db.getSetting<Record<string, string>>(CONNECTED_DIRS_KEY) ?? {}), plugins = Object.entries(db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {}).map(([id, source]) => [id, placeOfSource(source)] as const);
   const forest = db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY), { backupDir } = getSettings(db).advanced, sync = db.getSetting<{ dir: string; device: string; bytes: number; suspended?: true }>(SYNC_KEY);
   // A project of the user's. One can be the whole home folder, so being in it says nothing.
   const projects = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'project_profile_folders'").get() ? db.sqlite.prepare("SELECT folder FROM project_profile_folders").all().map(({ folder }) => folder as string) : [];

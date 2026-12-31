@@ -94,7 +94,7 @@ import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
-import type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { AppPluginInfo, AppPluginOffer, AppPluginPreview, PluginConnectorHits, PluginImportPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
@@ -197,7 +197,7 @@ export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, Found
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export interface PluginExportFile { name: string; contentBase64: string; records: number; keptBack: number }
-export type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
+export type { AppPluginInfo, AppPluginOffer, AppPluginPreview, PluginConnectorHits, PluginImportPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -1006,7 +1006,8 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
-  appPlugins: () => request<{plugins:AppPluginInfo[]; safeMode:boolean}>('app-plugins'),
+  /** `included` is what comes with Solum and is not added. */
+  appPlugins: () => request<{plugins:AppPluginInfo[]; included?:AppPluginOffer[]; safeMode:boolean}>('app-plugins'),
   /** Reads the folder and runs nothing. */
   previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
   /** Only as it was shown. solumd refuses when a file is another one by now. */
@@ -1021,6 +1022,7 @@ export const api = {
   exportWithPlugin: (key:string,exporter:string,ids:string[]) => request<{file:PluginExportFile}>('app-plugins/'+id(key)+'/exporters/'+id(exporter),'POST',{ids},undefined,ASKED),
   searchPluginConnector: (key:string,connector:string,query:string) => request<{hits:PluginConnectorHits}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/search','POST',{query},undefined,ASKED),
   readPluginConnector: (key:string,connector:string,item:string) => request<{read:{text:string;more:boolean}}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/read','POST',{item},undefined,ASKED),
+  letHomeLookInPlugin: (key:string,connector:string,on:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/home','PUT',{on},undefined,ASKED),
   runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
   /** With an action, what was pressed or sent in it. */
   openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
@@ -1298,6 +1300,8 @@ export const api = {
   revokeForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/revoke','POST',{},undefined,ASKED),
   declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
+  /** Those that come with Solum. Each needs the folder of the user behind its `source`, with a #. */
+  includedMemoryPlugins:async() => (await request<{included?:{source:string;id:string;name:string}[]}>('memory/plugins')).included??[],
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
   addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest},undefined,ASKED),
   /** What it says of itself. None of its code runs. */

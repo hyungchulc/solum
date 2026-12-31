@@ -303,6 +303,10 @@ describe("what the user has connected", () => {
       db.setSetting("memory.plugins", { box: dir });
       expect((await free()).includes(stays), stays).toBe(false);
     }
+    // The notes of one that comes with Solum, whose folder is behind its name.
+    db.setSetting("memory.plugins", { box: `solum:memory-plugin-markdown#${join(cache(), "notes")}` });
+    expect(await free()).toEqual(["workspace", "backups"]);
+    expect((await look()).places.filter(({ kind }) => kind === "plugin")).toMatchObject([{ path: join(cache(), "notes"), owner: "yours", items: [] }]);
     // All that is in a folder of the user's stays, too.
     db.setSetting("memory.plugins", { box: base });
     expect(await free()).toEqual([]);
