@@ -11,6 +11,9 @@ import { ChatQueue } from "../models/chatQueue.js";
 import { LimitLog } from "../models/limits.js";
 import { budgetStatus, UsageLog } from "../models/usage.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
+import { projectRules, setProjectRules } from "../profiles/projectRules.js";
+import { Conversations } from "../db/conversations.js";
+import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { Credentials } from "../security/credentials.js";
 import { createBackup, listBackups, PLUGIN_DIRS_KEY } from "./backup.js";
@@ -389,6 +392,23 @@ describe("a restore", () => {
     const status = await restored(() => { db.sqlite.exec("DELETE FROM conversations"); put("a", "claude", 1); put("b", null, 0); put("d", "codex", 0); put("same", "claude", 0); });
     expect(db.sqlite.prepare("SELECT id, model, on_device FROM conversations ORDER BY id").all().map((row) => Object.values(row))).toEqual([["a", "claude", 1], ["b", null, 1], ["c", null, 0], ["d", "ollama", 0], ["same", "claude", 0]]);
     expect(status.chatsKept!.sort()).toEqual(["a", "b"]);
+  });
+
+  it("never switches private mode off that is on by now for the conversation, for a message or for a project", async () => {
+    const chats = () => new Conversations(db), home = () => db.sqlite.prepare("SELECT private_mode FROM home_conversation").get()!.private_mode;
+    chats(); installHomeConversationSchema(db);
+    const { id } = chats().add(undefined, { message: "Call Kim", reply: "Yes", modelUsed: "claude", onDevice: false, context: [], files: [] })!, project = db.createRecord({ type: "project", title: "Garden", provenance: "user_direct" }).id;
+    await restored(() => {
+      db.sqlite.exec("UPDATE home_conversation SET private_mode = 1; UPDATE conversation_turns SET private_mode = 1"); setProjectRules(db, project, { privateMode: true, programs: ["claude"] });
+    });
+    expect([home(), chats().turns(id)[0]!.privateMode, projectRules(db, project)]).toEqual([1, true, { privateMode: true, programs: ["claude"] }]);
+    // Switched off since the backup, it comes back on, as it was then.
+    await restored(() => { db.sqlite.exec("UPDATE conversation_turns SET private_mode = 0"); setProjectRules(db, project, { privateMode: false }); });
+    expect([chats().turns(id)[0]!.privateMode, projectRules(db, project).privateMode]).toEqual([true, true]);
+    // From a version that did not know of it.
+    db.sqlite.exec("DROP INDEX idx_conversation_turns_private; ALTER TABLE conversation_turns DROP COLUMN private_mode; ALTER TABLE home_conversation DROP COLUMN private_mode");
+    await restored(() => { chats(); installHomeConversationSchema(db); db.sqlite.exec("UPDATE home_conversation SET private_mode = 1; UPDATE conversation_turns SET private_mode = 1"); });
+    expect([home(), chats().turns(id)[0]!.privateMode]).toEqual([1, true]);
   });
 
   it("gives a saved answer case that it narrows a new revision, so a result of before keeps out", async () => {

@@ -273,6 +273,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
 | GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state |
+| PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |

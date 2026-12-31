@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS home_conversation (
  revision INTEGER NOT NULL DEFAULT 0,
  active_id TEXT, active_message TEXT, active_private INTEGER, active_files TEXT, active_model TEXT, active_effort TEXT,
  active_phase TEXT, active_started TEXT, active_call TEXT,
- active_owner INTEGER, active_workspace TEXT, active_clear_revision INTEGER, active_turn_count INTEGER
+ active_owner INTEGER, active_workspace TEXT, active_clear_revision INTEGER, active_turn_count INTEGER,
+ -- Private mode, which only adds to the settings: for the conversation, the draft and the message that is being answered.
+ private_mode INTEGER NOT NULL DEFAULT 0, draft_private_mode INTEGER NOT NULL DEFAULT 0, active_private_mode INTEGER
 );
 INSERT OR IGNORE INTO home_conversation(singleton) VALUES(1);
 `;
@@ -23,6 +25,8 @@ export function installHomeConversationSchema(db:OneDb):void {
   db.sqlite.exec(SCHEMA);
   const columns=db.sqlite.prepare("PRAGMA table_info(home_conversation)").all();
   if(!columns.some(x=>x.name==="legacy_history"))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN legacy_history INTEGER NOT NULL DEFAULT 0");
+  for(const column of ["private_mode INTEGER NOT NULL DEFAULT 0","draft_private_mode INTEGER NOT NULL DEFAULT 0","active_private_mode INTEGER"])
+   if(!columns.some(x=>x.name===column.split(" ")[0]))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column);
   for(const column of ["draft_model","draft_effort","active_effort"])
    if(!columns.some(x=>x.name===column))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column+" TEXT");
  });

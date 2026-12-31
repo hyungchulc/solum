@@ -21,7 +21,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, inPrivatePlace, namesPrivateProject, projectRules, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -36,7 +36,7 @@ import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { mayKeepProjects } from "./homeProjects.js";
-import { placeInProject,projectView } from "./projectRoutes.js";
+import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
@@ -100,7 +100,7 @@ import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
-import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns } from "./homeConversation.js";
+import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate } from "./homeConversation.js";
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
@@ -1634,7 +1634,7 @@ async function chat(call: RouteCall) {
 async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
   const conversationId = optString(body, "conversationId");
   // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
-  if (isIncognito(ctx.db)) return incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null);
+  if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
   requireHomePolicy(ctx.db,home);
   const onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
@@ -1689,7 +1689,15 @@ async function homeDraft(call:RouteCall) {
     if(selection.modelId==="grok"&&!picked.available&&owner.store.draft().modelId!=="grok")throw refuse(409,picked.compatibility?GROK_COMPATIBILITY_NOTES[picked.compatibility]:"It is not available.");
   }
   requireHomePolicy(call.ctx.db,call.home);
-  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
+  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection,optBoolean(body,"privateMode"))};
+}
+/** For the conversation, from the next request on. It adds to the settings and to what a single message says, and takes nothing away from them. */
+function homePrivateMode(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
+  const owner=canonicalOwner(call),on=optBoolean(call.body,"on");
+  if(on===undefined)throw new InputError("on must be true or false.");
+  owner.store.setPrivate(on);
+  return {privateMode:on};
 }
 /** Much more than the JPEG that the app cuts out of a picture, which is at most 1280 pixels long. */
 const MAX_MARK_BYTES = 1_500_000;
@@ -1753,12 +1761,13 @@ async function homeAsk(call:RouteCall) {
   attachmentsOf(ctx,files); // Validate references before claiming a turn.
   if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
-  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId),effort);
+  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId),effort,optBoolean(body,"privateMode")||namesPrivateProject(ctx.db,message));
   const controller=new AbortController();
-  owner.attempt={id:claimed.id,controller};
+  const covered=()=>claimed.privateMode||owner.store.private();
+  owner.attempt={id:claimed.id,controller,privateMode:claimed.privateMode};
   try {
     // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
-    const result=await chat({...call,body:{...body,conversationId:claimed.conversationId},signal:controller.signal,canonicalToken:claimed.id});
+    const result=await inPrivatePlace(covered,()=>chat({...call,body:{...body,conversationId:claimed.conversationId},signal:controller.signal,canonicalToken:claimed.id}));
     return finishHomeAttempt(ctx,claimed.id,result);
   }catch(error){
     // In incognito the row of the shared conversation is not written; leaving incognito settles what the session ended.
@@ -1772,7 +1781,7 @@ async function homeDecide(call:RouteCall) {
   if(!attempt||attempt.waiting?.id!==id)throw new HttpError(409,"This shared tool question is no longer open.");
   const waiting=attempt.waiting;
   owner.store.resume(attempt.id,id);attempt.waiting=undefined;
-  try { return finishHomeAttempt(call.ctx,attempt.id,await decideCall({...call,signal:attempt.controller.signal})); }
+  try { return finishHomeAttempt(call.ctx,attempt.id,await inPrivatePlace(()=>!!attempt.privateMode||owner.store.private(),()=>decideCall({...call,signal:attempt.controller.signal}))); }
   catch(error){
     if(owner.attempt?.id===attempt.id&&!isIncognito(call.ctx.db)){
       // A refused standing approval can leave the exact original question open; no new turn can slip in.
@@ -1988,6 +1997,9 @@ const TASK_PROPOSED: Record<Language, string> = {
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
 };
 
+/** A model has put the message into a private project, so from now on it is private like the others in there. */
+const inPrivateProject = ({ db }: SolumContext, step?: ToolStep) => step?.project?.id && projectRules(db, step.project.id).privateMode ? { privateMode: true as const } : {};
+
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken,home }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   if(!canonicalToken&&!take)refuseLegacyHome(ctx,conversationId);
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
@@ -2004,7 +2016,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
       if(kept)tools.push(kept);
-      const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[]},undefined,
+      const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[],...inPrivateProject(ctx,kept)},undefined,
         ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
       if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
       return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
@@ -2040,7 +2052,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     const kept = place && homeConversation(ctx).store.canPlan(canonicalToken!,conversationId!,message) && mayKeepProjects(ctx.db) ? new Projects(ctx.db).keep(place) : undefined;
     if (kept) tools = [...allSteps, kept];
     const saved = conversations.addInTransaction(conversationId, {
-      message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })),
+      message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })), ...inPrivateProject(ctx, kept),
     }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
     if (!saved && kept) throw refuse(409, "This chat was deleted while Solum was answering.");
     return saved;
@@ -3238,6 +3250,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
+  route("PUT", "/api/projects/:id/rules", decidesAccess(changeProjectRules)),
   route("PUT", "/api/project-receipts/:id", placeInProject),
   route("GET", "/api/quick-write", startsPrograms(quickWriteState)),
   route("POST", "/api/quick-write", startsPrograms(writeQuickly)),
@@ -3341,6 +3354,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/dashboards", createDashboard),
   route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
   route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
+  route("PUT", "/api/home/private-mode", decidesAccess(homePrivateMode)),
   route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
   route("POST", "/api/home/ask", startsPrograms(homeAsk)),
   route("POST", "/api/home/moment", homeMoment),

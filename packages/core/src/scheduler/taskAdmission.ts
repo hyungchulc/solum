@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
+import { isPrivatePlace } from "../privacy/privatePlace.js";
 import type { Destination } from "../models/providers.js";
 import { isChoosing } from "../settings/settings.js";
 import { planQueue } from "./queuePlan.js";
@@ -90,6 +91,8 @@ export interface TaskAdmission {
   state: TaskAdmissionState; reason?: TaskAdmissionReason; uncertain: boolean;
   /** Removed permanently when its Task is trashed/deleted; never restored from record properties. */
   plan: TaskPlan | null;
+  /** It came of a private message, so all that goes out for it is covered. */
+  privateMode?: true;
   createdAt: string; updatedAt: string;
 }
 
@@ -185,7 +188,7 @@ function validatePlan(plan: TaskPlan, authority: TaskAdmissionAuthority, request
 function fromRow(row: Record<string, unknown>): TaskAdmission {
   return { id: row.id as string, recordId: row.record_id as string, workspace: row.workspace_key as string, policyRevision: row.policy_revision as string,
     submissionId: row.submission_id as string, requestDigest: row.request_digest as string, ...(row.conversation_id !== null && {conversationId: row.conversation_id as string}),
-    state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1,
+    state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1, ...(row.private_mode === 1 && { privateMode: true }),
     plan: row.plan === null ? null : planOf(JSON.parse(row.plan as string)), createdAt: row.created_at as string, updatedAt: row.updated_at as string };
 }
 
@@ -201,7 +204,10 @@ export function taskAdmissionProposal(raw: unknown): TaskAdmissionRequest {
 
 /** The admission ledger is durable even when its Task is removed. No method can launch or resume a run. */
 export class TaskAdmissions {
-  constructor(private readonly db: OneDb, private readonly now = () => new Date()) { db.sqlite.exec(SCHEMA); }
+  constructor(private readonly db: OneDb, private readonly now = () => new Date()) {
+    db.sqlite.exec(SCHEMA);
+    if (!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_admissions') WHERE name = 'private_mode'").get()) db.sqlite.exec("ALTER TABLE task_admissions ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0");
+  }
   private at() { return this.now().toISOString(); }
   private settle(workspace: string) {
     this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='workspace_changed',updated_at=? WHERE state='admitted' AND workspace_key<>?").run(this.at(),workspace);
@@ -238,8 +244,8 @@ export class TaskAdmissions {
         throw new TypeError("Task conversation is not in this workspace.");
       const run = randomUUID(), record = this.db.createRecord({ type: "task", title, body: request, status: "todo", provenance: "user_direct", properties: { taskAdmissionId: run } });
       const at = this.at();
-      this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?)`)
-        .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at);
+      this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at,private_mode) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?,?)`)
+        .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at,Number(isPrivatePlace()));
       return use(fromRow(this.row(run)!));
     });
   }

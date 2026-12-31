@@ -33,7 +33,7 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
     :t(partial?'Answering…':'Thinking…')
   return <>
-    <div className="message-user">{active.message}</div>
+    <div className="message-user">{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}</div>
     {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}</div>)}
     {!!active.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={active.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}

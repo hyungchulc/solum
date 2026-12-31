@@ -5,6 +5,7 @@ import {useApi} from '../workspace'
 import {errorMessage} from './ui'
 import {TaskReconciliation} from './TaskReconciliation'
 import {WHY} from './TaskAnswerReceipt'
+import {HiddenKinds} from './PrivateModeTry'
 
 type Proposal=NonNullable<ToolStep['taskProposal']>
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
@@ -35,6 +36,18 @@ function approvalKey(state:Inspection|undefined,proposal:Proposal):string|undefi
   if(last&&(last.runId!==proposal.runId||seenDigests.has(last.digest)||!digestValid(last.digest)||typeof last.system!=='string'||typeof last.prompt!=='string'||
     JSON.stringify(plan.main.destination)!==JSON.stringify(last.destination)||!positive(last.budget.maxTokens)||!positive(last.budget.maxCostMicros)))return
   return JSON.stringify({id:state.run.id,last,record:state.run.recordId,plan:plan.budget,payloads:payloads.map(payload=>({payload,budget:plan.workers.find(worker=>worker.id===payload.workerId)!.budget}))})
+}
+
+const PROGRAMS:Record<string,string>={claude:'Claude',codex:'Codex'}
+const TakenOut=({hidden}:{hidden:Parameters<typeof HiddenKinds>[0]['kinds']})=>{
+  const {t}=useI18n()
+  return <p className="muted">{Object.keys(hidden).length?<>{t('Private mode. Taken out of this text, and put back into the answer here:')} <HiddenKinds kinds={hidden}/></>:t('Private mode. Nothing in this text was recognized, so it goes out as it is.')}</p>
+}
+/** What the project adds to the settings, before the yes. */
+function TaskLimits({limits:{privateMode,programs,projects}}:{limits:NonNullable<Inspection['limits']>}) {
+  const {t}=useI18n()
+  if(!privateMode&&!programs)return null
+  return <p className="muted">{privateMode&&t('This Task runs in private mode.')} {programs&&t('Set in the project {projects}: only {programs} may work on it.',{projects:projects.join(', '),programs:programs.map(id=>PROGRAMS[id]??id).join(', ')||'–'})}</p>
 }
 
 export function TaskReceiptList({steps,visible=true,onOpenRecord,onReviewHome,onOpenModelSettings}:{steps?:readonly ToolStep[];visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;onOpenModelSettings?:()=>void}) {
@@ -97,20 +110,22 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   </section>
   const summary=state?.workerSummary,partly=!!summary&&summary.succeeded>0&&summary.succeeded<summary.planned
   const status:MessageKey=!state||!readOk?'Task status not verified':state.run.uncertain||state.start==='uncertain'?'Task outcome uncertain — no retry':state.run.state==='cancelled'?'Cancelled':state.run.state==='held'?'Task held':state.start==='running'?'Running':state.start==='finished'?partly?'Partly done':'Task execution finished':key?'Waiting for your approval':'Task cannot start now'
-  const blockers={budget_configuration_invalid:'Task budget settings could not be verified.',monthly_budget_insufficient:'This Task exceeds the remaining monthly budget.',token_budget_insufficient:'This Task exceeds an available model token budget.',other_running_or_uncertain:'Another Task is running. This one can start when it is over.',policy_changed:'Task permissions or model settings changed. Ask again to create a fresh proposal.'} as const satisfies Record<NonNullable<Inspection['startBlocker']>,MessageKey>
+  const blockers={budget_configuration_invalid:'Task budget settings could not be verified.',monthly_budget_insufficient:'This Task exceeds the remaining monthly budget.',token_budget_insufficient:'This Task exceeds an available model token budget.',other_running_or_uncertain:'Another Task is running. This one can start when it is over.',project_limits:'A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.',policy_changed:'Task permissions or model settings changed. Ask again to create a fresh proposal.'} as const satisfies Record<NonNullable<Inspection['startBlocker']>,MessageKey>
   const blocker=readOk&&state?.startBlocker
   const last=state?.answer?.payload,told=state?.answer
   /** The last step, with the exact texts. Only what the workers return is not there yet. */
   const lastStep=last&&<div className="task-receipt-payload"><strong>{t('Last step: put the results together')} · {destination(last.destination)}</strong>
     <p>{t('When the workers are done, their results go to this model once, for one answer in this chat. The places in brackets are filled in then.')}</p>
     <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:last.budget.maxTokens,cost:money(last.budget.maxCostMicros)})}</p>
-    <p className="muted break-all">SHA-256: {last.digest}</p><p className="muted">{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{last.system}</pre>
-    <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{last.prompt}</pre>
+    <p className="muted break-all">SHA-256: {last.digest}</p><p className="muted">{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{last.sent?.system??last.system}</pre>
+    <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{last.sent?.prompt??last.prompt}</pre>
+    {last.sent&&<TakenOut hidden={last.sent.hidden}/>}
   </div>
   const canCancel=readOk&&state&&state.start!=='finished'&&state.start!=='uncertain'&&state.run.state!=='cancelled'
   return <section className="task-receipt" aria-label={t('Task proposal')}>
     <header className="flex gap-2 items-center justify-between"><strong className="break-words">{proposal.title}</strong><span role="status" className="muted text-xs">{t(status)}</span></header>
     {proposal.workers>0&&<p className="muted">{t('Task proposed ({count} workers)',{count:proposal.workers})} · {t('Stored in One DB')}</p>}
+    {readOk&&state?.limits&&<TaskLimits limits={state.limits}/>}
     {blocker&&<div className="warning rounded-lg p-2"><p>{t(blockers[blocker])}</p>
       {(blocker==='budget_configuration_invalid'||blocker==='monthly_budget_insufficient'||blocker==='token_budget_insufficient')&&<><p>{t('After changing the budget, ask again for a fresh Task proposal. No budget is changed automatically.')}</p>{onOpenModelSettings&&<button className="btn" type="button" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>}</>}
     </div>}
@@ -133,7 +148,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       </li>
     })}</ul>}
     {state?.start==='uncertain'&&<TaskReconciliation runId={proposal.runId} recordId={proposal.recordId} preview={state.reconciliation} readOk={readOk} visible={visible} refresh={refreshReconciliation}/>}
-    {(detailed||blocker)&&!!state?.payloads.length&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.prompt}</pre></div>)}{lastStep}</details>}
+    {(detailed||blocker)&&!!state?.payloads.length&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.sent?.system??payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.sent?.prompt??payload.prompt}</pre>{payload.sent&&<TakenOut hidden={payload.sent.hidden}/>}</div>)}{lastStep}</details>}
     {!!told?.state&&state?.start!=='running'&&told.state!=='none'&&(telling||detailed)&&<div className="muted">
       <p role="status">{told.state==='sending'?t('Putting the results together…'):told.state==='model'?t('The results were put together in Home.'):told.state==='plain'?t(told.why?WHY[told.why]:'The results were listed in Home.'):t('The results come to Home next.')}</p>
       {told.tokens!==undefined&&<p>{t('Tokens: {count}',{count:told.tokens})}{told.costMicros!==undefined&&' · '+money(told.costMicros)}</p>}
@@ -145,8 +160,8 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       {state.payloads.map(payload=>{const worker=state.run.plan!.workers.find(item=>item.id===payload.workerId)!
         return <div key={payload.digest} className="task-receipt-payload"><strong>{worker.role} · {destination(payload.destination)}</strong>
           <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:worker.budget.maxTokens,cost:money(worker.budget.maxCostMicros)})}</p>
-          <p className="muted break-all">SHA-256: {payload.digest}</p><p className="muted">{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.system}</pre>
-          <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.prompt}</pre>
+          <p className="muted break-all">SHA-256: {payload.digest}</p><p className="muted">{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.sent?.system??payload.system}</pre>
+          <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.sent?.prompt??payload.prompt}</pre>{payload.sent&&<TakenOut hidden={payload.sent.hidden}/>}
         </div>})}
       {lastStep}
       <p className="muted">{t('These are soft token and cost budgets, not hard provider limits. Calls may cost more. The workspace budget is checked before workers start.')}</p>

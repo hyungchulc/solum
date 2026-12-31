@@ -9,6 +9,7 @@ import { addColumn, type OneDb } from "./oneDb.js";
 import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
+import { isPrivatePlace } from "../privacy/privatePlace.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS conversations (
@@ -113,6 +114,8 @@ export interface ConversationTurn {
   files: { id: string; name: string }[];
   /** It was said in another app. */
   imported?: true;
+  /** It was asked in private mode, for this message, its conversation or its project. What it has stays covered in later requests too. */
+  privateMode?: true;
   createdAt: string;
 }
 
@@ -138,6 +141,8 @@ export class Conversations {
     // The call that wrote the answer, in model_usage, and the memory pages that went along, by path.
     addColumn(db, "conversation_turns", "usage_id", "TEXT");
     addColumn(db, "conversation_turns", "pages", "TEXT");
+    addColumn(db, "conversation_turns", "private_mode", "INTEGER NOT NULL DEFAULT 0");
+    db.sqlite.exec("CREATE INDEX IF NOT EXISTS idx_conversation_turns_private ON conversation_turns(id) WHERE private_mode = 1");
     // Which forest has it.
     addColumn(db, "conversation_turns", "forest", "TEXT");
     addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
@@ -242,13 +247,13 @@ export class Conversations {
       const conversation = take ? this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id!).changes ? id! : null
         : this.touch(id, turn.message, modelId, turn.onDevice);
       if (conversation === null) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, memory_context, record_context, usage_id, pages)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, memory_context, record_context, usage_id, pages, private_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
         turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null,
         turn.memoryContext ? JSON.stringify(checkedChatMemoryContext(turn.memoryContext) ?? null) : null,
         turn.recordContext ? JSON.stringify(checkedChatRecordContext(turn.recordContext) ?? null) : null,
-        turn.usageId ?? null, turn.pages?.length ? JSON.stringify(turn.pages) : null);
+        turn.usageId ?? null, turn.pages?.length ? JSON.stringify(turn.pages) : null, Number(turn.privateMode || isPrivatePlace()));
       return this.get(conversation);
   }
 
@@ -342,7 +347,7 @@ const toTurn = (row: Row): ConversationTurn => {
   ...(memoryContext && {memoryContext}), ...(recordContext && {recordContext}),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
   ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as string[] }),
-  ...(row.imported === 1 && { imported: true }),
+  ...(row.imported === 1 && { imported: true }), ...(row.private_mode === 1 && { privateMode: true }),
   createdAt: row.created_at as string,
   });
 };
