@@ -6924,4 +6924,13 @@ export const sv: LoadedTexts = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "Den hämtade uppdateringen är inte den som utannonserades, så Solum raderade den. Försök igen.",
   "This update is not there any more. Check for updates again.": "Den här uppdateringen finns inte längre. Sök efter uppdateringar igen.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "Den här arbetsytan användes senast med en nyare version av Solum. Installera den versionen igen för att öppna den.",
+  "Let other AI programs use your Solum": "Låt andra AI-program använda din Solum",
+  "Claude Code, Codex and others can then read and suggest things here, as far as you allow it. To have them answer in Solum, go to Settings → Models.": "Claude Code, Codex och andra kan då läsa och föreslå saker här, så långt du tillåter det. För att de ska svara i Solum, gå till Inställningar → Modeller.",
+  "Each program that is installed here has its own key, so you can take back one without the others.": "Varje program som är installerat här har en egen nyckel, så du kan ta tillbaka ett utan de andra.",
+  "Connected, last seen at {time}": "Ansluten, senast sedd {time}",
+  "Waiting for the first contact. Restart {name} if it is open, then ask it to use Solum.": "Väntar på första kontakten. Starta om {name} om det är öppet och be det sedan att använda Solum.",
+  "What {name} may read and do": "Vad {name} får läsa och göra",
+  "What {name} can read": "Vad {name} kan läsa",
+  "Solum writes exactly these lines into {file}:": "Solum skriver exakt de här raderna i {file}:",
+  "Solum does not find a program it knows on this computer yet.": "Solum hittar inte något program det känner igen på den här datorn än.",
 }

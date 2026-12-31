@@ -146,6 +146,8 @@ export interface ForestGrantsCardProps {
   workspaceKey?: string
   /** Accessible name of the region and its visible heading. */
   heading?: string
+  /** Shows only this agent's permission and question, for the row of an agent on this computer (#947). */
+  onlyAgentId?: string
 }
 
 /** The editable fields of the allow / change form. */
@@ -795,7 +797,7 @@ function PromptRow({ prompt, busy, onAllow, onDecline }: PromptRowProps) {
  * asking for access, an inline two-step revoke confirmation per agent, and an explicit allow / change form with
  * schema validation and a confirmation step. See the top of this file for the wiring and the permission contract.
  */
-export function ForestGrantsCard({ client, workspaceKey, heading: given }: ForestGrantsCardProps) {
+export function ForestGrantsCard({ client, workspaceKey, heading: given, onlyAgentId }: ForestGrantsCardProps) {
   const { t, locale } = useI18n(), heading = given ?? t(COPY.heading)
   const idBase = useId()
   const alive = useRef(false)
@@ -1017,8 +1019,8 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
     setWriteFailure(undefined)
     setFormError(undefined)
     setReview(undefined)
-    setForm(EMPTY_FORM)
-    setFormLock(false)
+    setForm(onlyAgentId !== undefined ? { ...EMPTY_FORM, agentId: onlyAgentId } : EMPTY_FORM)
+    setFormLock(onlyAgentId !== undefined)
     setFormEditing(undefined)
     setFormOpen(true)
     setOpened(count => count + 1)
@@ -1075,8 +1077,8 @@ export function ForestGrantsCard({ client, workspaceKey, heading: given }: Fores
   }
 
   const chosen = scopeLines(form.scopeValues), choose = (values: string[]) => changeForm({ scopeValues: values.join('\n') }), offered = choices === 'failed' ? undefined : choices
-  const grants = status?.grants ?? []
-  const prompts = status?.prompts ?? []
+  const grants = (status?.grants ?? []).filter(grant => onlyAgentId === undefined || grant.agentId === onlyAgentId)
+  const prompts = (status?.prompts ?? []).filter(prompt => onlyAgentId === undefined || prompt.agentId === onlyAgentId)
   const now = Date.now()
   const activeCount = grants.filter(grant => forestGrantState(grant, now) === 'active').length
   const loading = busy && status === undefined && failure === 'none'
