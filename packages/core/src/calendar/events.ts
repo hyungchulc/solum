@@ -3,7 +3,7 @@ import { atOf, clean, deadline, edit, escapeText, utc, writtenLike } from "./ics
 import { lengthOf } from "./recurrence.js";
 
 /** As much as the parser takes. A text of that length may have been cut, so it is never written back. */
-const MOST = { title: 2000, notes: 20_000, location: 1000 };
+export const MOST = { title: 2000, notes: 20_000, location: 1000 };
 const DAY = 86_400_000;
 
 /** What Solum writes of an event. `when` is its start, or start and end with a slash between, so that the two of them change together. */
@@ -11,7 +11,7 @@ export interface EventFields { title: string; notes?: string; when: string; loca
 export const EVENT_FIELDS = ["title", "notes", "when", "location"] as const satisfies readonly (keyof EventFields)[];
 
 /** Days or moments in one form, with an end only where it says something. Undefined when they are not the time of an event. */
-function whenOf(startAt: unknown, endAt: unknown): string | undefined {
+export function whenOf(startAt: unknown, endAt: unknown): string | undefined {
   const start = typeof startAt === "string" ? deadline(startAt) : undefined, end = typeof endAt === "string" ? deadline(endAt) : undefined;
   if (!start || ((endAt ?? null) !== null && (!end || end.includes("T") !== start.includes("T") || end < start))) return undefined;
   return !end || end === start ? start : `${start}/${end}`;
@@ -42,7 +42,7 @@ export function freeEvent(file: IcsCalendar, text: string): IcsEvent | undefined
 }
 
 /** The lines for its time, in the form that the event has already. A length stays one as long as it is the same one. */
-function times({ start, end, duration }: Partial<Pick<IcsEvent, "start" | "end" | "duration">>, when: string, here: string): Record<string, string | null> {
+export function times({ start, end, duration }: Partial<Pick<IcsEvent, "start" | "end" | "duration">>, when: string, here: string): Record<string, string | null> {
   const [from = "", to] = when.split("/"), day = !from.includes("T"), first = writtenLike(start, from, here), DTSTART = first.line("DTSTART", first.wall);
   if (duration && start?.kind === (day ? "date" : "date-time") && lengthOf(duration) === (day ? Date.parse(to ?? from) + DAY : Date.parse(to ?? from)) - Date.parse(from)) return { DTSTART };
   // An end that is a day is the first day after it. One that is written nowhere is not needed.
