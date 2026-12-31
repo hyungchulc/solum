@@ -364,6 +364,7 @@ impl TrayLabels {
                 "Anônimo",
                 "Incognito",
                 "Inkognito",
+                "Inkognito",
             ]),
             enter_incognito: text([
                 "Go incognito",
@@ -375,6 +376,7 @@ impl TrayLabels {
                 "Entrar no modo anônimo",
                 "Passer en mode incognito",
                 "Inkognito-Modus starten",
+                "Gå in i inkognitoläge",
             ]),
             leave_incognito: text([
                 "Leave incognito",
@@ -386,6 +388,7 @@ impl TrayLabels {
                 "Sair do modo anônimo",
                 "Quitter le mode incognito",
                 "Inkognito-Modus beenden",
+                "Lämna inkognitoläget",
             ]),
             quit: text([
                 "Quit Solum",
