@@ -86,8 +86,9 @@ it("reads events, rows with their exceptions and reminders, page by page, and th
   expect(events()[2]).toMatchObject({ body: "Bring\nthe card", properties: { location: "Main, 5", link: "https://meet.example.com/x", timeZone: "Asia/Seoul", alarms: "30" } });
   expect(events()[3]).toMatchObject({ endAt: day(6), properties: { alarms: "1440" } });
   expect(events()[5]!.properties.answer).toBe("declined");
-  // A row at Google is only read, and so is what belongs to somebody else.
-  expect(calendars.eventFacts(events()[0]!.id)).toMatchObject({ repeats: true, open: false });
+  // No pass writes to a row by itself. The person can change it, but not what belongs to somebody else.
+  expect(calendars.eventFacts(events()[0]!.id)).toMatchObject({ repeats: true, open: true });
+  expect(calendars.eventFacts(events()[5]!.id)).toMatchObject({ repeats: true, open: false });
   expect(cal().onlyRead).toBe(2);
   fake.google.requests.length = 0;
   await pass();
@@ -253,4 +254,153 @@ it("does nothing at Google while Solum is incognito or signed out there, and goe
   await fake.allow(google, "tasks", "read"); await fake.allow(google, "tasks", "write");
   await pass();
   expect(fake.writes().map(({ body }) => body)).toEqual([{ title: "Oat" }]);
+});
+
+// Events that repeat. A row of five Mondays or so, at nine in Seoul, with one that was moved and one that was taken out.
+const ROW = { summary: "Standup", description: "x", colorId: "5", recurrence: ["RRULE:FREQ=DAILY;COUNT=6"] };
+const shown = () => events().map(({ startAt, title }) => `${Math.round((Date.parse(startAt!.slice(0, 10)) - Date.parse(day(0))) / DAY)} ${startAt!.slice(11, 16)} ${title}`);
+/** What Google itself would show, worked out by the stand-in from what it has. */
+const there = () => [...fake.events.values()].filter((one) => one.recurrence && one.status !== "cancelled").flatMap(({ id }) => fake.instances(id)).filter(({ status }) => status !== "cancelled")
+  .map((one) => ({ at: new Date(Date.parse(Object.values(one.start as Record<string, string>)[0]!)).toISOString(), title: one.summary as string })).sort((a, b) => (a.at < b.at ? -1 : 1)).map(({ at, title }) => `${Math.round((Date.parse(at.slice(0, 10)) - Date.parse(day(0))) / DAY)} ${at.slice(11, 16)} ${title}`);
+const at = (days: number) => events().find(({ startAt }) => startAt!.startsWith(day(days)))!;
+const instance = (days: number) => `row_${day(days).replaceAll("-", "")}T000000Z`;
+function row(more: object = {}, ownColor = false) {
+  fake.event({ id: "row", ...ROW, ...timed(day(2), "09:00", "09:15"), ...more });
+  fake.event({ ...ROW, recurrence: undefined, ...more, id: instance(4), iCalUID: "row@google.com", recurringEventId: "row", originalStartTime: timed(day(4), "09:00", "09:15").start, summary: "Late", ...(ownColor && { colorId: "7" }), ...timed(day(4), "11:00", "11:30") });
+  fake.event({ id: instance(5), iCalUID: "row@google.com", recurringEventId: "row", status: "cancelled", originalStartTime: timed(day(5), "09:00", "09:15").start });
+}
+async function change(days: number, op: "edit" | "delete", scope: "one" | "following" | "all", patch?: Parameters<OneDb["updateRecord"]>[1]) {
+  const { id } = at(days), { guests } = calendars.eventFacts(id)!;
+  clock += 1000;
+  const made = calendars.changeEvent(id, { op, scope, ...(patch && { patch }), ...(guests && { guests: (await calendars.eventGuests(id, signal)).digest }) }, "desktop_ui", ME)!;
+  await calendars.heard(account); expect(calendars.get(account)!.problem).toBeUndefined();
+  return made.id!;
+}
+async function undo(id: string) { clock += 1000; calendars.undoEvent(id, "desktop_ui", calendars.changeInfo(id)!.guests ? (await calendars.changeGuests(id, signal)).digest : undefined); await calendars.heard(account); expect(calendars.get(account)!.problem).toBeUndefined(); }
+const START = ["2 00:00 Standup", "3 00:00 Standup", "4 02:00 Late", "6 00:00 Standup", "7 00:00 Standup"];
+const both = (expected: readonly string[]) => { expect(shown()).toEqual(expected); expect(there()).toEqual(expected); };
+
+it("changes and takes out one time of a row at Google, and nothing else of it", async () => {
+  row();
+  await connect("calendar", true); both(START);
+  const moved = await change(3, "edit", "one", { startAt: `${day(3)}T05:00:00.000Z`, endAt: `${day(3)}T05:15:00.000Z`, title: "Once" });
+  expect(calendars.changeInfo(moved)).toMatchObject({ state: "done" });
+  expect(fake.writes()).toEqual([{ method: "PATCH", path: `/calendar/v3/calendars/owner%40example.com/events/${instance(3)}`, updates: "none", match: expect.stringMatching(/^"i\d+"$/),
+    body: { summary: "Once", start: { dateTime: `${day(3)}T14:00:00`, timeZone: "Asia/Seoul", date: null }, end: { dateTime: `${day(3)}T14:15:00`, timeZone: "Asia/Seoul", date: null } } }]);
+  const once = ["2 00:00 Standup", "3 05:00 Once", ...START.slice(2)];
+  both(once); await pass(); both(once);
+  await undo(moved); both(START); await pass(); both(START);
+  fake.writes();
+  const gone = await change(6, "delete", "one");
+  expect(fake.writes()).toMatchObject([{ method: "PATCH", body: { status: "cancelled" } }]);
+  both(START.filter((one) => !one.startsWith("6")));
+  await pass(); await undo(gone); both(START); await pass(); both(START);
+  // The one that was another before is still the same event, with what only Google knows of it.
+  await change(4, "edit", "one", { title: "Later" }); fake.writes();
+  expect(fake.events.get(instance(4))).toMatchObject({ summary: "Later", colorId: "5" });
+  expect(calendars.get(account)!.calendars[0]!.changes.filter(({ state }) => state !== "done")).toEqual([]);
+});
+
+for (const whenRowMoves of ["keep", "drop"] as const) {
+  it(`changes a whole row at Google, whatever becomes of its other times there (${whenRowMoves})`, async () => {
+    fake.whenRowMoves = whenRowMoves;
+    row({ attendees: [{ email: "bo@example.com" }], reminders: { useDefault: false, overrides: [{ method: "email", minutes: 60 }] } }, true);
+    await connect("calendar", true); both(START);
+    const words = await change(2, "edit", "all", { title: "Sync" });
+    expect(fake.writes()).toMatchObject([{ body: { summary: "Sync" }, updates: "all" }]);
+    both(START.map((one) => one.replace("Standup", "Sync")));
+    await undo(words); both(START);
+    // An hour later, each of them. The one with a time of its own stays where it is, and the one that was taken out stays out.
+    fake.writes();
+    const moved = await change(6, "edit", "all", { startAt: `${day(6)}T01:00:00.000Z`, endAt: `${day(6)}T01:15:00.000Z` });
+    const later = START.map((one) => one.replace("00:00", "01:00"));
+    expect(calendars.changeInfo(moved)).toMatchObject({ state: "done", undo: true });
+    expect(fake.writes()[0]).toMatchObject({ path: expect.stringMatching(/\/row$/), body: { recurrence: ["RRULE:FREQ=DAILY;COUNT=6", `EXDATE;TZID=Asia/Seoul:${day(5).replaceAll("-", "")}T100000`] } });
+    both(later); await pass(); both(later);
+    expect([...fake.events.values()].filter((one) => one.recurringEventId && one.status !== "cancelled")).toMatchObject([{ summary: "Late", colorId: "7" }]);
+    await undo(moved); both(START); await pass(); both(START);
+    expect([...fake.events.values()].filter((one) => one.recurringEventId && one.status !== "cancelled")).toMatchObject([{ summary: "Late", colorId: "7", attendees: [{ email: "bo@example.com" }] }]);
+    const gone = await change(3, "delete", "all");
+    both([]); await undo(gone); both(START); await pass(); both(START);
+  });
+
+  it(`splits a row at Google in two, with everything that only Google knows, and puts it together again (${whenRowMoves})`, async () => {
+    fake.whenRowMoves = whenRowMoves;
+    row({ attendees: [{ email: "bo@example.com" }], transparency: "transparent" }, true);
+    await connect("calendar", true); fake.writes();
+    const split = await change(3, "edit", "following", { startAt: `${day(3)}T01:00:00.000Z`, endAt: `${day(3)}T01:30:00.000Z`, title: "New" });
+    const now = ["2 00:00 Standup", "3 01:00 New", "4 02:00 Late", "6 01:00 New", "7 01:00 New"];
+    both(now);
+    const sent = fake.writes(), made = fake.events.get(sent[0]!.body.id as string)!;
+    expect(sent[0]).toMatchObject({ method: "POST", updates: "all", body: { summary: "New", colorId: "5", transparency: "transparent", attendees: [{ email: "bo@example.com" }], recurrence: ["RRULE:FREQ=DAILY;COUNT=5", expect.stringMatching(/^EXDATE;TZID=Asia\/Seoul:/)], start: { timeZone: "Asia/Seoul" } } });
+    expect(fake.events.get("row")!.recurrence).toEqual([expect.stringMatching(/^RRULE:FREQ=DAILY;UNTIL=\d{8}T\d{6}Z$/)]);
+    expect([...fake.events.values()].find((one) => one.recurringEventId === made.id)).toMatchObject({ summary: "Late", colorId: "7" });
+    await pass(); await pass(); both(now);
+    await undo(split); both(START); await pass(); both(START);
+    expect(fake.events.get(made.id)!.status).toBe("cancelled");
+    const ended = await change(6, "delete", "following");
+    both(START.slice(0, 3)); await pass(); both(START.slice(0, 3)); await undo(ended); both(START);
+  });
+}
+
+it("ends a change of a row that was cut off anywhere one way or the other, and never leaves half of it", async () => {
+  fake.whenRowMoves = "keep";
+  row({}, true);
+  await connect("calendar", true);
+  const all = START.map((one) => one.replace("00:00 Standup", "01:00 New")), following = ["2 00:00 Standup", "3 01:00 New", "4 02:00 Late", "6 01:00 New", "7 01:00 New"], records = events().map(({ id }) => id).sort();
+  // An hour later, or the next day.
+  const ways = [["all", 3, all], ["following", 3, following], ["all", 4, ["3 01:00 New", "4 01:00 New", "4 02:00 Late", "7 01:00 New", "8 01:00 New"]], ["following", 4, ["2 00:00 Standup", "4 01:00 New", "4 02:00 Late", "7 01:00 New", "8 01:00 New"]]] as const;
+  for (const [scope, to, after] of ways) for (let cut = 0; cut < 6; cut++) for (const lost of [false, true]) {
+    clock += 1000;
+    const made = calendars.changeEvent(at(3).id, { op: "edit", scope, patch: { title: "New", startAt: `${day(to)}T01:00:00.000Z`, endAt: `${day(to)}T01:15:00.000Z` } }, "desktop_ui", ME)!.id!;
+    fake.breaksAfter = cut;
+    // Done there, and its answer is lost.
+    if (lost && !cut) { fake.breaksAfter = undefined; fake.loseAnswer = true; }
+    await calendars.sync(account); fake.breaksAfter = undefined; fake.loseAnswer = false;
+    await calendars.sync(account); await pass();
+    expect([scope, cut, calendars.changeInfo(made)?.state]).toEqual([scope, cut, "done"]);
+    both(after);
+    clock += 1000; calendars.undoEvent(made, "desktop_ui");
+    fake.breaksAfter = cut; await calendars.sync(account); fake.breaksAfter = undefined;
+    await calendars.sync(account); await pass();
+    expect([scope, cut, calendars.changeInfo(made)]).toEqual([scope, cut, undefined]);
+    both(START); expect(events().map(({ id }) => id).sort()).toEqual(records);
+  }
+}, 60_000);
+
+it("begins nothing at Google that it cannot do in full, says so, and writes over nothing newer", async () => {
+  row({ hangoutLink: "https://meet.google.com/abc", conferenceData: { conferenceId: "abc" } });
+  await connect("calendar", true); fake.writes();
+  // A meeting link cannot go along into a new row.
+  const split = await change(3, "edit", "following", { title: "New" });
+  expect([calendars.changeInfo(split), fake.writes()]).toMatchObject([{ state: "failed", problem: "cannot" }, []]);
+  calendars.undoEvent(split, "desktop_ui"); both(START);
+  // All of it can be changed, and Google refuses the second request: the first one is taken back.
+  fake.refuses = (_, body) => body.summary === "Late two";
+  const { id } = at(4); clock += 1000;
+  const made = calendars.changeEvent(id, { op: "edit", scope: "all", patch: { title: "Late two", startAt: `${day(4)}T03:00:00.000Z`, endAt: `${day(4)}T03:30:00.000Z` } }, "desktop_ui", ME)!.id!;
+  await calendars.heard(account);
+  expect(calendars.changeInfo(made)).toMatchObject({ state: "failed", problem: "refused" });
+  expect(there()).toEqual(START);
+  fake.refuses = undefined; calendars.undoEvent(made, "desktop_ui"); await pass(); both(START);
+  // Somebody changes the row between the look and the write.
+  clock += 1000; calendars.changeEvent(at(3).id, { op: "edit", scope: "all", patch: { title: "Mine" } }, "desktop_ui", ME);
+  fake.meanwhile = () => { clock += 1; fake.event({ ...fake.events.get("row")!, location: "Room 2", updated: fake.now().toISOString() }); };
+  await calendars.heard(account); await pass();
+  expect(fake.events.get("row")).toMatchObject({ location: "Room 2", summary: "Mine" });
+  // A row that Google keeps in the hands of somebody else.
+  fake.event({ ...fake.events.get("row")!, organizer: { email: "ann@example.com" } }); await pass();
+  expect(calendars.eventFacts(at(3).id)).toMatchObject({ open: false });
+});
+
+it("finishes a change of a row with guests that was cut off, also later, but tells nobody whom the user has not seen", async () => {
+  row({ attendees: [{ email: "bo@example.com" }] }, true);
+  await connect("calendar", true);
+  const begin = async (title: string) => { clock += 1000; const id = calendars.changeEvent(at(4).id, { op: "edit", scope: "all", patch: { title }, guests: (await calendars.eventGuests(at(4).id, signal)).digest }, "desktop_ui", ME)!.id!; fake.breaksAfter = 1; await calendars.sync(account); fake.breaksAfter = undefined; return id; };
+  const first = await begin("Both"); expect(fake.events.get("row")!.summary).toBe("Both"); expect(fake.events.get(instance(4))!.summary).toBe("Late");
+  clock += 10 * 60_000; await pass();
+  expect([calendars.changeInfo(first)!.state, fake.events.get(instance(4))!.summary]).toEqual(["done", "Both"]);
+  const second = await begin("Again");
+  fake.event({ ...fake.events.get("row")!, attendees: [{ email: "bo@example.com" }, { email: "new@example.com" }] }); fake.writes(); await pass();
+  expect([calendars.changeInfo(second), fake.writes()]).toMatchObject([{ state: "failed", problem: "guests" }, []]);
 });

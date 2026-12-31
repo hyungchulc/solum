@@ -75,9 +75,15 @@ export function openFile(file: IcsCalendar, text: string): OpenFile | undefined 
 }
 const joined = (parts: readonly string[]) => `${parts.filter(Boolean).join("\n").replace(/\r?\n/g, "\r\n")}\r\n`;
 
+/** A rule in one form, because a server can put its parts into another order or leave out what is so anyway. */
+const ruleForm = (rule = "") => rule.toUpperCase().split(";").filter((part) => part && part !== "INTERVAL=1" && part !== "WKST=MO").map((part) => { const [name, value = ""] = part.split("="); return `${name}=${value.split(",").sort().join()}`; }).sort().join(";");
+export const sameRule = (a: string | undefined, b: string | undefined) => ruleForm(a) === ruleForm(b);
+/** Alarms in whatever order they stand. */
+export const alarmForm = (alarms: IcsEvent["alarms"] = []) => alarms.map((one) => JSON.stringify(one)).sort().join();
 /** The same events, whatever a server has done to the lines. When they were changed last is no difference. */
 export function sameFile(a: string, b: string): boolean {
-  const form = (text: string) => { try { return JSON.stringify(parseIcs(text).events.map(({ modified: _, sequence: __, ...event }) => event).sort((x, y) => ((x.recurrenceId?.value ?? "") < (y.recurrenceId?.value ?? "") ? -1 : 1))); } catch { return undefined; } };
+  const dates = (all: readonly IcsDateTime[] | undefined) => [...new Set(all?.map(({ value, utc, timeZone }) => `${value}${utc ? "Z" : ` ${timeZone ?? ""}`}`))].sort();
+  const form = (text: string) => { try { return JSON.stringify(parseIcs(text).events.map(({ modified: _, sequence: __, recurrence, exceptDates, extraDates, alarms, ...event }) => ({ ...event, alarms: alarmForm(alarms), rule: ruleForm(recurrence), except: dates(exceptDates), extra: dates(extraDates) })).sort((x, y) => ((x.recurrenceId?.value ?? "") < (y.recurrenceId?.value ?? "") ? -1 : 1))); } catch { return undefined; } };
   const one = form(a);
   return one !== undefined && one === form(b);
 }

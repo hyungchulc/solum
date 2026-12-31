@@ -3,11 +3,14 @@ import type { Reached } from "../adapters/mcpReach.js";
 import { GoogleError, GoogleLocked, GoogleSignInNeeded, type GoogleConnection } from "../connectors/google.js";
 import { scopeStringsFor, type ConnectorCapability } from "../connectors/registry.js";
 import { textOf, told } from "../texts.js";
-import { parseIcs, type IcsDateTime } from "./ics.js";
+import { alarmText } from "./alarms.js";
+import { alarmsIn } from "./alarmTimes.js";
+import { begins, copyOf, isHalfway, ownOf, plainOne, recurrenceOf, sameRow, shapeOf, startAt, windowOf, type Event, type Reminder, type RowShape, type When } from "./googleRows.js";
+import { parseIcs, type IcsCalendar, type IcsDateTime, type IcsEvent } from "./ics.js";
 import { atOf, clean, compact, escapeText, notTaken, pathFor, zoneOf } from "./icsText.js";
 import { CalendarError, digest, type CalendarServer, type Change, type FoundCalendar, type KnownFiles } from "./provider.js";
 import { dayOf, knownZone, momentOf, wallAt } from "./recurrence.js";
-import { guestsIn } from "./rows.js";
+import { alarmForm, guestsIn, sameFile } from "./rows.js";
 
 /** What Google's own ids of tasks are here, and what Google has no field for. Google gives a new task its id itself, so one that was made here is known by this. */
 export const GOOGLE_TASK_TABLES = `
@@ -35,13 +38,6 @@ const ALONE = 20;
 const CLOCK_MS = 5 * 60_000;
 
 type Service = "calendar" | "tasks";
-interface When { date?: string; dateTime?: string; timeZone?: string }
-interface Event {
-  id: string; etag?: string; status?: string; iCalUID?: string; summary?: string; description?: string; location?: string; hangoutLink?: string; start?: When; end?: When; endTimeUnspecified?: boolean; updated?: string;
-  organizer?: { email?: string; displayName?: string; self?: boolean }; attendees?: { email?: string; displayName?: string; responseStatus?: string }[]; attendeesOmitted?: boolean; guestsCanModify?: boolean; locked?: boolean; eventType?: string;
-  recurrence?: string[]; recurringEventId?: string; originalStartTime?: When; reminders?: { useDefault?: boolean; overrides?: Reminder[] };
-}
-interface Reminder { method?: string; minutes?: number }
 interface Task { id: string; etag?: string; title?: string; notes?: string; status?: string; due?: string; completed?: string; updated?: string; deleted?: boolean; links?: { link?: string }[] }
 interface Extra { due?: { day: string; line: string }; priority?: number }
 interface TaskBody { title: string; notes: string; due: string | null; status: "needsAction" | "completed" }
@@ -69,23 +65,24 @@ const ownUid = (id: string) => (/^[0-9a-f]{32}$/.test(id) ? id.replace(/^(.{8})(
 const uidOf = ({ id, iCalUID }: Event) => (iCalUID === `${id}@google.com` ? ownUid(id) : undefined) ?? (clean(text(iCalUID), 1000) || id);
 
 /** A time in the zone that Google names. In the hour that comes twice in autumn, only UTC says which one it is. */
-function when(name: string, time: When | undefined, row: boolean): string[] {
+function when(name: string, time: When | undefined, row: boolean, whole = false): string[] {
   if (time?.date && /^\d{4}-\d{2}-\d{2}$/.test(time.date)) return [`${name};VALUE=DATE:${time.date.replaceAll("-", "")}`];
   const at = Date.parse(text(time?.dateTime)), zone = text(time?.timeZone).replace(/[^\w/+:-]/g, ""), own = zone ? knownZone(zone) : undefined;
   if (Number.isNaN(at)) return [];
   // A row in a zone that nobody here knows would move with the wrong clock, so it is said to be one that cannot be read.
   if (zone && !own && row) return [`${name};TZID="${zone}":${compact(at).slice(0, -1)}`];
   const wall = own && own !== "UTC" ? wallAt(at, own) : undefined;
-  return [wall !== undefined && momentOf(wall, own!) === at ? `${name};TZID=${own}:${compact(wall).slice(0, -1)}` : `${name}:${compact(at)}`];
+  // A row goes on by the time on the wall, whichever of the two hours its first time was in.
+  return [wall !== undefined && (whole || momentOf(wall, own!) === at) ? `${name};TZID=${own}:${compact(wall).slice(0, -1)}` : `${name}:${compact(at)}`];
 }
 
-/** Only read there: a row that repeats, what Google makes by itself, such as a birthday, and an event of somebody else that guests may not change. */
-const isFixed = ({ recurrence, recurringEventId, eventType = "default", locked, attendeesOmitted, organizer, guestsCanModify }: Event) =>
-  !!recurrence?.length || !!recurringEventId || eventType !== "default" || !!locked || !!attendeesOmitted || (!!organizer && !organizer.self && !guestsCanModify);
+/** Only read there: what Google makes by itself, such as a birthday, and an event of somebody else that guests may not change. */
+const isFixed = ({ eventType = "default", locked, attendeesOmitted, organizer, guestsCanModify }: Event) =>
+  eventType !== "default" || !!locked || !!attendeesOmitted || (!!organizer && !organizer.self && !guestsCanModify);
 
 /** Google's event as the text that everything else here reads. Google has an organizer for each, who matters only when there are guests. */
 function eventLines(event: Event, defaults: readonly Reminder[], uid: string, row: boolean, taken: readonly Event[] = []): string[] {
-  const { attendees = [], organizer, reminders } = event, first = when("DTSTART", event.start, row), last = event.endTimeUnspecified ? [] : when("DTEND", event.end, row);
+  const { attendees = [], organizer, reminders } = event, whole = !!event.recurrence?.length, first = when("DTSTART", event.start, row, whole), last = event.endTimeUnspecified ? [] : when("DTEND", event.end, row, whole);
   const person = (name: string, { email, displayName }: { email?: string; displayName?: string }, more = "") => (text(email) ? [`${name}${text(displayName) ? `;CN="${clean(displayName!, 100).replace(/["\n]/g, " ")}"` : ""}${more}:mailto:${email!.replace(/[\s\x00-\x1f]/g, "")}`] : []);
   const said: Record<string, string> = { declined: "DECLINED", accepted: "ACCEPTED", tentative: "TENTATIVE" };
   // A reminder that sends a mail is Google's own business.
@@ -101,12 +98,19 @@ function eventLines(event: Event, defaults: readonly Reminder[], uid: string, ro
 }
 
 interface GoogleFile { href: string; etag: string; text: string; fixed?: true; guests: boolean }
+/** An event as Google has it: the row, each time of it that is another one or taken out, and the reminders of the calendar. */
+interface Found { file: GoogleFile; master: Event; others: readonly Event[]; defaults: readonly Reminder[] }
+/** Google's own form of a change would lose something, so it was not begun. */
+const cannot = () => Object.assign(failure(403), { cannot: true as const });
+/** The most minutes before an event, and the most reminders of one, that Google takes. */
+const MOST_MINUTES = 40_320, MOST_REMINDERS = 5;
 
 /**
  * Google Calendar and Google Tasks of one connected Google account (#143, #144), dressed as the calendar server that everything else here knows. So
  * they have the same questions before a change, the same guard against writing over something newer, and the same Undo. It uses the sign-in under
  * Connections: reading needs the read access there, and writing an access that the user gives for this alone. A change sends only the fields that differ, so what
- * Solum does not know stays. Events that repeat are only read.
+ * Solum does not know stays. An event that repeats is one file here and several events there, so a change of it can take several requests. They come in an order in
+ * which a pass that was cut off can be told and finished, see `halfway`.
  */
 export class GoogleServer implements CalendarServer {
   readonly dropsPast = false;
@@ -192,19 +196,29 @@ export class GoogleServer implements CalendarServer {
   private hrefOf(calendar: string, id: string) { return ownUid(id) ? pathFor(calendar, ownUid(id)!) : `${new URL(calendar).pathname}/${id}`; }
   private idOf(path: string) { const id = plainId(lastOf(path).replace(/\.ics$/, "")); if (!isId(id)) throw damaged(); return id; }
 
-  /** One event, with all that replaces single times of it. */
+  /** One event, with all that replaces single times of it. What says no more than the row does is left out, and so is a time that was taken out and that the row does not have any more. */
   private fileOf(calendar: string, master: Event, others: readonly Event[], defaults: readonly Reminder[]): GoogleFile {
-    const row = !!master.recurrence?.length || !!master.recurringEventId, uid = uidOf(master), live = others.filter(({ status }) => status !== "cancelled"), all = [master, ...others];
-    const lines = [...eventLines(master, defaults, uid, row, others.filter(({ status }) => status === "cancelled")), ...live.flatMap((one) => eventLines(one, defaults, uid, row))];
-    return { href: this.hrefOf(calendar, master.id), etag: others.length ? digest(all.map(({ id, etag }) => `${id} ${etag}`).sort().join("\n")) : text(master.etag), text: wrapped(lines), guests: !!master.attendees?.length, ...(isFixed(master) && { fixed: true as const }) };
+    const row = !!master.recurrence?.length || !!master.recurringEventId, uid = uidOf(master), all = [master, ...others], one = (event: Event) => eventLines(event, defaults, uid, row).filter((line) => !line.startsWith("LAST-MODIFIED")).join("\n");
+    const shape = others.length ? this.shape(wrapped(eventLines(master, defaults, uid, row))) : undefined, wall = (event: Event) => shape && this.wallOf(event, shape);
+    const live = others.filter((event) => event.status !== "cancelled" && !(shape && event.originalStartTime && begins(shape, wall(event)!) && one(event) === one(plainOne(master, event.originalStartTime)) && Object.keys(ownOf(event, master) ?? { other: 1 }).length === 0));
+    const taken = others.filter((event) => event.status === "cancelled" && (!shape || (begins(shape, wall(event)!) && !shape.except.has(wall(event)!))));
+    const lines = [...eventLines(master, defaults, uid, row, taken), ...live.flatMap((event) => eventLines(event, defaults, uid, row))];
+    return { href: this.hrefOf(calendar, master.id), etag: others.length ? digest(all.map(({ id, etag }) => `${id} ${etag}`).sort().join("\n")) : text(master.etag), text: wrapped(lines), guests: all.some(({ attendees }) => !!attendees?.length), ...((all.some(isFixed) || master.recurringEventId) && { fixed: true as const }) };
+  }
+  private shape(from: string): RowShape | undefined { try { return shapeOf(parseIcs(from), this.options.zone()); } catch { return undefined; } }
+  /** Which time of the row one is, on the wall of the row. */
+  private wallOf({ originalStartTime: at }: Pick<Event, "originalStartTime">, { zone }: RowShape): number {
+    return at?.date ? Date.parse(at.date) : wallAt(Date.parse(text(at?.dateTime)), zone);
   }
   /** Null when it is not there any more. */
-  private async file(calendar: string, id: string, signal: AbortSignal): Promise<GoogleFile | null> {
-    const own = `/calendars/${encodeURIComponent(lastOf(calendar))}/events`, { defaultReminders = [] } = await this.entry(lastOf(calendar), signal), master = await this.oneOf<Event>("calendar", `${own}/${id}`, signal);
-    if (!master || master.status === "cancelled") return null;
-    const others = master.recurrence?.length ? (await this.pages<Event>("calendar", own, { iCalUID: text(master.iCalUID), maxResults: "2500" }, signal)).filter((one) => isId(one.id) && one.recurringEventId === id) : [];
-    return this.fileOf(calendar, { ...master, id }, others, defaultReminders);
+  private async found(calendar: string, id: string, signal: AbortSignal): Promise<Found | null> {
+    const own = this.eventsOf(calendar), { defaultReminders: defaults = [] } = await this.entry(lastOf(calendar), signal), event = await this.oneOf<Event>("calendar", `${own}/${id}`, signal);
+    if (!event || event.status === "cancelled") return null;
+    const master = { ...event, id }, others = master.recurrence?.length ? (await this.pages<Event>("calendar", own, { iCalUID: text(master.iCalUID), maxResults: "2500" }, signal)).filter((one) => isId(one.id) && one.recurringEventId === id) : [];
+    return { file: this.fileOf(calendar, master, others, defaults), master, others, defaults };
   }
+  private async file(calendar: string, id: string, signal: AbortSignal): Promise<GoogleFile | null> { return (await this.found(calendar, id, signal))?.file ?? null; }
+  private eventsOf(calendar: string) { return `/calendars/${encodeURIComponent(lastOf(calendar))}/events`; }
 
   async *changes({ href, token }: { href: string; token: string | null }, known: KnownFiles, signal: AbortSignal): AsyncGenerator<Change> {
     const own = `/calendars/${encodeURIComponent(lastOf(href))}/events`, { defaultReminders = [] } = await this.entry(lastOf(href), signal), stale = [...known].filter(([, one]) => one.stale).map(([path]) => path);
@@ -249,42 +263,152 @@ export class GoogleServer implements CalendarServer {
     return found;
   }
 
-  /** What differs from the text that is there, as Google wants it. */
-  private eventBody(next: string, before?: string): Record<string, unknown> {
-    const one = (from: string) => { const { events: [event], skippedEvents } = parseIcs(from); if (!event || skippedEvents) throw failure(403); return event; }, event = one(next), old = before === undefined ? undefined : one(before);
-    const time = ({ kind, value, utc, timeZone }: IcsDateTime) => ({ ...(kind === "date" ? { date: value } : { dateTime: utc ? `${value}Z` : value, ...(!utc && { timeZone: timeZone ?? this.options.zone() }) }), ...(old && (kind === "date" ? { dateTime: null, timeZone: null } : { date: null })) });
-    const times = ({ start, end }: typeof event) => ({ start: time(start), end: time(end ?? (start.kind === "date" ? { ...start, value: dayOf(atOf(start) + DAY) } : start)) });
-    const span = times(event), same = old && JSON.stringify(span) === JSON.stringify(times(old));
-    return { ...(event.summary !== old?.summary && { summary: event.summary }), ...((event.description ?? "") !== (old?.description ?? "") && { description: event.description ?? "" }), ...((event.location ?? "") !== (old?.location ?? "") && { location: event.location ?? "" }), ...(!same && span) };
+  /** What differs from what is there, as Google wants it. */
+  private bodyOfEvent(event: IcsEvent, old?: IcsEvent, there?: Pick<Event, "reminders">, defaults: readonly Reminder[] = []): Record<string, unknown> {
+    const row = !!(event.recurrence || event.extraDates || event.recurrenceId);
+    const time = ({ kind, value, utc, timeZone }: IcsDateTime) => ({ ...(kind === "date" ? { date: value } : { dateTime: utc ? `${value}Z` : value, ...(utc ? row && { timeZone: "UTC" } : { timeZone: timeZone ?? this.options.zone() }) }), ...(old && (kind === "date" ? { dateTime: null, timeZone: null } : { date: null })) });
+    const times = ({ start, end }: IcsEvent) => ({ start: time(start), end: time(end ?? (start.kind === "date" ? { ...start, value: dayOf(atOf(start) + DAY) } : start)) });
+    const span = times(event), same = old && JSON.stringify(span) === JSON.stringify(times(old)), rings = alarmForm(event.alarms) !== alarmForm(old?.alarms);
+    return { ...(event.summary !== old?.summary && { summary: event.summary }), ...((event.description ?? "") !== (old?.description ?? "") && { description: event.description ?? "" }), ...((event.location ?? "") !== (old?.location ?? "") && { location: event.location ?? "" }), ...(!same && span), ...(rings && { reminders: this.remindersOf(event, there, defaults) }) };
+  }
+  /** Those that ring as the text says, beside the ones that Google sends by mail. From then on the event has its own, and not those of the calendar. */
+  private remindersOf(event: IcsEvent, there: Pick<Event, "reminders"> | undefined, defaults: readonly Reminder[]): NonNullable<Event["reminders"]> {
+    const wanted = alarmsIn(alarmText(event.alarms, { date: 0, start: 0, end: 0 })), has = there ? (there.reminders?.useDefault ? defaults : there.reminders?.overrides) ?? [] : [];
+    const kept = has.filter(({ method, minutes }) => method !== "popup" || wanted.includes(minutes!)), overrides = [...kept, ...wanted.filter((minutes) => !kept.some((one) => one.method === "popup" && one.minutes === minutes)).map((minutes) => ({ method: "popup", minutes }))];
+    if (overrides.length > MOST_REMINDERS || wanted.some((minutes) => minutes < 0 || minutes > MOST_MINUTES)) throw cannot();
+    return { useDefault: false, overrides };
+  }
+  private parsed(from: string): IcsCalendar { const file = parseIcs(from); if (!file.events.length || file.skippedEvents) throw failure(403); return file; }
+
+  /** Google asks each time whether the guests get a mail. They get one, because who may get one was shown before the yes. Without such a yes, one with guests never comes here. */
+  private async send(method: "POST" | "PATCH", to: string, json: object, guests: boolean, signal: AbortSignal, match?: string): Promise<Event> {
+    return this.json<Event>(await this.ask("calendar", `${to}?${new URLSearchParams({ sendUpdates: guests ? "all" : "none" })}`, signal, { method, json, ...(match && { etag: match }) }));
   }
 
-  async write(calendar: string, path: string, next: string, etag: string | null, signal: AbortSignal): Promise<string | undefined> {
+  async write(calendar: string, path: string, next: string, etag: string | null, signal: AbortSignal, from?: string): Promise<string | undefined> {
     if (calendar.startsWith(LISTS)) return this.writeTask(calendar, path, next, etag, signal);
-    const own = `/calendars/${encodeURIComponent(lastOf(calendar))}/events`, id = this.idOf(path), send = async (method: "POST" | "PATCH", to: string, json: object, guests: boolean, match?: string) =>
-      // Google asks each time whether the guests get a mail. They get one, because who may get one was shown before the yes. Without such a yes, one with guests never comes here.
-      text(this.json<Event>(await this.ask("calendar", `${to}?${new URLSearchParams({ sendUpdates: guests ? "all" : "none" })}`, signal, { method, json, ...(match && { etag: match }) })).etag) || undefined;
-    if (etag === null) {
-      const there = await this.oneOf<Event>("calendar", `${own}/${id}`, signal);
-      if (there && there.status !== "cancelled") throw failure(412);
-      // Google keeps what was deleted for a while, and gives its id to nobody else. So Undo brings that one back, with its guests.
-      if (there) return send("PATCH", `${own}/${id}`, { status: "confirmed", ...this.eventBody(next) }, guestsIn(next).length > 0, there.etag);
-      if (guestsIn(next).length || !/^[a-v0-9]{5,1024}$/.test(id)) throw failure(403);
-      try { return await send("POST", own, { id, ...this.eventBody(next) }, false); } catch (error) { if ((error as CalendarError).status === 409) throw failure(412); throw error; }
+    const own = this.eventsOf(calendar), id = this.idOf(path);
+    if (etag === null) return this.make(calendar, id, next, signal, from);
+    const now = await this.found(calendar, id, signal);
+    if (now?.file.etag !== etag) throw failure(412);
+    if (now.file.fixed) throw failure(403);
+    if (now.master.recurrence?.length) return this.writeRow(calendar, id, now, next, signal);
+    const [event] = this.parsed(next).events, body = this.bodyOfEvent(event!, this.parsed(now.file.text).events[0], now.master, now.defaults);
+    if (Object.keys(body).length) await this.send("PATCH", `${own}/${id}`, body, now.file.guests, signal, etag).then((answer) => { etag = text(answer.etag) || null; });
+    return etag ?? undefined;
+  }
+
+  /** A new event, the second half of a row, or one that was deleted and comes back. */
+  private async make(calendar: string, id: string, next: string, signal: AbortSignal, from?: string): Promise<string | undefined> {
+    const own = this.eventsOf(calendar), there = await this.oneOf<Event>("calendar", `${own}/${id}`, signal), file = this.parsed(next), row = this.shape(next), master = row?.master;
+    if (there && there.status !== "cancelled") throw failure(412);
+    if (!row || !master) throw failure(403);
+    const repeats = !!(master.recurrence || master.extraDates || file.events.length > 1), body: Record<string, unknown> = { ...this.bodyOfEvent(master), ...(repeats && { recurrence: recurrenceOf(row) }) }, guests = guestsIn(next).length > 0;
+    // Google keeps what was deleted for a while, and gives its id to nobody else. So Undo brings that one back, with its guests.
+    if (there) {
+      const { reminders: _, ...known } = body, back = await this.send("PATCH", `${own}/${id}`, { status: "confirmed", ...known }, guests, signal, there.etag);
+      return repeats ? this.settleRow(calendar, id, next, signal, [], undefined, back) : text(back.etag) || undefined;
     }
-    const now = await this.file(calendar, id, signal);
-    if (now?.etag !== etag) throw failure(412);
-    if (now.fixed) throw failure(403);
-    const body = this.eventBody(next, now.text);
-    return Object.keys(body).length ? send("PATCH", `${own}/${id}`, body, now.guests, etag) : etag;
+    let extra: Record<string, unknown> = {}, sources: readonly Event[] = [];
+    if (from !== undefined) {
+      const source = await this.found(calendar, this.idOf(from), signal), old = source && this.shape(source.file.text);
+      if (!source || !old) throw failure(412);
+      const copy = copyOf(source.master);
+      if (!copy) throw cannot();
+      // The times that go into the new half with something of their own are the last ones of the row, in the same order.
+      sources = this.liveOf(source, old).slice(-row.others.size || Infinity).map(({ event }) => event);
+      if (sources.length !== row.others.size || sources.some((event) => !ownOf(event, source.master))) throw cannot();
+      extra = { ...copy, reminders: alarmForm(master.alarms) === alarmForm(old.master.alarms) ? source.master.reminders : this.remindersOf(master, source.master, source.defaults) };
+    } else if (guests) throw failure(403);
+    if (!/^[a-v0-9]{5,1024}$/.test(id)) throw failure(403);
+    let made: Event;
+    try { made = await this.send("POST", own, { id, ...body, ...extra }, guests, signal); } catch (error) { if ((error as CalendarError).status === 409) throw failure(412); throw error; }
+    if (repeats) return this.settleRow(calendar, id, next, signal, sources, undefined, made);
+    // Without reminders of its own, it has those of the calendar now, which nobody here knows of yet.
+    return made.reminders?.useDefault && !body.reminders ? undefined : text(made.etag) || undefined;
+  }
+
+  // Events that repeat.
+
+  /** The times of a row that are other ones there, in the order of the row. */
+  private liveOf({ others, file }: Pick<Found, "others" | "file">, shape: RowShape): { wall: number; event: Event }[] {
+    const shown = this.shape(file.text)!.others;
+    return others.filter(({ status }) => status !== "cancelled").map((event) => ({ wall: this.wallOf(event, shape), event })).filter(({ wall }) => shown.has(wall)).sort((a, b) => a.wall - b.wall);
+  }
+
+  /** Whether an earlier pass was cut off in the middle of this change. */
+  halfway(found: string, before: string | undefined, after: string): boolean { return isHalfway(found, before, after, this.options.zone()); }
+
+  /** First the row itself, and then each time of it that is not as it should be. What Google refuses in the middle is put back as far as Google lets it. */
+  private async writeRow(calendar: string, id: string, now: Found, next: string, signal: AbortSignal): Promise<string | undefined> {
+    const is = this.shape(now.file.text), to = this.shape(next), own = `${this.eventsOf(calendar)}/${id}`;
+    if (!is || !to) throw failure(403);
+    const same = sameRow(is, to), raw = new Set(this.shape(wrapped(eventLines(now.master, now.defaults, "-", true)))!.except.keys()), live = this.liveOf(now, is);
+    // A time that is taken out is an event of its own there. Only where the row changes, or has it in its own list already, it goes with the row.
+    const lists = !same || [...raw].some((wall) => !to.except.has(wall)), body = { ...this.bodyOfEvent(to.master, is.master, now.master, now.defaults), ...(lists && { recurrence: recurrenceOf(to) }) };
+    // Google does not say what becomes of such a time when the row moves. So Solum has to be able to make each of them once more.
+    if (!same && live.some(({ event }) => !ownOf(event, now.master))) throw cannot();
+    if (!Object.keys(body).length) return this.settleRow(calendar, id, next, signal, [], now);
+    const answer = await this.send("PATCH", own, body, now.file.guests, signal, now.master.etag);
+    try {
+      return await this.settleRow(calendar, id, next, signal, to.others.size === live.length ? live.map(({ event }) => event) : [], undefined, answer);
+    } catch (error) {
+      const { status = 0 } = error as CalendarError;
+      if (status !== 412 && notTaken(status)) {
+        const half = await this.found(calendar, id, signal).catch(() => null), before = this.shape(now.file.text)!;
+        // What was refused is told all the same. The next pass reads what is there then.
+        if (half) await this.send("PATCH", own, { ...this.bodyOfEvent(before.master, this.shape(half.file.text)?.master, half.master, now.defaults), recurrence: now.master.recurrence, reminders: now.master.reminders ?? { useDefault: true } }, now.file.guests, signal, half.master.etag).then(() => this.settleRow(calendar, id, now.file.text, signal, live.map(({ event }) => event))).catch(() => {});
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Brings each time of a row to what the text says, one request for each that is not so already, and gives the version of all of it. `sources` are the ones of before,
+   * in the order of the text, for what only Google knows of them. `made` is what Google has answered when the row itself was changed right before.
+   */
+  private async settleRow(calendar: string, id: string, next: string, signal: AbortSignal, sources: readonly Event[] = [], known?: Found, made?: Event): Promise<string | undefined> {
+    const now = known ?? await this.found(calendar, id, signal), is = now && this.shape(now.file.text), to = this.shape(next), own = this.eventsOf(calendar);
+    const took = made && this.shape(wrapped(eventLines(made, [], "-", true)));
+    // Google has made another row of it than was asked for. Asking again would only do the same.
+    if (made && (!took || !to || !sameRow(took, to))) throw failure(403);
+    // Somebody was faster. What is there is looked at once more, and then this goes on or begins anew.
+    if (!now || !is || !to || !sameRow(is, to)) throw failure(412);
+    const there = new Map(now.others.map((event) => [this.wallOf(event, is), event])), wanted = [...to.others].sort(([a], [b]) => a - b), uid = to.master.uid!;
+    const lines = (event: Event) => parseIcs(wrapped(eventLines(event, now.defaults, uid, true))).events[0]!, taken = new Set(this.shape(wrapped(eventLines(now.master, now.defaults, uid, true)))!.except.keys());
+    const change = async (event: Event, body: Record<string, unknown>) => { if (Object.keys(body).length) await this.send("PATCH", `${own}/${event.id}`, body, now.file.guests || !!event.attendees?.length, signal, event.etag); };
+    const bring = async (event: Event, wall: number, one: IcsEvent, extra: Record<string, unknown> = {}) => change(event, { ...(event.status === "cancelled" && { status: "confirmed" }), ...this.bodyOfEvent(one, event.status === "cancelled" ? undefined : lines(event), event, now.defaults), ...extra });
+    const plain = (event: Event) => lines(plainOne(now.master, event.originalStartTime!));
+    for (const [index, [wall, one]] of wanted.entries()) {
+      const found = there.get(wall), source = sources[index], extra = source && ownOf(source, now.master);
+      await bring(found ?? await this.instance(calendar, id, is, wall, signal), wall, one, found && found.status !== "cancelled" ? {} : extra);
+    }
+    for (const [wall, event] of there) {
+      if (to.others.has(wall)) continue;
+      const cancelled = event.status === "cancelled", stays = begins(to, wall) && !to.except.has(wall);
+      if (!stays) { if (!cancelled) await change(event, { status: "cancelled" }); } else if (!taken.has(wall)) await bring(event, wall, plain(event), ownOf(now.master, event));
+    }
+    for (const wall of to.except.keys()) if (!taken.has(wall) && !there.has(wall) && !to.others.has(wall) && begins(to, wall)) await change(await this.instance(calendar, id, is, wall, signal), { status: "cancelled" });
+    // Read once more, because each of these has a version of its own. When it is not what was meant, the next pass takes in what it is.
+    const end = await this.file(calendar, id, signal);
+    return end && sameFile(end.text, next) ? end.etag || undefined : undefined;
+  }
+
+  /** One time of a row that is as the row says. It has an id already, which only Google knows. */
+  private async instance(calendar: string, id: string, shape: RowShape, wall: number, signal: AbortSignal): Promise<Event> {
+    const own = `${this.eventsOf(calendar)}/${id}/instances`, mine = (all: readonly Event[]) => all.find((one) => isId(one.id) && one.recurringEventId === id && this.wallOf(one, shape) === wall);
+    const one = mine(await this.pages<Event>("calendar", own, { originalStart: startAt(shape, wall), showDeleted: "true" }, signal)) ?? mine(await this.pages<Event>("calendar", own, { ...windowOf(shape, wall), showDeleted: "true" }, signal));
+    if (!one) throw failure(404);
+    return one;
   }
 
   async erase(calendar: string, path: string, etag: string, signal: AbortSignal): Promise<void> {
     if (calendar.startsWith(LISTS)) return this.eraseTask(calendar, path, etag, signal);
-    const id = this.idOf(path), now = await this.file(calendar, id, signal);
+    const id = this.idOf(path), now = await this.found(calendar, id, signal);
     if (!now) throw failure(404);
-    if (now.etag !== etag) throw failure(412);
-    if (now.fixed) throw failure(403);
-    await this.ask("calendar", `/calendars/${encodeURIComponent(lastOf(calendar))}/events/${id}?${new URLSearchParams({ sendUpdates: now.guests ? "all" : "none" })}`, signal, { method: "DELETE", etag });
+    if (now.file.etag !== etag) throw failure(412);
+    if (now.file.fixed) throw failure(403);
+    await this.ask("calendar", `${this.eventsOf(calendar)}/${id}?${new URLSearchParams({ sendUpdates: now.file.guests ? "all" : "none" })}`, signal, { method: "DELETE", ...(now.master.etag && { etag: now.master.etag }) });
   }
 
   // Tasks.

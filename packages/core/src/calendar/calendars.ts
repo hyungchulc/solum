@@ -173,7 +173,7 @@ export class Calendars {
     this.taskLists = new TaskLists(db, this.trash, rules, about);
     this.writing = new EventWriting(db, (text, etag, calendar, own) => this.written(text, etag, calendar, own), about);
     this.changes = new EventChanges(db, this.trash, {
-      on: (calendar) => this.writing.on(calendar), allowed: (event, calendar) => this.wordsOf(event, calendar)?.body !== undefined, take: (calendar, change) => this.take({ dropsPast: false }, calendar, change, this.unconnected()),
+      on: (calendar) => this.writing.on(calendar), allowed: (event, calendar) => this.wordsOf(event, calendar)?.body !== undefined, take: (calendar, change) => this.take({ dropsPast: false }, calendar, change, this.unconnected(), false, true),
       fieldsAt: (events, day, calendar) => {
         const around = day ? { from: Date.parse(day) - 40 * DAY, to: Date.parse(day) + 40 * DAY } : ALWAYS, one = occurrencesOf(events, around, this.zone()).found.find((each) => each.day === day), words = one && this.wordsOf(one.event, calendar);
         return one && words ? { fields: fieldsOf(words, one.event.uid ?? "", one, this.zone()), event: one.event } : undefined;
@@ -575,14 +575,14 @@ export class Calendars {
       WHERE type = 'event' AND provenance = 'web' AND json_extract(properties, '$.calendarEvent') IS NOT NULL AND id NOT IN (SELECT record_id FROM calendar_events)`).all() as Row[]).map((row) => [String(row.event), row.id as string]));
   }
 
-  /** `keep`: what is gone there stays here, and is only here from now on. */
-  private take(provider: Pick<CalendarProvider, "dropsPast">, calendar: CalendarPlace, change: Change, kept: Map<string, string>, keep = false) {
+  /** `keep`: what is gone there stays here, and is only here from now on. `settling`: a change that Solum has made there is over, and this is what it came to. */
+  private take(provider: Pick<CalendarProvider, "dropsPast">, calendar: CalendarPlace, change: Change, kept: Map<string, string>, keep = false, settling = false) {
     const { sqlite } = this.db, { id } = calendar;
     if ("token" in change) {
       sqlite.prepare("UPDATE calendars SET token = ?, synced_at = ? WHERE id = ?").run(change.token, this.now().toISOString(), id);
       return;
     }
-    if (this.changes.isHalf(id, change.href) && !("gone" in change)) return;
+    if (!("gone" in change) && !settling && this.changes.holds(id, change.href)) return;
     const save = (etag: string | null, again: string | null, unread: number, withheld: number, names: UnreadName[] = []) => sqlite.prepare(`INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld, unread_names) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld, unread_names = excluded.unread_names`).run(id, change.href, etag, again, unread, withheld, names.length ? JSON.stringify(names) : null);
     const links = sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[];

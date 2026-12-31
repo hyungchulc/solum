@@ -132,6 +132,21 @@ it("splits a row for this one and all that follow, also when the answer is lost 
   expect([files().length, shown()]).toEqual([1, times(0, 1, 2).map((at) => `${at} Standup`)]);
 });
 
+it("puts a row together again when that is cut off in the middle, and no time of it is here twice", async () => {
+  fake.put("a", text("a", "Standup", ...ROW));
+  await connect();
+  const ids = events().map(({ id }) => id).sort(), made = await change(day(2), { op: "edit", scope: "following", patch: { startAt: `${day(2, 1)}T11:00:00.000Z`, endAt: `${day(2, 1)}T12:00:00.000Z` } });
+  let cut = true;
+  fake.before = (key, res) => { if (cut && key.startsWith("DELETE")) { cut = false; res.destroy(); return true; } return false; };
+  calendars.undoEvent(made.id!, "desktop_ui"); await calendars.heard(account);
+  expect([cut, fake.files.size, events().length]).toEqual([false, 2, 5]);
+  await calendars.sync(account); await calendars.sync(account);
+  expect([fake.files.size, shown(), events().map(({ id }) => id).sort()]).toEqual([1, times(0, 1, 2, 3, 4).map((at) => `${at} Standup`), ids]);
+  // What somebody changes there meanwhile is read once that is over.
+  fake.put("a", text("a", "Phone", ...ROW)); await calendars.sync(account);
+  expect(shown().every((one) => one.endsWith(" Phone"))).toBe(true);
+});
+
 it("goes by the newer one where both sides have changed the same, and never over something that it has not seen", async () => {
   fake.put("a", text("a", "Standup", ...ROW));
   await connect();

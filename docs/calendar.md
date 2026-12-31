@@ -205,7 +205,15 @@ Undo are the ones described above, and not a second set.
 - **Events.** `events.list` with a sync token. When Google has forgotten it (410), everything is read once more. A change is a `PATCH`
   with only the fields that differ, and with `If-Match`, right after a look at the version. A new event has the id of its record
   without its hyphens, so a lost answer does not make two. Pop-up reminders come in as alarms, and those by mail do not.
-- **Only read:** events that repeat, birthdays, focus time and the like, and events of somebody else that guests may not change.
+- **Only read:** birthdays, focus time and the like, events of somebody else that guests may not change, and one time of a row to which only that time was shown.
+- **Events that repeat** are changed and deleted with the question described [above](#events-that-repeat-or-have-guests). At Google, a row and each time of it that is another one are events of their own, so one change can
+  take several requests (`googleRows.ts` works out which):
+  - *only this one*: a `PATCH` of that instance, which is looked up by `originalStartTime`. One that is taken out gets the status `cancelled`.
+  - *all of them*: the row first, and then each time of it that is not as it should be. Google does not say what becomes of those when the row moves, so Solum looks, and makes each once more where it has to.
+  - *this one and all that follow*: a new row with everything that Google has of the old one, such as the guests and the color, then `UNTIL` in the old one, and what is left behind it is cancelled.
+    A row with a meeting link, a file or anything else that Solum does not know how to copy is not split, and the event says so. *Only this one* and *all of them* work there.
+  - Each request has the `If-Match` of its own event. When a pass is cut off in the middle, the next one knows by both texts how far it got and finishes it, unless somebody has changed something else there meanwhile. What Google refuses
+    in the middle is put back. A change with guests that has begun is finished later than two minutes, but not when somebody was invited meanwhile.
 - **Guests.** A change after the yes of the user goes out with `sendUpdates=all`. All others have `none`.
 - **Undo of a deletion** sets the cancelled event to `confirmed` again. When Google does not have it any more and it had guests, it is not made anew.
 - **Tasks.** Each pass reads the whole list, because Google Tasks has no sync token. It keeps only the day of a due date and no priority.
@@ -215,7 +223,8 @@ Undo are the ones described above, and not a second set.
 - **Not there:** repeating tasks (the API does not say that they repeat), tasks from Docs and Chat, subtasks as subtasks.
 
 It was built from the documents of Calendar v3 and Tasks v1 and tested against a stand-in (`googleWorkspace.testServer.ts`), never with a real
-account.
+account. Only read, and not in the documents in so many words: what becomes of the other times of a row when it moves or ends (the stand-in does it both ways), that a cancelled instance can be set to `confirmed` again, and that
+the row of a deleted event comes back like a single one.
 
 ## When it runs
 
@@ -299,7 +308,6 @@ account. It is strict, because such a file may be written back:
 ## What is not here yet
 
 - Alarms cannot be set or changed in Solum. Which view of One DB goes with which calendar cannot be chosen.
-- Changing events that repeat at Google. The dates are worked out as for CalDAV, but Google wants a request for each changed time and not one file.
 - Apple's EventKit. iCloud can be read and written by CalDAV.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
