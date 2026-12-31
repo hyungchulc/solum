@@ -77,7 +77,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Quick write (Mac app).** Three shortcuts that work in every app, off until you turn them on in **Settings → General**: dictate at the cursor, have a model write, rewrite or answer from what you say, select or have open, or type the request instead. You see what a model wrote, and what it got, before anything is inserted. Not tried on a real Mac yet. See [Quick write](docs/quick-write.md).
 - **Notes from the chat.** Write “Make a note: buy milk” (메모해줘: 우유 사기, 牛乳を買うってメモして) in the Home chat, and your words are saved at once as a note, with **Undo**, also in Quick Ask and in the Timeline. With an AI elsewhere, a separate check that sees only this message confirms that you asked for a note. Without an AI, with Solum Local or a model on this computer, and in a chat that stays on this computer, no AI is needed: Solum takes a request in plain form, such as the ones above, and saves the words as they are. A note from a chat that stays here is an ordinary note, and the chat says so.
 - **Tasks and events from the chat, with Undo.** Ask in the Home chat to add a task or an event, or to change the status or the date of one that you name (“Mark the weekly report as done”). A small line under the answer shows exactly what was changed. **Undo** takes back just that change while the record is as the change left it. If somebody has changed it since, Solum leaves it alone and shows what differs. What an agent added after your yes has the same Undo, under Connections and in the history of the record. It needs an AI that is not kept on this computer. Nothing is deleted from the chat.
-- **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. While Solum is incognito, it says so beside the icon, and the menu begins and ends that. The icon in the Dock shows how many notices you have not seen yet. On Windows, the same status and actions sit in the notification-area tray, and on Linux in the tray of a desktop that has one. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place. On a Linux desktop that shows no tray icons, closing it quits Solum.
+- **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting or the screen, or running an agent task, and whether capture is paused. While Solum is incognito, it says so beside the icon, and the menu begins and ends that. The icon in the Dock shows how many notices you have not seen yet. On Windows, the same status and actions sit in the notification-area tray, and on Linux in the tray of a desktop that has one. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place. On a Linux desktop that shows no tray icons, closing it quits Solum.
 
 ### Search
 
@@ -114,7 +114,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Timeline.** Captured moments in time order, with 30-second steps, a jump to a day, bookmarks and what was said. **Ask about this moment** adds the text on that screen to the draft of your question as a file, which you can take out again before you ask. **Draw to ask** lets you draw around a part of the picture first: the question then also says where that part is, and the part is cut out as a second file of the draft. Models get the text of the whole screen (up to 24 KB) and the place, not the picture. For half an hour after you close it, it opens again at the moment you had gone back to. It opens with a shortcut while Solum is in front (default `Cmd/Ctrl+Shift+Space`).
 - **Reprise import.** In **Settings → Advanced**, import a Reprise library, including one encrypted by Reprise 0.6 or later with its recovery key, or a JSONL export. Screen pictures and meeting recordings can come along. Before it begins, Solum shows how many pictures and recordings there are, their size, and whether they fit on the drive. For that it needs no recovery key and opens no picture. The import runs in the background with progress and can be stopped. Older screens come with a small picture, because Reprise moves the full-size ones into movies. The Mac app can bring those too, also for an earlier import: it reads a few first, says how much room they need, and stops at that size.
 
-Solum does not record the screen itself yet (see [Status](#status)). The timeline shows captures imported from Reprise.
+- **Recording the screen.** On a Mac, the app can keep a picture of the window in front and the text in it every few seconds (10 unless you change that). It is off until you switch it on in **Settings → Privacy & Security** or in the empty timeline, where macOS then asks for its own permission. The captures are in the timeline and in every search, only in your workspace, until you delete them or for the days that you set. Excluded apps and password fields are left out before a picture is taken. The menu bar shows when it records, and pauses it. It goes on after a restart, but never by itself after a restore or on another computer. It takes no sound, no address of a web page and not the whole display. macOS gives its permission to Solum and to the programs that Solum starts, and asks again after an update of a build without a paid Apple signature. See [docs/native-capture-ingest.md](docs/native-capture-ingest.md).
 
 ### Scheduler and notices
 
@@ -176,7 +176,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored, and keep it back from other agents in everything they read.
 - **Incognito.** Switch it on for all of Solum in Settings → Privacy & Security or in the command palette. Chats and their files are only in the memory of `solumd` and are discarded when you leave, with a count of what went; the shared conversation stays as it was. In a session, capture and recordings are refused, and jobs, messengers, calendars, imports, changes by agents and plugins, Task proposals, meeting completion and home summaries wait. Grok, Gemini and other programs that can keep a history of their own get nothing. What you save yourself is kept, and so are the time, the model, the tokens and the cost of each request. Models can be kept away from your memory and records, too. See [docs/incognito.md](docs/incognito.md).
 - The daemon listens on loopback only, also for the inbox for agents and for your devices, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
-- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
+- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active.
 
 ---
 
@@ -186,7 +186,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - Optional encrypted local vault for the database and attachments ([#104](https://github.com/hyungchulc/solum/pull/104), [#16](https://github.com/hyungchulc/solum/issues/16))
 - Native global quick capture window ([#121](https://github.com/hyungchulc/solum/pull/121), [#65](https://github.com/hyungchulc/solum/issues/65))
-- Native screen capture on macOS ([#29](https://github.com/hyungchulc/solum/pull/29), [#32](https://github.com/hyungchulc/solum/pull/32), [#11](https://github.com/hyungchulc/solum/issues/11)) and macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
+- macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
 - MCP client sign-in with OAuth ([#207](https://github.com/hyungchulc/solum/pull/207), [#164](https://github.com/hyungchulc/solum/issues/164))
 - Optional passphrase-encrypted backups ([#208](https://github.com/hyungchulc/solum/pull/208), [#166](https://github.com/hyungchulc/solum/issues/166))
 - Refreshed README screenshots from current `main` ([#202](https://github.com/hyungchulc/solum/pull/202))
@@ -201,7 +201,7 @@ The complete list is the pull request list on GitHub.
 - Apple Notes, Contacts and Mail, and the location.
 - Launch at login, fetching the AI programs in Setup (on Windows it fetches four of them), and making old capture pictures smaller.
 
-Capture of the screen is on no system yet. It is being built for the Mac first. A recording uses only the microphone, and whether that works in the native window on Windows and Linux has not been tried.
+Capture of the screen is only in the Mac app, and its use on real Macs has only begun ([#11](https://github.com/hyungchulc/solum/issues/11)). A recording of a meeting uses only the microphone, and whether that works in the native window on Windows and Linux has not been tried.
 
 **Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection. The captions have such a window and shortcuts now, which are not yet tried on a Mac.
 
@@ -257,7 +257,7 @@ flowchart LR
     Sched["Scheduler · nightly maintenance · evals"]
     Models["Model router + rules"]
     Meetings["Meetings · captions · timeline"]
-    Capture["Reprise import / capture boundary"]
+    Capture["Screen capture · Reprise import"]
     Channels["Channels<br/>iMessage · Telegram · Slack"]
   end
 

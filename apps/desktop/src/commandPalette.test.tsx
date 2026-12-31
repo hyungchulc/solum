@@ -104,7 +104,7 @@ function fixture(): Bootstrap {
     runs: [], overlaps: [], channels: [], agentServices: [],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
     exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
-    repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+    capture: { supported: false, state: 'off', permission: 'unknown' },
   } as unknown as Bootstrap
 }
 

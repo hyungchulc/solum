@@ -28,7 +28,7 @@ const fixture=():Bootstrap=>({
   ],runs:[],overlaps:[],channels:[],agentServices:[],
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 const activeMemory=(instance='forest-one',kind:Bootstrap['activeMemorySystem']='memory-forest'):MemoryAdapterStatus=>({kind,instance,rootDir:'/fixture/'+instance,fileCount:1,pendingProposals:0,currentRevision:'r1'})
 const memoryHit=(more:Partial<MemorySearchHit>={}):MemorySearchHit=>({path:'02-ltm/a.md',title:'Memory A',layer:'ltm',line:4,excerpt:'About memory A',system:'memory-forest',score:.72,scores:{keyword:1,hierarchy:.25,rerank:.5},...more})

@@ -1,6 +1,10 @@
 [
   {"method": "GET", "path": "/api/timeline/context"},
   {"method": "GET", "path": "/api/timeline"},
+  {"method": "GET", "path": "/api/capture"},
+  {"method": "PATCH", "path": "/api/capture", "confirmed": true, "body": "{\"on\":true}"},
+  {"method": "POST", "path": "/api/capture/permission", "confirmed": true, "body": "{\"ask\":true}"},
+  {"method": "POST", "path": "/api/capture/permission", "confirmed": true, "body": "{\"ask\":false}"},
   {"method": "GET", "path": "/api/mcp/servers"},
   {"method": "GET", "path": "/api/home/conversation", "confirmed": true},
   {"method": "GET", "path": "/api/home/models", "confirmed": true},

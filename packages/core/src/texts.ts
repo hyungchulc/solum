@@ -306,8 +306,6 @@ export const NOTE_TEXTS = [
   "No verified Grok Bot-specific connection. A generic MCP or SSH bridge is not a Grok account connection.",
   "No sign-in or message is sent by Solum.",
   "Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.",
-  "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
-  "Capture is not planned for platform \"{platform}\".",
 ] as const;
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
@@ -383,6 +381,7 @@ export const ERROR_TEXTS = [
   // models/routing.ts
   "It is no longer in your list.",
   "This moment has no text to ask about.",
+  "Only the Mac app can record the screen.",
   "The picture of the marked part cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",

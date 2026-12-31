@@ -567,7 +567,7 @@ export default function App() {
     setRefreshing(false)
     setData(previous=>previous ? {...previous, settings, activeMemorySystem:settings.memory.activeSystem,
       exclusionRules:{excludeApps:settings.privacy.excludeApps,excludeNotifications:{apps:settings.privacy.excludeNotificationApps,keywords:settings.privacy.excludeNotificationKeywords}},
-      repriseStatus:{...previous.repriseStatus,enabled:settings.connections.repriseCaptureEnabled,config:{...previous.repriseStatus.config,enabled:settings.connections.repriseCaptureEnabled,intervalSeconds:settings.connections.captureIntervalSec}},
+      capture:settings.connections.repriseCaptureEnabled?previous.capture:{...previous.capture,state:'off'},
     } : previous)
   }
   function saveAppearance(patch: Partial<SolumSettings['appearance']>) {
