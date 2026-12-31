@@ -3,7 +3,7 @@
 set -u
 system=$1; out=$PWD/probe-out; mkdir -p "$out"; failed=0
 order() { curl -s "http://127.0.0.1:9500/$1"; }
-flow() { echo "== $1"; printf 'appId: dev.solum.phone\n---\n%s\n' "$2" > "/tmp/$1.yaml"; (cd "$out" && maestro test "/tmp/$1.yaml") || { echo "FLOW FAILED: $1"; failed=1; }; }
+flow() { echo "== $1"; printf 'appId: dev.solum.phone\n---\n%s\n' "$(sed -E 's/- takeScreenshot: (.*)/- takeScreenshot: {path: "\1", optional: true}/' <<< "$2")" > "/tmp/$1.yaml"; (cd "$out" && maestro test "/tmp/$1.yaml") || { echo "FLOW FAILED: $1"; failed=1; }; }
 open() { if [ "$system" = ios ]; then xcrun simctl openurl booted "$1"; else adb shell "am start -W -a android.intent.action.VIEW -d '$1' dev.solum.phone"; fi; }
 restart() { if [ "$system" = ios ]; then xcrun simctl terminate booted dev.solum.phone 2> /dev/null; xcrun simctl launch booted dev.solum.phone > /dev/null; else adb shell am force-stop dev.solum.phone; adb shell am start -W dev.solum.phone/.MainActivity > /dev/null; fi; sleep 2; }
 restart
@@ -38,7 +38,7 @@ flow 4-remind '- extendedWaitUntil: {visible: "Settings", timeout: 20000}
 - takeScreenshot: b4-on'
 echo "rings at $(order soon)"; restart; sleep 6
 if [ "$system" = ios ]; then xcrun simctl launch booted com.apple.Preferences > /dev/null; else adb shell input keyevent KEYCODE_HOME; adb shell dumpsys alarm | grep -A4 "dev.solum.phone" | head -12; fi
-sleep 110
+if [ "$system" = ios ]; then for i in $(seq 1 24); do sleep 5; xcrun simctl io booted screenshot "/tmp/ring.png" > /dev/null 2>&1; [ $(( i % 2 )) = 0 ] && cp /tmp/ring.png "$out/b5-ring-$i.png"; done; else sleep 110; fi
 if [ "$system" = android ]; then adb shell cmd statusbar expand-notifications; sleep 2; fi
 flow 5-rings '- takeScreenshot: b5-rings
 - runFlow:
@@ -73,9 +73,10 @@ if [ "$system" = android ]; then
   touch() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null; adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | grep -E "$1" | head -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | { read -r a b c d; echo "touch $1: $a $b $c $d"; adb shell input tap $(((a + c) / 2)) $(((b + d) / 2)); }; sleep 2; }
   adb exec-out screencap -p > "$out/c1-picker.png"; touch 'content-desc="(Photo|Media)[^"]*"'; adb exec-out screencap -p > "$out/c2-chosen.png"; touch '(text|content-desc)="(Add|Done)'; sleep 3
 else flow 7b-pick '- takeScreenshot: c1-picker
-- tapOn: {point: "17%,45%", optional: true}
+- tapOn: {id: "PXGGridLayout-Info", index: 0, optional: true}
+- tapOn: {point: "17%,48%", optional: true}
 - takeScreenshot: c2-chosen
-- tapOn: {text: "Add.*|Done", optional: true}'; fi
+- tapOn: {point: "93%,15%"}'; fi
 sleep 3
 flow 7c-send '- takeScreenshot: c3-back
 - tapOn: {id: "note"}
