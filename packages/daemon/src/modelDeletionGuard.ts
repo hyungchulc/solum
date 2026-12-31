@@ -18,6 +18,8 @@ const LABELS: Record<ModelReferenceKind, string> = {
   waiting_messages: "waiting message",
   scheduled_jobs: "scheduled reference",
   tasks: "Task reference",
+  answer_cases: "saved case",
+  earlier_conversations: "reading of earlier conversation",
 };
 
 function referenceMessage(summary: ModelReferenceSummary): string {

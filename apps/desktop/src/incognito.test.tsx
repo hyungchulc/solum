@@ -261,7 +261,7 @@ it('shows on every page that private mode is on, and leads to its settings', asy
   expect(screen.queryByTitle(/^Private mode is on/)).toBeNull()
   await solumd('settings', 'PATCH', { privacy: { privateMode: true } })
   await press('Refresh workspace')
-  const sign = await screen.findByTitle(/^Private mode is on/)
+  const sign = await screen.findByTitle('Private mode is on. Press to see what it does.')
   expect(sign.textContent).toBe('Private mode')
   await click(sign)
   expect(await screen.findByRole('heading', { name: 'Private mode' })).toBeTruthy()

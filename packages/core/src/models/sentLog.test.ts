@@ -159,7 +159,7 @@ it("finds, pages, exports and forgets them", () => {
   expect((JSON.parse(at.export("json", { usedFor: "chat", name: "codex" })) as object[])).toHaveLength(1);
   const [head, , tool] = at.export("csv").split("\r\n");
   expect(head).toMatch(/^\ufeffat,used_for,name,place/);
-  expect(tool).toBe('2026-12-29T00:01:00.000Z,tool,Mail: find,program: npx,,,ok,sent,7,,,,no,,"memory: =cmd(); a ""b""",');
+  expect(tool).toBe('2026-12-29T00:01:00.000Z,tool,Mail: find,program: npx,,,ok,sent,7,,,,no,,"memory: =cmd(); a ""b""",,,');
   db.sqlite.exec("UPDATE sent_requests SET name = '=1+1'"); expect(at.export("csv")).toContain(",'=1+1,");
   expect([at.clear(), at.list().entries, at.clear()]).toEqual([4, [], 0]);
 });
@@ -184,4 +184,21 @@ it("keeps a summary-only entry with the characters it was given and no exact tex
   const counted = only.begin({ usedFor: "tool", name: "Mail: find", place: { at: "program", name: "npx" }, parts: [{ kind: "input" }], text: { input: "abcd" } });
   expect(only.list().entries[0]).toMatchObject({ id: counted, characters: 4, hasText: true });
   expect(only.list().entries).toHaveLength(2);
+});
+
+it("has the thinking level and what the user has said yes to, for each kind of request", async () => {
+  // As it was made before these two columns.
+  db.sqlite.exec("DROP TABLE sent_requests; CREATE TABLE sent_requests (id TEXT PRIMARY KEY, at TEXT NOT NULL, used_for TEXT NOT NULL, name TEXT NOT NULL, place TEXT NOT NULL, task TEXT, reason TEXT, parts TEXT NOT NULL, characters INTEGER NOT NULL, web INTEGER NOT NULL, searched TEXT, status TEXT NOT NULL, usage_id TEXT, text TEXT)");
+  db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, parts, characters, web, status) VALUES ('old', ?, 'chat', 'claude', '{\"at\":\"provider\",\"name\":\"Claude\"}', '[]', 1, 0, 'ok')").run(new Date().toISOString());
+  const now = new SentLog(db), newest = () => now.list().entries[0]!, ask = (more: Partial<ChatRequest>) => answerChat(db, { modelId: "claude", message: "Hello", contextSnippets: [], recordStats: stats, ...more });
+  expect(newest()).not.toHaveProperty("allowed"); expect(newest()).not.toHaveProperty("effort");
+  await ask({ effort: "high" });
+  expect(newest()).toMatchObject({ effort: "high", allowed: [{ yes: "model" }] });
+  updateSettings(db, { models: { providerPriority: ["claude"] } });
+  await ask({ modelId: "auto" });
+  expect(newest()).toMatchObject({ name: "claude", allowed: [{ yes: "list" }] });
+  expect(now.export("csv").split("\r\n")[0]).toMatch(/,text,effort,allowed$/);
+  // Incognito says nothing of it.
+  now.begin({ usedFor: "chat", name: "claude", place: { at: "provider", name: "Claude" }, parts: [], effort: "high", allowed: [{ yes: "model" }], incognito: true });
+  expect(newest()).toMatchObject({ usedFor: "incognito" }); expect(newest()).not.toHaveProperty("allowed"); expect(newest()).not.toHaveProperty("effort");
 });

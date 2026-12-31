@@ -2,5 +2,6 @@
 export * from "./outboundRedaction.js";
 export * from "./privateMode.js";
 export * from "./photoPlace.js";
+export * from "./privatePlace.js";
 export * from "./privacySummary.js";
 

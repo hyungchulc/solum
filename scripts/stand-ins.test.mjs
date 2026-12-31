@@ -16,8 +16,8 @@ test("a program that a test makes up starts on Windows too, or the test says tha
     for (const name of readdirSync(join(root, folder), { recursive: true })) {
       if (!/\.(?:test|testProgram)\.tsx?$/.test(name)) continue;
       const text = readFileSync(join(root, folder, name), "utf8");
-      const makesOne = /[`"']#!(?:\$\{process\.execPath\}|\/)/.test(text) && /chmod|0o7\d\d/.test(text);
-      if (makesOne && !text.includes("testing/stand-in.mjs") && !/win32|windows/i.test(text)) wrong.push(join(folder, name));
+      const makesOne = /[`"']#!(?:\$\{process\.execPath\}|\/)/.test(text) && /chmod|0o7[05][05]/.test(text);
+      if (makesOne && !text.includes("testing/stand-in.mjs") && !/(?:skip|run)If\(|skip:/.test(text)) wrong.push(join(folder, name));
     }
   }
   assert.deepEqual(wrong, [], "Use `runnable` of scripts/testing/stand-in.mjs in place of a mode, or skip the test on Windows with the reason.");

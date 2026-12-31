@@ -394,7 +394,8 @@ describe("a chat as the place of the answer", () => {
     expect([asked(), sent]).toEqual([[], []]);
   });
 
-  it("says after a crash in the middle of sending that nobody knows, and sends nothing again", async () => {
+  // A crash is played by taking the lock away from under the first Solum. Windows takes no file away that is open.
+  it.skipIf(process.platform === "win32")("says after a crash in the middle of sending that nobody knows, and sends nothing again", async () => {
     const id = make("0 8 * * *", more);
     send = () => new Promise(() => {});
     at("2026-12-31T08:00:10");

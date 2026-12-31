@@ -8,6 +8,7 @@ import { exactCallTarget, ToolRun } from "./chatTools.js";
 import { installHomePolicy, homePolicy, requireHomePolicy } from "./homePolicy.js";
 import { updateSettings } from "../settings/settings.js";
 import { Harness } from "./harness.js";
+import { SentLog } from "./sentLog.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb, list: McpServerInfo[];
@@ -73,6 +74,7 @@ it("reads without a question, asks before a change, and makes exactly the call t
   expect(asked()[0]).toMatch(/I fly on Friday.*Tell Kim when I arrive/s);
   expect(asked().join()).not.toMatch(/PRIVATE|hidden|s3\.|WebSearch/);
   expect(asked()[1]).toContain("find says hello");
+  expect(new SentLog(db).list({ usedFor: "tool" }).entries.map(({ name, allowed }) => [name, allowed])).toEqual([["Mail: send", [{ yes: "call" }]], ["Mail: find", [{ yes: "tool" }]]]);
   chat.close();
   expect(closed).toEqual(["mail"]);
 });
@@ -351,4 +353,27 @@ it("starts a program again for the next call when it ended during one, and goes 
     ["refuse", "failed", "No such place"], ["look", "answered", "A heron"],
   ]);
   expect(starts() - before).toBe(3);
+});
+
+it("asks in private mode before a free tool gets personal data, shows the real values, and lets it run where there are none", async () => {
+  updateSettings(db, { privacy: { privateMode: true } });
+  const message = "Find mail of kim@example.com about the flight";
+  plans(use("s1.find", { q: "flight" }), use("s1.find", { q: "from:[EMAIL_1]" }), done);
+  const chat = run({ message }), call = await chat.next();
+  // The first call had nothing personal in it. The model never saw the address, and the user sees what the tool would get.
+  expect(calls).toEqual(['mail.find {"q":"flight"}']); expect(asked().join()).not.toContain("kim@example.com");
+  expect(call).toMatchObject({ tool: "find", input: { q: "from:kim@example.com" }, personal: ["email"] });
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls.at(-1)).toBe('mail.find {"q":"from:kim@example.com"}');
+  // "Always" is for the tool. What is personal is asked about each time.
+  calls.length = 0; plans(use("s1.find", { q: "[EMAIL_1]" }), done);
+  expect(await run({ message }).next()).toMatchObject({ personal: ["email"] }); expect(calls).toEqual([]);
+  updateSettings(db, { privacy: { privateMode: false } }); plans(use("s1.find", { q: "kim@example.com" }), done);
+  expect(await run({ message }).next()).toBeUndefined(); expect(calls).toHaveLength(1);
+});
+
+it("asks too when private mode is switched on while the server of a free tool starts", async () => {
+  opening = () => { updateSettings(db, { privacy: { privateMode: true } }); };
+  plans(use("s1.find", { q: "kim@example.com" }), done);
+  expect(await run().next()).toMatchObject({ tool: "find", personal: ["email"] }); expect(calls).toEqual([]);
 });
