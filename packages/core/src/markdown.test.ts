@@ -54,6 +54,8 @@ echo "**not bold**" | wc
   it.each([
     ["Plain words.\nOn two lines.", "Plain words.\nOn two lines."], ["| Name | Age |\n|---|---|\n| Mina | 40 |", "• Mina – 40"], ["[https://a.test](https://a.test)", "https://a.test"], ["![A heron](https://a.test/h.png)", "A heron (https://a.test/h.png)"],
     ["\\*no star\\*", "*no star*"], ["", ""], ["**한글** 굵게", "한글 굵게"], ["<!-- hidden -->Seen", "Seen"],
+    // What is struck out does not count any more, and a messenger must not say it like the rest.
+    ["The meeting is at ~~3~~ 4.", "The meeting is at ~~3~~ 4."], ["- ~~**우유** 사기~~\n- 빵", "• ~~우유 사기~~\n• 빵"],
   ])("turns %j into %j", (markdown, text) => { expect(plainMarkdown(markdown)).toBe(text); });
 });
 
