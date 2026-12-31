@@ -57,11 +57,11 @@ describe("the places of Solum", () => {
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
     for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
-      "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
+      "restore.lock", "locks/solum.db-1", "agents/solum-mcp", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
       database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
-      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
+      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "agents", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
   });
@@ -178,6 +178,15 @@ describe("the places of Solum", () => {
     const list = await look(), found = list.places.filter(({ kind }) => kind === "extension_file");
     expect(found.map(({ path, owner, items, there }) => [path, owner, items, there])).toEqual([[claude, "yours", [], true], [codex, "yours", [], false]]);
     for (const item of found) expect(() => planRemoval(list, list.digest, [item.id])).toThrow("not Solum's");
+  });
+
+  it("lists the files of programs that start Solum for an agent, also where the user has written that by hand", async () => {
+    const entry = { solum: { command: join(workspace, "agents", "solum-mcp"), args: ["7b0e2c1a-0000-4000-8000-000000000001"] } }, claude = join(home, ".claude.json"), cursor = join(home, ".cursor", "mcp.json");
+    put(claude, JSON.stringify({ mcpServers: entry })); put(cursor, JSON.stringify({ mcpServers: { mine: entry.solum } }));
+    put(join(home, ".gemini", "settings.json"), JSON.stringify({ mcpServers: { solum: { command: "/elsewhere/agents/solum-mcp" } } }));
+    put(join(home, ".codex", "config.toml"), "not = [ toml");
+    const found = (await look()).places.filter(({ kind }) => kind === "extension_file");
+    expect(found.map(({ path, owner, items }) => [path, owner, items])).toEqual([[claude, "yours", []], [cursor, "yours", []]]);
   });
 
   it("warns about interrupted speech copies in this workspace and old temp roots without offering deletion or backing them up", async()=>{
@@ -424,7 +433,7 @@ describe("what this list goes by", () => {
   });
 
   /**
-   * The app says that Solum is a login item only when its switch was turned on (login_item.rs in the Mac shell), has no shortcut that stays without it, and has changed no
+   * The app says that Solum is a login item only when its switch was turned on (login_item.rs in the shell), has no shortcut that stays without it, and has changed no
    * configuration of other programs. When one of these fails, that is not true any more, or somebody has to look whether it is:
    * then add the new place to `findPlaces`, and change what the app says.
    */
@@ -435,8 +444,8 @@ describe("what this list goes by", () => {
       // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
       // Files that a paired device sends: incoming/ while they come, and uploads/ when they are whole (#771).
       "packages/core/src/adapters/deviceFiles.ts",
-      // Writes the handover file of one agent-history batch under forest/ (mode 0600), removed right after `forest intake` took it (#622).
-      "packages/core/src/agentHistory/bootstrap.ts",
+      // The key of each agent on this computer and the launcher that they start, in the folder `agents` of the workspace (#823).
+      "packages/core/src/adapters/localAgents.ts",
       // Opens the head of a history file O_RDONLY for its first timestamp; writes nothing (#622).
       "packages/core/src/agentHistory/sources.ts",
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
@@ -462,9 +471,12 @@ describe("what this list goes by", () => {
       "packages/core/src/extensions/skillFolders.ts",
       // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
       "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
-      "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
+      "packages/core/src/memory/checkPlugin.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
-      "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
+      "packages/core/src/memory/forestCopy.ts",
+      // The file with messages for a forest, under forest/ of the workspace (mode 0600) and gone right after `forest intake` has read it (#622).
+      "packages/core/src/memory/forestIntake.ts",
+      "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
       "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/models/usagePrograms.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).
@@ -551,6 +563,8 @@ describe("what this list goes by", () => {
       "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
+      // The window of Linux itself, which was in the lock file through tauri too. Only its requests for the microphone and the like are answered with it, in memory.
+      "webkit2gtk",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.
@@ -564,7 +578,14 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["linux_instance.rs", [
+    })).toEqual([["autostart.rs", [
+      // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
+      "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
+      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
+    ]], ["desktop_actions.rs", [
+      // Only a test: what desktop_download.c saves in a linked Downloads folder.
+      "fs,", "fs::{symlink,PermissionsExt}", "fs::remove_dir_all", "fs::create_dir_all", "fs::set_permissions", "fs::Permissions", "fs::read", "fs::read_dir", "fs::set_permissions", "fs::Permissions", "fs::remove_dir_all",
+    ]], ["linux_instance.rs", [
       // One Solum at a time on Linux: a lock and a socket it owns, in $XDG_RUNTIME_DIR or a folder of this user alone in the temp folder (0600, O_NOFOLLOW, checked by metadata). The rest are writes to test fixtures.
       "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata", "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
     ]], ["managed_daemon.rs", [
@@ -589,8 +610,8 @@ describe("what this list goes by", () => {
       // Read-only bundle metadata for explicit app selection; writes only in test fixtures.
       "fs,","fs::MetadataExt","fs::symlink_metadata","fs::symlink_metadata","fs::symlink_metadata","fs::read_dir","fs::symlink_metadata","fs::symlink","fs::create_dir","fs::create_dir_all","fs::write","fs::write","fs::remove_dir_all",
     ]]]);
-    // The native shell only plugs in notifications. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
-    expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
+    // The native shell only plugs in notifications, and on Linux its own answer to the window's request for the microphone. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
+    expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification", "linux_media"]);
     // Capture v2 has one dormant native-only fixed nested child spawn, not an IPC command or a persistent service.
     // Explicitly audit the exact libc launch/signal/wait references rather than permit arbitrary native process execution.
     const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/g;
@@ -616,6 +637,8 @@ describe("what this list goes by", () => {
     // On Linux the lock and socket of one Solum at a time; the number is only in its test fixture.
     const oneAtATime = native.find((path) => basename(path) === "linux_instance.rs")!;
     expect([...readFileSync(oneAtATime, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
+    // These name a file or a test folder by their own number. They start nothing.
+    const named = new Set(["autostart.rs", "desktop_actions.rs"]);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -629,7 +652,7 @@ describe("what this list goes by", () => {
     expect(native.filter((path) => {
       if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
-      return /\bprocess::|Command::new/.test(path === timeline || path === writes ? source.replace(selfPid, "") : source);
+      return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
       "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",

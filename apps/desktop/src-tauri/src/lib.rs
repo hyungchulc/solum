@@ -2,6 +2,8 @@
 mod apple_connections;
 #[cfg(target_os = "macos")]
 mod apple_location;
+#[cfg(target_os = "linux")]
+mod autostart;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod desktop_actions;
 #[cfg(target_os = "linux")]
@@ -9,8 +11,10 @@ mod linux_dialog;
 #[cfg(target_os = "linux")]
 mod linux_instance;
 #[cfg(target_os = "linux")]
+mod linux_media;
+#[cfg(target_os = "linux")]
 mod linux_session;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod login_item;
 #[cfg(desktop)]
 mod managed_daemon;
@@ -190,6 +194,8 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(linux_media::plugin());
     #[cfg(target_os = "macos")]
     let builder = if tauri::is_dev() {
         builder
@@ -256,9 +262,9 @@ pub fn run() {
             apple_connections::open_apple_permission_settings,
             #[cfg(target_os = "macos")]
             apple_connections::verify_apple_connection_access,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             login_item::login_item_status,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             login_item::set_login_item,
             #[cfg(target_os = "macos")]
             apple_location::apple_location_state,

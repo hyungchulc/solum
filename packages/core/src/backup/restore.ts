@@ -32,6 +32,7 @@ import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recovery
 import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { clearRestoredLocalAgents } from "../adapters/localAgents.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
@@ -603,6 +604,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);
+    clearRestoredLocalAgents(sqlite);
     clearRestoredForestGrants(sqlite);
     clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);

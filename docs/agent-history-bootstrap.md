@@ -5,8 +5,8 @@ Existing histories of agents on this computer become pages of the memory. The co
 (`Conversations`, `previewChats`, `importChats`): prior agent chats stay evidence in staging and in the memory, never turns
 of Main.
 
-There are two destinations. **From histories to pages**, at the end, is what the app offers: Solum's own memory. The import
-into the raw lane of an Agent Memory Forest (4. below) is built and has no screen.
+There are two destinations, and the memory in use decides which. **From histories to pages** is for a memory that Solum writes
+itself. **From histories into a connected forest** is for an Agent Memory Forest, by the import into its raw lane (4. below).
 
 ## What it does
 
@@ -59,9 +59,8 @@ No source is ever written to; the tests compare a snapshot of the fixture files 
 | --- | --- |
 | `agent_history_imports` | one frozen batch per receipt: scope, Forest identity, state and checkpoint (`handed` of `total`) |
 | `agent_history_records` | the frozen batch: position, stable ID, provider, session, time, role, redacted text, locator, scoped digest, redactions, folder, `handed_at` |
-| `agent_history_imported` | ledger of what was handed over: stable ID, digest, receipt, time |
-
-| `agent_history_runs` | one run of pages: state, memory, model, and for each page how far it is, what was found and its proposal |
+| `agent_history_imported` | ledger of what was handed over: stable ID, digest, receipt, time. For a forest, both begin with a hash of its folder and agent, so what one memory has does not count for another |
+| `agent_history_runs` | one run: state, memory, model, and for each page how far it is, what was found and its proposal. For a forest: which one, and whether a step was cut off |
 
 They are in `LEFT_TABLES` (never exported), `NOT_SYNCED` (never sent to another device) and `RESTORED.tables` as `now`
 (a restore leaves this computer's staging as it is). The schema is created by `AGENT_HISTORY_SCHEMA` in
@@ -93,10 +92,38 @@ They are in `LEFT_TABLES` (never exported), `NOT_SYNCED` (never sent to another 
    conversations and the ledger are deleted, so the same histories can come in again. A page that was changed since, or whose earlier version was removed for good, stays and is
    named. As with any change, the memory keeps its own history of revisions and rejected proposals.
 
+## From histories into a connected forest
+
+`packages/core/src/agentHistory/toForest.ts`, with `lanes.ts` and `packages/core/src/memory/forestIntake.ts`. Looking, choosing,
+the frozen batch, stop and restart are the same as above. What differs:
+
+1. **No page.** Solum writes no page in a forest of others. The messages go into the raw lane of Solum (`06 istm/<agent>/<day>.jsonl`)
+   and keep their time, session and speaker. `source.place` has the file, the line and the folder that was worked in. Whoever keeps
+   the forest makes pages from them with its own model and by its own rules for old and new facts. The preview says who that is.
+2. **Before the yes** the forest is asked with `intake --dry-run` and one made-up line whether it would take a message, so that an
+   older version, a setting or a missing right is known early. The user can read each message as it would go there. A yes counts for
+   this forest and for Solum as this agent of it: leaving it and setting Solum up anew needs another one.
+3. **Nothing twice.** An ID stands in a lane once. Before that, all lanes of these days are read for messages that the agents of the
+   forest have brought there themselves, by time, speaker and the first letters. They are left out and counted.
+   A session of the keeper of a forest (`MEMORY_FOREST_INTERNAL`) is left out as well.
+4. **200 messages at a time.** The forest waits with a file in which the user says nothing, so such a step begins with an earlier
+   message of the user, which the forest has once all the same. A step that has begun comes to its end before a stop.
+   A lock that is held is waited for a few seconds. A file that the forest says it has read, but left out by its settings, is a failure.
+   Private words are read again before each step, and what waits with one of them goes nowhere.
+5. **After it** the words are deleted from staging. The forest has them.
+6. **Take back.** What waits goes nowhere and staging is emptied. What is in the lane stays: `forest` has no command that takes a
+   raw message out, only the owner may do it by hand, and pages point to its lines by their number. Solum says so before the yes,
+   before taking back and after it, with the count and the folder. When a step was cut off, it says that some more can be there.
+
 ## What is not there yet
 
+- Solum itself searches and reads only the pages of a connected forest, not its raw lanes. What was brought in is found with
+  `forest search` at once, and in Solum when the keeper has made pages from it.
 - Projects are pages, not project records, and no task is made from what was still open (#187, #486).
-- A connected Agent Memory Forest is read-only in Solum, so no page can be proposed there. The app says so.
+- In the forest, messages have the origin `unknown`, like the chats of Solum. Its contract counts only `interactive` ones as the
+  owner's own words. Whether a session of Claude Code or Codex was one is not read from the histories yet.
+- An earlier fact and the one that replaced it stand beside each other with their days, on a page or in the lane. No line says which
+  one holds now.
 - No catch-up by itself with what comes later. Another look brings in only what is new, as further pages.
 - Solum finds passwords and keys by their form and can miss one. The app says so beside the preview.
 - No real user logs in the repository tests: fixtures only.
