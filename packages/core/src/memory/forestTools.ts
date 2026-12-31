@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -9,6 +8,7 @@ import { ForestError } from "./agentForest.js";
 import { isPage, LANES, LAYERS } from "./forestCopy.js";
 import type { PrivateCover } from "../privacy/privateMode.js";
 import type { ToolServer } from "../models/providers.js";
+import { askInstalled } from "../startProgram.js";
 
 export const PASSES = ["daily", "filing", "upkeep"] as const;
 export type ForestPass = (typeof PASSES)[number];
@@ -327,7 +327,7 @@ function readCommand(given: string[], pass: ForestPass): { command: string; args
 /** What `forest` prints for a person or an agent. The forest itself refuses paths that lead out of it. */
 function runCommand(args: string[], signal: AbortSignal): Promise<{ code: number; output: string }> {
   return new Promise((done, fail) => {
-    execFile("forest", args, { cwd: "/", timeout: 300_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    askInstalled("forest", args, { texts: true, cwd: "/", timeout: 300_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       const code = (error as { code?: unknown } | null)?.code;
       if (error && typeof code !== "number") fail(signal.aborted ? new Refused("This pass is over.") : told(ForestError, "The forest program did not answer: {reason}", { reason: error.message.slice(0, 300) }));
       else done({ code: (code as number | undefined) ?? 0, output: [stdout, stderr].map((part) => part.trimEnd()).filter(Boolean).join("\n") });

@@ -63,7 +63,7 @@ beforeAll(async () => {
     else record("note", `${topic} ${index}`, `${topic}, number ${index}`);
   }
 }, 60_000);
-afterAll(() => { ctx.db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => { ctx.db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function found({ question }: Asked, queries: string[]) {
   const sources = new HomeSources(ctx.db, ctx.memoryHub, () => undefined, () => new Error("changed")), [day] = questionDates(question, NOW), before = performance.now();

@@ -44,7 +44,7 @@ beforeEach(async () => {
     return file ? { body: { id, ...file } } : { status: 404, body: { error: { code: 404, message: "File not found" } } };
   });
 });
-afterEach(async () => { await google.close(); await fake.close(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await google.close(); await fake.close(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 describe("picking files in Google Drive (against a stand-in, not the real picker)", () => {
   it("asks Google for its picker with drive.file alone, and keeps only what the connected account can read", async () => {
