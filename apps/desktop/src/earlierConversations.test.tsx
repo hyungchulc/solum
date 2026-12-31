@@ -164,7 +164,7 @@ it('goes on with a forest without asking for a model, and says before and after 
   await press('Cancel')
   await press('Go on')
   expect(of('POST /api/agent-history/r1/go-on')[0]!.body).toEqual({})
-  expect(screen.getByText('In the forest: 5 messages. They can be found there.')).toBeTruthy()
+  expect(screen.getByText(/^In the forest: 5 messages\. Its agents find them .* Solum shows only its pages/)).toBeTruthy()
   await press('Take back what can be')
   expect(of('DELETE /api/agent-history/r1')).toEqual([])
   await act(async () => fireEvent.click(within(screen.getByRole('group', { name: 'Take back what can be' })).getByRole('button', { name: 'Take back what can be' })))

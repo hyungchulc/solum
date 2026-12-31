@@ -117,6 +117,8 @@ the frozen batch, stop and restart are the same as above. What differs:
 
 ## What is not there yet
 
+- Solum itself searches and reads only the pages of a connected forest, not its raw lanes. What was brought in is found with
+  `forest search` at once, and in Solum when the keeper has made pages from it.
 - Projects are pages, not project records, and no task is made from what was still open (#187, #486).
 - In the forest, messages have the origin `unknown`, like the chats of Solum. Its contract counts only `interactive` ones as the
   owner's own words. Whether a session of Claude Code or Codex was one is not read from the histories yet.

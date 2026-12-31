@@ -74,7 +74,7 @@ function IntoForest({ preview: { forest, counts }, busy, make }: { preview: Hist
     <p>{t('The messages go into your Agent Memory Forest as they are, in the folder of {name} and a file for each day:', { name })} <span className="font-mono break-all">{dir}/{folder}</span></p>
     <p>{keeper.self ? t('Solum keeps this forest. Its next runs make pages from them, and the models that you have chosen for those runs read them then.')
       : keeper.name ? t('{name} keeps this forest and makes pages from them. The model that it runs on reads them then.', { name: keeper.name })
-      : t('Nobody keeps this forest, so they can be found there, but no pages come from them.')} {t('Every agent that may read the whole forest can read them, too.')}</p>
+      : t('Nobody keeps this forest, so no pages come from them, and Solum shows only pages. Its agents find them with the search of the forest.')} {t('Every agent that may read the whole forest can read them, too.')}</p>
     <p className="muted">{t('A forest has no way to take a raw message out again, and nobody asks you about each one. So read them first.')}</p>
     {counts.owner ? <button type="button" className="btn primary" disabled={busy} onClick={make}>{t('Bring these messages into the forest: {count}', { count })}</button>
       : <p role="alert">{t('None of these messages is from you, and a forest takes in no conversation without one.')}</p>}
@@ -146,7 +146,7 @@ function ForestRun({ run, forest, busy, act }: { run: HistoryRun; forest: NonNul
     {run.state === 'working' ? <><div className="flex flex-wrap items-center gap-2"><p role="status" className="flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Bringing in the messages: {done} of {steps}', count)}</p>
         <button type="button" className="btn" disabled={busy} onClick={act.stop}><Square/>{t('Stop')}</button></div>
         <p className="muted">{t('You can close this window. It goes on, also after a restart, and takes in nothing that has come since.')}</p></>
-      : run.state === 'done' ? <p role="status">{t('In the forest: {count} messages. They can be found there.', { count: count.done })}</p>
+      : run.state === 'done' ? <p role="status">{t('In the forest: {count} messages. Its agents find them with the search of the forest. Solum shows only its pages, so here you see them once pages were made from them.', { count: count.done })}</p>
       : <><p role={run.state === 'failed' ? 'alert' : 'status'}>{t('Stopped. In the forest: {done} of {steps} messages.', count)}{run.problem && ` ${errorText(run.problem.error, run.problem.text, locale)}`}</p>
         <button type="button" className="btn primary" disabled={busy} onClick={() => act.goOn({})}>{t('Go on')}</button></>}
     {asked ? <div role="group" aria-label={t('Take back what can be')} className="space-y-2">
