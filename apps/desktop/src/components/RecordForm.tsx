@@ -10,6 +10,7 @@ import { TaskReceipt } from './TaskReceipt'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
 import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
+import { TaskStart } from './TaskStart'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
@@ -235,6 +236,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
       {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
+      {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})}/>}
       {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
       <RecordProperties values={type==='task'?Object.fromEntries(Object.entries(properties).filter(([key])=>key!=='taskExecutionTarget')):properties} change={values=>{setProperties(type==='task'&&Object.hasOwn(properties,'taskExecutionTarget')?{...values,taskExecutionTarget:properties.taskExecutionTarget}:values);change()}} records={records} fixed={record?.type==='capture'} reserved={type==='task'?['taskExecutionTarget']:[]}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}

@@ -195,9 +195,38 @@ A worker that needs one that did not succeed is `held` with `dependency_failed` 
 nothing else runs. When it is certain that the one before it was never sent, the run is
 `finished` and not `uncertain`, so nobody has to review it.
 
-Not there: workers of other providers or on this computer, a worker that gets the result
+Not there: workers of other providers, or on this computer in a plan of the chat, a worker that gets the result
 of another one, a yes for more than one Task, and a request that is made up for after a
 restart. The tests use stand-in programs and no real account.
+
+### The start of a task that the user has
+
+**Start** in a One DB task (`packages/daemon/src/recordStart.ts`) leads from the choice who does it to one of the ways above. It is for
+the managed app only, like every route of a Task.
+
+- `GET /api/task-runs/for/:record` says what has come of it: a plan that waits, the last run or the last task of an agent. It asks nobody.
+- `POST /api/task-runs/for/:record/plan` resolves the choice as things are now and starts nothing. "Only on this computer" for Home counts here too.
+  - **This computer**: only a model of Ollama on this computer. Claude and Codex run here too, but what they are told leaves it.
+  - **Auto**: the user's Claude and Codex, those with room first, then the models of Ollama. When the task may not leave (private mode with
+    models on this computer only, no network), only the latter. Auto takes a cloud agent only when it knows that there is quota left.
+  - **Cloud agent**: the exact text and the agents that can take it. Not in private mode, because nothing would be taken out of the text.
+  - **A person**: nothing. It is a note for the user.
+- For a model the plan is an admission as above, with one worker, no main request and no last step. Its input has the kind `record`: the
+  title and the text of the task as JSON data beside a fixed instruction. Files, links and other records do not go along. It has 8,000
+  tokens, and USD 0.025 or nothing for a model on this computer, which also uses up no limit. `POST /api/task-runs/:id/start` with the
+  digest of the payload is the yes.
+- `POST /api/task-runs/for/:record/agent` with the agent and the digest that were shown is the yes for an agent. In the transaction that
+  leaves the task in the inbox, everything is worked out again and compared.
+- `DELETE /api/task-runs/for/:record/plan` ends a plan that waits. It never stops a run.
+
+A task can have several runs, one after the other (`own_task`), and one plan that waits. A second window gets the same plan, and another
+model takes its place. Any change of the title, text, type, status or choice before the start makes it stale, as does a setting that counts.
+From the start on (`begun`) the user can go on writing in their task: the worker has what was approved. While a run or an agent is at work,
+or its end is unclear and not looked at, there is no new plan. The status of the task is never changed, also not when a run is cancelled.
+
+An agent's task finds its record by `inbox_tasks.post_key` (`record:<record>:<the one before>`), which also makes a double press one task.
+When the record goes to the trash, what the agent has not finished is cancelled. What it answers is shown beside the record and never
+written into it.
 
 ### Live activity and native tray
 

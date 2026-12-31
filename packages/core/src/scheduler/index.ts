@@ -16,3 +16,4 @@ export * from "./taskLifecycleSchema.js";
 export { briefNow, dropFromBrief, type Brief, type BriefItem, type BriefPart } from "./brief.js";
 export * from "./taskAnswer.js";
 export { taskOutcome, taskResultsText, type TaskOutcome } from "./taskResults.js";
+export type { OwnWork, RecordWork, StartAgent, StartModel, StartPlan } from "./recordStart.js";
