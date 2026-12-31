@@ -1,16 +1,19 @@
+import type { Language } from "../languages.js";
 import { summaryOf } from "./transcript.js";
 
 // The app imports this file, so nothing here may need Node.
 
-/** What stands above the to-dos in a summary, in each language of the app. */
-export const TODO_HEADINGS = { en: "To do", ko: "할 일", ja: "やること" } as const;
+/** What can stand above the to-dos in a summary, in each language of the app. Two languages have one word on the screen and another in a summary that Solum writes by itself. */
+export const TODO_HEADINGS: Record<Language, readonly string[]> = {
+  en: ["To do"], ko: ["할 일"], ja: ["やること"], "zh-Hans": ["待办"], "zh-Hant": ["待辦", "待辦事項"], es: ["Por hacer", "Pendientes"], "pt-BR": ["A fazer"], fr: ["À faire"], de: ["Zu erledigen"],
+};
 /** `key` stays the same for the same words, so that one to-do becomes one task. */
 export interface MeetingTodo { key: string; text: string }
 
-const MOST = 50, HEADINGS = new Set(Object.values(TODO_HEADINGS).map((name) => name.toLowerCase()));
+const MOST = 50, HEADINGS = new Set(Object.values(TODO_HEADINGS).flat().map((name) => name.toLowerCase()));
 const plain = (text: string) => text.normalize("NFC").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
 /** The words of a line that is a heading of its own: "### To do", "**To do**" or "To do:". Undefined for any other line. */
-const heading = (line: string) => /^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*\s*[:：]?|([^-*+\d\s][^:：]{0,40})[:：])$/.exec(line)?.slice(1).find((part) => part !== undefined)?.replace(/[*:：]/g, "").trim().toLowerCase();
+const heading = (line: string) => /^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*\s*[:：]?|([^-*+\d\s][^:：]{0,40})[:：])$/.exec(line.normalize("NFC"))?.slice(1).find((part) => part !== undefined)?.replace(/[*:：]/g, "").trim().toLowerCase();
 
 /** No secret and no proof, only a short name for some words (cyrb53). */
 function keyOf(text: string): string {
