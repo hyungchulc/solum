@@ -237,11 +237,19 @@ export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:E
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+<<<<<<< HEAD
 export type { TaskPlace }
 export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
 export interface CalendarGuests {guests:Guest[];digest:string}
 export type { MadeWidget, WidgetAddition, WidgetSpec, WidgetValues }
 export type SavedWidget = MadeWidget & { values?: WidgetValues }
+=======
+export type { MadeWidget, WidgetAddition, WidgetSpec, WidgetValues }
+export type SavedWidget = MadeWidget & { values?: WidgetValues }
+export type { TaskPlace }
+export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
+export interface CalendarGuests {guests:Guest[];digest:string}
+>>>>>>> ae349ceee891b3bea20d2f996f9c4e5dd250d3d0
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput, RepeatScope, TaskRepeat }
 export type { ModelSwitch }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
