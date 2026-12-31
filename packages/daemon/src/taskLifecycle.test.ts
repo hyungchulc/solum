@@ -42,11 +42,15 @@ it("admission and inspect do not dispatch; one explicit exact start runs two fak
   const other=api.admit(fixture("two")),second=approve(api,other.id);
   const pending=api.start(run.id,exact,signal());
   const secondDb=new OneDb({workspaceDir:db.workspaceDir}),otherApi=new TaskLifecycle(secondDb);
-  try{await expect(otherApi.start(other.id,second,signal())).rejects.toThrow("running");}
-  finally{await otherApi.close();secondDb.close();}
+  // Another Task runs beside it, also from another program. The same one never begins twice.
+  try{
+    const beside=otherApi.start(other.id,second,signal());
+    await expect(otherApi.start(run.id,exact,signal())).rejects.toThrow("changed");
+    expect((await beside).dispatch.workers.map(({state})=>state)).toEqual(["succeeded","succeeded"]);
+  }finally{await otherApi.close();secondDb.close();}
   const done=await pending;expect(done.start).toBe("finished");expect(done.dispatch.workers.map(w=>[w.state,w.result])).toEqual([["succeeded","A"],["succeeded","B"]]);
-  // The bell says so once, and leads to the record. The one that never started is no news.
-  expect((await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices.filter(notice=>notice.kind==="task_ended")).toMatchObject([{id:`task:${run.id}`,recordId:run.recordId,title:"Synthetic task",outcome:"done",seen:false}]);
+  // The bell says so once, and leads to the record.
+  expect((await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices.filter(notice=>notice.kind==="task_ended"&&notice.recordId===run.recordId)).toMatchObject([{id:`task:${run.id}`,recordId:run.recordId,title:"Synthetic task",outcome:"done",seen:false}]);
   await expect(api.start(run.id,exact,signal())).rejects.toThrow("changed");
 });
 it("same-tick privacy reversal invalidates an admitted payload, and a copied prior start is never replayed",async()=>{
@@ -57,8 +61,8 @@ it("same-tick privacy reversal invalidates an admitted payload, and a copied pri
   const other=api.admit(fixture("other"));
   db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(run.id,run.workspace,3000,new Date().toISOString());
   const reopened=new TaskLifecycle(db);
-  // Without the lock of the workspace nobody can say that its owner is gone. With it, only that one Task is unclear.
-  await expect(reopened.start(other.id,approve(reopened,other.id),signal())).rejects.toThrow("running");
+  // One whose owner nobody knows holds up no other one.
+  expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
   expect(reopened.settleCutOff()).toBe(1);expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
   await expect(reopened.start(run.id,exact,signal())).rejects.toThrow("changed");
   await reopened.close();
@@ -196,7 +200,7 @@ it("unowned restarted or expired durable dispatch is uncertain, never a phantom 
   db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=? WHERE run_id=? AND worker_id='0'").run(now-60000,run.id);
   reopened.inspect(run.id);expect(db.sqlite.prepare("SELECT state FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)?.state).toBe("sending");
   db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=? WHERE run_id=? AND worker_id='0'").run(now+60000,run.id);
-  await expect(reopened.start(other.id,approve(reopened,other.id),signal())).rejects.toThrow("running");
+  expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
   // With the lock: one step, the lease and what was reserved stay, and the other Task can start.
   expect(reopened.settleCutOff()).toBe(1);expect(reopened.settleCutOff()).toBe(0);
   expect(db.sqlite.prepare("SELECT state,reserved_cost,cut_off,reconciled_at FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",reserved_cost:3000,cut_off:1,reconciled_at:null});
@@ -488,4 +492,63 @@ it("puts down the Task of a job of the user, which waits for its exact approval,
   expect(await bell()).toEqual([[last.recordId,true]]);
   await api.start(last.id,approve(api,last.id),signal());
   expect(await bell()).toEqual([[last.recordId,undefined]]);
+});
+
+/** Workers that are at work until the test lets each one go, by its Task and its number. */
+function gates(){
+  const open=new Map<string,()=>void>(),sent:string[]=[],seen={most:0};
+  const adapter=(_:OneDb,runId:string)=>({run:async(worker:{id:string;destination:Destination},{signal,check}:{signal:AbortSignal;check:(to:Destination)=>void})=>{
+    const id=`${runId}:${worker.id}`;check(worker.destination);sent.push(id);
+    await new Promise<void>((resolve,reject)=>{open.set(id,resolve);seen.most=Math.max(seen.most,open.size);signal.addEventListener("abort",()=>reject(signal.reason as Error));}).finally(()=>open.delete(id));
+    return {text:"done",status:"succeeded" as const};
+  }});
+  return {open,sent,seen,adapter,go:(id:string)=>open.get(id)!()};
+}
+it("runs Tasks beside each other: a slow one holds up no other, a worker without a place says so, and a stop ends exactly one",async()=>{
+  const {open,sent,seen,adapter,go}=gates();updateSettings(db,{models:{monthlyBudgetUsd:1}});
+  await api.close();api=new TaskLifecycle(db,adapter,{programs:4});
+  const [a,b,c]=["a","b","c"].map(id=>api.admit(fixture(id)).id) as [string,string,string],start=(id:string)=>api.start(id,approve(api,id),signal());
+  const first=start(a);await vi.waitFor(()=>expect(open.size).toBe(2));
+  const second=start(b);await vi.waitFor(()=>expect(open.size).toBe(4));
+  // The same one never begins again, and the third waits for a place of each program.
+  await expect(start(a)).rejects.toThrow("changed");
+  const third=start(c),of=(id:string)=>api.activity([]).live.filter(item=>item.taskRunId===id).map(({status,waits})=>[status,waits]);
+  await vi.waitFor(()=>expect(of(c)).toEqual([["waiting",{why:"room",most:2}],["waiting",{why:"room",most:2}]]));
+  go(`${b}:0`);await vi.waitFor(()=>expect(open.has(`${c}:0`)).toBe(true));
+  go(`${b}:1`);expect((await second).start).toBe("finished");
+  await vi.waitFor(()=>expect(open.has(`${c}:1`)).toBe(true));
+  // The slow one is stopped, and nothing else.
+  api.cancel(a);expect((await first).run.state).toBe("cancelled");
+  expect([...open.keys()].sort()).toEqual([`${c}:0`,`${c}:1`].sort());
+  go(`${c}:0`);go(`${c}:1`);expect((await third).dispatch.workers.map(({state})=>state)).toEqual(["succeeded","succeeded"]);
+  expect(seen.most).toBe(4);expect(new Set(sent).size).toBe(6);expect(sent).toHaveLength(6);
+});
+it("stops a Task that waits for a place, asks nobody for it then, and closes with one that waits",async()=>{
+  const {open,sent,adapter}=gates();updateSettings(db,{models:{monthlyBudgetUsd:1}});
+  await api.close();api=new TaskLifecycle(db,adapter,{programs:2});
+  const [a,b,c]=["a","b","c"].map(id=>api.admit(fixture(id)).id) as [string,string,string],start=(id:string)=>api.start(id,approve(api,id),signal());
+  const first=start(a);await vi.waitFor(()=>expect(open.size).toBe(2));
+  const second=start(b);
+  await vi.waitFor(()=>expect(api.activity([]).live.filter(item=>item.taskRunId===b).map(({waits})=>waits)).toEqual([{why:"room",most:2},{why:"room",most:2}]));
+  api.cancel(b);expect((await second).run.state).toBe("cancelled");expect(api.inspect(b).run.uncertain).toBe(false);
+  const third=start(c).catch(()=>undefined);
+  await api.close();await Promise.all([first.catch(()=>undefined),third]);
+  expect(sent.every(id=>id.startsWith(a))).toBe(true);expect(sent).toHaveLength(2);
+});
+it("keeps the limit between two programs on one workspace, and begins nothing twice after a crash in the middle of two",async()=>{
+  const {open,sent,seen,adapter,go}=gates();updateSettings(db,{models:{monthlyBudgetUsd:1}});
+  await api.close();api=new TaskLifecycle(db,adapter,{programs:3});
+  const [a,b]=["a","b"].map(id=>api.admit(fixture(id)).id) as [string,string];
+  const twin=new OneDb({workspaceDir:db.workspaceDir}),other=new TaskLifecycle(twin,adapter,{programs:3});
+  const both=[api.start(a,approve(api,a),signal()),other.start(b,approve(other,b),signal())];
+  await vi.waitFor(()=>expect(open.size).toBe(3));
+  go([...open.keys()][0]!);await vi.waitFor(()=>expect(sent).toHaveLength(4));
+  expect(seen.most).toBe(3);
+  // Nobody drives them any more, as after a crash. Whoever has the lock next sends nothing again.
+  const later=new TaskLifecycle(db,adapter,{programs:3});
+  expect(later.settleCutOff()).toBe(2);
+  for(const id of [a,b])await expect(later.start(id,{payloadDigests:["0".repeat(64)],acceptsSoftBudget:true},signal())).rejects.toThrow("changed");
+  expect(sent).toHaveLength(4);
+  for(const id of [...open.keys()])go(id);
+  await Promise.all(both);await other.close();twin.close();await later.close();
 });

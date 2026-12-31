@@ -4,10 +4,10 @@ import { open, readFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { buildQuickCaptureRecord } from "../capture/quickCapture.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
-import { languageFor, type Language } from "../languages.js";
+import type { Language } from "../languages.js";
 import { mediaType } from "../mediaType.js";
 import { placeIn, soundTypeOf, withoutPlace } from "../privacy/photoPlace.js";
-import { getSettings } from "../settings/settings.js";
+import { computerLanguage, getSettings } from "../settings/settings.js";
 import type { AttachmentMeta } from "../types.js";
 
 /**
@@ -332,7 +332,7 @@ const stuck = () => new DeviceFileRefusal("place", "Solum cannot take the place 
 /** Of what Solum itself writes into a note. */
 export function noteLanguage(db: OneDb): Language {
   const { language } = getSettings(db).general;
-  return language === "system" ? languageFor(Intl.DateTimeFormat().resolvedOptions().locale) ?? "en" : language;
+  return language === "system" ? computerLanguage() : language;
 }
 
 /** What a file is by its content: the type, the endings that fit, and whether Solum shows it as a picture. */

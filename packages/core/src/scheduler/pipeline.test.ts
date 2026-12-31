@@ -327,15 +327,17 @@ describe("a run", () => {
     expect(await hub.listProposals()).toEqual([]);
   });
 
-  it("does not do what another job is doing right now, and keeps numbers apart that two steps have counted", async () => {
+  it("waits while somebody holds the job that does the same, does its own work after that, and keeps numbers apart that two steps have counted", async () => {
     save([step("retrieval_eval"), step("answer_eval")]);
     const both = await run();
     expect(both.metrics).toMatchObject({ top1Pct: 100, groundedPct: 100 }); expect(both.metrics).not.toHaveProperty("cases");
-    const lock = lockJob(db, "retrieval_eval")!;
-    const ran = await run();
+    const lock = lockJob(db, "retrieval_eval")!, measured = vi.spyOn(STEPS.retrieval_eval, "run"), next = run();
+    await vi.waitFor(() => expect(view().running!.steps.map(({ state }) => state)).toEqual(["running", "ok"]));
+    expect(measured).not.toHaveBeenCalled();
     lock();
-    expect(states(ran.id)).toEqual([["retrieval_eval", "skipped"], ["answer_eval", "ok"]]);
-    expect(ran.summary).toMatch(/^Skipped\. The job that does the same/);
+    const ran = await next;
+    expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["answer_eval", "ok"]]);
+    expect(ran.metrics).toMatchObject({ top1Pct: 100, groundedPct: 100 });
   });
 
   it("leaves a memory alone that Solum does not keep", async () => {

@@ -61,7 +61,9 @@ export const writtenNotes = (notes: Partial<MeetingNotes>, language: Language): 
   ? [`**${NOTE_WORDS[language][part]}**\n\n${notes[part].map((item) => written(item, part, NOTE_WORDS[language])).join("\n")}`] : [])).join("\n\n");
 
 const LANGUAGES_OF = Object.entries(NOTE_WORDS) as [Language, Words][];
-const HEADINGS = new Map(LANGUAGES_OF.flatMap(([language, words]) => NOTE_PARTS.map((part) => [words[part].toLowerCase(), { part, language }] as const)));
+const HEADINGS = new Map<string, { part: NotePart; language: Language }>(LANGUAGES_OF.flatMap(([language, words]) => NOTE_PARTS.map((part) => [words[part].toLowerCase(), { part, language }] as const)));
+// What the app wrote above them in these two languages before.
+for (const [words, language] of [["por hacer", "es"], ["待辦", "zh-Hant"]] as const) HEADINGS.set(words, { part: "todos", language });
 const any = (name: "who" | "due" | "inferred" | "unfound") => [...new Set(LANGUAGES_OF.map(([, words]) => words[name]))].join("|");
 const GUESS = String.raw`(?:\s*[(（](${any("inferred")})[)）])?`;
 const WHO = new RegExp(`^(?:${any("who")})\\s*[:：]\\s*(\\S.{0,79}?)${GUESS}$`, "iu"), DUE = new RegExp(`^(?:${any("due")})\\s*[:：]\\s*(\\d{4}-\\d\\d-\\d\\d)${GUESS}$`, "iu");
@@ -87,7 +89,7 @@ export function readItem(line: string): MeetingItem {
 }
 
 /** The words of a line that is a heading of its own: "### To do", "**To do**" or "To do:". Undefined for any other line. */
-const heading = (line: string) => /^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*\s*[:：]?|([^-*+\d\s][^:：]{0,40})[:：])$/.exec(line)?.slice(1).find((part) => part !== undefined)?.replace(/[*:：]/g, "").trim().toLowerCase();
+const heading = (line: string) => /^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*\s*[:：]?|([^-*+\d\s][^:：]{0,40})[:：])$/.exec(line.normalize("NFC"))?.slice(1).find((part) => part !== undefined)?.replace(/[*:：]/g, "").trim().toLowerCase();
 
 export interface SummaryItem extends MeetingItem {
   /** Undefined under a heading that Solum does not write. */
