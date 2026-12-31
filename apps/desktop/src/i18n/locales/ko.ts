@@ -3268,6 +3268,7 @@ export const ko = {
   "Answers rated down": "아쉽다고 평가한 답변",
   "Answers that you give a thumbs down in a chat are listed here.": "채팅에서 아쉽다고 평가한 답변이 여기에 모입니다.",
   "Memory pages ({count})": "메모리 페이지 ({count})",
+  "Open the chat “{title}”": "채팅 “{title}” 열기",
   "Save as JSONL for other tools": "다른 도구용 JSONL로 저장",
   "{name} should be in your downloads now.": "{name} 파일이 다운로드 폴더에 있을 것입니다.",
   "Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.": "각 답변의 모델, 토큰, 이유, 규칙을 OpenTelemetry 이름으로 담습니다. 질문과 답변의 문장은 설정의 개인정보 보호 및 보안에서 “실제 내용도 보관”이 켜져 있을 때만 들어갑니다.",

@@ -2493,6 +2493,7 @@ export const zhHant: LoadedTexts = {
   "Answers rated down": "評為不好的回答",
   "Answers that you give a thumbs down in a chat are listed here.": "你在對話中按倒讚的回答會列在這裡。",
   "Memory pages ({count})": "記憶頁面（{count}）",
+  "Open the chat “{title}”": "打開對話「{title}」",
   "Save as JSONL for other tools": "儲存為 JSONL 供其他工具使用",
   "{name} should be in your downloads now.": "{name} 現在應該在你的下載項目中。",
   "Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.": "包含每個回答的模型、token、原因和規則，並使用 OpenTelemetry 的名稱。只有在「設定」的「隱私權與安全性」中開啟「同時保留完整原文」時，才會包含問題和回答的文字。",

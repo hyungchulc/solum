@@ -3267,6 +3267,7 @@ export const en = {
   "Answers rated down": "Answers rated down",
   "Answers that you give a thumbs down in a chat are listed here.": "Answers that you give a thumbs down in a chat are listed here.",
   "Memory pages ({count})": "Memory pages ({count})",
+  "Open the chat “{title}”": "Open the chat “{title}”",
   "Save as JSONL for other tools": "Save as JSONL for other tools",
   "{name} should be in your downloads now.": "{name} should be in your downloads now.",
   "Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.": "Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.",

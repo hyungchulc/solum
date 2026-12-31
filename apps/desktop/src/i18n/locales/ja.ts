@@ -3267,6 +3267,7 @@ export const ja = {
   "Answers rated down": "良くないと評価した回答",
   "Answers that you give a thumbs down in a chat are listed here.": "チャットで良くないと評価した回答がここに並びます。",
   "Memory pages ({count})": "メモリページ ({count})",
+  "Open the chat “{title}”": "チャット「{title}」を開く",
   "Save as JSONL for other tools": "ほかのツール用に JSONL で保存",
   "{name} should be in your downloads now.": "{name} がダウンロードにあるはずです。",
   "Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.": "それぞれのモデル、トークン、理由、ルールを OpenTelemetry の名前で入れます。質問と回答の文章は、設定の「プライバシーとセキュリティ」で「実際の内容も保存」がオンのときだけ入ります。",

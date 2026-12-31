@@ -2492,6 +2492,7 @@ export const es: LoadedTexts = {
   "Answers rated down": "Respuestas mal valoradas",
   "Answers that you give a thumbs down in a chat are listed here.": "Aquí aparecen las respuestas que marcas con el pulgar hacia abajo en un chat.",
   "Memory pages ({count})": "Páginas de memoria ({count})",
+  "Open the chat “{title}”": "Abrir el chat “{title}”",
   "Save as JSONL for other tools": "Guardar como JSONL para otras herramientas",
   "{name} should be in your downloads now.": "{name} ya debería estar en tus descargas.",
   "Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.": "Modelo, tokens, motivo y reglas de cada una, con los nombres de OpenTelemetry. Las palabras de las preguntas y respuestas solo se incluyen mientras “Conservar también las palabras exactas” está activado en Ajustes, Privacidad y seguridad.",
