@@ -63,6 +63,13 @@ describe('the topics of Help', () => {
     expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard'])
     expect(helpTopics.filter(({ id }) => id.startsWith('settings:')).map(({ id, title }) => [id, title])).toEqual(settingsTabs.map(({ id, title }) => ['settings:' + id, title]))
   })
+  it('name no button that is only in the catalogs and nowhere in the app', () => {
+    const files = import.meta.glob<string>(['./**/*.{ts,tsx}', '../../../packages/core/src/**/*.ts', '!./help.ts', '!./i18n/locales/**', '!**/*.test.*'], { query: '?raw', import: 'default', eager: true })
+    const all = Object.values(files).join('\n')
+    const named = helpTopics.flatMap(({ text }) => text.flatMap(part => [...part.matchAll(/“([^”]+)”/g)].map(([, name]) => name!)))
+    expect(named.filter(name => !all.includes(name))).toEqual([])
+    expect(named).toContain('Provider priority')
+  })
   it('are short, in every language, and call what is on the screen as it is called there', async () => {
     const quoted = /“([^”]+)”/g
     for (const { id, text } of helpTopics) {
