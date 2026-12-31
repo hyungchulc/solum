@@ -47,6 +47,7 @@ export const RUN_TEXTS = [
   "Kept the sound of {count} that are bookmarked or have no transcript.",
   "Removed {count} records from the trash.",
   "Skipped. The connected memory is maintained outside Solum.",
+  "Skipped. The disk is almost full, so this waits until there is room.",
   "Things for today: {count}.",
   "Nothing is due and nothing waits for you today.",
   "The model did not write its lines, so this is the list alone.",
@@ -62,6 +63,13 @@ export const RUN_TEXTS = [
   "{passed}/{count} saved cases passed.",
   "{count} saved cases got no answer.",
   "Top 1 {top1}%, top 3 {top3}%, hit at 5 {hit5}% across {count} queries.",
+  "No question could be asked.",
+  "{cases} of them from your saved cases, {written} written by a model, {other} in another language than the page.",
+  "The right page was not found for {count}. The list of questions says which.",
+  "{count} questions are new in this run.",
+  "Left out {count}, because their page has changed or is gone.",
+  "The model wrote no more questions. The rest was asked all the same.",
+  "Skipped. There are no questions yet. Pick who writes them under Retrieval Eval, or save a case that has to go by a page.",
   "Read {lines} lines in {notes} daily notes.",
   "Left out {count} repeated lines.",
   "The forest has checked itself: {ok} fine, {todo} to do, {failed} with a problem.",
@@ -140,7 +148,11 @@ export const STEP_TEXTS = [
   "Highlights",
   "New proposals",
   "Memory Retrieval Eval",
-  "Searches for up to 12 stored pages by words from each, and measures how often the right page comes first, in the first three and in the first five.",
+  "Asks the memory the same questions in every run, and measures how often the page with the answer comes first, in the first three and in the first five. The questions are those of your saved cases that have to go by a page. A model that you pick for it under Retrieval Eval writes up to 12 more, once for each page, and gets the text of those pages for that.",
+  "Its questions, and where the right page came",
+  "From your saved cases",
+  "In another language than the page",
+  "Questions left out",
   "Pages of the memory in use",
   "Only its scores, with the run",
   "Top 1",
@@ -148,7 +160,7 @@ export const STEP_TEXTS = [
   "Hit at 5",
   "Queries",
   "Answer & Provenance Eval",
-  "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it.",
+  "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it and in the same way as Home, without saving a chat.",
   "Your saved cases",
   "The result of each saved case",
   "Saved cases",
@@ -404,6 +416,12 @@ export const ERROR_TEXTS = [
   "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
   "A file of this message cannot be read any more, so Solum did not send it.",
   "This message does not wait any more.",
+  "The message before it got no answer, so Solum did not send this one by itself.",
+  "Solum was closed before this went out, so it does not send it by itself.",
+  "Solum was incognito meanwhile, so it does not send this by itself.",
+  "Your privacy settings have changed since you sent this, so Solum does not send it by itself.",
+  "{count} messages wait already. Let some of them go out first, or take one back.",
+  "Another window changed this message. Look at it again.",
   "{reason} It does not wait for a connection, because it has words that you exclude.",
   "{reason} It does not wait for a connection, because nothing of an incognito chat is kept.",
   "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.",
@@ -503,6 +521,9 @@ export const ERROR_TEXTS = [
   "Write a prompt first.",
   "A prompt can be at most {count} characters long.",
   "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.",
+  "The memory was switched or connected again during this run, so its search was not measured.",
+  "Another model was picked for the questions just now, so nothing more was sent.",
+  "Solum Local cannot answer as Home does. Pick an AI for this case.",
   "The forest has found {count} problems. The log of this step has them.",
   "The pass has made something in the forest worse, so nothing of it was put there. The log says what: {count}",
   "The pass went into the forest in part, and then it could not go on. {reason}",
@@ -874,7 +895,6 @@ export const ERROR_TEXTS = [
   "This library of Reprise is damaged, or it is not one.",
   "No library of Reprise was found there.",
   "Solum may not read this library. Allow it in the settings of your computer, and try again.",
-  "There is not enough free space to read this library.",
   "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.",
   "Reprise changed this library meanwhile. Quit Reprise and try again.",
   "Stale request: an import from Reprise is running already.",
@@ -1190,6 +1210,12 @@ export const ERROR_TEXTS = [
   "The subject must be one line of at most {count} characters.",
   "The text must have at most {count} characters.",
   "Write a subject or a text.",
+  "This needs {neededBytes}, and {freeBytes} are free.",
+  "The disk is almost full, so this waits until there is room.",
+  "The disk is full, so this could not be done. Make room, and try again.",
+  "The disk was full, so this backup was thrown away. Make room, and try again.",
+  "The disk became almost full while this backup was made, so it was thrown away.",
+  "The disk is almost full, so this recording was ended. What was recorded until then is kept.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
@@ -1205,10 +1231,18 @@ export interface SolumText {
 export const MOMENT = "resetsAt";
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/** Params with these names are numbers of bytes. Whoever shows them says them as a size. */
+export const SIZES: ReadonlySet<string> = new Set(["neededBytes", "freeBytes"]);
+export function sizeText(bytes: number, locale = "en-US"): string {
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+  const step = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(Math.max(1, bytes)) / 3)));
+  return new Intl.NumberFormat(locale, { style: "unit", unit: units[step], unitDisplay: step ? "short" : "long", maximumFractionDigits: step ? 1 : 0 }).format(bytes / 1000 ** step);
+}
+
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();

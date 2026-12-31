@@ -49,7 +49,7 @@ import type { ProgramView } from '../../../packages/core/src/models/programs'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
-import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { CleanupPlan, CleanupResult, SpaceUse, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
@@ -97,6 +97,7 @@ import type { Nowhere, Position } from '../../../packages/core/src/connectors/po
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
+import type { RetrievalQuestion } from '../../../packages/core/src/scheduler/retrievalEval'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
@@ -170,7 +171,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 /** What the user said about an answer. `id` is of the rating. */
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
-export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, RetrievalQuestion, SavedEvalCase }
 export type HiddenKind = OutboundKind
 export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -211,7 +212,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 /** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet, and `kept` the folder with what would have been lost otherwise. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
-export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { Brief, BriefItem }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
@@ -953,7 +954,10 @@ export const api = {
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
   /** The text of a file. The exact words are in it only while the user has them kept. */
   exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
-  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  answerSources: (rating:string) => request<{model:string;records:Record<string,string>}>('rated-answers/'+id(rating)+'/sources'),
+  retrievalQuestions: () => request<{questions:RetrievalQuestion[]}>('retrieval-questions'),
+  deleteRetrievalQuestion: (key:string) => request<{deleted:boolean}>('retrieval-questions/'+id(key),'DELETE'),
+  evalCases: () => request<{cases:SavedEvalCase[];records:Record<string,string>}>('eval-cases'),
   addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
   changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
   deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
@@ -1018,7 +1022,7 @@ export const api = {
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
   startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
-  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
@@ -1072,6 +1076,7 @@ export const api = {
   previewRules: (model:string,draft:Record<string,string>,task?:string) =>
     post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
   storage: () => request<StorageAudit>('storage'),
+  spaceUse: () => request<SpaceUse>('storage/use'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),

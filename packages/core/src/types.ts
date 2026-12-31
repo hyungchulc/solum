@@ -350,6 +350,11 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /**
+   * The names of the pages, where the memory gives out no list with titles. To read one can still be refused, because only its own
+   * program knows who may.
+   */
+  paths?(): Promise<string[]>;
   /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
   unreadable?(): string[];
   commitWrite(
@@ -411,7 +416,7 @@ export interface RunLate {
   /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
   missed?: number;
   /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
-  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito" | "no_room";
   /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
   since?: string;
   until?: string;
@@ -722,6 +727,8 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** The model that writes the questions of the retrieval eval, and gets the text of the pages for that. Empty for none. */
+    questionModel: string;
     /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
     briefModel: string;
   };

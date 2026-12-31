@@ -56,6 +56,31 @@ CREATE TABLE IF NOT EXISTS chat_queue (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_queue ON chat_queue(conversation_id, id);
+-- Messages that were sent on Home while an answer was being made, in their order. See NextMessages in the daemon.
+CREATE TABLE IF NOT EXISTS home_next (
+  number INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- Of the turn too that it becomes.
+  id TEXT NOT NULL UNIQUE,
+  message TEXT NOT NULL,
+  on_device INTEGER NOT NULL,
+  -- What the user picked, if anything, and who that was then.
+  model TEXT,
+  effort TEXT,
+  chosen TEXT NOT NULL,
+  files TEXT NOT NULL,
+  -- Whether it may search the web and use which tools.
+  help TEXT NOT NULL,
+  -- Stands for the settings about privacy when it was sent, as they were for this workspace.
+  policy TEXT NOT NULL,
+  authorized INTEGER NOT NULL,
+  -- The message to which it is an addition, as the model says.
+  adds_to TEXT,
+  -- "waiting" or "held". Nothing takes a held one up again but the user.
+  state TEXT NOT NULL,
+  reason TEXT,
+  revision INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 `;
 
 const TITLE_LENGTH = 80;
@@ -113,8 +138,11 @@ export interface ConversationTurn {
   files: { id: string; name: string }[];
   /** It was said in another app. */
   imported?: true;
+  /** The answer is not complete: the user stopped it, or something else did. It can be empty. */
+  unfinished?: Unfinished;
   createdAt: string;
 }
+export type Unfinished = "stopped" | "interrupted";
 
 export interface EarlierMessage {
   from: "user" | "assistant";
@@ -141,6 +169,7 @@ export class Conversations {
     // Which forest has it.
     addColumn(db, "conversation_turns", "forest", "TEXT");
     addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
+    addColumn(db, "conversation_turns", "unfinished", "TEXT");
     addColumn(db, "conversations", "imported_from", "TEXT");
     addColumn(db, "conversations", "imported_id", "TEXT");
     db.sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_imported ON conversations(imported_from, imported_id) WHERE imported_id IS NOT NULL");
@@ -242,13 +271,13 @@ export class Conversations {
       const conversation = take ? this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id!).changes ? id! : null
         : this.touch(id, turn.message, modelId, turn.onDevice);
       if (conversation === null) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, memory_context, record_context, usage_id, pages)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, memory_context, record_context, usage_id, pages, unfinished)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
         turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null,
         turn.memoryContext ? JSON.stringify(checkedChatMemoryContext(turn.memoryContext) ?? null) : null,
         turn.recordContext ? JSON.stringify(checkedChatRecordContext(turn.recordContext) ?? null) : null,
-        turn.usageId ?? null, turn.pages?.length ? JSON.stringify(turn.pages) : null);
+        turn.usageId ?? null, turn.pages?.length ? JSON.stringify(turn.pages) : null, turn.unfinished ?? null);
       return this.get(conversation);
   }
 
@@ -291,6 +320,9 @@ export class Conversations {
   }
 }
 
+/** For a model, which would take half an answer for a whole one. */
+export const replyFor = (reply: string, unfinished?: unknown) => (unfinished ? `${reply}${reply && "\n"}[This answer was ${unfinished === "stopped" ? "stopped by the user" : "interrupted"} before it was complete.]` : reply);
+
 /** `Conversations.history` of turns that are at hand. */
 export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): EarlierMessage[] {
   const turns = all.filter((turn) => onDevice || !turn.onDevice).reverse();
@@ -309,7 +341,7 @@ export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): 
     kept.push(turn);
     left -= size;
   }
-  return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
+  return kept.reverse().flatMap(({ message, reply, imported, unfinished }) => ([{ from: "user", text: message }, { from: "assistant", text: replyFor(reply, unfinished) }] as const)
     .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : said.from === "user" && !said.text ? [] : [said])));
 }
 
@@ -342,7 +374,7 @@ const toTurn = (row: Row): ConversationTurn => {
   ...(memoryContext && {memoryContext}), ...(recordContext && {recordContext}),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
   ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as string[] }),
-  ...(row.imported === 1 && { imported: true }),
+  ...(row.imported === 1 && { imported: true }), ...(row.unfinished != null && { unfinished: row.unfinished as Unfinished }),
   createdAt: row.created_at as string,
   });
 };

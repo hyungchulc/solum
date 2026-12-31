@@ -163,18 +163,21 @@ export class AgentForestAdapter implements MemoryAdapter {
     }
   }
 
-  async status(): Promise<MemoryAdapterStatus> {
-    let fileCount = 0;
+  async paths(): Promise<string[]> {
+    const paths: string[] = [];
     for (const folder of Object.keys(layers)) {
       try {
-        const names = await readdir(join(this.rootDir, folder), { recursive: true });
-        fileCount += names.filter((name) => name.endsWith(".md")).length;
+        for (const name of await readdir(join(this.rootDir, folder), { recursive: true })) if (name.endsWith(".md")) paths.push(`${folder}/${name.replaceAll("\\", "/")}`);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
+    return paths.sort();
+  }
+
+  async status(): Promise<MemoryAdapterStatus> {
     return {
-      kind: this.kind, rootDir: this.rootDir, fileCount, pendingProposals: 0, currentRevision: revision, readOnly: true, about: AGENT_FOREST,
+      kind: this.kind, rootDir: this.rootDir, fileCount: (await this.paths()).length, pendingProposals: 0, currentRevision: revision, readOnly: true, about: AGENT_FOREST,
     };
   }
 
