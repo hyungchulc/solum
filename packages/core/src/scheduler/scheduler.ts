@@ -997,9 +997,9 @@ export function startScheduler(
     const asked = followTimeZone();
     try { engine.look(); } catch (error) { onError(error); }
     current ??= (async () => {
+      const hub = await getHub();
       // So that no job runs by the zone from before.
       if (asked) await asked;
-      const hub = await getHub();
       if (hub) await engine.runDue(hub);
     })().catch(onError).finally(() => { current = undefined; });
   };

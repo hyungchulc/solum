@@ -591,6 +591,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       await this.onChange([path], action);
       await this.keep(state);
     } catch (error) {
+      // Nothing has come to the page, such as when another program has it open. Writing it again would fail in the same way.
+      if (await this.load(path).then((now) => now === before, () => false)) throw error;
       try {
         await write(before);
       } catch {

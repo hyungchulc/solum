@@ -10,17 +10,18 @@ import { replaceFile, replaceFileSync } from "./replaceFile.js";
 import { findPowerShell, powerShellEnvironment } from "./security/windowsCredentialManager.js";
 import { textOf } from "./texts.js";
 
-/** So often in a row the system refuses to put the file there. */
-const system = vi.hoisted(() => ({ refuses: 0, code: "EPERM", tries: 0 }));
+/** So often in a row the system refuses to put a file there, or only the one `at`. */
+const system = vi.hoisted(() => ({ refuses: 0, code: "EPERM", tries: 0, at: "" }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, renameSync: (from: string, to: string) => { refuse(); fs.renameSync(from, to); } };
+  return { ...fs, renameSync: (from: string, to: string) => { refuse(to); fs.renameSync(from, to); } };
 });
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
-  return { ...fs, rename: async (from: string, to: string) => { refuse(); await fs.rename(from, to); } };
+  return { ...fs, rename: async (from: string, to: string) => { refuse(to); await fs.rename(from, to); } };
 });
-function refuse() {
+function refuse(to: string) {
+  if (system.at && to !== system.at) return;
   system.tries++;
   if (system.refuses-- > 0) throw Object.assign(new Error(`${system.code}: operation not permitted`), { code: system.code });
 }
@@ -29,7 +30,7 @@ let dir: string, from: string, to: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-replace-")); from = join(dir, "new"); to = join(dir, "page.md");
   writeFileSync(from, "new"); writeFileSync(to, "old");
-  Object.assign(system, { refuses: 0, code: "EPERM", tries: 0 });
+  Object.assign(system, { refuses: 0, code: "EPERM", tries: 0, at: "" });
 });
 afterEach(() => { system.refuses = 0; rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
@@ -76,6 +77,22 @@ describe.each(WAYS)("%s", (_, replace) => {
   });
 });
 
+/** A page of a memory, and a change of it. */
+async function planPage() {
+  const forest = new MemoryForestAdapter(join(dir, "forest")), page = join(dir, "forest/04-stm/plan.md");
+  await forest.init();
+  const propose = async (content: string) => forest.proposeWrite({ path: "04-stm/plan.md", layer: "stm", content, mode: "replace", provenance: "user_direct", baseRevision: (await forest.status()).currentRevision, authorModel: "test-model", evidenceRefs: [] });
+  await propose("# Old\n");
+  return { page, propose };
+}
+
+it("leaves a page alone that could not be saved, instead of writing the same text once more", async () => {
+  const { page, propose } = await planPage();
+  Object.assign(system, { refuses: Infinity, code: "ENOSPC", tries: 0, at: page });
+  await expect(propose("# New\n")).rejects.toMatchObject({ code: "ENOSPC" });
+  expect([readFileSync(page, "utf8"), system.tries, readdirSync(join(dir, "forest/04-stm"))]).toEqual(["# Old\n", 1, ["plan.md"]]);
+});
+
 /** Another program that has the file open and lets others read and write it, but not take it away, as most programs do. */
 async function openElsewhere(path: string) {
   const tool = findPowerShell()!, script = "$f=[System.IO.File]::Open($env:SOLUM_HELD,'Open','Read','ReadWrite');[Console]::Out.WriteLine('open');[void][Console]::In.ReadLine();$f.Close()";
@@ -100,10 +117,7 @@ describe.runIf(process.platform === "win32")("while another program of Windows h
 
   it("says so for a file with settings and for a page, and leaves both as they were with nothing beside them", async () => {
     rmSync(from);
-    const forest = new MemoryForestAdapter(join(dir, "forest")), page = join(dir, "forest/04-stm/plan.md");
-    await forest.init();
-    const propose = async (content: string) => forest.proposeWrite({ path: "04-stm/plan.md", layer: "stm", content, mode: "replace", provenance: "user_direct", baseRevision: (await forest.status()).currentRevision, authorModel: "test-model", evidenceRefs: [] });
-    await propose("# Old\n");
+    const { page, propose } = await planPage();
     const config = readConfig(to), others = [await openElsewhere(to), await openElsewhere(page)];
     try {
       const began = performance.now();

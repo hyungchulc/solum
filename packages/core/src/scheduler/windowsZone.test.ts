@@ -32,8 +32,9 @@ describe("the time zone of Windows", () => {
       expect(await savedWindowsZone(reg(said("Korea Standard Time", "0xfffffde4")))).toEqual(seoul);
       expect(await savedWindowsZone(reg(said("Korea Standard Time", "0xfffffde4"), 1))).toBeUndefined();
       expect(await savedWindowsZone(join(dir, "none"))).toBeUndefined();
-      expect(await savedWindowsZone(regPath({}))).toBeUndefined();
+      expect(await savedWindowsZone("")).toBeUndefined();
     } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); }
+    expect(regPath({})).toBeUndefined();
     expect(regPath({ SystemRoot: "C:\\Windows" })).toBe("C:\\Windows\\System32\\reg.exe");
   });
 
