@@ -504,6 +504,30 @@ behind the same local boundary as every `/api/...` route — own origin, matchin
 workspace waits for a recovery choice — and it needs no `X-Solum-Request` header because it changes nothing, starts
 nothing and is not audited.
 
+## Widgets of the user's own (#768, #770)
+
+A widget is a [description](widgets.md) in One DB (`dashboards`, with a `version`; `packages/core/src/widgets/`). It holds
+no permission: it can read only what its fixed list of queries can say, and do only what the user presses.
+
+- **What a model may do.** In a direct message on Home it can say that the message is about a widget (`consider_widget`).
+  Then a second request gets only that message, the day and, for a change, the description that is there: no record, no
+  value of the widget, no history, no older wish (`packages/daemon/src/homeWidgets.ts`). Its answer is checked by
+  `readWidget`, and what is wrong goes back to it, three rounds at most. The result is a proposal in the turn of the chat
+  and no widget. What left the computer is in the list under Usage, as the message and “The widget to change”.
+- **What counts as the yes.** Only the button in the app: `POST /api/widgets` and `PUT /api/widgets/:id`
+  (`packages/daemon/src/widgetRoutes.ts`). A change names the version that was seen (`seen`), and is refused with 409 when
+  that is not the present one, or when the new description shows or does more than the old one (`widgetAdds`: other
+  records, more lines, another part, a check box, a button) and the request does not say that this was on the screen
+  (`agreed`). No agent over MCP, no messenger, no plugin and no paired device can add, change or see a widget.
+- **What leaves a widget.** `widgetValues` reads of a record only its id, title, kind, status, priority and times, and gives out
+  the id, the title, one time and whether it can be checked off. A test holds that no text, tag or place of a record is
+  in it. Captures are no kind that a widget can ask for. A proposal from a message that stays on this computer is
+  neither gone on with nor changed by a model elsewhere.
+- **What a press does.** A check box is the edit `status: done` of an open task, as the user (`desktop_ui`), with a receipt
+  for Undo in the history of the record. **Write a note** opens the quick note. A question goes into the field of the chat,
+  and only the user sends it.
+- **Incognito** adds or changes nothing that comes from a chat. What is done by hand on the first screen is kept.
+
 ## Workspace layout presets, reset, export and import (#518 sidebar, #519 dashboard)
 
 The workspace sidebar and landing dashboard layouts stay on this computer in `workspace_layouts` (not synced)
@@ -513,8 +537,10 @@ routes in `app.ts`): `GET` returns the stored layout restored safely with `usedD
 protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card — hiding either is kept
 and accepted; `DELETE` removes the stored row so the default applies again. The desktop app arranges the sidebar in
 Settings → Appearance and the dashboard under **Arrange the first screen**, both with `PUT`. It never removes a
-dashboard card, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
-(`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). Slice 3 adds:
+dashboard card of Solum's own, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
+(`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). A card of the kind `widget` names a widget of the
+user's own by `widgetId`. Whether that widget is there is said only by `dashboards` (below): the app leaves out a card of
+one that is gone and puts one without a card at the end (`withWidgetCards`), so a reset hides or loses no widget. Slice 3 adds:
 
 - `GET /api/layouts/presets` (`packages/core/src/settings/layoutPresets.ts`): read-only. Every built-in preset of
   both kinds — `default`, `minimal` (sidebar: only Home, Connections and Security; dashboard: the live-activity card
