@@ -6,6 +6,7 @@ import { useApi } from '../workspace'
 import { useLedHere } from '../openedConnection'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n/locales/en'
+import { CalendarChanges } from './CalendarChange'
 import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
 /** How often the app looks while a calendar is being read. */
@@ -53,7 +54,7 @@ const WORDS = {
   },
   events: {
     count:'Events: {count}',tells:'Tell me before its events begin',write:'Write my changes to this calendar',readonly:'The server only lets you read this calendar.',add:'Put new events into this calendar',
-    onlyRead:'Events that Solum only reads: {count}. They repeat, have guests or an organizer, or have something that Solum does not know. What you change in them stays here, so the server sends nobody an invitation.',refused:'Changes and new events that could not be written there: {count}. They stay here.',
+    onlyRead:'Events that Solum never changes there by itself: {count}. They repeat, have guests or an organizer, or have something that Solum does not know. When you change one here, Solum asks what to do in the calendar.',refused:'Changes and new events that could not be written there: {count}. They stay here.',
     missing:'{count} events are missing at the server all at once. Solum has not taken them away here and writes nothing there until you say what to do, or until they are there again.',asked:'You deleted “{title}” here. It is still in this calendar.',leave:'Leave it in the calendar',remove:'Delete it in the calendar too',
   },
 } as const satisfies Record<string,Record<string,MessageKey>>
@@ -110,7 +111,8 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
     {problem && <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{errorText(problem.error,problem.errorText,locale)}</p>
       {account.enabled && account.nextAt && <p>{t('Solum tries again at {time}.',{time:stamp(account.nextAt,locale)})}</p>}</div>}
     {!subscription && <fieldset className="space-y-2"><legend className="mb-1">{t('Calendars that Solum reads')}</legend>
-      {calendars.map(one=><Place key={one.id} kind="events" place={one} count={one.events} busy={!!busy} change={what=>void change('choose',{calendar:one.id,...('asked' in what?{event:what.asked,there:what.there}:what)})}/>)}
+      {calendars.map(one=><Place key={one.id} kind="events" place={one} count={one.events} busy={!!busy} change={what=>void change('choose',{calendar:one.id,...('asked' in what?{event:what.asked,there:what.there}:what)})}>
+        <CalendarChanges changes={one.changes} refresh={()=>void run('changes',async()=>{ const next = (await api.calendars()).accounts.find(({id})=>id===account.id);if (next) changed(next) })}/></Place>)}
       {!calendars.length && <p className="muted">{t('There is no calendar with events in this account.')}</p>}
     </fieldset>}
     {!!taskLists.length && <fieldset className="space-y-2"><legend className="mb-1">{t('Task lists')}</legend>

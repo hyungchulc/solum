@@ -239,6 +239,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "calendar_files",
   // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
   "calendar_event_writes",
+  // What a person has changed in events that repeat or have guests, for a day, with the text of the file at the server, and how many guests an event has.
+  "calendar_changes", "calendar_event_facts",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // Derived LLM context caches are reconstructed from canonical turns, not exported.

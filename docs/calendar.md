@@ -47,7 +47,7 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
   stays out. When it is only in the notes, the event comes in without them, because many invitations to a call have a "passcode".
 - It is data. No job, model or agent starts because of an event.
 
-**Guests, alarms and other properties** are not stored. They stay at the server, because Solum changes only the lines that it knows.
+**Guests, alarms and other properties** are not stored, only how many guests there are. They stay at the server, because Solum changes only the lines that it knows.
 
 ## Changes and deletions
 
@@ -80,10 +80,10 @@ makes the text. What it shares with the tasks is in `icsText.ts`.
 | start and end, with a time or as whole days | `DTSTART` with `DTEND` or `DURATION`, each in the zone and form that it has there already |
 
 - **What is not in this table stays at the server**, as for tasks. The status, the priority and the tags of a record stay here.
-- **Only read**: an event that repeats or did, one with guests or an organizer, also in an alarm that sends a mail, one with another status than confirmed or tentative, one in a zone
+- **Never by itself**: an event that repeats or did, one with guests or an organizer, also in an alarm that sends a mail, one with another status than confirmed or tentative, one in a zone
   that Solum does not know, one with a part or a text at the limit of the parser, and every event of a server that gives no ETag. A server can send a mail
-  to all guests about each change (RFC 6638), so Solum neither changes such an event nor asks whether to delete it. The panel counts them. What the user changes in them
-  stays here until that field changes there.
+  to all guests about each change (RFC 6638), so no pass changes such an event or asks whether to delete it. The panel counts them. The first two can be changed by hand, see
+  [below](#events-that-repeat-or-have-guests). What is changed in them without that stays here until that field changes there.
 - **Both sides have changed.** This is decided for each field, with start and end as one. One that has changed on both sides is the newer one, by `LAST-MODIFIED` and the time of the record,
   and the other one is in the history of the record. Without `LAST-MODIFIED`, the calendar counts.
 - **Never over something that Solum has not seen.** Right before it writes, Solum gets the file once more. It goes on only when that is the version that was read, and with `If-Match`.
@@ -101,6 +101,29 @@ makes the text. What it shares with the tasks is in `icsText.ts`.
 - Words that come from the server make a record `web`, also one that was made here.
 
 A pass asks for nothing more than before when nothing waits. Otherwise it first asks whether the account may write there now.
+
+## Events that repeat or have guests
+
+No pass, no job and no agent ever changes such an event at the server on its own. A person can, in the event itself, and is asked **each time** (`eventChanges.ts` keeps
+and sends these, and `rows.ts` makes the text):
+
+- **An event that repeats**: *only this one*, *this one and all that follow*, *all of them*, or only in Solum. Deleting asks the same.
+- **One with guests**: the server is asked at that moment who they are, and the names are shown. Only then there is a button that lets the change go out. The yes counts for exactly these
+  guests and for two minutes. When the server cannot be reached until then, or somebody else was invited meanwhile, nothing goes out.
+
+| What was chosen | What becomes of the file |
+| --- | --- |
+| only this one | a `VEVENT` with `RECURRENCE-ID` beside the row, made from the row with its alarms and everything else. One that is there already is changed. Deleted: an `EXDATE` |
+| this one and all that follow | the row ends before it (`UNTIL`), and the rest is an event of its own with a new UID, what is left of `COUNT`, and the exceptions that belong to it. Deleted: only the end |
+| all of them | the row itself. `UNTIL`, `EXDATE`, `RDATE` and `RECURRENCE-ID` move along with its time. A single one that has its own time or words keeps them. Deleted: the file |
+
+- **Times** move on the wall of the zone of the row, so nine o'clock stays nine o'clock when the clocks change.
+- **What cannot be done is not tried.** Each new text is read back and has to have exactly the dates that were meant. A rule with several days in a week, or such as the second Tuesday, cannot
+  be moved to another day as a whole, and neither can one from a time to whole days. Then the calendar stays as it is, and the event says so. One time of it can always be moved.
+- **Never over something that Solum has not seen**, with `If-Match`, as for single events. When both sides have changed the same field, the newer one counts. A deletion counts only for the version that was there at the yes.
+- **Splitting takes two requests.** The new half goes first. When the second one fails or the answer is lost, the next pass looks at both files and ends it one way or the other, and nothing is there twice.
+- **Undo**, for a day, in the event and in the card of the calendar: the file is put back as it was, only while it is what the change has made of it. With guests it asks first, because they may hear of that too.
+  For this the text of the file is in the database for that day.
 
 ## Task lists
 
@@ -174,6 +197,8 @@ calendar was read last, and so do its events where a model, an agent or a paired
 | `calendar_events` | which event is which record, and digests of the fields | which event is which record |
 | `calendar_writes` | what the user has allowed for each calendar | all but the count of missing events |
 | `calendar_event_writes` | what is still to go to a calendar, and answers about deleted events | stays behind |
+| `calendar_event_facts` | how many guests an event names, and whether Solum understands all of it | stays behind |
+| `calendar_changes` | what a person has changed in events that repeat or have guests, with the file before and after, for a day | stays behind |
 | `calendar_task_lists` | name, what the user has allowed, the mark of the server | without addresses and marks |
 | `calendar_tasks` | which task is which record, ETags, digests of the fields, and answers about deleted ones | which task is which record |
 
@@ -231,7 +256,7 @@ account. It is strict, because such a file may be written back:
 
 ## What is not here yet
 
-- Writing events that repeat, single days of them, and events with guests. Alarms cannot be set, and those in an event are not read: Solum tells by its own settings. Which view of One DB goes with which calendar cannot be chosen.
+- Alarms cannot be set, and those in an event are not read: Solum tells by its own settings. Which view of One DB goes with which calendar cannot be chosen.
 - Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they

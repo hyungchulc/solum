@@ -391,6 +391,11 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | PATCH | `/api/calendars/:id` | yes | write | — | — | Changes one thing of a calendar account: `enabled`, `address`, `password`, or a `calendar` or a `taskList` with one of `chosen`, `tells` (whether Solum tells when what is in it is due), `writes`, `takesNew`, `missing` (`trash`/`keep`), or `event` or `task` and `there` (`delete`/`keep`) |
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
+| GET | `/api/records/:id/calendar` | — | read | — | #143 | What to know before an event of a calendar is changed: whether it repeats, how many guests it has, and the last change |
+| POST | `/api/records/:id/calendar` | yes | write | — | #143 | Changes or deletes an event that repeats or has guests, here and in its calendar: `op`, `scope` (`one`, `following`, `all`), `changes`, `seen`, and `guests` for one with guests |
+| POST | `/api/records/:id/calendar/guests` | yes | read | — | #143 | Asks the calendar server who the guests are now. Its `digest` goes back with the yes |
+| POST | `/api/calendar-changes/:id/guests` | yes | read | — | #143 | The same before such a change is taken back |
+| POST | `/api/calendar-changes/:id/undo` | yes | write | — | #143 | Takes such a change back, here and in its calendar |
 | POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar account: its calendars and task lists, both ways where the user has allowed it |
 | GET | `/api/apple-notes` | — | read | — | #491 | What Solum knows of the connection: state, when, chosen folders. Never asks Notes |
 | DELETE | `/api/apple-notes` | yes | write | — | #491 | Ends what is being read and forgets the chosen folders |

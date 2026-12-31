@@ -268,6 +268,8 @@ export const RESTORED: {
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
     calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // No change of an event waits for its calendar after a restore, and none is taken back there: what the calendar has by now is not known.
+    calendar_changes: "narrower", calendar_event_facts: "back",
     // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
     due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.

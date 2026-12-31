@@ -1167,13 +1167,44 @@ const sameWorkspace = ({ ctx, workspaceSeen }: RouteCall) => {
 /** What has become of a change by the assistant or an agent. */
 const recordChange: Handler = (call) => { sameWorkspace(call); return new ChangeReceipts(call.ctx.db).look(call.params[0]!, call.params[1]!); };
 /** Takes exactly that change back, and only while the record is as the change left it. What it says then is the state after that. */
-const undoRecordChange: Handler = (call) => {
+const undoRecordChange: Handler = async (call) => {
   sameWorkspace(call);
-  const { ctx, params: [id, receipt] } = call, receipts = new ChangeReceipts(ctx.db);
+  const { ctx, params: [id, receipt] } = call, receipts = new ChangeReceipts(ctx.db), calendarChange = ctx.calendars.changeOf(id!, receipt!);
+  // It has gone to a calendar as well, or is on its way there, so it is taken back there too.
+  if (calendarChange) {
+    if (!(await undoInCalendar(ctx, calendarChange))) throw refuse(409, "This was changed after that, so it was not undone. Look at what differs.");
+    return receipts.look(id!, receipt!);
+  }
   if (receipts.look(id!, receipt!).made === "create") authorizeUserAction(ctx, "delete_record", id!);
   const now = receipts.undo(id!, receipt!, UI_ACTOR);
   if (now.state === "changed" || now.state === "unverified") throw refuse(409, "This was changed after that, so it was not undone. Look at what differs.");
   return now;
+};
+
+/** Of an event in a calendar: what the app has to know before it is changed. Null for every other record. */
+const calendarEvent: Handler = ({ ctx, params }) => { found(ctx.db.getRecord(params[0]!), "Record"); return { event: ctx.calendars.eventFacts(params[0]!) }; };
+/** Changes or deletes an event that repeats or has guests, in its calendar too, for as much of the row as the user has said. It answers once the calendar has heard of it, or when that takes too long. */
+async function changeCalendarEvent({ ctx, params, body }: RouteCall) {
+  const id = params[0]!, op = reqEnum(body, "op", ["edit", "delete"] as const), scope = reqEnum(body, "scope", ["one", "following", "all"] as const), guests = optString(body, "guests");
+  const patch = op === "edit" ? recordPatch(asObject(body.changes, "changes")) : undefined, seen = body.seen === undefined ? undefined : recordPatch(asObject(body.seen, "seen"));
+  const record = found(ctx.db.getRecord(id), "Record"), account = ctx.calendars.accountOfEvent(id);
+  if (patch?.title !== undefined && !patch.title.trim()) throw new InputError("title must not be empty.");
+  if (op === "delete") authorizeUserAction(ctx, "delete_record", `${scope === "one" ? "one time" : scope === "following" ? "this and the following times" : "all"} of an event, in its calendar too: ${id}`);
+  if (guests !== undefined) authorizeUserAction(ctx, "send_message", `the guests of an event may get a message from its calendar: ${id}`);
+  const made = found(ctx.calendars.changeEvent(id, { op, scope, ...(patch && { patch }), ...(seen && { seen }), ...(guests !== undefined && { guests }) }, UI_ACTOR, { by: "user" }), "Record");
+  if (made.id && account) await ctx.calendars.heard(account);
+  return { record: ctx.db.getRecord(id), title: record.title, change: made.id ? ctx.calendars.changeInfo(made.id) ?? null : null };
+}
+/** Takes such a change back, here and in the calendar. False when it cannot be done any more. */
+async function undoInCalendar(ctx: SolumContext, change: string, guests?: string): Promise<boolean> {
+  if (guests !== undefined) authorizeUserAction(ctx, "send_message", `the guests of an event may get a message from its calendar: ${change}`);
+  const { undone, account } = ctx.calendars.undoEvent(change, UI_ACTOR, guests);
+  if (undone && account) await ctx.calendars.heard(account);
+  return undone;
+}
+const undoCalendarChange: Handler = async ({ ctx, params, body }) => {
+  const undone = await undoInCalendar(ctx, params[0]!, optString(body, "guests"));
+  return { undone, change: ctx.calendars.changeInfo(params[0]!) ?? null };
 };
 
 const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
@@ -3116,6 +3147,11 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/calendars/:id", startsPrograms(async (call) => ({ account: found(await changeCalendar(call), "Calendar") }))),
   route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),
   route("POST", "/api/calendars/:id/look", startsPrograms(async ({ ctx, params, signal }) => ({ account: found(await ctx.calendars.look(params[0]!, signal), "Calendar") }))),
+  route("GET", "/api/records/:id/calendar", calendarEvent),
+  route("POST", "/api/records/:id/calendar", startsPrograms(changeCalendarEvent)),
+  route("POST", "/api/records/:id/calendar/guests", startsPrograms(({ ctx, params, signal }) => ctx.calendars.eventGuests(params[0]!, signal))),
+  route("POST", "/api/calendar-changes/:id/guests", startsPrograms(({ ctx, params, signal }) => ctx.calendars.changeGuests(params[0]!, signal))),
+  route("POST", "/api/calendar-changes/:id/undo", startsPrograms(undoCalendarChange)),
   route("POST", "/api/calendars/:id/sync", startsPrograms((call) => ({ account: syncCalendar(call) }))),
   route("GET", "/api/apple-notes", appleNotesStatus),
   route("DELETE", "/api/apple-notes", startsPrograms(disconnectAppleNotes)),

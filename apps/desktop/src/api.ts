@@ -72,6 +72,8 @@ import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, Open
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
+import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
 import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
@@ -220,6 +222,8 @@ export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:Agen
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
+export interface CalendarGuests {guests:Guest[];digest:string}
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput, RepeatScope, TaskRepeat }
 export type { ModelSwitch }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
@@ -851,6 +855,14 @@ export const api = {
   checkSkill: (key:string) => request<{skill:string|null}>('skills/'+id(key)+'/check','POST',{},undefined,ASKED),
   takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
+  /** Of an event in a calendar: what there is to know before it is changed. Null for every other record. */
+  calendarEvent: (key:string) => request<{event:CalendarEventFacts|null}>('records/'+id(key)+'/calendar'),
+  /** Who may get a message about a change. The calendar is asked at this moment, and a yes sends back `digest`. */
+  calendarEventGuests: (key:string) => request<CalendarGuests>('records/'+id(key)+'/calendar/guests','POST',{},undefined,ASKED),
+  /** Changes or deletes it here and in its calendar. It answers once the calendar has, or after a while without that. */
+  changeCalendarEvent: (key:string,change:{op:'edit'|'delete';scope:RowScope;changes?:UpdateRecordInput;seen?:UpdateRecordInput;guests?:string}) => request<{record:OneDbRecord|null;change:CalendarChangeInfo|null}>('records/'+id(key)+'/calendar','POST',change,undefined,ASKED),
+  calendarChangeGuests: (key:string) => request<CalendarGuests>('calendar-changes/'+id(key)+'/guests','POST',{},undefined,ASKED),
+  undoCalendarChange: (key:string,guests?:string) => request<{undone:boolean;change:CalendarChangeInfo|null}>('calendar-changes/'+id(key)+'/undo','POST',{...(guests&&{guests})},undefined,ASKED),
   calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
   addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
   changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),

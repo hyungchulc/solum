@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecordTrash, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FakeServer, PASSWORD } from "../../core/dist/calendar/caldav.testServer.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext, server: http.Server, feed: http.Server, text: string;
@@ -154,4 +155,32 @@ it("answers no other website, and says what is wrong", async () => {
   text = "<html>";
   expect(await call("POST", "", wanted)).toMatchObject({ status: 502, data: { text: { key: "What is at this address is not a calendar that Solum can read." } } });
   expect((await call("GET", "")).data.accounts).toEqual([]);
+});
+
+it("changes an event that repeats in its calendar when the user says for how much of it, tells of the guests first, and takes it back", async () => {
+  const fake = new FakeServer(), day = (more: number) => new Date(Date.now() + (7 + more) * 86_400_000).toISOString().slice(0, 10), basic = (at: string) => at.replaceAll("-", "");
+  await listening(fake.server);
+  const put = (uid: string, ...lines: string[]) => fake.put(uid, ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${uid}`, `DTSTART:${basic(day(0))}T090000Z`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+  put("row", "RRULE:FREQ=DAILY;COUNT=3"); put("guests", "ATTENDEE;CN=Bo:mailto:bo@example.com");
+  const { data: { account } } = await call("POST", "", { kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }), work = account.calendars.find(({ name }: { name: string }) => name === "Work").id;
+  for (const change of [{ chosen: true }, { writes: true }]) { await call("PATCH", `/${account.id}`, { calendar: work, ...change }); await vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false)); }
+  const other = async (method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: response.status, data: await response.json() }; };
+  const second = events().find(({ startAt, title }) => title === "row" && startAt!.startsWith(day(1)))!, party = events().find(({ title }) => title === "guests")!;
+  expect((await other("GET", `records/${second.id}/calendar`)).data.event).toMatchObject({ calendar: "Work", writes: true, repeats: true, guests: 0 });
+  const wish = { op: "edit", scope: "following", changes: { title: "later" }, seen: { title: "row" } };
+  expect((await other("POST", `records/${second.id}/calendar`, wish, {})).status).toBe(403);
+  expect(await other("POST", `records/${second.id}/calendar`, { ...wish, seen: { title: "old" } })).toMatchObject({ status: 409, data: { record: { title: "row" } } });
+  const made = (await other("POST", `records/${second.id}/calendar`, wish)).data;
+  expect(made).toMatchObject({ record: { title: "later" }, change: { state: "done", scope: "following", undo: true } });
+  expect([fake.files.size, events().filter(({ title }) => title === "later").length]).toEqual([3, 2]);
+  expect((await other("POST", `calendar-changes/${made.change.id}/undo`, {})).data).toEqual({ undone: true, change: null });
+  expect([fake.files.size, events().filter(({ title }) => title === "row").length]).toEqual([2, 3]);
+  // With guests, only after the user has seen them, and the log says that they may hear of it.
+  const move = { op: "edit", scope: "all", changes: { title: "party" } }, before = fake.writes.length;
+  expect(await other("POST", `records/${party.id}/calendar`, move)).toMatchObject({ status: 400, data: { error: expect.stringContaining("has guests") } });
+  const { data: { guests, digest } } = await other("POST", `records/${party.id}/calendar/guests`, {});
+  expect([guests, fake.writes.length]).toEqual([[{ address: "bo@example.com", name: "Bo" }], before]);
+  expect((await other("POST", `records/${party.id}/calendar`, { ...move, guests: digest })).data.change).toMatchObject({ state: "done", guests: true });
+  expect(JSON.stringify(ctx.db.listAudit())).toContain("the guests of an event may get a message from its calendar");
+  await ended(fake.server);
 });

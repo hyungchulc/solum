@@ -7,7 +7,7 @@ import { initializeI18n } from './i18n'
 import { openedConnection } from './openedConnection'
 import { WorkspaceApi } from './workspace'
 
-const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[]}
+const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[],changes:[]}
 const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one],taskLists:[]}
 const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn()}
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><CalendarAccounts/></WorkspaceApi>)
@@ -124,7 +124,7 @@ it('writes to a calendar and puts new events there only after a choice for each,
   await tick(/^Write my/)
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,takesNew:true,events:3,missing:12,refused:1,onlyRead:2,asks:[{id:'x',title:'Dinner'},{id:'y',title:'Swim'}]}))
   await tick(/^Put new/)
-  group.getByText(/^12 events are missing/);group.getByText(/could not be written there: 1/);group.getByText(/only reads: 2\..*sends nobody an invitation/)
+  group.getByText(/^12 events are missing/);group.getByText(/could not be written there: 1/);group.getByText(/never changes there by itself: 2\..*Solum asks what to do/)
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,missing:12,asks:[{id:'x',title:'Dinner'}]}))
   await act(async()=>{ fireEvent.click(within(group.getByRole('group',{name:'Swim'})).getByRole('button',{name:'Delete it in the calendar too'})) })
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,readonly:true}))
