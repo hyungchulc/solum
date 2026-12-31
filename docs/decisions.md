@@ -200,3 +200,13 @@ The owner: "그 solum에서도 병목은 최소화해야함" (Solum itself must 
 - **A picked model stays picked.** Another one is asked only where the user has chosen Auto or Quota, and only when it is certain that the first one failed. A yes to one exact model (a pass, a worker of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
 - **An agent elsewhere holds up nobody.** Each task in the inbox has a claim of its own, so one that is slow or silent keeps only its own task. Solum never gives that out again by itself, because it could be done twice.
 - **No new place to look.** Why something waits stands where the work is shown already: live activity, its details, and the steps in the Scheduler. What waits for a yes stands together at the top of the bell.
+
+## Updates of the app (2026-12-31, issue 134)
+
+Taken while building it, not yet confirmed by the owner. The address, the key and the first signed release are his ([updates.md](updates.md)).
+
+- **An own small feed and no updater of somebody else.** The rules for the signed feed were there. Sparkle or the updater of Tauri would add a dependency with a feed and a key of its own beside it.
+- **Two signatures.** The key of the owner says which file is the update, and the signature of Apple that it is from the same team as the running app. A place for files that was taken over can pass neither.
+- **The old and the new app change places in one step,** and the old one stays beside it. A copy would leave a moment with half an app, and going back would need a download.
+- **By itself only while nobody is at the window.** To install at the next quit would be simpler, but an app in the menu bar is hardly ever quit.
+- **No way back for the data.** The app goes back, the workspace does not. Where the old version cannot read it any more, Solum says so and names the backup, instead of restoring one over what was written since.
