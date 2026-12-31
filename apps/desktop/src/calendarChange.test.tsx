@@ -87,3 +87,33 @@ it('shows when the calendar rings, and not as something to write in',async()=>{
   fireEvent.change(screen.getByLabelText('location'),{target:{value:'Room 2'}});await press('Save changes')
   expect(local.mock.calls[0]![1]).toEqual({properties:{...ringing.properties,location:'Room 2'}})
 })
+
+it('sets an alarm for what is in Solum, and in a calendar or list only where changes go there',async()=>{
+  const local=vi.spyOn(api,'update').mockResolvedValue({record}), save=vi.spyOn(api,'changeCalendarEvent').mockResolvedValue({record,change:null}), due=new Date('2030-01-07T09:00').toISOString()
+  const show=async(one:OneDbRecord,answer:Awaited<ReturnType<typeof api.calendarEvent>>)=>{ cleanup();vi.spyOn(api,'calendarEvent').mockResolvedValue(answer); await act(async()=>{ render(<RecordForm record={one} flagDirectives={false} records={[one]} open={()=>{}} close={close} refresh={refresh}/>) }) }
+  const field=()=>screen.queryByLabelText(/^Alarm/) as HTMLSelectElement|null, options=()=>[...field()!.options].map(({text})=>text.replace(/\s/g,' '))
+  const task:OneDbRecord={...record,id:'t',type:'task',provenance:'user_direct',startAt:undefined,dueAt:due,properties:{}}
+  await show(task,{event:null,task:null})
+  expect(options()).toEqual(['As in the settings','At the time','10 minutes before','1 hour before','1 day before'])
+  fireEvent.change(field()!,{target:{value:'60'}});await press('Save changes')
+  expect(local).toHaveBeenLastCalledWith('t',{properties:{alarms:'60'}},{properties:{}})
+  // What rings there already stays until another one is chosen. Everything else in the properties stays too.
+  const listed={...task,properties:{calendarTask:'a',alarms:'15, 1440'}}
+  await show(listed,{event:null,task:{list:'Errands',writes:false}})
+  expect([field(),screen.getByText(/^Rings in the calendar/).textContent?.length!>0]).toEqual([null,true])
+  await show(listed,{event:null,task:{list:'Errands',writes:true}})
+  expect([field()!.value,options().at(-1),options()[0]]).toEqual(['15, 1440','As it is now: Jan 7, 8:45 AM · Jan 6, 9:00 AM','None'])
+  fireEvent.change(field()!,{target:{value:''}});await press('Save changes')
+  expect(local).toHaveBeenLastCalledWith('t',{properties:{calendarTask:'a'}},{properties:listed.properties})
+  await show(listed,{event:null,task:{list:'My tasks',writes:true,google:true}})
+  screen.getByText('Google Tasks has no alarms, so this one is only in Solum.')
+  // A whole day rings in the morning. Google cannot do that on the day itself. One that repeats asks as for any other change.
+  await show(record,{event:facts,task:null})
+  expect(options()).toEqual(['None','On the day at 9:00 AM','The day before at 9:00 AM'])
+  await show(record,{event:{...facts,google:true},task:null})
+  expect(options()).toEqual(['None','The day before at 9:00 AM'])
+  fireEvent.change(field()!,{target:{value:'900'}});await press('Save changes');await press('Only this one')
+  expect(save).toHaveBeenLastCalledWith('e',{op:'edit',scope:'one',changes:{properties:{...record.properties,alarms:'900'}},seen:{properties:record.properties}})
+  await show(record,{event:{...facts,open:false},task:null})
+  expect(field()).toBeNull()
+})
