@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { McpServers, watchMcpServers, splitCommand } from "./mcpServers.js";
+import type { ToolReach } from "../models/toolFit.js";
 
 let dir: string, db: OneDb, servers: McpServers, script: string;
 beforeEach(() => {
@@ -133,6 +134,20 @@ describe("programs", () => {
     servers.takeBack("missing");
     expect(told).toEqual(["off,free,off", "off,free,off", "off,free,off", "off,ask,off", "free,ask,off", "free,ask,ask", "free,free,ask", "off,free,ask", "off,off,off", "off,off,off"]);
     unwatch(); servers.setEnabled(id, true); expect(told).toHaveLength(10);
+  });
+
+  it("keeps how far a yes for good goes: a second one adds to it, and taking it back or another description ends all of it", async () => {
+    tools(change);
+    const { id, tools: [send] } = await servers.add({ name: "Mail", command: program() }), of = () => servers.get(id)!.tools[0]!, yes = (reach: ToolReach) => servers.allow(id, send!, "free", true, { reach });
+    expect(() => servers.allow(id, send!, "free", false, { reach: "any" })).toThrow("changes nothing");
+    servers.allow(id, send!, "free", true, "call-1"); const before = servers.grants().chat;
+    // The yes from before stays what it was, and gets nothing wider by itself.
+    expect(of()).not.toHaveProperty("reach");
+    yes(["mia"]); yes(["ben", "mia"]); expect(of()).toMatchObject({ targets: ["call-1"], reach: ["mia", "ben"] }); expect(servers.grants().chat).not.toBe(before);
+    yes("any"); yes(["mia"]); expect(of().reach).toBe("any"); await servers.refresh(id); expect(of().reach).toBe("any");
+    servers.allow(id, send!, "ask"); expect(of()).not.toHaveProperty("reach"); servers.allow(id, send!, "free", true, "call-2"); expect(of()).toMatchObject({ targets: ["call-2"] }); expect(of()).not.toHaveProperty("reach");
+    yes("any"); servers.takeBack(id, send!.name); expect(of()).not.toHaveProperty("reach");
+    yes("any"); tools({ ...change, description: "Something else" }); await servers.refresh(id); expect(of()).toMatchObject({ mode: "off", changed: true }); expect(of()).not.toHaveProperty("reach");
   });
 
   it("keeps the tools and what was allowed when a look fails, and still allows nothing by looking", async () => {

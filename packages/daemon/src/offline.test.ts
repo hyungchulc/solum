@@ -558,14 +558,14 @@ it("explicitly cancels the canonical running turn without storing a reply or dis
   expect(end.draft.value).toBe("Cancel fixture");
 });
 
-it("canonical Home never queues or replays even a provably unsent turn; only an explicit current-revision retry sends once",async()=>{
-  await choose("wait");
+it("canonical Home without the choice to wait never queues or replays even a provably unsent turn; only an explicit current-revision retry sends once",async()=>{
+  await choose("tell");
   const headers=()=>({"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey});
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers())).data;
   const first=await call("PATCH","/api/home/draft",{value:"Canonical offline fixture",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers());
   expect(first.status).toBe(200);
   const sent={message:"Canonical offline fixture",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:first.data.draft.revision};
-  expect(await call("POST","/api/home/ask",sent,headers())).toMatchObject({status:409,data:{error:expect.stringContaining("cannot wait")}});
+  expect(await call("POST","/api/home/ask",sent,headers())).toMatchObject({status:502,data:{error:expect.stringContaining("Unable to connect")}});
   const interrupted=await get();
   expect(interrupted).toMatchObject({draft:{value:sent.message,modelId:"claude",onDevice:false},active:{phase:"interrupted"},turns:[],queue:[]});
   expect(tried()).toBe(1);expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n).toBe(0);
@@ -748,7 +748,7 @@ it("gives a model that stands in on Home nothing that was said only for this com
   heard=[];await canonicalSend("And here?","ollama/small",true);expect(heard.join()).toContain("LOCAL-ONLY-FIXTURE");
 });
 
-it("keeps the words of Home in the field when no model here can stand in, when the choice changes meanwhile, and for “wait” and “only tell me”",async()=>{
+it("keeps the words of Home in the field when no model here can stand in, when the choice changes meanwhile, for “only tell me”, and for “wait” when it may have arrived",async()=>{
   const back=async(message:string,problem:string|RegExp)=>{
     const {status,data}=await canonicalSend(message,"claude");
     expect([409,502]).toContain(status);expect(data.error).toMatch(problem);
@@ -756,7 +756,7 @@ it("keeps the words of Home in the field when no model here can stand in, when t
   };
   local=[{name:"small",says:"unexpected"}];
   await choose("tell");await back("One",/Unable to connect/);
-  await choose("wait");await back("Two",/cannot wait for a connection/);
+  await choose("wait");connection("API Error: Connection error.");await back("Two",/It may have arrived, so Solum does not send it again by itself/);connection("off");
   expect(asked).toEqual([]);
   await choose("local");local=[{name:"small"}];await back("Three",/No model on this computer could answer instead/);
   local=[];await back("Four",/There is no model on this computer/);

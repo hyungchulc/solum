@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
+  <mask id="eyes" maskUnits="userSpaceOnUse" x="0" y="0" width="44" height="44">
+    <path d="M0 0H44V44H0Z" fill="#fff"/>
+    <circle cx="17" cy="25" r="4.8" fill="#000"/><circle cx="28" cy="25" r="4.8" fill="#000"/><circle cx="19.8" cy="25" r="2.7" fill="#fff"/><circle cx="30.8" cy="25" r="2.7" fill="#fff"/>
+  </mask>
+  <rect x="4" y="5" width="36" height="4" rx="2" fill="#000"/>
+  <path d="M9 38V25Q9 12 22 12T35 25V38Z" fill="#000" mask="url(#eyes)"/>
+</svg>
