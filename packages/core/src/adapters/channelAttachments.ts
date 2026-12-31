@@ -64,4 +64,5 @@ export const ONLY_TEXT_HERE: Record<Language, string> = {
   "pt-BR": "Aqui só consigo ler texto, não imagens, mensagens de voz nem outros arquivos. Escreva para mim do que se trata.",
   fr: "Ici, je ne peux lire que du texte, pas les images, les messages vocaux ni les autres fichiers. Écris-moi de quoi il s’agit.",
   de: "Ich kann hier nur Text lesen, keine Bilder, Sprachnachrichten oder andere Dateien. Schreib mir, worum es geht.",
+  sv: "Jag kan bara läsa text här, inte bilder, röstmeddelanden eller andra filer. Skriv till mig vad det gäller.",
 };

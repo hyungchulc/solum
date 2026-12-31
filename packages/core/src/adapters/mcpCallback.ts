@@ -13,6 +13,7 @@ const PAGES: Record<Language, { done: string; failed: string; unknown: string }>
   "pt-BR": { done: "Você entrou na conta. Pode fechar esta página e voltar ao Solum.", failed: "O login não funcionou. O Solum explica o motivo em Conexões. Você pode fechar esta página.", unknown: "O Solum não está esperando este login." },
   fr: { done: "Vous êtes connecté. Vous pouvez fermer cette page et revenir à Solum.", failed: "La connexion au compte a échoué. Solum en donne la raison dans Connexions. Vous pouvez fermer cette page.", unknown: "Solum n’attend pas cette connexion." },
   de: { done: "Du bist angemeldet. Du kannst diese Seite schließen und zu Solum zurückkehren.", failed: "Die Anmeldung hat nicht geklappt. Den Grund zeigt Solum unter „Verbindungen“. Du kannst diese Seite schließen.", unknown: "Solum wartet nicht auf diese Anmeldung." },
+  sv: { done: "Du är inloggad. Du kan stänga sidan och gå tillbaka till Solum.", failed: "Inloggningen fungerade inte. Solum visar varför under Anslutningar. Du kan stänga sidan.", unknown: "Solum väntar inte på den här inloggningen." },
 };
 
 export interface Callback {

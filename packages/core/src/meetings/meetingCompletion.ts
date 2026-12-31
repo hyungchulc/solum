@@ -92,7 +92,7 @@ const failureOf=(value:unknown):SpeechFailure|undefined=>typeof value==="string"
 const statusOf = (row:Row):MeetingCompletionStatus=>({state:row.state,createdAt:row.created_at,...(row.finished_at&&{finishedAt:row.finished_at}),...(row.state==="failed"&&failureOf(row.failure_reason)&&{reason:failureOf(row.failure_reason)}),...(row.speech_language&&{language:row.speech_language})});
 const labels:Record<Language,readonly [string,string,string]>={en:["Decisions","To do","Main points"],ko:["결정 사항","할 일","주요 내용"],ja:["決定事項","やること","主なポイント"],
   "zh-Hans":["决定","待办","要点"],"zh-Hant":["決定","待辦事項","重點"],es:["Decisiones","Pendientes","Puntos principales"],"pt-BR":["Decisões","A fazer","Pontos principais"],
-  fr:["Décisions","À faire","Points principaux"],de:["Entscheidungen","Zu erledigen","Wichtigste Punkte"]};
+  fr:["Décisions","À faire","Points principaux"],de:["Entscheidungen","Zu erledigen","Wichtigste Punkte"],sv:["Beslut","Att göra","Huvudpunkter"]};
 
 /** Enroll only a successful, exact-lease finalization; called inside its DB transaction. No generic record update calls this. */
 export function enrollMeetingCompletion(db:OneDb,record:OneDbRecord,attachmentId:string,now:string,language?:string):void {

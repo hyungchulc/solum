@@ -72,7 +72,7 @@ it("publishes an actual local transcript, summary and durable one-time notice re
   expect(new MeetingCompletion(db).claimNotice(completed.id)).toBe(false);
 });
 
-it.each([["system","zh-TW","逐字稿","摘要"],["system","de-AT","Transkript","Zusammenfassung"],["system","sv-SE","Transcript","Summary"],["pt-BR","de-DE","Transcrição","Resumo"]] as const)(
+it.each([["system","zh-TW","逐字稿","摘要"],["system","de-AT","Transkript","Zusammenfassung"],["system","sv-SE","Transkription","Sammanfattning"],["system","it-IT","Transcript","Summary"],["pt-BR","de-DE","Transcrição","Resumo"]] as const)(
   "writes its headings in the language of the app, or with %s in the one that was spoken: %s",async(language,spoken,transcript,summary)=>{
     updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"},general:{language}});
     const recordings=new Recordings(db),{lease}=recordings.start("Synthetic fixture");

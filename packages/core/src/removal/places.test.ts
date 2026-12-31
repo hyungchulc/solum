@@ -546,7 +546,7 @@ describe("what this list goes by", () => {
       // Only reads the history folders of Claude Code and Codex (transcripts and sessions); never ~/.claude.json, config.toml, auth.json or any credential file (#622).
       "packages/core/src/agentHistory/records.ts", "packages/core/src/agentHistory/sources.ts",
       "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts",
-      ...["de", "es", "fr", "pt-BR", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
+      ...["de", "es", "fr", "pt-BR", "sv", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
     ]);
   });
 

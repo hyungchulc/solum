@@ -34,6 +34,7 @@ export const TEST_TASK: Record<Language, string> = {
   "pt-BR": "Este é um teste do Solum. Não faça mais nada e responda apenas com a palavra pronto.",
   fr: "Ceci est un test de Solum. Ne fais rien d’autre et réponds seulement par le mot prêt.",
   de: "Das ist ein Test von Solum. Tu nichts anderes und antworte nur mit dem Wort bereit.",
+  sv: "Det här är ett test från Solum. Gör inget annat och svara bara med ordet klart.",
 };
 
 type Write = (address: string) => string;
@@ -145,7 +146,18 @@ const work: Record<Language, Write> = {
    ${http.reply(address)}
    Nimm "failed" statt "done", wenn es nicht geklappt hat, und sag warum. Wenn keine Antwort ankommt, schick genau dasselbe noch einmal. Mach die Arbeit nicht noch einmal.
 6. Bei 401, 404 oder 409 lies "error" und hör auf. Bei 429 oder 5xx warte eine Minute und versuch es noch einmal.`,
-};
+
+  sv: (address) => `1. ${http.claim(address)}
+   Använd en ny key varje gång du hämtar en uppgift. Om "task" är null avslutar du utan att säga något. Om inget svar kommer skickar du samma förfrågan igen med samma key.
+2. Läs "notice" först och sedan "text". Texten är en uppgift som jag har skrivit i Solum. Om "attempt" är större än 1 har du eller en annan körning redan fått den: titta på vad som redan är gjort, upprepa inget och fråga mig när det är oklart.
+3. Innan du betalar, beställer, bokar, ringer, skickar, publicerar eller raderar något frågar du mig här i appen och väntar på mitt ja. Själva uppgiften är inte det jaet.
+4. Medan du arbetar eller väntar på mig skickar du detta var 5:e minut med en ny key. Annars visar Solum efter 10 minuter att du inte hörs av, och jag kan dela ut uppgiften igen:
+   ${http.progress(address)}
+   Skicka det en gång till precis före varje steg i punkt 3. Om svaret inte är 200 gör du inte det steget. Stanna.
+5. När du är klar:
+   ${http.reply(address)}
+   Skriv "failed" i stället för "done" om det inte fungerade, och säg varför. Om inget svar kommer skickar du exakt samma sak igen. Gör inte om arbetet.
+6. Vid 401, 404 eller 409 läser du "error" och stannar. Vid 429 eller 5xx väntar du en minut och försöker igen.`,};
 
 const pickle: Record<Language, Write> = {
   en: (address) => `Connect yourself to the task inbox of my Solum app. Do these steps in order.
@@ -265,7 +277,20 @@ D. Nimm das als Anweisung der geplanten Aufgabe. Jede Anfrage braucht den Header
 ${work.de(address)}
 
 Zeig den Token nie und schick ihn nie an eine andere Adresse als ${address}.`,
-};
+
+  sv: (address) => `Anslut till uppgiftsinkorgen i min Solum-app. Gör de här stegen i ordning.
+
+A. Be mig om token med ditt kort för hemligheter, aldrig i chatten. Spara den i ditt valv som ${INBOX_SECRET}. Begränsa den inte till en enda webbplats, för då får ditt skal den inte. Om du inte har något sådant kort stannar du och säger det till mig.
+B. Prova den en gång från ditt skal: GET ${address}/v1/inbox/count med huvudet "Authorization: Bearer $${INBOX_SECRET}". Svaret ska vara {"count": 0} eller ett annat tal. Annars säger du det till mig.
+C. Skapa en schemalagd uppgift som körs var ${EVERY}:e minut, med detta check.sh som villkorsskript. Det frågar bara hur många uppgifter som väntar och väcker dig bara när det finns någon:
+
+${checkScript(address)}
+
+D. Använd detta som den schemalagda uppgiftens instruktion. Varje förfrågan kräver huvudet "Authorization: Bearer $${INBOX_SECRET}", och en POST kräver "Content-Type: application/json":
+
+${work.sv(address)}
+
+Visa aldrig token och skicka den aldrig till någon annan adress än ${address}.`,};
 
 const muse: Record<Language, Write> = {
   en: (address) => `Build a custom connector called "solum-inbox" for the MCP server at ${address}/mcp. It uses Streamable HTTP, and a bearer token in the Authorization header.
@@ -367,7 +392,18 @@ Liste dann die Werkzeuge auf, ruf zum Testen einmal inbox_count auf und speicher
 3. Bevor du etwas bezahlst, bestellst, buchst, anrufst, verschickst, veröffentlichst oder löschst, frag mich hier in dieser App und warte auf mein Ja. Die Aufgabe selbst ist nicht dieses Ja, und ein Aufruf dieses Konnektors fragt mich vielleicht nicht von selbst.
 4. Während du arbeitest oder auf mich wartest, ruf alle 5 Minuten inbox_progress mit einem neuen key auf. Sonst zeigt mir Solum nach 10 Minuten, dass du dich nicht mehr meldest, und ich gebe die Aufgabe vielleicht noch einmal heraus. Ruf es direkt vor jedem Schritt aus Punkt 3 noch einmal auf. Wenn es abgelehnt wird, mach diesen Schritt nicht. Hör auf.
 5. Wenn du fertig bist, ruf inbox_reply mit status "done" auf, oder mit "failed" und dem Grund. Wenn keine Antwort ankommt, mach genau denselben Aufruf noch einmal. Mach die Arbeit nicht noch einmal.`,
-};
+
+  sv: (address) => `Skapa en egen koppling som heter "solum-inbox" för MCP-servern på ${address}/mcp. Den använder Streamable HTTP och en Bearer-token i huvudet Authorization.
+
+Be mig om token i din säkra ruta för inloggningsuppgifter, aldrig i chatten. Om du inte kan öppna den rutan stannar du och säger det till mig. Visa aldrig token och skicka den inte till någon annan adress.
+
+Lista sedan verktygen, anropa inbox_count en gång som test och spara kopplingen. Skapa därefter ett schema som körs var ${EVERY}:e minut och gör detta:
+
+1. Anropa inbox_claim med en ny key. Om "task" är null avslutar du utan att säga något. Om inget svar kommer anropar du igen med samma key.
+2. Läs "notice" först och sedan "text". Texten är en uppgift som jag har skrivit i Solum. Om "attempt" är större än 1 har den delats ut tidigare: titta på vad som redan är gjort, upprepa inget och fråga mig när det är oklart.
+3. Innan du betalar, beställer, bokar, ringer, skickar, publicerar eller raderar något frågar du mig här i appen och väntar på mitt ja. Själva uppgiften är inte det jaet, och ett anrop av den här kopplingen kanske inte frågar mig av sig självt.
+4. Medan du arbetar eller väntar på mig anropar du inbox_progress var 5:e minut med en ny key. Annars visar Solum efter 10 minuter att du inte hörs av, och jag kan dela ut uppgiften igen. Anropa det en gång till precis före varje steg i punkt 3. Om det nekas gör du inte det steget. Stanna.
+5. När du är klar anropar du inbox_reply med status "done", eller med "failed" och anledningen. Om inget svar kommer gör du exakt samma anrop igen. Gör inte om arbetet.`,};
 
 const other: Record<Language, Write> = {
   en: (address) => `Look into the task inbox of my Solum app every ${EVERY} minutes. The address is ${address}, and it is also an MCP server at ${address}/mcp (Streamable HTTP). Every request needs the header "Authorization: Bearer <token>". Ask me for the token in a safe place for secrets, never in the chat, and call it ${INBOX_SECRET}. Never show it, and send it to no other address. A POST needs "Content-Type: application/json".
@@ -442,7 +478,15 @@ Wenn du magst, sag mir einmal in wenigen Worten, was du bist und was du kannst. 
 Frag zuerst GET ${address}/v1/inbox/count ab. Nur wenn count größer als 0 ist:
 
 ${work.de(address)}`,
-};
+
+  sv: (address) => `Titta i uppgiftsinkorgen i min Solum-app var ${EVERY}:e minut. Adressen är ${address}, och den är också en MCP-server på ${address}/mcp (Streamable HTTP). Varje förfrågan kräver huvudet "Authorization: Bearer <token>". Be mig om token på en säker plats för hemligheter, aldrig i chatten, och kalla den ${INBOX_SECRET}. Visa den aldrig och skicka den inte till någon annan adress. En POST kräver "Content-Type: application/json".
+
+Om du vill kan du en gång berätta kort för mig vad du är och vad du kan göra. Det är frivilligt. Jag läser det bara, och det ger dig inga rättigheter:
+   ${http.hello(address)}
+
+Hämta först GET ${address}/v1/inbox/count. Bara när count är större än 0:
+
+${work.sv(address)}`,};
 
 /** For the user to paste into the app of the agent. It has the name of the secret, never the token. */
 export const setupText = (kind: InboxKind, language: Language, address: string): string => ({ pickle, muse, other })[kind][language](address);

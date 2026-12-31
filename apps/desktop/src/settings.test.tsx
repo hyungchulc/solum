@@ -351,7 +351,7 @@ describe('Settings window integration',()=>{
       render(<App/>);await screen.findByRole('heading',{name:'Home'})
       fireEvent.keyDown(window,{key:',',ctrlKey:true})
       const names=[...(screen.getByRole('combobox',{name:'Language'}) as HTMLSelectElement).options].map(option=>option.textContent)
-      expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch'])
+      expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch','Svenska'])
       select('Language','de');await saved()
       expect(stored.general.language).toBe('de')
       expect(await screen.findByRole('tab',{name:'Allgemein'})).toBeTruthy()
