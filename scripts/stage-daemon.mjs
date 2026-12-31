@@ -23,6 +23,9 @@ async function builtModule(root, relative) {
   await regular(join(dir,parts.at(-1)));
 }
 
+// Beside the code there are stand-in servers and programs, made-up texts and measurements. Only tests and people who develop Solum use them.
+const developing = path => /\.(test\w*|spec|fixtures|d)\.ts$|^benchmarks\/|^reprise\/testVault\.ts$/.test(path.replaceAll('\\','/'));
+
 // Derive the file list from the checked-out source rather than copying stale tsc
 // output or its tests, source maps, declarations, caches and development links.
 async function sourceModules(dir, prefix = '') {
@@ -31,8 +34,7 @@ async function sourceModules(dir, prefix = '') {
     const path = join(prefix, entry.name);
     if (entry.isSymbolicLink()) throw Error('Unexpected source symlink: '+path);
     if (entry.isDirectory()) modules.push(...await sourceModules(join(dir, entry.name), path));
-    else if (entry.isFile() && entry.name.endsWith('.ts') &&
-             !/\.(test|spec|d)\.ts$/.test(entry.name)) modules.push(path.slice(0,-3)+'.js');
+    else if (entry.isFile() && entry.name.endsWith('.ts') && !developing(path)) modules.push(path.slice(0,-3)+'.js');
   }
   return modules.sort();
 }
@@ -53,6 +55,12 @@ async function packagePlan(name, destination) {
   for (const path of paths) {
     try { await builtModule(root,path); }
     catch { throw Error('Missing or non-regular compiled module '+name+'/dist/'+path+'; run pnpm --filter @solum/daemon... build.'); }
+  }
+  // What is left out must be needed by nothing that goes in: the app would not start, or fail much later.
+  for (const path of paths) {
+    const text=await readFile(join(root,'dist',path),'utf8');
+    for (const [,,named] of text.matchAll(/(\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"'\n]*\.js)["']/g))
+      if (!paths.includes(join(dirname(path),named))) throw Error('Staged module '+name+'/dist/'+path+' needs '+named+', which is not staged.');
   }
   for (const entry of [meta.main, ...(name==='daemon'?Object.values(meta.bin ?? {}):[])]) {
     if (typeof entry!=='string' || !entry.startsWith('./dist/') || !paths.includes(entry.slice(7)))
