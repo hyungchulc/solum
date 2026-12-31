@@ -1,16 +1,27 @@
-import type { RunLate, SchedulerRunRecord } from '../../../packages/core/src/types'
+import type { RunLate, SchedulerJob, SchedulerRunRecord } from '../../../packages/core/src/types'
 import { MOST_MISSED } from '../../../packages/core/src/scheduler/cron'
 import type { LiveWait } from '../../../packages/core/src/activity/liveActivity'
-import { RUN_TEXTS, STEP_TEXTS } from '../../../packages/core/src/texts'
+import { inEnglish, RUN_TEXTS, STEP_TEXTS } from '../../../packages/core/src/texts'
 import { formatMoment, formatNumber, type MessageKey, type SupportedLocale } from './i18n'
 import { jobName } from './i18n/jobLabels'
-import { said, saidFirst, saidLines } from './i18n/said'
+import { inLocale, said, saidFirst, saidLines } from './i18n/said'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 
-/** What a run has said about itself. The words of a failure stay as they came. */
-export const summaryText = (run: Pick<SchedulerRunRecord, 'status' | 'summary' | 'jobType'>, locale: SupportedLocale) =>
-  run.status === 'error' ? run.summary : run.jobType === 'brief' ? saidFirst(run.summary, RUN_TEXTS, locale) : saidLines(run.summary, RUN_TEXTS, locale)
+/** Why a run failed: in the language of the app where Solum wrote it, and in the words that came otherwise. After that comes what Solum always says itself. */
+export function failureText({ summary, problems }: Pick<SchedulerRunRecord, 'summary' | 'problems'>, locale: SupportedLocale): string {
+  const came = problems?.map(one => typeof one === 'string' ? one : inEnglish(one)).join('\n')
+  if (came === undefined || !summary.startsWith(came)) return summary
+  return problems!.map(one => typeof one === 'string' ? one : inLocale(one, locale) ?? inEnglish(one)).join('\n') + saidLines(summary.slice(came.length), RUN_TEXTS, locale)
+}
+
+/** The same for the last run of a job. */
+export const lastFailure = ({ lastSummary = '', lastProblems }: Pick<SchedulerJob, 'lastSummary' | 'lastProblems'>, locale: SupportedLocale) =>
+  failureText({ summary: lastSummary, problems: lastProblems }, locale)
+
+/** What a run has said about itself. */
+export const summaryText = (run: Pick<SchedulerRunRecord, 'status' | 'summary' | 'problems' | 'jobType'>, locale: SupportedLocale) =>
+  run.status === 'error' ? failureText(run, locale) : run.jobType === 'brief' ? saidFirst(run.summary, RUN_TEXTS, locale) : saidLines(run.summary, RUN_TEXTS, locale)
 
 /** Only what Solum has seen of itself. Without that it says that it does not know. */
 export function lateReason({ why, since, until }: Pick<RunLate, 'why' | 'since' | 'until'>, t: T, locale: SupportedLocale): string {

@@ -19,7 +19,8 @@ export const MANAGED_NONCE_HEADER = "x-solum-managed-nonce";
 export const MANAGED_PROOF_HEADER = "x-solum-managed-proof";
 const proofDomain = "solum-managed-proof-v1\0";
 const proofPath = "/api/managed-proof";
-const proofLifetimeMs = 5_000;
+/** The request comes right behind the proof, but one long step of solumd can lie between the two. The app waits as long (`BUSY_TIMEOUT` there). */
+const proofLifetimeMs = 60_000;
 export type ManagedHttpVerifier = (req: IncomingMessage, res: ServerResponse) => boolean;
 export interface ManagedLaunch { digest: string; verifyHttpToken: ManagedHttpVerifier }
 

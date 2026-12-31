@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react'
 import { type Bootstrap, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
-import { saidLines } from '../i18n/said'
-import { RUN_TEXTS } from '../../../../packages/core/src/texts'
+import { summaryText } from '../runText'
 import { RetrievalQuestions } from './RetrievalQuestions'
 import { SavedCases } from './SavedCases'
 import { ScoreTrendChart } from './charts/EvilCharts'
@@ -61,7 +60,7 @@ export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestion
           <thead><tr><th>{t('Finished')}</th><th>{t('Status')}</th>{metrics.map(([name,text])=><th key={name}>{t(text)}</th>)}<th>{t('Summary')}</th></tr></thead>
           <tbody>{runs.map(run=><tr key={run.id}><td className="whitespace-nowrap">{stamp(run.finishedAt,locale)}</td><td>{t(outcome(run,key))}</td>
             {metrics.map(([name])=><td key={name} className="tabular-nums">{!name.endsWith('Pct')||scored(run,name)?number(run.metrics[name],name):'—'}</td>)}
-            <td className="whitespace-pre-line wrap-anywhere min-w-48">{run.status==='ok'?saidLines(run.summary,RUN_TEXTS,locale):run.summary}</td></tr>)}</tbody>
+            <td className="whitespace-pre-line wrap-anywhere min-w-48">{summaryText(run,locale)}</td></tr>)}</tbody>
         </table></div>
       </Disclosure>
     </>}

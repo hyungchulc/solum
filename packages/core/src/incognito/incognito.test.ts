@@ -20,7 +20,7 @@ import { AnswerEvalCases, runEvalCases } from "../models/answerEvalCases.js";
 import { answerChat } from "../models/routing.js";
 import { forgets } from "../models/providers.js";
 import { AnswerFeedbackStore } from "../models/answerFeedback.js";
-import { Conversations } from "../db/conversations.js";
+import { Conversations, messageFor } from "../db/conversations.js";
 import { MeetingCompletion } from "../meetings/meetingCompletion.js";
 import { prepareHomeContinuity } from "../models/homeContinuity.js";
 import { INCOGNITO_FILE_BYTES, IncognitoChats } from "./chats.js";
@@ -176,7 +176,7 @@ it("holds chats and files only for as long as they are wanted", () => {
   const file = chats.attach({ name: "a.txt", bytes: Buffer.from("a") })!, shared = chats.attach({ name: "b.txt", bytes: Buffer.from("b") })!;
   const one = chats.ask().answer({ ...turn, files: [file, shared] })!, two = chats.ask().answer({ ...turn, files: [shared], modelId: "claude" })!;
   expect([one.title, one.incognito, two.modelId]).toEqual(["First line", true, "claude"]);
-  expect(chats.history(one.id, false)).toEqual([{ from: "user", text: turn.message }, { from: "assistant", text: "Yes" }]);
+  expect(chats.history(one.id, false)).toEqual([{ from: "user", text: messageFor(turn.message, [file, shared]) }, { from: "assistant", text: "Yes" }]);
   // A file that another chat has too stays for that one.
   expect(chats.discard(one.id)).toEqual({ chats: 1, turns: 1, files: 1, unanswered: 0 });
   expect([chats.file(file.id), chats.file(shared.id)?.meta.name]).toEqual([null, "b.txt"]);

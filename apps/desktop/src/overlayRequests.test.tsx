@@ -27,7 +27,7 @@ const tools=[{id:'mail',name:'Mail',enabled:true,check:{ok:true},tools:[{name:'f
 function answer({path,method,body}:Request):unknown {
   const sent=body as Record<string,any>
   if(path==='/api/timeline/context')return {workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance}
-  if(path==='/api/home/conversation')return home
+  if(path.split('?')[0]==='/api/home/conversation')return home
   if(path==='/api/home/models')return {workspaceKey:'fixture',defaultModel:'claude',models}
   if(path==='/api/mcp/servers')return {servers:tools,grants:{chat:'grant-of-the-chat',meeting:'other'}}
   if(path.startsWith('/api/timeline'))return {frames:[],older:false,newer:false}
@@ -45,12 +45,12 @@ function answer({path,method,body}:Request):unknown {
     return {}
   }
   if(path==='/api/home/ask'&&sent.message==='I have called Ana'){
-    home={...home,conversation:{id:'c'},turns:[{createdAt:new Date().toISOString(),message:sent.message,reply:'Done.',modelUsed:'claude',context:[],files:[],rules:[7,12],
+    home={...home,conversation:{id:'c'},turns:[{id:41,createdAt:new Date().toISOString(),message:sent.message,reply:'Done.',modelUsed:'claude',context:[],files:[],rules:[7,12],
       tools:[{server:'Solum',tool:'finish_task',outcome:'done',change:{recordId:TURN,receiptId:TURN,title:'Call Ana',made:'edit',type:'task'}}]}],draft:{...home.draft,value:'',revision:home.draft.revision+1}}
     return {}
   }
   if(path==='/api/home/ask'&&method==='POST'){
-    home={...home,conversation:{id:'c'},turns:[{createdAt:new Date().toISOString(),message:sent.message,reply:'Oat milk.',modelUsed:'claude',context:[],files:[],
+    home={...home,conversation:{id:'c'},turns:[{id:41,createdAt:new Date().toISOString(),message:sent.message,reply:'Oat milk.',modelUsed:'claude',context:[],files:[],
       tools:[{server:'solum',tool:'save_note',outcome:'done',savedNote:{recordId:TURN,title:'Oat milk',receiptId:TURN}}]}],draft:{...home.draft,value:'',privateMode:undefined,revision:home.draft.revision+1}}
     return {}
   }
@@ -93,6 +93,9 @@ it.each([['Quick Ask','/?timeline=window&quickAsk=1'],['Timeline','/?timeline=wi
   // As on Home, a note that the answer has saved can be taken back right here.
   fireEvent.click(await within(screen.getByRole('group',{name:'Saved note'})).findByRole('button',{name:'Undo'}))
   await screen.findByText('“Oat milk” is in the trash.')
+  // Only the end of the conversation, and from its first turn that is here on once there is one.
+  await waitFor(()=>expect(asked.some(({path})=>path==='/api/home/conversation?last=50&from=41')).toBe(true),{timeout:4000})
+  expect(asked.find(({path})=>path.startsWith('/api/home/conversation'))?.path).toBe('/api/home/conversation?last=50')
   expect(asked.filter(({path})=>path.endsWith('/saved-note/undo'))).toEqual([expect.objectContaining({method:'POST',workspace:'fixture',body:{receipt:TURN}})])
   expect(refused).toEqual([]);expect(closed()).toBe(false)
 })
