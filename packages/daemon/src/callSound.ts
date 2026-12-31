@@ -16,6 +16,8 @@ const samplesOf = (bytes: Uint8Array) => new Int16Array(new Uint8Array(bytes).bu
  */
 export class CallSound {
   heard = false;
+  /** Nothing more comes. */
+  over = false;
   /** When sample 0 was, in the time of solumd. The earliest guess is the best one, because what comes can only be late. */
   private began = Infinity;
   private pieces: { at: number; samples: Int16Array }[] = [];
@@ -41,7 +43,7 @@ export class CallSound {
 
   /** Until the sound of the program is here up to this moment, or will not come. */
   async until(time: number): Promise<void> {
-    for (const end = this.clock() + PATIENCE_MS; this.began !== Infinity && this.newest < this.placeOf(time) && this.clock() < end;) await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+    for (const end = this.clock() + PATIENCE_MS; !this.over && this.began !== Infinity && this.newest < this.placeOf(time) && this.clock() < end;) await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
   }
 
   /** The new part of the recording, which ends at this moment, with the sound of the program under it. It counts only after `kept`. */

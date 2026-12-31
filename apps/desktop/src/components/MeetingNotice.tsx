@@ -42,6 +42,8 @@ export function MeetingNotice({ begin }: { /** `own` is the call for a recording
       clearTimeout(wait)
       const mine = ++asked, next = await api.meetingWatch().catch(() => undefined)
       if (next) take(next, mine)
+      // Another look can have come between, and there is only one next one.
+      clearTimeout(wait)
       if (!gone && next?.supported !== false) wait = setTimeout(() => void look(), next && !next.notice ? RARELY : EVERY)
     }
     wake.current = () => void look()

@@ -9,6 +9,8 @@ const realClock: MeetingClock = {
   cancel: clearTimeout, now: () => performance.now(),
 };
 const LOOK_MS = 3000, FAILED_MS = 15_000;
+/** How old a look may be for a call to count. One helper that ended does not end a recording, and one that stays away does. */
+const FRESH_MS = 30_000;
 
 /** The sound of the others for one recording. It has a helper of its own, so that nothing of it is left when that has ended. */
 interface Ear { lease: string; port: NativeMeetingPort; sound: CallSound; app?: CallApp; over: boolean; timer?: Timer }
@@ -28,6 +30,8 @@ export class NativeMeetingRuntime {
   private port?: NativeMeetingPort;
   /** Nobody is told of a call, and none begins by itself, while the screen is locked or dark. */
   private awake = false;
+  private lookedAt = -Infinity;
+  private failures = 0;
   private problem?: MeetingWatchStatus["problem"];
   private permission: MeetingWatchStatus["permission"] = "unknown";
   private ear?: Ear;
@@ -52,7 +56,7 @@ export class NativeMeetingRuntime {
   /** Nothing of a call while something stands in the way. A recording that began by itself ends when its call is not here any more. */
   private shown(notice: boolean) {
     const { call } = this.signs;
-    if (!notice || !this.active || !this.awake || !call || isIncognito(this.db) || !allowedCallApps(this.db).includes(call.app)) return undefined;
+    if (!notice || !this.active || !this.awake || !call || this.clock.now() - this.lookedAt > FRESH_MS || isIncognito(this.db) || !allowedCallApps(this.db).includes(call.app)) return undefined;
     return call;
   }
 
@@ -112,12 +116,12 @@ export class NativeMeetingRuntime {
     const seen = await this.port!.look(allowedCallApps(this.db).flatMap(({ bundles }) => bundles));
     if (epoch !== this.epoch) return 0;
     if (!seen) return this.failed();
-    this.awake = seen.awake;
+    this.awake = seen.awake; this.lookedAt = this.clock.now(); this.failures = 0;
     this.problem = seen.known ? undefined : "system";
     this.signs.look(seen.using, this.clock.now());
     return LOOK_MS;
   }
-  private failed(): number { this.endPort(); this.awake = false; this.problem = "helper"; return FAILED_MS; }
+  private failed(): number { this.endPort(); this.problem = "helper"; return this.failures++ ? FAILED_MS : LOOK_MS; }
 
   /** What macOS allows now, and with `ask` after its question to the user. A helper of its own answers, because one that runs can have an old answer. */
   async look(ask = false): Promise<MeetingWatchStatus> {
@@ -171,7 +175,7 @@ export class NativeMeetingRuntime {
   }
   /** It does not come back in the same recording: the user sees that it is only the microphone from there on. */
   private end(ear: Ear): void {
-    ear.over = true;
+    ear.over = ear.sound.over = true;
     if (ear.timer !== undefined) this.clock.cancel(ear.timer);
     ear.timer = undefined;
     ear.port.close();

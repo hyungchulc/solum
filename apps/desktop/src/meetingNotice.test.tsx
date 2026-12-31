@@ -133,3 +133,11 @@ describe('the settings', () => {
     cleanup(); now = { ...now, supported: false }; await show(<MeetingSettings/>); screen.getByText('Only the Mac app can notice calls.'); expect(screen.queryByRole('switch')).toBeNull()
   })
 })
+
+it('looks once every three seconds, however often a recording has begun and ended meanwhile', async () => {
+  await show(<MeetingNotice begin={begin}/>)
+  for (let i = 0; i < 4; i++) { await act(async () => record({ step: 'recording' })); await act(async () => record({ step: 'off' })) }
+  // All at once, before any answer.
+  await act(async () => { record({ step: 'recording' }) })
+  send.mockClear(); await later(9000); expect(send).toHaveBeenCalledTimes(3)
+})

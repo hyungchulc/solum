@@ -79,8 +79,17 @@ describe("noticing a call", () => {
     recordings.stop(lease); expect((await pass(2))!.state).toBe("taken");
   });
 
+  it("keeps a call over a helper that ended once, and not over one that stays away", async () => {
+    chooseMeetings(db, { notice: true }); runtime.follow(); helper.put({ using: [ZOOM] });
+    const { id } = (await pass(6))!; runtime.decide(id, "record");
+    helper.put({ fault: "dead" }); expect(await pass(1)).toMatchObject({ id, state: "taken" });
+    helper.put({ fault: "" }); expect(await pass(1)).toMatchObject({ id, state: "taken" });
+    helper.put({ fault: "dead" }); expect(await pass(4)).toBeUndefined();
+  });
+
   it("says when the helper does not answer or this macOS cannot tell, and goes on by itself", async () => {
     chooseMeetings(db, { notice: true }); runtime.follow(); helper.put({ fault: "dead", using: [ZOOM] });
+    await next(); expect([runtime.status().problem, timer!.ms]).toEqual(["helper", 3000]);
     await next(); expect([runtime.status().problem, timer!.ms]).toEqual(["helper", 15_000]);
     helper.put({ fault: "noise" }); await next(); expect(runtime.status().problem).toBe("helper");
     helper.put({ fault: "ungranted" }); await next(); expect(runtime.status().problem).toBe("helper");
@@ -119,6 +128,7 @@ describe("the sound of the others under the microphone", () => {
     setTimeout(() => sound.add(1600, pcm(16_000, 5)), 100);
     await sound.until(before + 50); expect(performance.now() - before).toBeLessThan(500);
     before = performance.now(); await sound.until(before + 60_000); expect(performance.now() - before).toBeLessThan(1500);
+    sound.over = true; before = performance.now(); await sound.until(before + 60_000); expect(performance.now() - before).toBeLessThan(100);
   });
 });
 
