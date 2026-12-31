@@ -3,14 +3,12 @@
 // package of Linux has them. It makes no installer, needs no Tauri CLI, downloads no Node and signs nothing.
 import { execFileSync } from 'node:child_process';
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { NODE_RELEASE } from './stage-node.mjs';
+import { buildProjects, selectedArchive, stageParts } from './package-parts.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = 'linux-x64', binary = 'solum-desktop';
-const archiveName = `node-v${NODE_RELEASE.version}-${target}.tar.gz`;
 
 export function parseArgs(argv, env = process.env) {
   const opts = { output: null, nodeArchive: env.SOLUM_NODE_ARCHIVE || null, skipBuild: false, jobs: null };
@@ -39,13 +37,10 @@ export async function buildLinuxLocal({ argv = process.argv.slice(2), env = proc
   // The app looks for its files in ../lib/<name> beside its own folder.
   const { productName } = JSON.parse(await readFile(join(tauriDir, 'tauri.conf.json'), 'utf8'));
   if (await lstat(opts.output).catch(() => null)) throw new Error(`Output already exists: ${opts.output}`);
-  const archive = opts.nodeArchive ?? join(tmpdir(), 'solum-node-cache', archiveName);
-  // stage-node checks its size and its SHA-256.
-  if (!(await lstat(archive).catch(() => null))?.isFile()) throw new Error(`Supply the pinned Node archive with --node-archive. https://nodejs.org/dist/v${NODE_RELEASE.version}/${archiveName}`);
-  const inherit = { cwd: repoDir, stdio: 'inherit' };
-  if (!opts.skipBuild) run('pnpm', ['--recursive', '--filter', '@solum/core', '--filter', '@solum/daemon', '--filter', '@solum/desktop', 'build'], inherit);
+  const archive = await selectedArchive(target, opts.nodeArchive);
+  if (!opts.skipBuild) buildProjects(repoDir, run);
   // Without this feature the app would look for a development server.
-  run('cargo', ['build', '--release', '--locked', '--features', 'tauri/custom-protocol', ...(opts.jobs ? ['--jobs', opts.jobs] : [])], { ...inherit, cwd: tauriDir, env });
+  run('cargo', ['build', '--release', '--locked', '--features', 'tauri/custom-protocol', ...(opts.jobs ? ['--jobs', opts.jobs] : [])], { cwd: tauriDir, stdio: 'inherit', env });
   const parent = await realpath(dirname(opts.output)), staged = await mkdtemp(join(parent, '.solum-linux-'));
   try {
     const bin = join(staged, 'usr', 'bin'), lib = join(staged, 'usr', 'lib', productName);
@@ -53,8 +48,7 @@ export async function buildLinuxLocal({ argv = process.argv.slice(2), env = proc
     await mkdir(lib, { recursive: true });
     await copyFile(join(env.CARGO_TARGET_DIR || join(tauriDir, 'target'), 'release', binary), join(bin, binary));
     await chmod(join(bin, binary), 0o755);
-    run(process.execPath, [join(repoDir, 'scripts', 'stage-node.mjs'), target, archive, join(lib, 'runtime')], inherit);
-    run(process.execPath, [join(repoDir, 'scripts', 'stage-daemon.mjs'), join(lib, 'daemon')], inherit);
+    stageParts({ repoDir, target, archive, into: lib, run });
     await cp(join(repoDir, 'LICENSE'), join(lib, 'LICENSE'));
     await readable(staged);
     await rename(staged, opts.output);

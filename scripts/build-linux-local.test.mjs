@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { buildLinuxLocal, parseArgs } from './build-linux-local.mjs';
 
+const onUnix = { skip: process.platform === 'win32' && 'Only Linux makes the package' };
+
 function fixture(t, fail = '') {
   const root = mkdtempSync(join(tmpdir(), 'solum-linux-fixture-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -23,7 +25,7 @@ function fixture(t, fail = '') {
   return { root, output, archive, commands, build };
 }
 
-test('the app finds its Node and its solumd beside it, and everybody can read them', async t => {
+test('the app finds its Node and its solumd beside it, and everybody can read them', onUnix, async t => {
   const { output, commands, build } = fixture(t);
   assert.deepEqual(await build(), { app: join(output, 'usr/bin/solum-desktop') });
   const lib = join(output, 'usr/lib/Solum');
@@ -33,7 +35,7 @@ test('the app finds its Node and its solumd beside it, and everybody can read th
   assert.deepEqual(commands.map(([command]) => command), ['pnpm', 'cargo', 'stage-node.mjs', 'stage-daemon.mjs']);
   assert.deepEqual(commands[1].slice(1), ['build', '--release', '--locked', '--features', 'tauri/custom-protocol']);
 });
-test('leaves out the build of the packages when asked to, and never writes over something that is there', async t => {
+test('leaves out the build of the packages when asked to, and never writes over something that is there', onUnix, async t => {
   const { root, output, commands, build } = fixture(t);
   await build(['--skip-build', '--jobs', '3']);
   assert.deepEqual(commands[0].slice(-2), ['--jobs', '3']);
@@ -41,13 +43,13 @@ test('leaves out the build of the packages when asked to, and never writes over 
   assert.equal(readdirSync(root).filter(name => name.startsWith('.solum-linux-')).length, 0);
   assert.equal(existsSync(output), true);
 });
-test('a failure leaves no half of a folder', async t => {
+test('a failure leaves no half of a folder', onUnix, async t => {
   const { root, output, build } = fixture(t, 'stage-daemon.mjs');
   await assert.rejects(build(), /fixture failure/);
   assert.equal(existsSync(output), false);
   assert.equal(readdirSync(root).filter(name => name.startsWith('.solum-linux-')).length, 0);
 });
-test('only on Linux on x64, with known arguments and an archive', async t => {
+test('only on Linux on x64, with known arguments and an archive', onUnix, async t => {
   const { root, build } = fixture(t);
   await assert.rejects(build([], { platform: 'darwin' }), /Linux/);
   await assert.rejects(build([], { arch: 'arm64' }), /x64/);

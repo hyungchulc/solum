@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { HOT_FILES, checkBody, globToRegExp, groupPrsByHotFile, matchHotFiles, parseHotFileLines, prBoard, summarizePr, templateLines } from "./hot-files.mjs";
+import { runnable } from "./testing/stand-in.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(join(root, path), "utf8");
@@ -138,7 +139,7 @@ test("the CLI lists touched hot files, prints the template, and checks a PR body
     const missing = run("--files", "packages/core/src/db/oneDb.ts", "--body", join(dir, "absent.md"));
     assert.equal(missing.status, 2);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
   }
 
   assert.equal(run("--unknown").status, 2);
@@ -224,7 +225,7 @@ if (args[0] === "pr" && args[1] === "view") {
   process.stdout.write(JSON.stringify(data.list));
 } else { console.error("unexpected gh call: " + args.join(" ")); process.exit(1); }
 `;
-    writeFileSync(join(dir, "gh"), fake, { mode: 0o700 });
+    runnable(join(dir, "gh"), fake);
     const runGh = (...args) => {
       writeFileSync(calls, "");
       const result = spawnSync(process.execPath, [script, ...args], {
@@ -283,6 +284,6 @@ if (args[0] === "pr" && args[1] === "view") {
     assert.match(runGh("--help").stdout, /--pr <number>/);
     assert.match(runGh("--help").stdout, /--open/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
   }
 });

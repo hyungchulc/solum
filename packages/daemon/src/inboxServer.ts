@@ -698,9 +698,13 @@ export class InboxServer {
       else if (req.socket.destroyed) return;
       else console.error(error);
     }
-    res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
-    res.end(body === undefined ? undefined : JSON.stringify(body));
-    // What is still coming is not kept, but read, so that the other side gets the answer.
+    const text = body === undefined ? undefined : JSON.stringify(body);
+    res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close", ...(text !== undefined && { "Content-Length": Buffer.byteLength(text) }) });
+    if (text !== undefined) res.write(text);
+    // What is still coming is not kept, but read before the connection ends. A system that ends one with something unread takes the answer away
+    // from the other side, and Windows always does.
+    const end = () => res.end();
+    if (text === undefined || req.complete) end(); else req.once("end", end).once("close", end);
     req.resume();
   }
 

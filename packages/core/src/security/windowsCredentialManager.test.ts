@@ -146,7 +146,7 @@ describe("Windows Credential Manager vault", () => {
     await vault.set("tokens", long);
     const sealedName = readdirSync(folder).find((file) => file.startsWith(accountOf("tokens")) && file.endsWith(".sealed"))!;
     const sealedPath = join(folder, sealedName);
-    expect(statSync(sealedPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(sealedPath).mode & 0o777).toBe(0o600); // Windows has no file modes.
     expect([readFileSync(sealedPath), JSON.stringify([...fake.items])].some((text) => text.includes("synthetic-access"))).toBe(false);
     // Every credential blob is within CRED_MAX_CREDENTIAL_BLOB_SIZE; a long one holds `v3:<version>:<key>`.
     for (const data of fake.items.values()) expect(Buffer.from(data, "base64").length).toBeLessThanOrEqual(MAX_BLOB);

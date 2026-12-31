@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { withNewFolders } from "../models/commandFiles.js";
-import { findPowerShell } from "../security/windowsCredentialManager.js";
+import { findPowerShell, powerShellEnvironment } from "../security/windowsCredentialManager.js";
 import { programFolder } from "./install.js";
 
 /**
@@ -15,7 +15,7 @@ const READ_MS = 10_000;
 export function savedWindowsPath(signal?: AbortSignal, powershell = findPowerShell()): Promise<string> {
   return new Promise((resolve) => {
     if (!powershell || signal?.aborted) return resolve("");
-    execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(SCRIPT, "utf16le").toString("base64")], { timeout: READ_MS, windowsHide: true, signal },
+    execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(SCRIPT, "utf16le").toString("base64")], { env: powerShellEnvironment(powershell), timeout: READ_MS, windowsHide: true, signal },
       (error, stdout) => resolve(error || !/^[A-Za-z0-9+/]*={0,2}$/.test(stdout.trim()) ? "" : Buffer.from(stdout.trim(), "base64").toString("utf8")));
   });
 }

@@ -1,14 +1,15 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { savedWindowsPath, takeNewFolders } from "./windowsPath.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-path-")); });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
 /** Stands for PowerShell, which no other system has. */
-const powershell = (script: string) => { const path = join(dir, "powershell"); writeFileSync(path, `#!/bin/sh\necho "$@" > "${dir}/asked"\n${script}\n`); chmodSync(path, 0o755); return path; };
+const powershell = (said: string, code = 0) => runnable(join(dir, "powershell"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir, "asked"))}, process.argv.slice(2).join(" ")); process.stdout.write(${JSON.stringify(said)}); process.exitCode = ${code};\n`);
 
 it("takes on Windows what an installer has put on the PATH after Solum was started, and the folder of Claude Code", async () => {
   const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\system32" }, own = "C:\\Users\\민수\\.local\\bin";
@@ -27,10 +28,17 @@ it("asks nothing and changes nothing on macOS and Linux", async () => {
 
 it("reads an answer in any script, and takes everything else for none", async () => {
   const path = "C:\\Users\\민수\\bin;D:\\ü";
-  expect(await savedWindowsPath(undefined, powershell(`printf %s ${Buffer.from(path).toString("base64")}`))).toBe(path);
+  expect(await savedWindowsPath(undefined, powershell(Buffer.from(path).toString("base64")))).toBe(path);
   const [, script] = /-EncodedCommand (\S+)/.exec(readFileSync(join(dir, "asked"), "utf8"))!;
   expect(Buffer.from(script!, "base64").toString("utf16le")).toContain("'Machine','User'");
-  for (const wrong of ["echo 'not base64!'", "echo QUJD; exit 1", "exit 0"]) expect(await savedWindowsPath(undefined, powershell(wrong))).toBe("");
+  for (const [said, code] of [["not base64!\n", 0], ["QUJD\n", 1], ["", 0]] as const) expect(await savedWindowsPath(undefined, powershell(said, code))).toBe("");
   expect(await savedWindowsPath(undefined, join(dir, "nothing"))).toBe("");
-  expect(await savedWindowsPath(AbortSignal.abort(), powershell("echo QUJD"))).toBe("");
+  expect(await savedWindowsPath(AbortSignal.abort(), powershell("QUJD"))).toBe("");
+});
+
+it.runIf(process.platform === "win32")("reads what Windows itself says, with the folder of the system in it and nothing between two %", async () => {
+  const saved = await savedWindowsPath(), env: NodeJS.ProcessEnv = { PATH: "C:\\only" };
+  expect(saved.toLowerCase().split(";")).toContain(`${process.env.SystemRoot}\\System32`.toLowerCase()); expect(saved).not.toContain("%");
+  await takeNewFolders({ env });
+  expect(env.PATH).toMatch(/^C:\\only;/); expect(env.PATH!.toLowerCase()).toContain("\\system32;"); expect(env.PATH!.endsWith("\\.local\\bin")).toBe(true);
 });

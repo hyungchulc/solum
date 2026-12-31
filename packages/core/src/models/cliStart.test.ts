@@ -12,6 +12,7 @@ import { cliPresetOffers, type CliTurn } from "./cliStart.js";
 import { NO_TOOLS_RULE } from "./harness.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb, store: CliPermissionStore;
 
@@ -26,7 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   db.close();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const HELP: Partial<Record<string, string>> = {
@@ -52,7 +53,7 @@ if (args.join(" ") === ${JSON.stringify(cli === "codex" ? "exec --help" : "--hel
 const input = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(runsFile())}, JSON.stringify({ args, input, system: fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "", ours: Object.keys(process.env).filter((name) => name.startsWith("SOLUM_")) }) + "\\n");
 ${then}`);
-  chmodSync(join(dir, cli), 0o755);
+  runnable(join(dir, cli));
 }
 const runs = () => existsSync(runsFile()) ? readFileSync(runsFile(), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; input: string; system: string; ours: string[] }) : [];
 

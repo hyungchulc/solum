@@ -4,6 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import { askModel } from "./providers.js";
 import { namedChoice,parseCodexCatalog,parseClaudeHelp,parseAgyModels,agyCatalogSupported,namedModelRows,providerCatalog } from "./namedChoices.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 it("selects only uniquely listed safe catalog slugs and known advertised levels and modes",()=>{
  const base={visibility:"list",supported_reasoning_levels:[{effort:"low"},{effort:"high"},{effort:"arbitrary"}]};
  expect(parseCodexCatalog({models:[
@@ -42,7 +43,7 @@ it("advertises AGY only with its own model flag and read-only catalog command, p
 });
 it("uses fixed synthetic metadata commands, gates AGY before onboarding and invalidates changed executables",async()=>{
  const dir=mkdtempSync(join(tmpdir(),"solum-catalog-fixture-"));const calls=join(dir,"calls");
- const install=(id:string,body:string)=>{const path=join(dir,id);writeFileSync(path,`#!${process.execPath}\nconst fs=require("node:fs");const args=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify([process.argv[1],args])+"\\n");${body}`);chmodSync(path,0o700);};
+ const install=(id:string,body:string)=>{const path=join(dir,id);writeFileSync(path,`#!${process.execPath}\nconst fs=require("node:fs");const args=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify([process.argv[1],args])+"\\n");${body}`);runnable(path);};
  vi.stubEnv("PATH",dir);
  try{
    install("claude",`if(args.join(" ")==="--help")console.log(${JSON.stringify(CLAUDE_HELP)});else process.exit(2);`);
@@ -56,7 +57,7 @@ it("uses fixed synthetic metadata commands, gates AGY before onboarding and inva
    expect(readFileSync(calls,"utf8")).toBe(first); // fresh metadata cached, no repeated CLI
    install("agy",`if(args.join(" ")==="--help")console.error(${JSON.stringify(AGY_HELP)});else if(args.join(" ")==="models")console.log("gemini-fixture-high\\tGemini Fixture (High)");else process.exit(2);`);
    expect((await providerCatalog("agy",true)).map(row=>row.model)).toEqual(["gemini-fixture-high"]);
- }finally{vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});}
+ }finally{vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true, maxRetries: 10});}
 });
 
 it.skipIf(process.platform==="win32")("starts a program of Volta or mise by its own name, because all of them are links to one file that looks at the name",async()=>{

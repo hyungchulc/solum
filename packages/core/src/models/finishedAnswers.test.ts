@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { askModel, type ModelError } from "./providers.js";
 import { answerChat } from "./routing.js";
 import { UsageLog } from "./usage.js";
@@ -20,7 +21,7 @@ afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true,
 /** Writes this, and then does something. By itself it stumbles while it ends. */
 const install = (command: string, output: string, then = 'console.error("connecting\\ncould not write its log"); process.exitCode = 1;') => {
   writeFileSync(join(dir, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\nprocess.stdout.write(${JSON.stringify(output)});\n${then}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 };
 const lines = (...events: object[]) => events.map((event) => `${JSON.stringify(event)}\n`).join("");
 const said = { type: "item.completed", item: { type: "agent_message", text: "All of it." } };

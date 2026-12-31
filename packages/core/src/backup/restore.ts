@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -44,6 +44,7 @@ import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
+import { replaceFileSync } from "../replaceFile.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -174,7 +175,7 @@ function writeState(workspaceDir: string, state: RestoreState): void {
   try {
     writeFileSync(tmp, JSON.stringify(state, null, 2), { flag: "wx", mode: 0o600 });
     flush(tmp, "r+");
-    renameSync(tmp, path);
+    replaceFileSync(tmp, path);
     flush(home(workspaceDir), "r");
   } catch (error) {
     try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
@@ -417,11 +418,11 @@ async function exchange(workspaceDir: string, progress?: OnStart): Promise<Resto
       requireReadable(at(ready, DATABASE), at(workspaceDir, DATABASE));
       mkdirSync(aside, { recursive: true, mode: 0o700 });
       for (const item of ITEMS) {
-        if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
+        if (there(at(workspaceDir, item)) && !there(at(aside, item))) replaceFileSync(at(workspaceDir, item), at(aside, item));
       }
     } catch (error) {
       if (state.step === "setting_aside") {
-        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
+        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) replaceFileSync(at(aside, item), at(workspaceDir, item));
         try {
           // Only when it is empty. Anything still in it has no other copy.
           rmdirSync(aside);
@@ -435,7 +436,7 @@ async function exchange(workspaceDir: string, progress?: OnStart): Promise<Resto
     writeState(workspaceDir, state);
   }
   // The old workspace is safe and the way back is closed, so from here on a restart only goes on.
-  for (const item of ITEMS) if (existsSync(at(ready, item))) renameSync(at(ready, item), at(workspaceDir, item));
+  for (const item of ITEMS) if (existsSync(at(ready, item))) replaceFileSync(at(ready, item), at(workspaceDir, item));
   // In place first: a changed copy would not pass its check after a crash.
   prepareDatabase(workspaceDir, at(aside, DATABASE), state);
   flush(workspaceDir, "r");
