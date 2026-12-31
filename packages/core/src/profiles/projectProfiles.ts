@@ -12,8 +12,8 @@ import { canAsk } from "../models/providers.js";
 // default and overrides only what it sets. A folder can be bound to one profile, and the longest matching binding
 // chooses the profile for a path. Profiles are stored in One DB of the workspace; export/import is a JSON file.
 //
-// This file is the storage and resolution rule only: no daemon route, no Settings screen and no routing code reads
-// the profile yet (later slices of #187).
+// This file is the storage and resolution rule only. `projectRules.ts` reads the profile of a project that is a record;
+// nothing reads one that is bound to a folder yet (later slices of #187).
 
 export const DEFAULT_PROFILE_ID = "default";
 const MAX_NAME = 100;
@@ -55,6 +55,8 @@ export interface ProfileMemory {
 }
 
 export interface ProfilePrivacy {
+  /** Private mode for all that belongs to the project. A project can only switch it on, so there is no `false`. */
+  privateMode?: true;
   gateStrictness?: GateStrictness;
   keepSentText?: boolean;
   flagSuspiciousDirectives?: boolean;
@@ -297,8 +299,12 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
   if (record.privacy !== undefined) {
     if (!record.privacy || typeof record.privacy !== "object" || Array.isArray(record.privacy)) throw new TypeError("privacy must be an object.");
     const privacy = record.privacy as Record<string, unknown>;
-    onlyKeys(privacy, ["gateStrictness", "keepSentText", "flagSuspiciousDirectives"], "privacy setting");
+    onlyKeys(privacy, ["privateMode", "gateStrictness", "keepSentText", "flagSuspiciousDirectives"], "privacy setting");
     const cleaned: ProfilePrivacy = {};
+    if (privacy.privateMode !== undefined) {
+      if (privacy.privateMode !== true) throw new TypeError("privacy.privateMode can only be switched on in a profile.");
+      cleaned.privateMode = true;
+    }
     if (privacy.gateStrictness !== undefined) cleaned.gateStrictness = cleanEnum(privacy.gateStrictness, GATE_STRICTNESS, "privacy.gateStrictness");
     if (privacy.keepSentText !== undefined) cleaned.keepSentText = cleanBool(privacy.keepSentText, "privacy.keepSentText");
     if (privacy.flagSuspiciousDirectives !== undefined) cleaned.flagSuspiciousDirectives = cleanBool(privacy.flagSuspiciousDirectives, "privacy.flagSuspiciousDirectives");
@@ -353,6 +359,7 @@ function mergeInto(values: ProfileOverrides, sources: Record<string, string>, ne
   }
   if (next.privacy) {
     values.privacy ??= {};
+    if (next.privacy.privateMode) { values.privacy.privateMode = true; sources["privacy.privateMode"] = from; }
     if (next.privacy.gateStrictness !== undefined) { values.privacy.gateStrictness = next.privacy.gateStrictness; sources["privacy.gateStrictness"] = from; }
     if (next.privacy.keepSentText !== undefined) { values.privacy.keepSentText = next.privacy.keepSentText; sources["privacy.keepSentText"] = from; }
     if (next.privacy.flagSuspiciousDirectives !== undefined) { values.privacy.flagSuspiciousDirectives = next.privacy.flagSuspiciousDirectives; sources["privacy.flagSuspiciousDirectives"] = from; }
@@ -437,6 +444,16 @@ export class ProjectProfileStore {
         .run(name, parent ?? null, JSON.stringify(overrides), this.now().toISOString(), cleanId);
       return this.get(cleanId)!;
     });
+  }
+
+  /** The profile of a project that is a record: it has the id of the record. Nothing set means that there is none. */
+  saveForProject(recordId: string, given: unknown): void {
+    const id = cleanText(recordId, "The profile id"), overrides = validateProfileOverrides(given), at = this.now().toISOString();
+    if (id === DEFAULT_PROFILE_ID) throw new TypeError("The default profile belongs to no project.");
+    if (!Object.keys(overrides).length) { this.deleteProfile(id); return; }
+    // The name of the project stays in the project, so that nothing of it is left here when that is gone.
+    this.db.sqlite.prepare(`INSERT INTO project_profiles (id, name, extends_id, overrides, created_at, updated_at) VALUES (?, 'Project', ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET overrides = excluded.overrides, updated_at = excluded.updated_at`).run(id, DEFAULT_PROFILE_ID, JSON.stringify(overrides), at, at);
   }
 
   renameProfile(id: string, name: string): ProjectProfile {
