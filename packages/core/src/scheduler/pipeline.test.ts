@@ -401,6 +401,8 @@ const python = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "co
 
 describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
   let root: string;
+  // A day before the last good run counts as looked at then, so a new page of the daily record has to be one of today.
+  const today = () => new Date().toISOString().slice(0, 10);
   const act = (script: string) => writeFileSync(join(bin, "act"), script);
   const info = () => new ForestAgent(db).info()!;
   const filing = (more: Partial<PipelineStep> = {}) => step("forest_filing", { pass: { modelId: "claude", yes: yesTo(info(), "filing", "claude") }, ...more });
@@ -438,7 +440,7 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "ok", modelId: "claude", log: "Filed.", pages: [{ path: "03 mtm/board.md" }, { path: "04 stm/kiln.md", change: "changed", diff: "@ 1\n-Blue.\n+Red." }] });
     expect(view().last.forest_filing).not.toHaveProperty("pages");
 
-    act('await write("04 stm/kiln.md", "BROKEN"); end("Filed.");'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
+    act('await write("04 stm/kiln.md", "BROKEN"); end("Filed.");'); writeFileSync(join(root, `05 daily/${today()}.md`), "x\n");
     const failed = await run();
     expect(failed).toMatchObject({ status: "error", summary: expect.stringContaining("made something in the forest worse") });
     expect(engine.runDetail(NIGHTLY, failed.id)!.steps[0]).toMatchObject({ state: "error", problem: { params: { count: 1 } }, log: expect.stringContaining("wikilink_not_up  04 stm/kiln.md") });
@@ -471,7 +473,7 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     expect([left, kept.map(({ file }) => readFileSync(file, "utf8")), readFileSync(join(root, "04 stm/kiln.md"), "utf8")]).toEqual([["04 stm/kiln.md"], ["Blue.\n"], "Red, and mine.\n"]);
     expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "interrupted", summary: expect.stringContaining("Somebody else has changed some of them since: 1. Those stayed"), log: `04 stm/kiln.md\n04 stm/kiln.md: ${kept[0]!.file}` });
 
-    act('fs.writeFileSync(dir + "/began", ""); setInterval(() => {}, 1000);'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
+    act('fs.writeFileSync(dir + "/began", ""); setInterval(() => {}, 1000);'); writeFileSync(join(root, `05 daily/${today()}.md`), "x\n");
     const running = run();
     await vi.waitFor(() => expect(existsSync(join(bin, "began"))).toBe(true), { timeout: 10_000 });
     engine.stopRun(NIGHTLY);
