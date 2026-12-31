@@ -120,7 +120,7 @@ export const EXPORTED: Record<string, Kept> = {
     // `why` holds the reasons of Auto and Quota as texts with keys, in every language; `mode` says which of them picked the model.
     file: "usage", plain: "id at model task reason mode status input_tokens cached_input_tokens output_tokens usage_source cost_usd duration_ms", json: "rules hit_limit why", scrubbed: "error",
   },
-  sent_requests: { file: "what-left-this-computer", plain: "id at used_for name task reason characters status usage_id", json: "place parts searched text", flags: "web" },
+  sent_requests: { file: "what-left-this-computer", plain: "id at used_for name task reason effort characters status usage_id", json: "place parts allowed searched text", flags: "web" },
   security_audit: { file: "audit-log", plain: "id reason provenance action actor checked_at", flags: "allowed", scrubbed: "summary", as: { target: ["target", auditTarget] } },
   // `id` names the file with the password. The others are the state of the connection.
   channel_connections: { file: "messengers", plain: "channel since", json: "chat names", flags: "enabled", as: { url: ["server", originOf] }, not: "id consent cursor" },

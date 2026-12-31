@@ -84,3 +84,18 @@ it('marks an answer of a program that ran with Bypass', () => {
   rerender(<ChatAnswer answer={{ ...answer, routing: { ...answer.routing, why: [{ key: 'Chosen by you.' }] } }} modelName={id => id}/>)
   expect(screen.queryByText('Bypass permissions')).toBeNull()
 })
+
+it('shows the runs with Bypass when they are asked for, also after the way back to Manual', async () => {
+  const run = (id: number, outcome: 'answered' | 'stopped') => ({ id, recordedAt: '2026-12-30T10:00:05Z', kind: 'cli_permission_bypass' as const, termsVersion: 1 as const, cli: 'claude', cliVersion: '2.1.200', preset: 'bypass' as const, args: ['--permission-mode'], cwd: '/tmp/PRIVATE', path: 'chat' as const, startedAt: '2026-12-30T10:00:00Z', endedAt: '2026-12-30T10:00:05Z', durationMs: 5000, outcome, exitCode: 0 })
+  const runs = vi.spyOn(api, 'cliBypassRuns').mockResolvedValueOnce({ entries: [run(2, 'answered')], nextBefore: 2 }).mockResolvedValueOnce({ entries: [run(1, 'stopped')] })
+  await open()
+  expect(runs).not.toHaveBeenCalled()
+  const details = screen.getByText('Runs with Bypass permissions').closest('details')!
+  await act(async () => { details.open = true })
+  expect(await screen.findByText(/Answered · 5 seconds · 2\.1\.200$/)).toBeTruthy()
+  await click('button', 'Show more')
+  expect(runs.mock.calls).toEqual([['claude', undefined], ['claude', 2]])
+  expect(screen.getByText(/Stopped · 5 seconds/)).toBeTruthy(); expect(screen.getByText(/Answered · 5 seconds/)).toBeTruthy()
+  expect(document.body.textContent).not.toContain('PRIVATE')
+  expect(document.body.textContent).toContain('and not what the program did in it')
+})

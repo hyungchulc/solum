@@ -164,7 +164,7 @@ export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
 import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
 import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
 import type { CliPresetOffer } from '../../../packages/core/src/models/cliStart'
-import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+import type { CliBypassAuditEntry, CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
 export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string; offers?:Record<'auto'|'bypass',CliPresetOffer> }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
@@ -248,6 +248,8 @@ export interface ModelSuggestionsAnswer {
   /** True when this call recorded the snapshot, so the same models are not announced again. */
   stored: boolean
   mutedProviders: string[]
+  /** Companies of the user's API keys that did not answer now. What they listed last counts. */
+  unanswered?: string[]
 }
 /** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
 export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
@@ -717,6 +719,8 @@ export const api = {
   disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
   cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
   probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
+  /** Each run with Bypass permissions, newest first. Only its beginning, its end and how it ended. */
+  cliBypassRuns: (cli:CliPermissionCli,before?:number) => request<{entries:CliBypassAuditEntry[];nextBefore?:number}>('cli-permissions/audit?limit=10&cli='+cli+(before===undefined?'':'&before='+before)),
   cliPermissions: (signal?:AbortSignal) => request<{clis:{cli:CliPermissionCli;preset:CliPermissionPreset}[]}>('cli-permissions','GET',undefined,signal),
   setCliPreset: (cli:CliPermissionCli,preset:'manual'|'auto') => request<{preset:CliPermissionPreset}>('cli-permissions/'+cli+'/preset','PUT',{preset},undefined,ASKED),
   /** With exactly what the warning has shown. */
@@ -746,11 +750,13 @@ export const api = {
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
   /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
-  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal,ASKED),
   /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
   modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
   /** Ignore this model: never ask about the same provider, model and version/capability again. */
   /** Puts the model where `change` says, which is what the user has seen. Refused when something else stands there by now. */
+  /** Makes it one that Home may ask, and changes no setting. */
+  tryModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{modelId:string}>('models/suggestions/try','POST',modelDecision(suggestion),undefined,ASKED),
   useModelSuggestion: (suggestion: ModelSuggestionDecision, change: ModelSwitch) => request<{settings:SolumSettings}>('models/suggestions/use','POST',{...modelDecision(suggestion),...change},undefined,ASKED),
   ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
   /** Dismiss this notice; the same version/capability stays quiet. */
