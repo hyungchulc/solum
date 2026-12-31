@@ -236,6 +236,23 @@ export function readEntry(cli: Cli, name: string, entry: Plain): SeenServer {
   return { ...(address !== undefined && { url: address }), ...(command && { command: command as string[] }), settings, secrets, more: isTable(entry) ? Object.keys(entry).filter((key) => !KNOWN.has(key)) : [], ...(problem && { problem }), ...(bare && { bare: true as const }) };
 }
 
+/** The words that an entry starts, as they stand there. For a comparison only, because one of them can be a secret. */
+export function startedBy(entry: Plain): string[] {
+  const command = own(entry, "command"), args = own(entry, "args");
+  return [...(Array.isArray(command) ? command : [command]), ...(Array.isArray(args) ? args : [])].filter((word): word is string => typeof word === "string");
+}
+
+/**
+ * Solum itself, into the settings of one program, by the command that its maker documents for that and in the scope for all projects:
+ * docs/research/local-agents.md. Neither has a secret in it, because the list of processes shows both.
+ */
+export const OWN_ENTRY = {
+  claude: { add: (name: string, command: string[]) => ["mcp", "add", "--scope", "user", name, "--", ...command], remove: (name: string) => ["mcp", "remove", "--scope", "user", name] },
+  codex: { add: (name: string, command: string[]) => ["mcp", "add", name, "--", ...command], remove: (name: string) => ["mcp", "remove", name] },
+} as const satisfies Partial<Record<CliId, object>>;
+export type OwnCli = keyof typeof OWN_ENTRY;
+export const OWN_CLIS = Object.keys(OWN_ENTRY) as OwnCli[];
+
 /** For a CLI that is changed through its own command. */
 export const commandLines = (name: string, value: Table | undefined, there: boolean): string[][] => [
   ...(there ? [["mcp", "remove", "--scope", "user", name]] : []),

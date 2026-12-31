@@ -363,5 +363,6 @@ that starts one part again.
 A change of a setting under `models.`, `privacy.` or `usage.` raises the policy revision,
 and a Task that waits for approval has to be proposed again. The settings in
 `TASKS_DO_NOT_CARE` (`packages/core/src/scheduler/taskLifecycleSchema.ts`) do not: they are
-only about what is shown and warned of, what is captured, and how long a log is kept. A new
-setting counts until somebody puts it on that list.
+only about what is shown and warned of, what is captured, how long a log is kept, and how long a
+question of an agent waits (`privacy.agentAskWait`). A new setting counts until somebody puts it on
+that list.

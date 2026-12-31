@@ -150,6 +150,15 @@ export class VectorIndex {
   }
 }
 
+/** Deletes the vectors of every text that is not one of these pages, without waiting for the next search. The caller scrubs. */
+export function dropOldVectors(db: OneDb, system: MemorySystemKind, pages: readonly SearchablePage[]): number {
+  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'memory_vectors'").get()) return 0;
+  const current = new Set(pages.map(pageHash)), remove = db.sqlite.prepare("DELETE FROM memory_vectors WHERE system = ? AND page_hash = ?");
+  const old = db.sqlite.prepare("SELECT DISTINCT page_hash AS hash FROM memory_vectors WHERE system = ?").all(system).filter(({ hash }) => !current.has(hash as string));
+  db.transaction(() => { for (const { hash } of old) remove.run(system, hash!); });
+  return old.length;
+}
+
 interface Passage { text: string; line: number; start: number; end: number }
 
 /** Cuts a page at line ends, and a long line at a sentence or a space. Each text gets the title, because it may not name its subject itself. */

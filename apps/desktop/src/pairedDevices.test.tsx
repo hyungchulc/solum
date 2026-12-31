@@ -101,6 +101,16 @@ it('has a switch for each right at the pairing, all on, and says yes to what is 
   expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','today'])
 })
 
+it('shows the two weeks and the photos as rights of their own, at the pairing and in the list',async()=>{
+  const weeks = 'Phone may: See the titles and times of the tasks and events of the next two weeks', photos = 'Phone may: Send photos and files with a note'
+  await show({...open,waiting:[{...waiting[0]!,may:['note','ahead','files']}]})
+  await turn(photos); api.allowDevice.mockResolvedValueOnce({...open,devices:[{...tablet,name:'Phone',may:['note','ahead'],mayNot:['files'],since:{note:'2026-12-01T00:00:00Z',ahead:'2026-12-01T00:00:00Z'}}]})
+  await click('Yes, let Phone in'); expect(api.allowDevice).toHaveBeenCalledExactlyOnceWith('w1',['note','ahead'])
+  const row = within(screen.getByRole('list',{name:'Paired devices'}))
+  expect([weeks,photos].map(name=>row.getByRole('switch',{name}).getAttribute('aria-checked'))).toEqual(['true','false'])
+  await turn(photos); expect(api.setDeviceRight).toHaveBeenLastCalledWith('d1','files',true)
+})
+
 it('asks about more for a device that is let in, with what it may already, and answers exactly that question',async()=>{
   await show({...open,wishes:[{id:'q1',device:'d1',name:'Tablet',may:['note'],more:['today','done'],until:'2026-12-01T00:05:00Z'}],devices:[tablet]})
   const group = () => within(screen.getByRole('group',{name:'Tablet wants to do more'}))
