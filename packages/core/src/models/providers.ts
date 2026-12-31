@@ -658,7 +658,9 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
   return new Promise((resolve, reject) => {
     // One that was stopped before it starts sends nothing at all.
     if (signal.aborted) { reject(new Error("It was stopped.")); return; }
-    const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS });
+    let child;
+    // Windows says at once when a file is no program, and the other systems a moment later (`error` below).
+    try { child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
     let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
     // The group is ours only until the program has ended. After that, the same number can belong to another one.
     let owned = true;
@@ -841,8 +843,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     throw error;
   } finally {
     over?.();
-    // Windows keeps files locked for a moment after a program has ended.
-    await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
+    // Windows keeps files locked for a moment after a program has ended, and a folder as long as something runs in it that the program has
+    // left behind. The answer counts all the same, and the next Solum removes the folder (`clearLeftovers`).
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5 }).catch((error: unknown) => { if (GROUPS) throw error; });
   }
 }
 
@@ -1197,7 +1200,8 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
     child.on("error", () => over({ code: null, stdout: "" }));
     child.on("close", (code) => over({ code, stdout }));
-  });
+    // Windows throws at once when the file is no program.
+  }).catch(() => ({ code: null, stdout: "" }));
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
   const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
   if (known === true) return { signedIn: true, note: `${name} is signed in.`, ...compatibility };

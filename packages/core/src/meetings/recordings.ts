@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import { assertRoomToStart, isLastRoom, NoSpaceError } from "../db/diskSpace.js";
@@ -8,6 +8,7 @@ import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
+import { replaceFileSync } from "../replaceFile.js";
 
 /** Audio as it comes from the microphone, 16-bit samples of one channel. It is whole at every moment, unlike a compressed file. */
 export const AUDIO = { rate: 16_000, bytesPerSecond: 32_000, type: "audio/wav" } as const;
@@ -264,7 +265,7 @@ export class Recordings {
         closeSync(file);
       }
       mkdirSync(dirname(kept), { recursive: true });
-      renameSync(live, kept);
+      replaceFileSync(live, kept);
     }
     const found = existsSync(kept) ? Math.max(0, statSync(kept).size - HEADER) : 0, before = this.db.getRecord(row.recordId)!;
     this.db.sqlite.prepare("DELETE FROM recordings").run();

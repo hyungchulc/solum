@@ -1,6 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { told } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
 import { KeychainVault, keychainAccount, type SecretVault } from "./keychain.js";
 import { passwordGate, PasswordsLocked, type PasswordGate } from "./passwordGate.js";
 import { hasKeyringIndex, SecretServiceVault, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
@@ -139,7 +140,7 @@ export class Credentials {
         throw told(Error, "Solum saves no password here, because the drive of this workspace lets other accounts read it.");
       }
       writeFileSync(temporary, value);
-      renameSync(temporary, path);
+      replaceFileSync(temporary, path);
     } finally {
       rmSync(temporary, { force: true });
     }

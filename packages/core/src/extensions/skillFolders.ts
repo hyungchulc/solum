@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { textOf, told } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
+import { openPlainSync } from "../openPlain.js";
 import type { CliId, CliPlace } from "./clis.js";
 import { checkedPaths, digestOf, isLeftover, SKILL_FILE, SKILL_LIMITS, type SkillFile } from "./skill.js";
 
@@ -85,7 +87,11 @@ export function foldersFor(clis: readonly CliId[], place: CliPlace): SkillFolder
 }
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
-export const failed = (path: string, error: unknown): Error => (code(error) ? told(TypeError, "Solum could not write {file}: {reason}", { file: path, reason: code(error)! }) : (error as Error));
+export const failed = (path: string, error: unknown): Error => {
+  const own = textOf(error);
+  if (own) return code(error) ? told(TypeError, own.key, own.params) : (error as Error);
+  return code(error) ? told(TypeError, "Solum could not write {file}: {reason}", { file: path, reason: code(error)! }) : (error as Error);
+};
 
 /** All files in a folder, or why it is none that Solum takes. It follows no link in it. What git keeps is no part of a skill, so a source is read without it. */
 export function readSkill(folder: string, isSource = false): SkillFile[] {
@@ -106,7 +112,7 @@ export function readSkill(folder: string, isSource = false): SkillFile[] {
     walk(folder, "", 0);
     const paths = checkedPaths(found);
     return found.map(({ size, full }, index) => {
-      const file = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const file = openPlainSync(full);
       try {
         const info = fstatSync(file), content = readFileSync(file);
         if (content.length !== size) throw told(TypeError, "Something is being changed in {folder} just now. Try it again.", { folder });
@@ -124,7 +130,15 @@ export type Standing = { files?: SkillFile[]; digest?: string; problem?: Error }
 export function lookAt(path: string): Standing {
   try {
     const info = lstatSync(path, { throwIfNoEntry: false });
-    if (!info) return undefined;
+    if (!info) {
+      // Where a file stands in the place of a folder above, Windows says no more than that this one is not there. The other systems fail.
+      if (process.platform === "win32") for (let above = dirname(path); above !== dirname(above); above = dirname(above)) {
+        const folder = lstatSync(above, { throwIfNoEntry: false });
+        if (folder?.isFile()) throw Object.assign(new Error("A file is in the way."), { code: "ENOTDIR" });
+        if (folder) break;
+      }
+      return undefined;
+    }
     if (info.isSymbolicLink()) {
       const problem = told(TypeError, "{file} is a link to {target}. Solum leaves it alone.", { file: path, target: realOf(path) });
       try { return { problem, digest: digestOf(readSkill(realpathSync(path))) }; } catch { return { problem }; }
@@ -175,7 +189,7 @@ export function recoverSkill(path: string, { written, keep }: Owner, leaving = f
   const old = oldOf(path), standing = lookAt(old);
   if (!standing) return;
   const isMine = !standing.problem && written.includes(standing.digest!);
-  if (!lstatSync(path, { throwIfNoEntry: false }) && !(leaving && isMine)) return renameSync(old, path);
+  if (!lstatSync(path, { throwIfNoEntry: false }) && !(leaving && isMine)) return replaceFileSync(old, path);
   if (standing.problem) throw standing.problem;
   if (!isMine) keep(standing.files!);
   dropOld(path);
@@ -183,7 +197,7 @@ export function recoverSkill(path: string, { written, keep }: Owner, leaving = f
 
 /** Under the name of a new one, so that the half of it is never taken for the folder from before. */
 function dropOld(path: string): void {
-  renameSync(oldOf(path), newOf(path));
+  replaceFileSync(oldOf(path), newOf(path));
   discard(newOf(path));
 }
 
@@ -220,12 +234,12 @@ export function putSkill(path: string, files: SkillFile[] | undefined, expected:
       if (digestOf(readSkill(fresh)) !== digestOf(files)) throw told(TypeError, "The disk with {folder} does not keep these files as they are, so Solum has put nothing there.", { folder: dirname(path) });
     }
     if (expected !== undefined) {
-      renameSync(path, old);
+      replaceFileSync(path, old);
       // It could still be written to until now.
-      if (!isExpected(old)) { renameSync(old, path); throw changed(); }
+      if (!isExpected(old)) { replaceFileSync(old, path); throw changed(); }
     } else if (existsSync(path)) throw changed();
     if (files) {
-      try { renameSync(fresh, path); } catch (error) { if (expected !== undefined) renameSync(old, path); throw error; }
+      try { replaceFileSync(fresh, path); } catch (error) { if (expected !== undefined) replaceFileSync(old, path); throw error; }
     }
     if (expected !== undefined) dropOld(path);
   } catch (error) {

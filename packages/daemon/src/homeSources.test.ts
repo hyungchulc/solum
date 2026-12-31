@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,6 +7,7 @@ import { RecordSearch, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { parseHomeReadCall } from "./homeReadTools.js";
 import { questionFacts, sourceRules } from "./homeSources.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: Server;
 type Sent = { system: string; prompt: string };
@@ -23,7 +24,7 @@ const {wait,...reply}=replies[calls.length-1]??{answer:"UNEXPECTED"};
 const say=()=>console.log(JSON.stringify({type:"result",is_error:false,result:reply.plain??JSON.stringify(reply)}));
 if(!wait)say();else{const look=()=>fs.existsSync(${JSON.stringify(join(dir, "go"))})?say():setTimeout(look,20);look()}
 `);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${route}`, {
@@ -47,7 +48,7 @@ beforeEach(async () => {
   // A Wednesday. Only the clock stands still.
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 30, 9) });
   dir = mkdtempSync(join(tmpdir(), "solum-sources-"));
-  for (const [key, value] of [["HOME", dir], ["PATH", dir], ["OLLAMA_HOST", "127.0.0.1:1"], ["SOLUM_CREDENTIALS", "file"]] as const) vi.stubEnv(key, value);
+  for (const [key, value] of [["HOME", dir], ["USERPROFILE", dir], ["PATH", dir], ["OLLAMA_HOST", "127.0.0.1:1"], ["SOLUM_CREDENTIALS", "file"]] as const) vi.stubEnv(key, value);
   script();
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, finishRestore: true });
   server = createSolumServer(ctx);
@@ -58,7 +59,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => { server.close(() => resolve()); });
   ctx.db.close();
   vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("one question over everything", () => {

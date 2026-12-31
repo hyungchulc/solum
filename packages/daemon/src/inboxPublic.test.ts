@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -9,6 +9,7 @@ import path from "node:path";
 import { applyRestore, createBackup, prepareRestore, TAILSCALE_APP } from "@solum/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { ending, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 // Each look starts a program, and a busy computer needs its time for that.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -25,8 +26,10 @@ const PROGRAM = `
 const fs = require("node:fs"), file = __dirname + "/state.json", args = process.argv.slice(2);
 fs.appendFileSync(__dirname + "/calls", args.join(" ") + "\\n");
 const read = () => JSON.parse(fs.readFileSync(file, "utf8")), state = read(), mode = state.mode ?? "ok", sessions = __dirname + "/sessions";
-const hang = () => setInterval(() => {}, 1000), lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const served = () => { const found = Object.fromEntries((fs.existsSync(sessions) ? fs.readdirSync(sessions) : []).filter((pid) => mode === "stuck" || lives(Number(pid))).map((pid) => [pid, JSON.parse(fs.readFileSync(sessions + "/" + pid, "utf8"))])); return Object.keys(found).length ? found : undefined; };
+const hang = () => setInterval(() => {}, 1000), lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
+  // Windows gives the number of a program that has ended to the next one at once. But it removes no folder that a program works in.
+  works = (pid) => { try { fs.rmdirSync(sessions + "/" + pid + ".folder"); return false; } catch (error) { return error.code !== "ENOENT"; } };
+const served = () => { const found = Object.fromEntries((fs.existsSync(sessions) ? fs.readdirSync(sessions) : []).filter((pid) => Number(pid) && (mode === "stuck" || (process.platform === "win32" ? works(pid) : lives(Number(pid))))).map((pid) => [pid, JSON.parse(fs.readFileSync(sessions + "/" + pid, "utf8"))])); return Object.keys(found).length ? found : undefined; };
 if (args[0] === "status") { console.log(JSON.stringify({ BackendState: state.backend ?? "Running", Self: { DNSName: state.name ?? "${HOST}." } })); if (state.backend === "Stopped") process.exit(1); }
 else if (args[1] === "status") { if (mode === "mute") { console.error("no"); process.exit(1); } const Foreground = { ...state.config?.Foreground, ...served() }; console.log(JSON.stringify(state.config || Object.keys(Foreground).length ? { ...state.config, ...(Object.keys(Foreground).length && { Foreground }) } : null)); }
 else {
@@ -37,6 +40,7 @@ else {
   else if (mode === "lie") { console.log("Available on the internet:\\n\\nhttps://evil.example/\\n"); process.exit(0); }
   else setTimeout(() => {
     fs.mkdirSync(sessions, { recursive: true });
+    if (process.platform === "win32") { fs.mkdirSync(sessions + "/" + process.pid + ".folder"); process.chdir(sessions + "/" + process.pid + ".folder"); }
     fs.writeFileSync(sessions + "/" + process.pid, JSON.stringify({ TCP: { [port]: { HTTPS: true } }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:" + args.at(-1) } } } }, AllowFunnel: { [key]: true } }));
     console.log("Available on the internet:\\n\\nhttps://" + key + "/\\n\\nPress Ctrl+C to exit."); hang();
   }, state.slow ?? 0);
@@ -44,7 +48,7 @@ else {
 type Config = { TCP?: object; Web?: Record<string, unknown>; AllowFunnel?: Record<string, boolean>; Foreground?: Record<string, Config> };
 const set = (state: { backend?: string; name?: string; mode?: string; link?: string; slow?: number; config?: Config | null }) => writeFileSync(path.join(bin, "state.json"), JSON.stringify({ ...existsSync(path.join(bin, "state.json")) && JSON.parse(readFileSync(path.join(bin, "state.json"), "utf8")), ...state }));
 /** As Tailscale says it. */
-const config = (): Config => JSON.parse(execFileSync(path.join(bin, "tailscale"), ["funnel", "status", "--json"], { encoding: "utf8" })) ?? {};
+const config = (): Config => JSON.parse(execFileSync(path.join(bin, "tailscale" + ending), ["funnel", "status", "--json"], { encoding: "utf8" })) ?? {};
 /** What programs that still run have opened. */
 const opened = () => Object.values(config().Foreground ?? {});
 /** The local port that Solum's guard listens on for the public address, or undefined when nothing leads there. */
@@ -64,13 +68,15 @@ const acts = () => calls().filter((call) => !call.includes("status"));
 const entry = (https: number, proxy: string, { funnel = true, more = {} } = {}): Config => ({ TCP: { [https]: { HTTPS: true } }, Web: { [`${HOST}:${https}`]: { Handlers: { "/": { Proxy: proxy }, ...more } } }, ...(funnel && { AllowFunnel: { [`${HOST}:${https}`]: true } }) });
 const both = (...all: Config[]): Config => ({ TCP: Object.assign({}, ...all.map((one) => one.TCP)), Web: Object.assign({}, ...all.map((one) => one.Web)), AllowFunnel: Object.assign({}, ...all.map((one) => one.AllowFunnel)) });
 
+/** These look with `ps` for the small program that keeps a port, and Windows has none. What it does there was not tried yet. */
+const withPs = it.skipIf(process.platform === "win32");
 /** The small programs of this test that still hold a port. */
 const holders = () => process.platform === "win32" ? [] : execFileSync("/bin/ps", ["-A", "-o", "pid=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter((line) => line.includes(" -e ") && (line.includes(dir) || line.endsWith(` ${port}`))).map((line) => line.trim().split(" ")[0]);
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "solum-public-")); bin = path.join(dir, "bin");
   await mkdir(bin);
-  writeFileSync(path.join(bin, "tailscale"), `#!${process.execPath}\n${PROGRAM}`); await chmod(path.join(bin, "tailscale"), 0o755);
+  writeFileSync(path.join(bin, "tailscale"), `#!${process.execPath}\n${PROGRAM}`); runnable(path.join(bin, "tailscale"));
   set({});
   vi.stubEnv("PATH", bin); TAILSCALE_APP.path = path.join(dir, "Tailscale.app");
   ctx = await createSolumContext({ workspaceDir: path.join(dir, "workspace"), port: 0 });
@@ -87,7 +93,7 @@ afterEach(async () => {
   // What holds a port asks the made-up program until the address is gone, so that has to stay until then.
   await vi.waitFor(() => expect(holders()).toEqual([]), { timeout: 20_000, interval: 200 });
   vi.unstubAllEnvs();
-  ctx.db.close(); await rm(dir, { recursive: true, force: true });
+  ctx.db.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function app(method: string, route: string, body?: unknown) {
@@ -155,7 +161,7 @@ describe("a public address with Tailscale Funnel", () => {
     expect(JSON.stringify([denied, lied])).not.toContain("evil.example"); expect(lied.door.url).toBe("");
     vi.stubEnv("PATH", dir); expect((await publish()).tailscale).toMatchObject({ state: "missing" });
     // The one in the Mac app is on no PATH.
-    TAILSCALE_APP.path = path.join(bin, "tailscale"); set({ mode: "ok" });
+    TAILSCALE_APP.path = path.join(bin, "tailscale" + ending); set({ mode: "ok" });
     expect((await publish()).tailscale).toMatchObject({ state: "open" });
   });
 
@@ -183,7 +189,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const other of [entry(443, "http://127.0.0.1:3000"), entry(443, inbox, { funnel: false }), entry(443, inbox, { more: { "/files": { Path: "/tmp" } } }), entry(443, `${inbox}/x`), entry(443, `http://192.168.0.2:${port}`), { TCP: { 443: { TCPForward: "127.0.0.1:22" } } }, { Foreground: { a: entry(443, "http://127.0.0.1:3000") } }]) {
       set({ config: other });
       expect((await ok("GET", "/funnel")).tailscale, JSON.stringify(other)).toMatchObject({ state: "ready", address: `${FIRST}:8443` });
-      expect((await publish(`${FIRST}:8443`)).door).toMatchObject({ url: `${FIRST}:8443`, funnel: { address: `${FIRST}:8443` } });
+      const made = await publish(`${FIRST}:8443`); expect(made.door, JSON.stringify(made)).toMatchObject({ url: `${FIRST}:8443`, funnel: { address: `${FIRST}:8443` } });
       expect(config()).toMatchObject(other);
       await ok("DELETE", "/funnel");
       expect(config()).toEqual(other);
@@ -280,7 +286,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const call of acts()) expect(call).toMatch(/^funnel --https=443 \d+$/);
   });
 
-  it.skipIf(process.platform === "win32")("opens again at an address of the user's own after a restart, and refuses everybody there when it was not opened by a press", async () => {
+  withPs("opens again at an address of the user's own after a restart, and refuses everybody there when it was not opened by a press", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); const { token } = await ok("POST", "/agents", { kind: "other", name: "Mine" });
     expect(await knock(port, token)).toBe(200);
     await ctx.inboxServer.close();
@@ -303,7 +309,7 @@ describe("a public address with Tailscale Funnel", () => {
     } finally { next.inbox.setDoor({ url: "", funnel: undefined }); await next.inboxServer.free(); await next.inboxServer.close(); next.db.close(); for (const pid of holders()) process.kill(Number(pid), "SIGKILL"); }
   });
 
-  it.skipIf(process.platform === "win32")("opens nothing after a restore, and no token of the backup is good", async () => {
+  withPs("opens nothing after a restore, and no token of the backup is good", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); const { token } = await ok("POST", "/agents", { kind: "other", name: "Mine" });
     expect(await knock(port, token)).toBe(200);
     const backups = path.join(dir, "backups"), { name } = await createBackup(ctx.db, backups);
@@ -353,7 +359,7 @@ describe("a public address with Tailscale Funnel", () => {
     } finally { next.inbox.setDoor({ url: "", funnel: undefined }); set({ mode: "ok", config: null }); await Promise.all([next.inboxServer.close(), next.funnel.stop()]); next.db.close(); for (const pid of holders()) process.kill(Number(pid), "SIGKILL"); }
   });
 
-  it.skipIf(process.platform === "win32")("keeps the public target refusing everybody after solumd is killed, until the route is gone", async () => {
+  withPs("keeps the public target refusing everybody after solumd is killed, until the route is gone", async () => {
     const script = path.join(dir, "daemon.mjs");
     writeFileSync(script, `import { createSolumContext } from ${JSON.stringify(path.join(import.meta.dirname, "../dist/app.js"))};
       const ctx = await createSolumContext({ workspaceDir: ${JSON.stringify(path.join(dir, "other"))}, port: 0 });
@@ -412,7 +418,7 @@ describe("a public address with Tailscale Funnel", () => {
   }
   const soon = (ms = 1_500) => { const end = Date.now() + ms; return () => Date.now() > end; };
 
-  it.skipIf(process.platform === "win32")("refuses everybody at the public target when only `tailscale` ends and the route stays", async () => {
+  withPs("refuses everybody at the public target when only `tailscale` ends and the route stays", async () => {
     ctx.funnel.limits.againMs = 60_000;
     await open(); await publish(); const guarded = target()!, [program] = Object.keys(config().Foreground!); set({ mode: "stuck" });
     process.kill(Number(program), "SIGKILL");
@@ -440,7 +446,7 @@ describe("a public address with Tailscale Funnel", () => {
     } finally { next.inbox.setDoor({ url: "" }); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
   });
 
-  it.skipIf(process.platform === "win32").each(["https://inbox.example.com", FIRST])("leaves the port behind %s to nobody when solumd is killed, and the next solumd opens the inbox there again", async (url) => {
+  withPs.each(["https://inbox.example.com", FIRST])("leaves the port behind %s to nobody when solumd is killed, and the next solumd opens the inbox there again", async (url) => {
     const script = path.join(dir, "daemon.mjs");
     writeFileSync(script, `import { createSolumContext } from ${JSON.stringify(path.join(import.meta.dirname, "../dist/app.js"))};
       const ctx = await createSolumContext({ workspaceDir: ${JSON.stringify(path.join(dir, "other"))}, port: 0 });
@@ -467,7 +473,7 @@ describe("a public address with Tailscale Funnel", () => {
     try { await before(); await use(next); } finally { next.inbox.setDoor({ url: "", funnel: undefined }); await next.inboxServer.free(); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
   }
 
-  it.skipIf(process.platform === "win32")("never lets go of the port when the next solumd takes over, and answers through the one that has it", async () => {
+  withPs("never lets go of the port when the next solumd takes over, and answers through the one that has it", async () => {
     await after(async (next) => {
       const { token } = next.inbox.add("other", "Mine"), taken = grab(soon(2_500)), statuses: unknown[] = [], over = soon(2_500), [holder] = holders();
       const asked = (async () => { while (!over()) { statuses.push(await knock(port, token)); await new Promise((resolve) => setTimeout(resolve, 40)); } })();
@@ -484,7 +490,7 @@ describe("a public address with Tailscale Funnel", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")("tells nobody else at the port anything, and forgets nothing about it", async () => {
+  withPs("tells nobody else at the port anything, and forgets nothing about it", async () => {
     const heard: string[] = []; let other!: net.Server;
     await after(async (next) => {
       const { secret } = next.inbox.keptPorts()[0]!;
@@ -502,7 +508,7 @@ describe("a public address with Tailscale Funnel", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")("has the port again when somebody ends what holds it, and closes the inbox when that cannot be started", async () => {
+  withPs("has the port again when somebody ends what holds it, and closes the inbox when that cannot be started", async () => {
     await after(async (next) => {
       const { token } = next.inbox.add("other", "Mine"); await next.inboxServer.start(); expect(next.inboxServer.status()).toMatchObject({ open: false });
       await next.inboxServer.change({ enabled: true, port, url: next.inbox.door().url }); const [first] = holders();
@@ -523,7 +529,7 @@ describe("a public address with Tailscale Funnel", () => {
   }
   const OWN = "https://inbox.example.com";
 
-  it.skipIf(process.platform === "win32")("has the port kept as soon as an address of the user's own is saved, also when only the address changes", async () => {
+  withPs("has the port kept as soon as an address of the user's own is saved, also when only the address changes", async () => {
     await open(); expect(holders()).toEqual([]);
     await ok("PATCH", "", { url: OWN }); expect(ctx.inbox.keptPorts()).toEqual([{ port, secret: expect.any(String) }]); const kept = holders(); expect(kept).toHaveLength(1);
     await ok("PATCH", "", { url: "https://other.example.com" }); expect(holders()).toEqual(kept);
@@ -531,7 +537,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   });
 
-  it.skipIf(process.platform === "win32")("takes no address while the port cannot be kept, and leaves everything as it was", async () => {
+  withPs("takes no address while the port cannot be kept, and leaves everything as it was", async () => {
     const token = (await ok("POST", "/agents", { kind: "other", name: "Mine" })).token as string, another = await freePort();
     await withoutKeepers(async () => {
       expect(await app("PATCH", "", { enabled: true, port, url: OWN })).toMatchObject({ status: 400, data: { text: { key: expect.stringContaining("so nothing was changed") } } });
@@ -546,7 +552,7 @@ describe("a public address with Tailscale Funnel", () => {
     expect(ctx.inboxServer.status()).toMatchObject({ open: true, port, url: OWN }); expect([await knock(port, token), await knock(another, token)]).toEqual([200, undefined]); expect(holders()).toHaveLength(1);
   });
 
-  it.skipIf(process.platform === "win32")("does not end before somebody else keeps the port of an address", async () => {
+  withPs("does not end before somebody else keeps the port of an address", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); let ended = false, closing!: Promise<void>;
     await withoutKeepers(async () => {
       process.kill(Number(holders()[0]), "SIGKILL"); await vi.waitFor(() => expect(ctx.inboxServer.status().open).toBe(false), 10_000);
@@ -557,10 +563,10 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   }, 30_000);
 
-  it.skipIf(process.platform === "win32")("does not end while the program that keeps the port has not said yet that it has it", async () => {
+  withPs("does not end while the program that keeps the port has not said yet that it has it", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); expect(ctx.inboxServer.mustStay).toBe(false);
     // One that starts and never answers. It is given up after five seconds, and solumd would be gone after three.
-    const mute = path.join(dir, "mute"), { execPath } = process; writeFileSync(mute, "#!/bin/sh\nexec /bin/sleep 60\n"); await chmod(mute, 0o755);
+    const mute = path.join(dir, "mute"), { execPath } = process; writeFileSync(mute, "#!/bin/sh\nexec /bin/sleep 60\n"); runnable(mute);
     let closing!: Promise<void>; const seen: boolean[] = [];
     try {
       process.execPath = mute; process.kill(Number(holders()[0]), "SIGKILL"); await vi.waitFor(() => expect(holders()).toEqual([]));
@@ -572,7 +578,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   }, 40_000);
 
-  it.skipIf(process.platform === "win32")("asks the program that keeps the port whether it is there before solumd ends", async () => {
+  withPs("asks the program that keeps the port whether it is there before solumd ends", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); const [first] = holders();
     // solumd has not heard of that yet when it closes.
     process.kill(Number(first), "SIGKILL"); const watched = grab(soon(3_000)); await ctx.inboxServer.close();
@@ -580,7 +586,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   });
 
-  it.skipIf(process.platform === "win32").each(["right before", "while"])("takes the port again itself when the only program that has it ends %s solumd closes", async (when) => {
+  withPs.each(["right before", "while"])("takes the port again itself when the only program that has it ends %s solumd closes", async (when) => {
     await after(async (next) => {
       await next.inboxServer.start(); const [first] = holders(); let closing!: Promise<void>;
       if (when === "right before") { process.kill(Number(first), "SIGKILL"); closing = next.inboxServer.close(); }
@@ -594,7 +600,7 @@ describe("a public address with Tailscale Funnel", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")("does not say that a port is kept which another program has taken in that moment", async () => {
+  withPs("does not say that a port is kept which another program has taken in that moment", async () => {
     await after(async (next) => {
       await next.inboxServer.start(); const [first] = holders(), { secret } = next.inbox.keptPorts()[0]!; const other = net.createServer((socket) => socket.destroy());
       const listen = vi.spyOn(next.inboxServer as unknown as { bind(server: unknown, port: number): Promise<void> }, "bind").mockImplementation(async () => { await vi.waitFor(() => new Promise<void>((resolve, reject) => other.once("error", reject).listen(port, "127.0.0.1", resolve))); throw new Error("EADDRINUSE"); });
@@ -605,7 +611,7 @@ describe("a public address with Tailscale Funnel", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")("has the port kept for an address that is saved while the inbox is closed", async () => {
+  withPs("has the port kept for an address that is saved while the inbox is closed", async () => {
     await ok("PATCH", "", { port }); const { token } = ctx.inbox.add("other", "Mine");
     await withoutKeepers(async () => {
       expect((await app("PATCH", "", { url: OWN })).status).toBe(400);
@@ -619,7 +625,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   });
 
-  it.skipIf(process.platform === "win32")("has it kept from the start when such an address was saved before, and gives it back with the address", async () => {
+  withPs("has it kept from the start when such an address was saved before, and gives it back with the address", async () => {
     ctx.inbox.setDoor({ enabled: false, port, url: OWN }); await ctx.inboxServer.start();
     expect(ctx.inboxServer.status()).toMatchObject({ open: false, held: port }); expect(ctx.inbox.keptPorts()).toHaveLength(1); expect(await knock(port)).toBe(401);
     await ok("PATCH", "", { url: "" }); expect(await knock(port)).toBeUndefined(); expect(ctx.inbox.keptPorts()).toEqual([]);
@@ -628,7 +634,7 @@ describe("a public address with Tailscale Funnel", () => {
     finally { await new Promise((resolve) => other.close(resolve)); }
   });
 
-  it.skipIf(process.platform === "win32")("takes an address away also when another program has the port", async () => {
+  withPs("takes an address away also when another program has the port", async () => {
     const other = net.createServer((socket) => socket.destroy()); await new Promise<void>((resolve) => other.listen(port, "127.0.0.1", resolve));
     try {
       ctx.inbox.setDoor({ enabled: true, port, url: OWN }); await ctx.inboxServer.start();
@@ -638,7 +644,7 @@ describe("a public address with Tailscale Funnel", () => {
     } finally { await new Promise((resolve) => other.close(resolve)); }
   });
 
-  it.skipIf(process.platform === "win32")("takes only 64 small hex digits for a proof, and goes on after anything else", async () => {
+  withPs("takes only 64 small hex digits for a proof, and goes on after anything else", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); await ctx.inboxServer.close(); const [holder] = holders();
     for (const given of ["é".repeat(64), "\u0100".repeat(64), "A".repeat(64), "0".repeat(63), "0".repeat(65), "0".repeat(64), "", " "]) {
       const socket = net.connect(port, "127.0.0.1").on("error", () => {}), ended = new Promise((resolve) => socket.on("close", resolve));
@@ -649,7 +655,7 @@ describe("a public address with Tailscale Funnel", () => {
     process.kill(Number(holder), "SIGKILL");
   });
 
-  it.skipIf(process.platform === "win32")("lets go of a port by itself when Tailscale says that the address of the user's own is gone", async () => {
+  withPs("lets go of a port by itself when Tailscale says that the address of the user's own is gone", async () => {
     await open(); set({ config: entry(443, `http://127.0.0.1:${port}`) }); await ok("PATCH", "", { url: FIRST });
     await ctx.inboxServer.close(); expect(await knock(port)).toBe(401);
     set({ config: null }); await vi.waitFor(async () => expect(await knock(port)).toBeUndefined(), 20_000);
@@ -661,10 +667,11 @@ describe("whether the address reaches this computer", () => {
   beforeAll(async () => {
     keys = await mkdtemp(path.join(os.tmpdir(), "solum-keys-"));
     writeFileSync(path.join(keys, "c"), `[req]\ndistinguished_name=d\nx509_extensions=e\nprompt=no\n[d]\nCN=${HOST}\n[e]\nsubjectAltName=DNS:${HOST}\nbasicConstraints=critical,CA:true\n`);
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "c", "-keyout", "key", "-out", "cert"], { cwd: keys, stdio: "ignore" });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "c", "-keyout", "key", "-out", "cert"], { cwd: keys, stdio: "ignore", timeout: 100_000 });
     ca = readFileSync(path.join(keys, "cert"), "utf8");
-  });
-  afterAll(() => rm(keys, { recursive: true, force: true }));
+    // Windows looks through a program before it first runs, and that has taken more than half a minute.
+  }, 120_000);
+  afterAll(() => rm(keys, { recursive: true, force: true, maxRetries: 10 }));
   beforeEach(async () => {
     asked = [];
     // Passes everything on to the inbox, as a tunnel does.

@@ -2,10 +2,12 @@ import {chmodSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFil
 import {tmpdir} from "node:os";
 import {basename,dirname,join} from "node:path";
 import {createHash} from "node:crypto";
-import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {afterEach,beforeEach,expect,it as test,vi} from "vitest";
 import {AUDIO,MeetingCompletion,OneDb,Recordings,transcriptOf,updateSettings,wavHeader,findPlaces} from "@solum/core";
 import {DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService,speechTerminal} from "./nativeSpeechOwner.js";
 
+// Only the app on a Mac has this program, and its copies are private by modes that Windows does not have.
+const it=test.skipIf(process.platform==="win32");
 let dir:string,db:OneDb,service:NativeSpeechService|undefined;
 let helper:string,control:string,receipt:string,temp:string,history:string;
 beforeEach(()=>{
@@ -119,7 +121,7 @@ it("refuses old policy generation, changed source, duplicate/oversize protocol a
   expect(await pending).toMatchObject({state:"cancelled"});
   expect(service.retry(record.id)).toBeNull();expect(readdirSync(temp)).toEqual([]);
 });
-it("rejects untrusted launch hints on Linux, malformed/unknown envelopes and duplicate keys",()=>{
+test("rejects untrusted launch hints on Linux, malformed/unknown envelopes and duplicate keys",()=>{
   expect(installedSpeechHelper(helper)).toBeUndefined();
   for(const raw of ['{"version":1,"status":"failed","code":"/private/fixture"}\n','{"version":1,"status":"transcribed","text":"a","text":"b"}\n','{"version":1,"status":"cancelled"}\n{}\n','{"version":1,"status":"transcribed","text":"partial"}'])expect(speechTerminal(Buffer.from(raw))).toEqual({version:1,status:"failed",code:"recognitionFailed"});
   expect(speechTerminal(Buffer.from('{"version":1,"status":"transcribed","text":"literal : \\"code\\""}\n'))).toMatchObject({status:"transcribed"});
