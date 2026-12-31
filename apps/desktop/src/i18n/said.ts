@@ -54,7 +54,7 @@ export function said(text: string, list: readonly MessageKey[], locale: Supporte
       continue
     }
     const found = pattern(key).exec(text)?.groups
-    if (found) return translate(locale, key, Object.fromEntries(Object.entries(found).map(([name, value]) => [name, word(locale, name, value)])))
+    if (found) return translate(locale, key, Object.fromEntries(Object.entries(found).map(([name, value]) => [name, name === 'reason' ? said(value, PICK_TEXTS, locale) : word(locale, name, value)])))
   }
   return text
 }

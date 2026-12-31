@@ -2,7 +2,7 @@
 
 This small, independent Rust library implements the launcher side of the
 opt-in protocol documented in [daemon packaging](../../docs/daemon-packaging.md).
-It is not yet linked into the Tauri app. The matcher itself does not start a process; the optional Unix owned-child helper below can run a caller-supplied command.
+The matcher itself does not start a process; the owned-child helper below runs a caller-supplied command.
 
 The future launcher must:
 
@@ -36,10 +36,11 @@ permissions or a real workspace:
 cargo test --manifest-path native/managed-launch/Cargo.toml --locked
 ```
 
-## Owned child startup on Unix
+## Owned child startup
 
 The separate `start_owned(&mut Command, port, timeout)` helper is available on
-Unix (intended for macOS; no Windows implementation). The caller supplies an
+Unix and Windows. What follows is said of Unix; the differences of Windows are
+in a section of their own below. The caller supplies an
 already selected, verified executable, arguments, environment, workspace and
 port. The helper overwrites its three standard streams and the managed-launch
 environment flags, sends a fresh challenge, keeps stdin open, matches the
@@ -69,12 +70,32 @@ the owner always attempts force cleanup and stops the readers, including on
 startup failure. No process-group/descendant cleanup is implemented. OS
 spawn/kill/wait themselves do not provide hard real-time timing guarantees.
 
+## Windows
+
+`owned.rs` has the start, its limits and the order of the end for all systems.
+`windows.rs` has only what the system does differently, and `windows_text.rs`
+the command line and the environment, whose tests run everywhere.
+
+- The command must name an absolute program file. The child gets the
+  environment that is set on the command and nothing of the owner's. It gets no
+  window, and inherits only its three standard streams.
+- `shutdown_gracefully` writes the line `quit` to the child's stdin, because
+  Windows has no SIGTERM. `AfterTerm` means that the child ended after it.
+- A job object holds the child and everything that it starts. `terminate`, the
+  force fallback and the end of the child end all of it. The owner has one
+  handle to the job and the child, without knowing it, another one that nothing
+  can inherit. So the job outlives an owner that has crashed until the child
+  has ended, and not longer.
+- The functions of the system are declared by hand, because this package has no
+  crate for them. The declarations follow Microsoft's documentation.
+- `earlier_service` proves nothing here yet and so never offers to end one.
+
 ## When the owner dies, and long starts
 
 The write end of the child's stdin stays open in the owner and carries nothing
-after the challenge. When the owner is gone, for whatever reason, the kernel
+after the challenge (on Windows only the wish to end). When the owner is gone, for whatever reason, the kernel
 closes it, and the child ends by itself. Only the owner has the write end (it is
-close-on-exec), so nothing that the child starts can keep it open.
+close-on-exec, or not inheritable), so nothing that the child starts can keep it open.
 
 `timeout` bounds silence, not the whole start. Each line `SOLUM_MANAGED_PROGRESS`
 of this launch that says something new begins it again, and such lines do not

@@ -646,6 +646,8 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
+    awakeForTasks: boolean;
     /** Tell when a task is due and before an event begins. */
     dueReminders: boolean;
     /** The hour at which a task or an event of a whole day is told. */

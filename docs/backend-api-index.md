@@ -54,7 +54,7 @@ Two header rules matter for wiring:
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
   `/api/task-runs` routes, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry` and the non-GET
-  `/api/sync*` routes (which are still behind the product gate below). A plain
+  `/api/sync*` routes (which are still behind the product gate below, `DEVICE_SYNC`). A plain
   loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
 
 ### 1.2 Columns
@@ -128,7 +128,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/health` | — | read | — | — | `{ ok: true, workspaceDir, version }`; answers in recovery-only mode too |
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity, what this computer can do …); in recovery-only mode only the recovery status |
-| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work |
+| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work. `awake` while Solum keeps this Mac from falling asleep (#748) |
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
@@ -277,13 +277,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
-| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
+| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty. The same comes when nobody got it and it waits for a connection (#737) |
 | PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
 | DELETE | `/api/home/next/:id` | yes | write | — | #717 | Takes a message that waits back, and answers with it. 409 when it has gone out |
-| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now. 409 when it has gone out |
+| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now, or tries one that waits for a connection. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
@@ -295,7 +295,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |
 | DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
 | POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
-| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
+| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges the chat and channel queues and what waits on Home) |
 | GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`). `shared` is the id of the one that Home shows |
 | GET | `/api/conversations/:id` | — | read | — | — | One conversation |
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
@@ -637,11 +637,12 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/backups/restore` | — | write | — | — | Prepares a restore at the next start (`confirm: true` + seen workspace/folder/digest); while in recovery-only mode it needs managed authority + `X-Solum-Request: 1` + exact workspace header |
 | DELETE | `/api/backups/restore/:id` | — | write | — | #385 | Cancels a waiting restore (managed authority + header in recovery-only mode, as above) |
 | GET | `/api/sync` | — | read | — | — | Device sync status |
-| POST | `/api/sync/look` | yes (managed) | read | — | — | Looks at the sync folder — needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
-| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| POST | `/api/sync/look` | yes (managed) | read | — | — | What a yes would mean: `{kinds, dir?}` → `{look}` with counts, what stays, and `seen`. Writes nothing. Needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
+| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync with `{dir, passphrase, name, kinds, seen}` of a look, 409 for any other — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| PATCH | `/api/sync` | yes (managed) | write | — | — | Other kinds: `{kinds, seen?}`. Fewer at once, more only with `seen` of a look. 403 without a yes; product gate 403 in this build |
 | DELETE | `/api/sync` | yes (managed) | write | — | — | Stops sync — needs managed authority; product gate 403 in this build |
-| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority; product gate 403 in this build |
-| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority and a yes that still holds (else 403); product gate 403 in this build |
+| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority and a yes that still holds (else 403); product gate 403 in this build |
 | POST | `/api/sync/conflicts/:id` | yes (managed) | write | — | — | Settles a sync conflict — needs managed authority; product gate 403 in this build |
 | GET | `/api/harness` | — | read | — | — | Standing model rules (harness) |
 | PUT | `/api/harness` | — | write | — | — | Saves the harness |
@@ -733,11 +734,11 @@ revoke and decline).
 12. **`DELETE /api/conversations/:id` is registered twice** (lines 2728, 2732). The first (which runs
     `refuseLegacyHome` before deleting) answers; the second is unreachable. Nothing to call differently — noted
     so a grep of `app.ts` is not read as two behaviours.
-13. **Non-GET `/api/sync*` needs managed authority and is still hard-disabled in this build.** Without the managed
+13. **Non-GET `/api/sync*` needs managed authority and is still switched off in this build by `DEVICE_SYNC`.** Without the managed
     launch credential, `X-Solum-Request: 1` and the exact current `X-Solum-Workspace` the answer is 403
     "Authenticated workspace sync request required." (401 with no launch credential, 409 for a stale workspace).
     With all three the product gate answers 403 "Device sync is not available in this build." `GET /api/sync`
-    still answers status. Do not wire sync controls until the build enables it.
+    still answers status, with `unavailable`. With the gate open, everything that sends still needs a yes (`agreed` in `sync.ts`).
 14. **`/api/task-runs*`, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry`** answer 403 to a
     plain loopback call: they require the managed launch credential **plus** `X-Solum-Request: 1` **plus** the
     exact `X-Solum-Workspace`. They are for the packaged/managed app only.
