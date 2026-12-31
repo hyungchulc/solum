@@ -20,6 +20,8 @@ const FRAMES = `records INDEXED BY idx_records_frames WHERE ${OF_FRAMES}`, LINES
 /** The rows of the newest frames, and of the newest lines. Each takes how many. */
 export const NEWEST_CAPTURES = [FRAMES, LINES].map((from) => `SELECT * FROM (SELECT rowid FROM ${from} ORDER BY ${TIME} DESC, id DESC LIMIT ?)`).join(" UNION ALL ");
 
+/** With a condition of its own, so many frames are looked at for one part. What is behind them comes with the next part. */
+const LOOKED_AT = 5000;
 const MOST = { frames: 400, frameText: 1200, lines: 60, lineText: 2000 };
 /** What was said this long before or after a frame is shown with it. */
 const NEAR_MS = 30_000;
@@ -34,22 +36,32 @@ const cut = (value: unknown, most: number) => (text(value).length > most ? text(
 /** A place in the history: a moment, or the frame that is known already and next to which it goes on. */
 export type TimelinePlace = { around?: number } | { before: { at: number; id: string } } | { after: { at: number; id: string } };
 
-/** A part of the frames in the order of their time, never all of them. Without a place, the newest. */
-export function captureWindow(db: OneDb, place: TimelinePlace = {}, limit = 200): TimelineWindow {
+/**
+ * A part of the frames in the order of their time, never all of them. Without a place, the newest. One that `may` refuses is passed
+ * over, and those behind it take its place.
+ */
+export function captureWindow(db: OneDb, place: TimelinePlace = {}, limit = 200, may?: (id: string) => boolean): TimelineWindow {
   const most = Math.max(2, Math.min(MOST.frames, Math.floor(limit)));
   const read = (where: string, params: string[], newestFirst: boolean, count: number) => {
     const order = newestFirst ? "DESC" : "ASC";
-    const rows = db.sqlite.prepare(
+    const query = db.sqlite.prepare(
       `SELECT id, title, substr(body, 1, ${MOST.frameText + 1}) AS text, ${TIME} AS at, json_extract(properties, '$.appName') AS app, json_extract(properties, '$.bundleId') AS bundle,
          EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id) AS bookmarked,
          (SELECT a.id FROM attachments a WHERE a.record_id = records.id AND (a.kind = 'image' OR a.mime_type LIKE 'image/%') ORDER BY a.rowid LIMIT 1) AS picture
        FROM ${FRAMES} AND ${TIME} IS NOT NULL AND ${where} ORDER BY ${TIME} ${order}, id ${order} LIMIT ?`,
-    ).all(...params, count + 1);
+    ), rows: ReturnType<typeof query.all> = [];
+    let looked = 0;
+    for (const row of query.iterate(...params, may ? LOOKED_AT : count + 1)) {
+      looked++;
+      if (may && !may(row.id as string)) continue;
+      rows.push(row);
+      if (rows.length > count) break;
+    }
     const frames = rows.slice(0, count).map((row): TimelineFrame => ({
       id: row.id as string, at: Date.parse(row.at as string), app: text(row.app), title: row.title as string, text: cut(row.text, MOST.frameText), bookmarked: !!row.bookmarked,
       ...(text(row.bundle) && { bundleId: text(row.bundle) }), ...(row.picture !== null && { picture: row.picture as string }),
     }));
-    return { frames: newestFirst ? frames.reverse() : frames, more: rows.length > count };
+    return { frames: newestFirst ? frames.reverse() : frames, more: rows.length > count || !!may && looked === LOOKED_AT };
   };
   // Up to the frame that is known already, so that no pause falls between two parts.
   const all = (window: TimelineWindow, from = window.frames[0]?.at ?? Infinity, until = window.newer ? window.frames.at(-1)?.at ?? -Infinity : Date.now()): TimelineWindow => {

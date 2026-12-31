@@ -5,6 +5,7 @@ import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { appleStates } from './appleStates'
 import { Planned } from './NoteTransfer'
+import { AppleHomeLookSwitch } from './HomeLook'
 import { Disclosure, StatusPill, errorMessage, stamp, useAction } from './ui'
 
 const left: Record<AppleNotesPreview['left'][number]['reason'], MessageKey> = {
@@ -54,7 +55,7 @@ export function AppleNotes({ refresh }: { refresh?: () => Promise<unknown> }) {
   const writes = seen ? seen.preview.counts.create + seen.preview.counts.copy + seen.preview.counts.update : 0
   return <section className="space-y-3">
     <h2>{t('Apple Notes')}</h2>
-    <p className="muted">{t('Solum reads notes of the Notes app on this Mac, only in the folders that you choose and only when you press a button here. It changes nothing in Apple Notes, and no model and no agent reads there. A note that you copy becomes a note in One DB, and Solum uses it like your other notes.')}</p>
+    <p className="muted">{t('Solum reads notes of the Notes app on this Mac, only in the folders that you choose. It reads only when you press a button here, or when you ask in Home and have let it look here. It changes nothing in Apple Notes, and no agent reads there. A note that you copy becomes a note in One DB, and Solum uses it like your other notes.')}</p>
     <article className="card space-y-3" aria-label={t('Apple Notes')}>
       <div className="flex items-center gap-2 flex-wrap"><NotebookText className="text-accent"/><h3>{t('Apple Notes')}</h3>
         {status && <StatusPill tone={!status.supported || reading ? 'neutral' : tone}>{t(!status.supported ? 'Only on a Mac' : reading ? 'Reading' : state)}</StatusPill>}</div>
@@ -76,6 +77,7 @@ export function AppleNotes({ refresh }: { refresh?: () => Promise<unknown> }) {
         </div>
         {reading && <p role="status" className="muted">{t(busy === 'folders' ? 'Waiting for Apple Notes. If macOS asks whether Solum may control Notes, answer there.' : 'Waiting for Apple Notes…')}</p>}
 
+        {!folders && !!chosen.length && <AppleHomeLookSwitch source="apple-notes"/>}
         {!folders && !!chosen.length && <form className="flex flex-wrap gap-2 border-t pt-3" onSubmit={event => { event.preventDefault(); if (!busy) void search() }}>
           <input className="field flex-1 min-w-48" aria-label={t('Words in the title or the text')} placeholder={t('Words in the title or the text, or nothing for the newest')} maxLength={200} value={query} disabled={!!busy} onChange={event => setQuery(event.target.value)}/>
           <button className="btn" disabled={!!busy}>{t('Search')}</button></form>}

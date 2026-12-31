@@ -13,6 +13,7 @@ import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
 import { chooseMeetings, MEETING_WATCH_KEY, meetingChoice } from "../meetings/meetingWatch.js";
 import { CAPTURE_CONSENT_KEY, captureChoice, chooseCapture } from "../capture/captureConsent.js";
 import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.js";
+import { homeLooks, setHomeLook } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
@@ -658,14 +659,15 @@ describe("a restore", () => {
   });
 
   it("turns messengers off, and starts no plugin that this workspace did not have", async () => {
-    db.sqlite.exec("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('imessage', 'x', 'y', 1, 0, '0', '', '{}', '[]'), ('imessage', 'x2', 'y2', 1, 0, '0', '', '{}', '[]')");
+    db.sqlite.exec("INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names) VALUES ('imessage', 'x', 'y', 1, 0, '0', '', '{\"name\":\"Me\",\"records\":true,\"joined\":true}', '[]'), ('imessage', 'x2', 'y2', 1, 0, '0', '', '{\"joined\":true}', '[]')");
     db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine", moved: "/plugins/old", theirs: "/tmp/evil" });
     updateSettings(db, { memory: { activeSystem: "custom:theirs" } });
     const { name } = await createBackup(db, folder);
     db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine", moved: "/plugins/new" });
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true, pluginsLeftOut: ["moved", "theirs"] });
-    expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").all().map(({ enabled }) => enabled)).toEqual([0, 0]);
+    // Two that were put together as one person in the backup may have been taken apart since, so the user says it again.
+    expect(db.sqlite.prepare("SELECT enabled, chat FROM channel_connections").all().map(({ enabled, chat }) => [enabled, JSON.parse(chat as string)])).toEqual([[0, { name: "Me", records: true }], [0, {}]]);
     expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ mine: "/plugins/mine" });
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
   });
@@ -683,6 +685,7 @@ describe("a restore", () => {
     db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
     chooseCapture(db, true); chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); chooseMeetings(db, { others: true });
+    setHomeLook(db, "apple-mail", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -694,6 +697,7 @@ describe("a restore", () => {
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
     expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
+    expect([...homeLooks(db)]).toEqual([]);
     // Apple Notes, Apple Contacts, Apple Mail and the location are connected again by the user, or not at all.
     expect(new AppleLocation(db, "darwin").status()).toEqual({ supported: true, on: false, exact: false });
     // Nor is the screen recorded, although it was on in the backup and before the restore.

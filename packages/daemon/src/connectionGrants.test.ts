@@ -5,7 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
-  ConnectionAudit, ConnectionBroker, ConnectorStore, GmailReadOnlyAdapter, GmailReader, openGoogleConnection, type GoogleConnection,
+  ConnectionAudit, ConnectionBroker, ConnectorStore, GmailReadOnlyAdapter, GmailReader, openGoogleConnection, updateSettings, type GoogleConnection,
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -339,6 +339,13 @@ describe("the connection broker on the agent inbox port (#521)", () => {
     const read = await agentCall("POST", "/v1/connections/call", agent.token, { connectorId: "google", serviceId: "gmail", action: "readMessage", input: { messageId: "m1" } });
     expect(read.data).toMatchObject({ allowed: true, decision: "allowed", result: { id: "m1", text: MAIL_BODY, provenance: "mail", truncated: false } });
     expect(JSON.stringify(searched.data) + JSON.stringify(read.data) + JSON.stringify(listed.data)).not.toContain(FAKE_ACCESS);
+
+    // What the user excludes by a word stays here, and where the agent has searched, nothing says so.
+    updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["invoice"] } });
+    const again = async (action: string, input: object) => (await agentCall("POST", "/v1/connections/call", agent.token, { connectorId: "google", serviceId: "gmail", action, input })).data;
+    expect(await again("readMessage", { messageId: "m1" })).toMatchObject({ allowed: true, keptBack: true, result: { id: "m1", threadId: "t1", keptBack: true } });
+    const none = await again("search", { query: "invoice" });
+    expect([none.result.messages, "keptBack" in none]).toEqual([[], false]);
 
     // The asking and the call are in the broker's own audit record: only agent, connector, service, action and verdict.
     const audit = new ConnectionAudit(ctx.db).list();

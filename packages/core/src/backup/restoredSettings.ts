@@ -213,6 +213,8 @@ export const RESTORED: {
     "capture.consent": "narrower",
     // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.
     "meetings.watch": "narrower",
+    // And for where Home may look among what is connected here.
+    "homeLooks.allowed": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.

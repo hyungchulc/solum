@@ -314,11 +314,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
 | POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
+| POST | `/api/channels/together` | — | write | — | #753 | The user says that they are the one person in the connected chats `chats`, also of different messengers: they share the last turns and `records` |
+| DELETE | `/api/channels/together/:chat` | — | write | — | #753 | Takes one chat out of those that are together |
 | POST | `/api/channels/:id/chats` | — | read | — | — | Lists the chats of a messenger to choose from (e.g. iMessage). With `like`, the ID of a connected chat, over its saved login and without the connected ones |
 | POST | `/api/channels/:id` | — | write | — | — | Connects a chat of a messenger, also one more with `like`; `records: true` once the user was told that it reads records |
 | PATCH | `/api/channels/:id` | — | write | — | — | Switches all connected chats of a messenger on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
 | DELETE | `/api/channels/:id` | — | write | — | — | Disconnects all chats of a messenger |
-| PATCH | `/api/channels/:id/chats/:chat` | — | write | — | #753 | The same for one connected chat |
+| PATCH | `/api/channels/:id/chats/:chat` | — | write | — | #753 | The same for one connected chat. `records: true` for one that is together with others needs `with`, the IDs of all of them |
 | DELETE | `/api/channels/:id/chats/:chat` | — | write | — | #753 | Disconnects one chat |
 | DELETE | `/api/channels/:id/others/:other` | — | write | — | #753 | A no to somebody who has written in a chat that is not connected. Nothing is sent |
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
@@ -426,7 +428,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/local-agents/entries/preview` | **yes** | read | no secrets | **#823** | `{ action: "add" \| "remove", cli: "claude" \| "codex" }`: the exact commands, the file and a `digest` |
 | POST | `/api/local-agents/entries/apply` | **yes**¹ | starts the program | no secrets | **#823** | Runs what was shown; 409 when it is not that any more. `remove` takes the agent back in any case |
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490 and 8 of #489 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490, 9 of #489 and 2 for Home that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -461,7 +463,10 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/apple-mail/search` | yes | starts | senders, subjects | #489 | At most 20 mails of the chosen mailboxes, the newest or those with the words of `query`, and how many were not looked at. Stored and logged nowhere |
 | POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
 | POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
+| POST | `/api/apple-mail/reply` | yes | starts | addresses | #489 | Has Mail open its own reply to one mail (`id`) that the last search has shown, and says who gets it (`to`, `copies`). Takes no text and sends nothing |
 | POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
+| GET | `/api/apple-home` | — | read | — | #489, #490, #491 | In which of `apple-mail`, `apple-notes`, `apple-contacts` Home may look (`looks`) |
+| PUT | `/api/apple-home` | yes | write | — | #489, #490, #491 | Lets Home look in one of them (`look`, `on`), or takes that back. 409 while it is not connected |
 | GET | `/api/apple-location` | — | read | — | #490 | Whether a model in Home may ask where this Mac is: `supported`, `on`, `exact`. Never a position, and never asks macOS |
 | PUT | `/api/apple-location` | yes | write | — | #490 | Switches that on or off (`on`, `exact`). Off, it also forgets `exact` |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
@@ -533,6 +538,10 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/connectors/google/connect` | — | write | no secrets | **#521** · #548 | Starts connecting a service (or one more capability): `{ serviceId, capabilities? }` (default `["read"]`); answers `signIn` (consent URL to open) + catalog. 409 until a client is saved |
 | POST | `/api/connectors/google/disconnect` | — | write | no secrets | **#521** · #548 | Disconnects the Google account: deletes tokens here first, asks Google to revoke; `{ revoked, … }` |
 | POST | `/api/connectors/google/services/:serviceId/capabilities` | — | write | no secrets | **#521** · #548 | Turns one capability of a service on or off (`{ capability, enabled }`); on needs a connected service (409) and a built capability (400) |
+| POST | `/api/connectors/google/accounts/:accountId/services/:serviceId/home` | **managed owner** | write | masked | #521, #629 | Lets Home look in `gmail`, `calendar` or `drive` of one account (`on`), or takes that back. 409 while its reading is not connected and on. Answers with the account, where each of these services has `home` |
+| GET | `/api/connectors/google/accounts/:accountId/drive/picked` | **managed owner** | read* | file names | **#521** | All picked Drive files of one account, `{ files, count, max, pick? }`; `pick` says in fixed words and counts where the last pick stands |
+| POST | `/api/connectors/google/accounts/:accountId/drive/pick` | **managed owner** | write | no secrets | **#521** | Starts a pick in Google's own picker in the browser: `{ accountId, address, until }`. 409 while Drive of this account is not connected. What comes back is looked up with this account before it is kept |
+| DELETE | `/api/connectors/google/accounts/:accountId/drive/picked/:fileId` | **managed owner** | write | file names | **#521** | Forgets one picked file of this account (`removed: false` if not kept) |
 | GET | `/api/connectors/google/status` | — | read* | **masked** | **#521** · #600 | Read-only Google summary: `{ connected, accountLabel, services[], picker }`. `accountLabel` is masked (`o***@example.com`); `services` gives `{ id, available, state, scopesCount, grantedRead, hasAdvancedDriveReadonly? }` for the catalog in order (10 built + Chat listed with `available: []`); `picker` = `{ configured, appId, pickedCount }`. **Never** a token, refresh token, client secret, Picker API key, full address, or a picked file's name/id/body. No header, no audit, Google never called |
 | GET | `/api/connectors/google/drive/picked` | — | read* | — | **#521** · #574 | Picked Drive files, newest first (`limit` 1–200 default 50), `{ files, count, max }` |
 | POST | `/api/connectors/google/drive/picked` | **yes** | write | — | **#521** · #574 | Records one Picker pick `{ fileId, name?, mimeType? }`; idempotent (`created: false`), 409 beyond 200 files; only those three fields are read |

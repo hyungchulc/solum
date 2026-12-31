@@ -1,11 +1,12 @@
 name: AI downloads
 
-# Setup fetches Claude Code, Codex, Antigravity, OpenCode and Grok from their makers. This looks whether they still send what Solum expects:
+# Setup fetches Claude Code, Codex, Antigravity, OpenCode and Grok from their makers on a Mac, and the first four on Windows. This looks whether they still send what Solum expects:
 # the addresses, the lists with the checksums, and the signatures. Nothing that is fetched is started.
 on:
   pull_request:
     paths:
       - packages/core/src/onboarding/install.ts
+      - packages/core/src/security/windowsSignature.ts
       - .github/workflows/ai-downloads.yml
   workflow_dispatch:
 
@@ -18,8 +19,15 @@ concurrency:
 
 jobs:
   signatures:
-    name: Signatures of the AI programs (macOS)
-    runs-on: macos-latest
+    name: Signatures of the AI programs (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macOS, runner: macos-latest }
+          # There for both processors, because Windows can tell who has signed a program that it cannot start itself.
+          - { system: Windows, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

@@ -222,6 +222,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "capture.consent",
   // That Solum may notice calls, record some by itself and hear the call app: the same.
   "meetings.watch",
+  // Where Home may look among what is connected on this computer: the same.
+  "homeLooks.allowed",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
