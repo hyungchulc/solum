@@ -1225,6 +1225,8 @@ export const ERROR_TEXTS = [
   "This address is there twice: {address}",
   "The subject must be one line of at most {count} characters.",
   "The text must have at most {count} characters.",
+  "Solum cannot add itself to agents on Windows yet.",
+  "Stale preview: something has changed since you looked at it. The agent gets nothing more, but its entry was not touched. Look at it again.",
   "Write a subject or a text.",
   "This needs {neededBytes}, and {freeBytes} are free.",
   "The disk is almost full, so this waits until there is room.",

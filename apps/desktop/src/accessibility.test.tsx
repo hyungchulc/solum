@@ -71,6 +71,9 @@ beforeEach(() => {
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
+  vi.spyOn(api, 'localAgents').mockResolvedValue({ supported: true, programs: [
+    { cli: 'claude', name: 'Claude Code', here: true, file: '/home/me/.claude.json', entry: 'ok', agent: { id: 'l', name: 'Claude Code', cli: 'claude', createdAt: '2026-12-31T00:00:00Z' } }, { cli: 'codex', name: 'Codex', here: true, file: '/home/me/.codex/config.toml', entry: 'none' },
+  ], others: [{ id: 'o', name: 'My script', createdAt: '2026-12-31T00:00:00Z', command: '/home/me/.solum/agents/solum-mcp o', config: '{}' }] })
   vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
   vi.spyOn(api, 'appleLocation').mockResolvedValue({ status: { supported: true, on: true, exact: false } })
   vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
