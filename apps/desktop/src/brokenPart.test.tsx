@@ -272,7 +272,7 @@ describe('the last net', () => {
 
   it('speaks every language of its own without the catalogs, and says the same as they do', () => {
     for (const locale of SUPPORTED_LOCALES) {
-      // The six that are loaded when chosen have no words of their own on this screen: it is in English for them.
+      // Those that are loaded when chosen have no words of their own on this screen: it is in English for them.
       const own = (lastTexts as Partial<Record<string, typeof lastTexts.en>>)[locale], texts = own ?? lastTexts.en
       if (own) expect([texts.report, texts.close, texts.copy, texts.copied, texts.hint, texts.words]).toEqual((['Report a problem', 'Close', 'Copy', 'Copied', 'Copy this and give it to whoever helps you. Solum sends it nowhere.', 'What you were writing when something went wrong:'] as const).map(key => translate(locale, key)))
       act(() => initializeI18n().setPreference(locale)); cleanup()
