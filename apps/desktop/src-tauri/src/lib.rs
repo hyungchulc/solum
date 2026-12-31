@@ -12,7 +12,7 @@ mod linux_dialog;
 mod linux_instance;
 #[cfg(target_os = "linux")]
 mod linux_session;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod login_item;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod managed_daemon;
