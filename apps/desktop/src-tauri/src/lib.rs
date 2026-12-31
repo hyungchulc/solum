@@ -1,3 +1,7 @@
+// Its texts and entries are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod app_menu;
 // Its decisions are tested on every Unix.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod app_update;
@@ -197,6 +201,10 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(app_menu::build)
+        .on_menu_event(|app, event| app_menu::pressed(app, event.id().as_ref()));
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(linux_media::plugin());
     #[cfg(target_os = "macos")]
@@ -345,6 +353,8 @@ pub fn run() {
             native_timeline::finish_timeline_close,
             #[cfg(desktop)]
             tray::set_tray_labels,
+            #[cfg(target_os = "macos")]
+            app_menu::set_app_menu_language,
             #[cfg(target_os = "macos")]
             onboarding_window::setup_window_mode
         ])

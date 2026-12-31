@@ -324,7 +324,7 @@ On Linux on x64, `pnpm build:linux:local` makes a folder with the app, its Node 
 
 The native window uses a separately running `solumd`. A packaged app that starts the daemon itself is still in progress ([#20](https://github.com/hyungchulc/solum/issues/20), [docs/daemon-packaging.md](docs/daemon-packaging.md)).
 
-The native app also places a menu bar icon on macOS and a system tray icon on Windows and Linux. Click the icon for the status and the quick actions. Closing the window does not quit Solum while that icon is present; use **Quit Solum** in the menu. Browser development has no menu bar or tray icon. Live status and pause or resume use the development daemon in a debug build. A packaged release does not contact an unverified local service, so those actions stay unavailable until the authenticated daemon connection exists.
+The native app also places a menu bar icon on macOS and a system tray icon on Windows and Linux. Click the icon for the status and the quick actions. Closing the window does not quit Solum while that icon is present; use **Quit Solum** in the menu. Browser development has no menu bar or tray icon. Live status and pause or resume use the development daemon in a debug build. A packaged release does not contact an unverified local service, so those actions stay unavailable until the authenticated daemon connection exists. The Mac app also has the usual menus at the top of the screen, in the language chosen in Solum, with **Settings…** (⌘,) and **Solum Help**.
 
 ### Connect an MCP client
 

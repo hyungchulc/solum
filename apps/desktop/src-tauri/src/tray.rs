@@ -31,9 +31,6 @@ const NOTE: &str = "tray-note";
 #[cfg(target_os = "macos")]
 const CAPTURE_ONCE: &str = "tray-capture-one-window";
 const UPDATES: &str = "tray-updates";
-/// The same in the menu of the app, right below what it says about itself.
-#[cfg(target_os = "macos")]
-const APP_UPDATES: &str = "app-updates";
 const QUIT: &str = "tray-quit";
 /// So many seconds a click on "Go incognito" has, until the window is shown.
 const INCOGNITO_LOOKS: usize = 6;
@@ -737,8 +734,6 @@ struct TrayMenu {
     capture_once: Option<MenuItem<tauri::Wry>>,
     incognito: MenuItem<tauri::Wry>,
     updates: MenuItem<tauri::Wry>,
-    #[cfg(target_os = "macos")]
-    app_updates: Option<MenuItem<tauri::Wry>>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -848,20 +843,9 @@ fn build_menu(
             capture_once,
             incognito,
             updates,
-            #[cfg(target_os = "macos")]
-            app_updates: app_menu_item(app, labels),
             quit,
         },
     ))
-}
-
-/// In the menu with the name of the app at the top of the screen. The rest of that menu is what Tauri makes.
-#[cfg(target_os = "macos")]
-fn app_menu_item(app: &tauri::AppHandle, labels: &TrayLabels) -> Option<MenuItem<tauri::Wry>> {
-    let first = app.menu()?.items().ok()?.into_iter().next()?;
-    let item = MenuItem::with_id(app, APP_UPDATES, &labels.updates, true, None::<&str>).ok()?;
-    first.as_submenu()?.insert(&item, 1).ok()?;
-    Some(item)
 }
 
 fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
@@ -879,10 +863,6 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.incognito.set_text(labels.incognito_text(snapshot));
     let _ = menu.incognito.set_enabled(snapshot.reachable);
     let _ = menu.updates.set_text(&labels.updates);
-    #[cfg(target_os = "macos")]
-    if let Some(updates) = &menu.app_updates {
-        let _ = updates.set_text(&labels.updates);
-    }
     let _ = menu.quit.set_text(&labels.quit);
 }
 
@@ -1102,8 +1082,6 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             crate::managed_daemon::capture_once_from_tray(app, workspace, system_locale());
         }
         UPDATES => check_for_updates(app),
-        #[cfg(target_os = "macos")]
-        APP_UPDATES => check_for_updates(app),
         QUIT => app.exit(0),
         _ => {}
     }

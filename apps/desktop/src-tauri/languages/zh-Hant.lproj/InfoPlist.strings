@@ -1,0 +1,12 @@
+/* Why Solum asks for a permission, in the words of Info.plist. Machine translated. */
+"NSContactsUsageDescription" = "只有在你要求時，Solum 才會在聯絡資訊中尋找聯絡人。它不會更改聯絡資訊，也不會保留或傳送其中的任何內容。";
+"NSCalendarsUsageDescription" = "在你選擇後，Solum 可以準備與本機「行事曆」的連線。此設定步驟不會讀取或傳送行程。";
+"NSCalendarsFullAccessUsageDescription" = "Apple 要求取得「行事曆」的完整取用權限才能讀取行程。此設定步驟不會讀取、更改或傳送行程。";
+"NSRemindersUsageDescription" = "在你選擇後，Solum 可以準備與本機「提醒事項」的連線。此設定步驟不會讀取或傳送提醒事項。";
+"NSRemindersFullAccessUsageDescription" = "Apple 要求取得「提醒事項」的完整取用權限才能取用。此設定步驟不會讀取、更改或傳送提醒事項。";
+"NSLocationUsageDescription" = "只有在你按下定位按鈕時，或在你已開啟位置功能且與 AI 的聊天需要時，Solum 才會查詢一次你的位置。位置不會被保留，在你同意那則訊息之前，任何 AI 都不會得到它。";
+"NSLocationWhenInUseUsageDescription" = "只有在你按下定位按鈕時，或在你已開啟位置功能且與 AI 的聊天需要時，Solum 才會查詢一次你的位置。位置不會被保留，在你同意那則訊息之前，任何 AI 都不會得到它。";
+"NSPhotoLibraryUsageDescription" = "在你選擇後，Solum 可以準備與「照片」的連線。此設定步驟不會讀取、更改或傳送照片。";
+"NSAppleEventsUsageDescription" = "Solum 只讀取你所選檔案夾中的 Apple 備忘錄，只在你所選的信箱中尋找 Apple 郵件，並且只有在你要求時才在 Apple 聯絡資訊中尋找聯絡人。它不會更改其中的內容，也不會傳送任何內容。只有在你按下相應按鈕時，它才會在「郵件」中打開新草稿。";
+"NSMicrophoneUsageDescription" = "只有在你主動開始錄音、即時字幕、語音訊息或 Quick write時，Solum 才會使用麥克風。你可以隨時停止。";
+"NSSpeechRecognitionUsageDescription" = "Solum 只對即時字幕、你口述的訊息或 Quick write 內容，以及你選擇轉寫的錄音進行語音辨識。錄音，以及這部 Mac 能夠辨識的口述內容，都在這部 Mac 上辨識。否則可能會使用 Apple 的伺服器，但僅在你於 Solum 中允許之後。";
