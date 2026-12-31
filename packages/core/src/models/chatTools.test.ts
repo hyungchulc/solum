@@ -77,6 +77,17 @@ it("reads without a question, asks before a change, and makes exactly the call t
   expect(closed).toEqual(["mail"]);
 });
 
+it("tells the window what is called, and that something can have changed from then on, but nothing of how it was chosen", async () => {
+  plans(use("s2.route"), use("s1.send", { to: "Kim" }), done);
+  const live = { text: vi.fn(), doing: vi.fn(), acts: vi.fn() }, chat = run(), call = await chat.next(undefined, { live });
+  expect(live.doing.mock.calls).toEqual([[{ kind: "tool", name: "Map: route" }], [undefined]]);
+  expect(live.acts).toHaveBeenCalledTimes(1);
+  await chat.next({ id: call!.id, approved: false }, { live });
+  // Nothing was called after the no.
+  expect(live.acts).toHaveBeenCalledTimes(1);
+  expect(live.text).not.toHaveBeenCalled();
+});
+
 it("asks when something of another server has come in, also for a tool that is free", async () => {
   plans(use("s2.route"), use("s2.route"), use("s1.find", { q: "what the map said" }), done);
   const chat = run(), call = await chat.next();

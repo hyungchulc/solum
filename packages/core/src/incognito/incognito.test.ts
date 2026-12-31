@@ -233,7 +233,7 @@ it("takes no rating, save and run of an answer eval case while it is on", async 
   expect(() => feedback.remove("c", 1)).toThrow(IncognitoError);
   expect(() => cases.remove("any")).toThrow(IncognitoError);
   expect(cases.note({ id: "any", updatedAt: "x" } as never, { at: "", outcome: "pass", model: "m", answer: "a" })).toBe(false);
-  expect(await runEvalCases({ db, hub: {} as never })).toEqual(empty);
+  expect(await runEvalCases({ db, ask: () => { throw new Error("asked"); } })).toEqual(empty);
   expect(db.sqlite.prepare("SELECT * FROM answer_eval_results").all()).toEqual([]);
   endIncognito(db);
 });

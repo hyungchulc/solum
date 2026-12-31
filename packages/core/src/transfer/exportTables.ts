@@ -98,6 +98,8 @@ export const EXPORTED: Record<string, Kept> = {
   conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
+  // Messages sent on Home during an answer that have not gone out yet. What the user let them do counts only here.
+  home_next: { file: "home-next", plain: "number id message model effort chosen adds_to state reason revision created_at", json: "files", flags: "on_device", not: "help policy authorized" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
   meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at failure_reason speech_language"},
@@ -152,6 +154,8 @@ export const EXPORTED: Record<string, Kept> = {
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
   answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device", not: "revision" },
   answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },
+  // What the search of the memory is asked, who wrote it, and where the right page came. The hash of the page is only for the comparison.
+  retrieval_questions: { file: "search-questions", plain: "id created_at system path question made_by case_id asked_at rank left_out", flags: "other_language", not: "page_hash" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
   extensions: { file: "extensions", plain: "id kind name title source added_at", json: "spec", flags: "leaving" },
   // The files of a skill that Solum installed, with their content as Base64.
