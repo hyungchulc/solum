@@ -6,6 +6,10 @@ export type HomeSnapshot = Awaited<ReturnType<Api['homeConversation']>>
 export type SharedHomeDraft = HomeSnapshot['draft']
 type LegacyDraft = {value:string;onDevice:boolean;consume?:()=>void}
 type DraftEdit = Partial<Pick<SharedHomeDraft,'value'|'onDevice'|'attachmentIds'|'modelId'|'effort'|'privateMode'>>
+/** What Home shows of the one conversation at first, and what each step further back adds. It goes on for years, and each letter that is typed draws all that is shown. */
+export const HOME_TURNS=50
+/** How long the conversation is, with what is not shown. */
+export const turnCount=(snapshot:HomeSnapshot|undefined)=>(snapshot?.earlier?.count??0)+(snapshot?.turns.length??0)
 const emptyDraft = (legacy?:LegacyDraft):SharedHomeDraft => ({
   value:legacy?.value??'',onDevice:legacy?.onDevice??false,attachmentIds:[],attachments:[],revision:0,
 })
@@ -23,6 +27,8 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
   const legacyPending=useRef(legacy?.value?legacy.consume:undefined)
   const consumeLegacy=useCallback(()=>{const consume=legacyPending.current;legacyPending.current=undefined;consume?.()},[])
   const own=useRef(draft),remote=useRef<SharedHomeDraft|undefined>(undefined),base=useRef(0),edited=useRef(0),dirty=useRef(false),clash=useRef(false)
+  /** The first turn that is here, and how many more before it the next read brings. */
+  const from=useRef<number|undefined>(undefined),more=useRef(0)
   const alive=useRef(false),epoch=useRef(0),mountedKey=useRef(workspaceKey)
   const saveInFlight=useRef<Promise<SharedHomeDraft|undefined>|undefined>(undefined),readInFlight=useRef<Promise<HomeSnapshot|undefined>|undefined>(undefined)
   const flushNow=useRef<()=>Promise<SharedHomeDraft|undefined>>(async()=>undefined)
@@ -41,11 +47,14 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
     const at=epoch.current
     const run=async()=>{
       try{
-        const next=await api.homeConversation(AbortSignal.timeout(8000))
+        const wanted=more.current,since=from.current
+        const next=await api.homeConversation({last:HOME_TURNS,from:since,more:wanted||undefined},AbortSignal.timeout(8000))
         if(!alive.current||epoch.current!==at||next.workspaceKey!==workspaceKey)return
         setReadError('')
         if(remote.current&&next.draft.revision<remote.current.revision)return
         setSnapshot(next)
+        // Unless the end alone was asked for meanwhile.
+        if(from.current===since){from.current=next.turns[0]?.id;if(more.current===wanted)more.current=0}
         const first=!remote.current
         remote.current=next.draft
         setReady(true)
@@ -71,6 +80,10 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
   },[api,enabled,workspaceKey,publish,markConflict,consumeLegacy])
   /** What stands there after something was done. A read that was on its way before that does not know of it. */
   const look=useCallback(async()=>{await readInFlight.current;return refresh()},[refresh])
+
+  const earlier=useCallback(async()=>{more.current=HOME_TURNS;await look()},[look])
+  /** The next read brings only the end again. */
+  const newest=useCallback(()=>{from.current=undefined;more.current=0},[])
 
   const flush=useCallback(async():Promise<SharedHomeDraft|undefined>=>{
     if(!alive.current||!remote.current||clash.current)return
@@ -109,14 +122,14 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
 
   useEffect(()=>{
     if(mountedKey.current!==workspaceKey){
-      mountedKey.current=workspaceKey;legacyPending.current=legacy?.value?legacy.consume:undefined;remote.current=undefined;dirty.current=false;base.current=0;markConflict(false)
+      mountedKey.current=workspaceKey;legacyPending.current=legacy?.value?legacy.consume:undefined;remote.current=undefined;dirty.current=false;base.current=0;newest();markConflict(false)
       publish(emptyDraft(legacy));setSnapshot(undefined);setReady(false);setError('');setReadError('')
     }
     alive.current=true;const at=++epoch.current
     if(enabled){void refresh();const timer=setInterval(()=>void refresh(),1500);return()=>{clearInterval(timer);if(epoch.current===at){alive.current=false;epoch.current++;readInFlight.current=undefined;saveInFlight.current=undefined}}}
     return()=>{if(epoch.current===at){alive.current=false;epoch.current++;readInFlight.current=undefined;saveInFlight.current=undefined}}
   // legacy is only a migration source, not an input to an open workspace.
-  },[workspaceKey,enabled,refresh,publish,markConflict])
+  },[workspaceKey,enabled,refresh,publish,markConflict,newest])
 
   useEffect(()=>{
     if(!enabled||!ready||conflict||!dirty.current)return
@@ -126,5 +139,5 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
 
   const retryLocal=async()=>{const current=await refresh();if(!current||!remote.current||!alive.current)return;base.current=remote.current.revision;dirty.current=true;markConflict(false);await flush()}
   const useRemote=async()=>{const current=await refresh();if(!current||!remote.current||!alive.current)return;base.current=remote.current.revision;dirty.current=false;edited.current++;markConflict(false);publish(remote.current);consumeLegacy();setError('')}
-  return {snapshot,draft,ready,saving,conflict,error:error||readError,editDraft,flush,refresh,look,retryLocal,useRemote}
+  return {snapshot,draft,ready,saving,conflict,error:error||readError,editDraft,flush,refresh,look,earlier,newest,retryLocal,useRemote}
 }

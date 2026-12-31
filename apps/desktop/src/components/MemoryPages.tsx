@@ -127,10 +127,15 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   }
   // With each reading of the workspace, because other programs change pages too. What the user writes stays.
   useEffect(()=>{
-    let gone = false
-    api.memoryPages(instance).then(same).then(found=>{ if (!gone) {setList(found);setListError('')} },failure=>{ if (!gone) setListError(failed(failure)) })
+    let gone = false, timer:ReturnType<typeof setTimeout>|undefined
+    const look = () => void api.memoryPages(instance,true).then(same).then(found=>{
+      if (gone) return
+      setList(found);setListError('')
+      if (found.reading) timer = setTimeout(look,1000)
+    }).catch(failure=>{ if (!gone) setListError(failed(failure)) })
+    look()
     if (shown) void load(shown.path)
-    return ()=>{ gone = true }
+    return ()=>{ gone = true;clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[memory])
 
@@ -260,6 +265,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
         <input className="field" type="search" aria-label={t('Filter pages')} placeholder={t('Filter pages')} value={filter} onChange={event=>setFilter(event.target.value)}/>
         {list&&!list.listed && <p className="muted">{t('This memory does not list its pages. Open a page from search.')}</p>}
         {!!list?.unreadable?.length && <p role="status" className="muted break-all">{t('These cannot be read at the moment, so they are missing here and in the search: {paths}',{paths:list.unreadable.slice(0,5).join(', ')+(list.unreadable.length>5?', …':'')})}</p>}
+        {!!list?.reading && <p role="status" className="muted">{t('Solum is still reading the titles. Until then, {count} pages are listed by their file names.',{count:list.reading})}</p>}
         {list?.listed&&!groups.length && <p className="muted">{t(selectedLayer||filter.trim()?'No pages match this view.':'No pages yet.')}</p>}
         {groups.map(({layer,pages})=>{
           const count = counts[layer]??PART

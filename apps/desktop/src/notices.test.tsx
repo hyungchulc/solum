@@ -56,6 +56,16 @@ it('lists everything that waits for a yes together, each with the way to its ans
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')
 })
 
+it('says once which job takes very long, that nobody knows whether it hangs, and leads to the Scheduler',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'long:r1',at,seen:false,kind:'job_long',run:'r1',job:{id:'backup',type:'backup',name:'Workspace Backup'}}],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^A job is taking very longWorkspace Backup has been at work.*may hang.*stop it in Live activity/)
+  fireEvent.click(button('Open Scheduler')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Scheduler','r1','backup')
+})
+
 it('rings once for an outage, whatever is added to it, and says since when, for which jobs and what to do',async()=>{
   const outage=(runs:number,more={}):Notice=>({id:'run:r1',at,seen:false,kind:'job_failed',run:'r'+runs,job,summary:'Claude: Not logged in',since:at,runs,signIn:['Claude'],...more})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
@@ -138,6 +148,15 @@ it('says which connection has stopped, since when and what is missing, and leads
   fireEvent.click(screen.getAllByRole('button',{name:'Open Connections'})[0]!); await settle()
   expect([go.mock.calls,openedConnection.get()]).toEqual([[['Connections']],{source:'calendar',account:'work'}])
   openedConnection.set(undefined)
+})
+
+it('says that devices cannot come in from another network, and leads to where the user can allow it',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'d',at,seen:false,kind:'devices_elsewhere'}],unchecked:[]}); vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Your devices cannot come in from this network.*if you trust this network/)
+  fireEvent.click(button('Open Connections')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Connections')
 })
 
 it('says that a chat of a messenger has paused, and leads to its card',async()=>{

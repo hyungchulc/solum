@@ -15,6 +15,7 @@ import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
 import { pressed, shownKeys, type ShortcutId } from '../shortcuts'
 import { errorMessage, memoryNames, recordTypes } from './ui'
+import { StillIndexing } from './StillIndexing'
 import {
   isImeEvent, rankItems, readRecent, rememberRecent, type PaletteGroup,
 } from '../commandPalette'
@@ -35,6 +36,8 @@ export interface PaletteActions {
   /** Begins it for all of Solum, or asks before it ends. */
   incognito: () => Promise<unknown> | void
   openSearch: () => void
+  /** The page with everything that these words are in. Without words, with the searches of before. */
+  searchAll: (query?: string) => void
   toggleTheme: () => Promise<unknown>
   switchLanguage: (language: SupportedLocale) => Promise<unknown>
   refresh: () => Promise<unknown>
@@ -78,18 +81,18 @@ const views = [
 ] as const
 
 const groupLabels = {
-  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands', help: 'Help',
+  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands', help: 'Help', all: 'Search',
 } satisfies Record<PaletteGroup, MessageKey>
 
 const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
-  commands: ['recent', 'views', 'settings', 'actions', 'records', 'memory', 'help'],
-  goto: ['recent', 'views', 'settings', 'records', 'memory', 'help'],
+  commands: ['recent', 'views', 'settings', 'actions', 'records', 'memory', 'help', 'all'],
+  goto: ['recent', 'views', 'settings', 'records', 'memory', 'help', 'all'],
 }
 
 const perGroup = 6
 
 /** What solumd found, and for what it was asked. */
-interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
+interface Answer { scope: string; records?: RecordSearchHit[]; indexing?: number; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
 
 /** A command together with what it would act on. */
 const targetOf = (item: Item) => item.id + ' ' + (item.target ?? '')
@@ -132,7 +135,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   // An answer counts only for the words, the workspace and the memory it was asked for. So nothing of another one stays on
   // the screen, not even until the next search.
   const scope = JSON.stringify([term, data.workspaceKey, data.workspaceDir, data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision, memoryAllowed, data.records.length, newest])
-  const { records, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
+  const { records, indexing, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
   const searching = !!term && !(answer?.scope === scope && answer.over)
   const problem = refusal || failure
 
@@ -158,7 +161,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         const part = { ...read(value), problem, over: --left === 0 }
         setAnswer(now => ({ ...(now?.scope === scope ? now : { scope }), ...part }))
       }
-      void take(() => api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [] }))
+      void take(() => api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [], indexing: value?.indexing }))
       // Never search through a custom, errored, disconnected or unbound memory adapter from the palette.
       void take(
         () => memoryAllowed ? api.search(term, controller.signal, memory!.instance) : Promise.resolve([]),
@@ -193,6 +196,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     const secret = ['incognito', 'private', '시크릿', '비공개', 'シークレット']
     command({ id: 'action:incognito', title: t(data.incognito?.session ? 'Leave incognito' : 'Go incognito'), keywords: secret, icon: <VenetianMask />, once: true, run: actions.incognito })
     command({ id: 'action:search', title: t('Ask {assistant}',{assistant:identity.assistantName||'Solum'}), keywords: ['search', 'find', 'memory', '검색', '메모리','chat'], icon: <Search />, run: actions.openSearch })
+    command({ id: 'action:find', title: t('Search records and memory'), keywords: ['search', 'find', 'recent searches', 'bookmarks', '검색', '찾기', '북마크', '検索'], icon: <Search />, run: () => actions.searchAll() })
     command({ id: 'action:older-chats', title: t('Older chats'), keywords: ['older chats', 'chats', 'import', 'ChatGPT', 'Claude', '이전 채팅', '채팅', 'チャット'], icon: <MessageSquare />, run: () => actions.openSettings('advanced') })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
     for (const code of SUPPORTED_LOCALES) if (code !== locale) command({ id: 'action:language-' + code, title: t('Switch to {language}', { language: LOCALES[code].name }), keywords: ['language', '언어', '言語', new Intl.DisplayNames(['en'], { type: 'language' }).of(code)!], icon: <Languages />, run: () => actions.switchLanguage(code) })
@@ -245,6 +249,10 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     } finally { busy.current = false; setWaiting(false) }
   }
 
+  /** At the end, and only chosen on purpose. Nothing to show more of when there was nothing, unless a memory plugin was not asked. */
+  const all: Item | undefined = !term || !searching && !records?.length && !pages?.length && !failure && !data.activeMemorySystem.startsWith('custom:') ? undefined
+    : { id: 'all', group: 'all', title: t('Show all results'), detail: term, icon: <Search />, shortcut: 'allResults', once: true, run: () => actions.searchAll(term) }
+
   const recordItem = (record: { id: string; title: string; detail?: string }): Item => ({
     id: 'record:' + record.id, group: 'records', title: record.title, detail: record.detail, icon: <SquarePen />,
     run: () => actions.openRecord(record.id),
@@ -287,9 +295,10 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         .map(hit => pageItem({ path: hit.path, title: hit.title, detail: hit.path + (hit.excerpt && ' · ' + hit.excerpt) }))
       if (pageHits.length) add('memory', pageHits)
     }
+    if (all) add('all', [all])
     return groupOrder[mode].filter(group => found.get(group)?.length).map(group => ({ group, items: found.get(group)! }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalog, data.records, mode, pages, recent, records, recordTitles, recordIds, t, term])
+  }, [catalog, data.records, mode, pages, recent, records, recordTitles, recordIds, t, term, !all])
 
   const flat = useMemo(() => sections.flatMap(section => section.items), [sections])
   const selectionQuery = JSON.stringify([term, mode])
@@ -298,7 +307,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const keyOf = (item: Item) => JSON.stringify([data.workspaceKey, item.group, item.id,
     item.group === 'memory' ? [data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision] : null])
   const chosen = active?.query === selectionQuery ? active.key : undefined
-  const index = chosen === undefined ? (flat.length ? 0 : -1) : chosen === null ? -1 : flat.findIndex(item => keyOf(item) === chosen)
+  const index = chosen === undefined ? (flat.length && flat[0]!.group !== 'all' ? 0 : -1) : chosen === null ? -1 : flat.findIndex(item => keyOf(item) === chosen)
   const current = index >= 0 ? flat[index] : undefined
   const currentKey = current ? keyOf(current) : undefined
   const choose = (at: number) => { if (flat[at]) setActive({ query: selectionQuery, key: keyOf(flat[at]) }) }
@@ -325,6 +334,9 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       event.preventDefault(); choose(0)
     } else if (pressed(event, 'last') && !query) {
       event.preventDefault(); choose(flat.length - 1)
+    } else if (pressed(event, 'allResults')) {
+      event.preventDefault()
+      if (all && !event.repeat) void execute(all)
     } else if (pressed(event, 'run')) {
       event.preventDefault()
       const next = pending ?? current
@@ -370,7 +382,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
           })}
         </div>)}
       </div>
-      {!flat.length && <div className="command-palette-empty" role="status">
+      {!flat.some(item => item.group !== 'all') && <div className="command-palette-empty" role="status">
         {searching ? t('Searching…') : term ? t('Nothing matches “{query}”.', { query: term }) : t('Nothing to show yet.')}
         {!searching && term && <small>{t('Try another word, or the first consonants of a Korean word.')}</small>}
       </div>}
@@ -381,6 +393,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         <button className="btn" onClick={() => setAsked(undefined)}>{t('Cancel')}</button>
         <button className="btn primary" disabled={waiting} onClick={() => void execute(pending)}>{t('Switch')}</button>
       </div>}
+      {!!indexing && <div className="px-3.5 py-2"><StillIndexing count={indexing} /></div>}
       {problem && <p className="command-palette-problem" role="alert">{problem}</p>}
       <footer className="command-palette-footer">
         <span><kbd className="command-palette-key">↑</kbd><kbd className="command-palette-key">↓</kbd>{t('Move')}</span>

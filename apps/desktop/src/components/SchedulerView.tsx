@@ -3,13 +3,14 @@ import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAler
 import { type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
-import { lateText, summaryText } from '../runText'
+import { lastFailure, lateText, summaryText } from '../runText'
 import { jobName, jobDescription } from '../i18n/jobLabels'
 import { describeSchedule, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { BenchmarkHistory } from './BenchmarkHistory'
 import { PipelineEditor, RunView } from './PipelineEditor'
+import { ReadChatWindow } from './OlderChats'
 import { OwnJobs } from './OwnJobs'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
@@ -43,6 +44,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
   const {busy,error,run,clear} = useAction(refresh)
   const [editing,setEditing] = useState<SchedulerJob>()
   const [shownRun,setShownRun] = useState<SchedulerRunRecord>()
+  const [chat,setChat] = useState<{id:string;turn:number}>()
   const own = jobs.filter(job=>job.type==='own'), builtIn = jobs.filter(job=>job.type!=='own')
   const paused = !data.settings.scheduler.enabled
   const now = useClock(nextRuns,jobs,runs,refresh)
@@ -72,7 +74,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
       </div>
       <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={data.settings.models.defaultProvider} refresh={refresh}/>
       {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
-      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))}/>
+      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))} openChat={(id,turn)=>setChat({id,turn})}/>
       <BenchmarkHistory runs={runs}/>
       <Disclosure title={t('Evaluation & maintenance details')}>
       <div className="grid gap-4 lg:grid-cols-3">
@@ -93,7 +95,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
               </div>)}
             </dl>
             <div className="mt-auto space-y-3">
-              {job.lastStatus==='error' && <p role="alert">{job.lastSummary}</p>}
+              {job.lastStatus==='error' && <p role="alert">{lastFailure(job,locale)}</p>}
               <p className="muted">{job.lastRunAt?t('Last run: {date}',{date:stamp(job.lastRunAt,locale)}):t('No runs yet')}{nextRuns[job.id] && ' · '+t('Next: {date}',{date:stamp(nextRuns[job.id],locale)})}</p>
               {runButton(job)}
             </div>
@@ -111,7 +113,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
           <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
           <tbody>{builtIn.map(job=><tr key={job.id}>
             <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>
-              {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}</td>
+              {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {lastFailure(job,locale)}</p>}</td>
             <td><span className="chip">{t(owners[job.owner])}</span></td>
             <td><span className="flex items-center gap-1"><span title={job.schedule}>{describeSchedule(job.schedule,locale,t)}</span>
               {job.owner==='solum_daemon' && <button className="icon" aria-label={t('Change the schedule of {job}',{job:nameOf(job)})} disabled={!!busy} onClick={()=>{clear();setEditing(job)}}><Pencil/></button>}</span></td>
@@ -137,6 +139,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
     </div>
     {opened && <RunView key={opened.runId} jobId={opened.jobId} runId={opened.runId} catalog={catalogOf(jobs.find(job=>job.id===opened.jobId)?.type)} models={data.models} close={()=>closeOpened?.()}/>}
     {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} catalog={catalogOf(shownRun.jobType)} models={data.models} close={()=>setShownRun(undefined)}/>}
+    {chat && <ReadChatWindow id={chat.id} turn={chat.turn} data={data} close={()=>setChat(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
   </>

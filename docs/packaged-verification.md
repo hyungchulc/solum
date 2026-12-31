@@ -22,6 +22,10 @@ do not replace a look at the packaged app.
 
 Green CI is necessary. It does not say the packaged app works.
 
+`scripts/mac-app.test.mjs` compares what can be compared without a Mac: each command that a page calls with the Rust command of that name and what
+it takes, each API of macOS with its text in `Info.plist` and its entitlement, and how the windows are set up. Add to it when a fault of this kind
+is found.
+
 ## When the packaged app must be checked
 
 Before a PR is merged, check the packaged app (a debug or release `.app` built from the PR's head; see
@@ -109,6 +113,9 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] One DB Board drag-and-drop moves a card and persists across a reload.
 - [ ] A file and a folder dropped from Finder on the message in Home and on the bar in One DB are added. One that is dropped
   anywhere else does nothing, and Solum stays where it is.
+- [ ] With system notifications on and the window closed to the menu bar for twenty minutes, a task that is due then is told in time.
+- [ ] Closed from full screen, the window goes and leaves no black screen behind.
+- [ ] In a signed build, **Allow on Mac** in Connections and the first recording each bring the question of macOS.
 - [ ] The Notices popover renders above the inspector; the system-notification switch is off by default and,
   once enabled, delivers generic text and a click opens the notices list with the window in front.
 - [ ] Settings, One DB, Memory, Scheduler, Security and quick capture open with zero console/CSP errors and
