@@ -6,8 +6,7 @@ import { assertConnectorAccountId, LEGACY_CONNECTOR_ACCOUNT_ID } from "./connect
  * The Google Drive Picker's picked-file registry (#521, slice 3h of docs/research/connector-catalog.md).
  *
  * The `drive.file` scope lets Solum see only the files the user opened with Solum's picker (or that Solum created).
- * Until the Picker page itself is built, this store is where the files the user explicitly picked are kept so that a
- * later slice can show them and read them: one row per picked file in One DB (`drive_picked_files`), holding only
+ * This store is where the files that the user explicitly picked (`drivePick.ts`) are kept, for each account: one row per picked file in One DB (`drive_picked_files`), holding only
  * Google's file id, the name and MIME type the Picker gave, and when the user picked it.
  *
  * What is never here: the file's content, a token, a secret or the address of the Google account. Only the three
