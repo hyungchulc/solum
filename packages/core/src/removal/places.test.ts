@@ -561,6 +561,8 @@ describe("what this list goes by", () => {
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
+      // The window of Linux itself, which was in the lock file through tauri too. Only its requests for the microphone and the like are answered with it, in memory.
+      "webkit2gtk",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.
@@ -599,8 +601,8 @@ describe("what this list goes by", () => {
       // Read-only bundle metadata for explicit app selection; writes only in test fixtures.
       "fs,","fs::MetadataExt","fs::symlink_metadata","fs::symlink_metadata","fs::symlink_metadata","fs::read_dir","fs::symlink_metadata","fs::symlink","fs::create_dir","fs::create_dir_all","fs::write","fs::write","fs::remove_dir_all",
     ]]]);
-    // The native shell only plugs in notifications. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
-    expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
+    // The native shell only plugs in notifications, and on Linux its own answer to the window's request for the microphone. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
+    expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification", "linux_media"]);
     // Capture v2 has one dormant native-only fixed nested child spawn, not an IPC command or a persistent service.
     // Explicitly audit the exact libc launch/signal/wait references rather than permit arbitrary native process execution.
     const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/g;

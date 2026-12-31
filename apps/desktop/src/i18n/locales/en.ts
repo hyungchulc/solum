@@ -2235,6 +2235,7 @@ export const en = {
   "no sound": "no sound",
   "This app cannot use a microphone here.": "This app cannot use a microphone here.",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "Solum may not use the microphone. Allow it in the settings of your computer, and try again.",
+  "Solum may not use the microphone. Try again and choose “Allow”.": "Solum may not use the microphone. Try again and choose “Allow”.",
   "No microphone was found.": "No microphone was found.",
   "The microphone could not be opened.": "The microphone could not be opened.",
   "The microphone is gone. What was recorded until then is kept.": "The microphone is gone. What was recorded until then is kept.",
