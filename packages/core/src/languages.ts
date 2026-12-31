@@ -3,6 +3,11 @@ export const LANGUAGES = ["en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR",
 export type Language = typeof LANGUAGES[number];
 
 const written = (tag: string) => {
+  // The engine of the app on a phone does not know `Intl.Locale`. Of the languages here, only Chinese has two scripts.
+  if (typeof Intl.Locale !== "function") {
+    const [language = "", ...more] = tag.toLowerCase().split(/[-_]/);
+    return language === "zh" ? `zh-${more.includes("hant") || !more.includes("hans") && more.some((part) => ["tw", "hk", "mo"].includes(part)) ? "Hant" : "Hans"}` : language;
+  }
   const { language, script } = new Intl.Locale(tag).maximize();
   return `${language}-${script}`;
 };
