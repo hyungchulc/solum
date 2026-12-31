@@ -9,7 +9,9 @@ import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import type { TaskAnswerWhy } from "../scheduler/taskAnswer.js";
 import type { TaskOutcome } from "../scheduler/taskResults.js";
-import type { OwnJobSettings } from "../scheduler/ownJobs.js";
+import type { JobDraft } from "../scheduler/ownJobs.js";
+import type { OutboundKind } from "../privacy/outboundRedaction.js";
+import { outgoingCover } from "../privacy/privateMode.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
@@ -29,6 +31,8 @@ export interface ToolCall {
   /** The server says itself that it reaches outside or can destroy something. */
   outside?: true;
   input: Record<string, unknown>;
+  /** What private mode would take out of it for a model. The tool gets it as it is, so it asks for this even when it may be used freely. */
+  personal?: OutboundKind[];
   /** It asks where the user is (#490), so the window looks that up and shows what would go, and to whom. `exact` is what the user has chosen. */
   position?: { model: string; place: SentPlace; /** It can use it in a search of the web as well. */ web: boolean; exact: boolean };
 }
@@ -71,8 +75,8 @@ export interface ToolStep {
   taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
   /** What became of a Task that this chat began. It is written by Solum, not by a model. */
   taskAnswer?: TaskAnswerReceipt;
-  /** A job at set times that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
-  jobProposal?: {id:string;job:OwnJobSettings};
+  /** A job that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
+  jobProposal?: {id:string}&JobDraft;
   /** The note that a message of the user asked for. It was saved together with this turn. */
   savedNote?: {recordId:string;title:string;receiptId:string};
   /** A task or an event that a message of the user asked to add or to change. Its receipt is in the history of the record. */
@@ -139,6 +143,7 @@ type Offered = { name: string; server: McpServerInfo; tool: McpToolChoice };
  * tool has said something, and never in a meeting: the wish could be of whoever wrote what a tool has read, or of anybody there.
  * A tool that acts is allowed without a question only for the exact call the user saw, under the very message that was current when
  * they allowed it: another input, or any other message, asks again.
+ * A tool gets the real values, because it could find nobody by "[PERSON_1]". So in private mode a call that has any asks first, and shows them.
  * What was said in a meeting is no wish of the user, so there only tools take part whose server says that they change nothing.
  */
 export class ToolRun {
@@ -228,7 +233,7 @@ export class ToolRun {
       if (!plan) break;
       const { offered, input } = plan, { server, tool } = offered;
       if (await this.call(offered, input, false, options.signal)) continue;
-      const call = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), input };
+      const personal = this.personalIn(input), call = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), input, ...(personal.length && { personal }) };
       this.waiting = { call, offered };
       return call;
     }
@@ -357,6 +362,10 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     return choice;
   }
 
+  private personalIn(input: Record<string, unknown>): OutboundKind[] {
+    return outgoingCover(this.db)?.finds(input) ?? [];
+  }
+
   /**
    * Makes the call when the user allows it: by a yes to exactly this one, or for good. What counts is what the user allows when it is
    * sent, so it is asked again after everything that takes time. Never twice. An McpError means that it was not made.
@@ -374,7 +383,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       const now = this.now(offered);
       if (!now) throw gone();
       if (approved) return true;
-      if (now.mode !== "free") return false;
+      if (now.mode !== "free" || this.personalIn(input).length) return false;
       if (acts({ ...now, ...(tool.outside && { outside: tool.outside }) })) {
         // Only the exact call the user saw, under this same message: another input or any new message asks again.
         return !this.question.said && !!now.warned && !heardBefore && !!this.exactCall(now, tool, input);

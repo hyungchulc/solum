@@ -634,6 +634,16 @@ describe("private turns and local receipts", () => {
     expect(new SyncContents(a.db).read("chat", secret)).toBeUndefined();
   });
 
+  it("keeps a message of private mode so on every device, also when one that does not know of it writes the chat again", async () => {
+    const [a, b] = await two(), turn = { message: "Call Kim", reply: "Yes", modelUsed: "claude", onDevice: false, context: [], files: [], privateMode: true as const };
+    const chat = a.chats.add(undefined, turn)!.id;
+    await settle(a, b);
+    expect(b.chats.turns(chat)[0]!.privateMode).toBe(true);
+    const contents = new SyncContents(a.db), doc = contents.read("chat", chat)!, older = { ...doc, turns: doc.turns!.map(({ private_mode: _, ...rest }) => rest) };
+    contents.write("chat", chat, { ...older, turns: [...older.turns, { ...older.turns[0]!, message: "And then?" }] } as typeof doc);
+    expect(a.chats.turns(chat).map(({ message, privateMode }) => [message, privateMode])).toEqual([["Call Kim", true], ["And then?", undefined]]);
+  });
+
   it("does not send a chat name taken from a private first message, and sends it once the user names the chat", async () => {
     const [a, b] = await two();
     const chat = a.chats.add(undefined, privateTurn("SECRET TITLE FIXTURE\nsecond line"))!.id;

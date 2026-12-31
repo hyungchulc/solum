@@ -44,10 +44,10 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   // The model and whether a forest gets it are a yes for this device, and so is `on_device`: see `writeChat`. `imported_id` is unique
   // here, and the same chat can have been imported on two devices.
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
-  // Of `files` only the names. `rules` counts versions of the rules on this device. `on_device` is a private turn that stays on this
+  // What was private in one place stays so on every device (`private_mode`). Of `files` only the names. `rules` counts versions of the rules on this device. `on_device` is a private turn that stays on this
   // computer: only turns with `on_device = 0` are sent, and the receipts of local tools stay here too (see `sharedTools`). `context`
   // quotes captures, memory and records that may not go, and `routing` is about the accounts of this device.
-  conversation_turns: { sent: "message reply model_used files web tools imported unfinished created_at", not: "id conversation_id rules routing context forest on_device memory_context record_context usage_id pages" },
+  conversation_turns: { sent: "message reply model_used files web tools imported unfinished private_mode created_at", not: "id conversation_id rules routing context forest on_device memory_context record_context usage_id pages" },
 };
 
 /** Tables that stay on the device, whatever is in them. */
@@ -323,9 +323,11 @@ export class SyncContents {
     // Nothing that comes in goes on to a forest: the device where it was said does that, if the user wants it.
     const forest = this.db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY)?.key ?? null;
     const add = sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, on_device, context, forest, ${list(TURN)}) VALUES (?, 0, '[]', ?, ${marks(TURN)})`);
+    // A device from before private mode for one message does not know of it, and must not take it away.
+    const wasPrivate = (turn: Row) => !!turn.private_mode || before.some((one) => one.private_mode === 1 && one.message === turn.message && one.reply === turn.reply);
     for (const turn of turns.slice(same)) {
       const files = (JSON.parse(namesOf(turn.files as string)) as string[]).map((name) => ({ id: "", name }));
-      add.run(id, forest, ...TURN.map((name) => name === "files" ? JSON.stringify(files) : name === "tools" ? sharedTools(turn.tools) : turn[name] ?? null));
+      add.run(id, forest, ...TURN.map((name) => name === "files" ? JSON.stringify(files) : name === "tools" ? sharedTools(turn.tools) : name === "private_mode" ? Number(wasPrivate(turn)) : turn[name] ?? null));
     }
   }
 }
@@ -363,7 +365,7 @@ function sharedTools(tools: SQLInputValue | undefined): string | null {
 }
 
 /** What a turn says, as it goes to another device: the same cut on the sound of this computer and of another one. */
-const turnSays = (turn: Row) => JSON.stringify(TURN.map((name) => name === "files" ? namesOf(turn.files as string) : name === "tools" ? sharedTools(turn.tools) : turn[name] ?? null));
+const turnSays = (turn: Row) => JSON.stringify(TURN.map((name) => name === "files" ? namesOf(turn.files as string) : name === "tools" ? sharedTools(turn.tools) : name === "private_mode" ? Number(!!turn[name]) : turn[name] ?? null));
 
 /** Every new workspace makes the same ones. They come along once the user has changed them. */
 const isUntouchedSample = (row: Row) => row.created_at === row.updated_at && (JSON.parse(row.properties as string) as { demo?: unknown }).demo === true;

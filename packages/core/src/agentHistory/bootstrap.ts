@@ -1,16 +1,20 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { assertNotIncognito } from "../incognito/session.js";
 import { ForestError, runForest, type ForestRunner } from "../memory/agentForest.js";
+import { ForestAgent } from "../memory/forestAgent.js";
+import { handToForest, takesNone } from "../memory/forestIntake.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
 import type { MemorySystemKind } from "../types.js";
 import { told } from "../texts.js";
 import { AgentHistoryError, StaleAgentHistoryError } from "./errors.js";
+import { inLanes } from "./lanes.js";
 import { scanExport, scanLocal, type AgentRecordRole, type ReadAgentRecord, type ScanOptions, type SourceScan } from "./records.js";
 import { computerWith, localHistory, sha256Hex, sourceIdOf, unsupportedProgramName, type AgentHistoryProvider, type HistoryComputer } from "./sources.js";
-import { AgentHistoryStore, type StagedAgentRecord } from "./store.js";
+import { AgentHistoryStore, ledgerOf, type StagedAgentRecord } from "./store.js";
 
 /**
  * First-run Memory Forest bootstrap from existing agent histories (#622): a preview freezes the approved source IDs and
@@ -28,6 +32,8 @@ export interface AgentHistoryForest {
   dir: string;
   /** The agent of that forest that Solum brings the records in as. */
   agent: string;
+  /** Of Solum as an agent there, see `ForestAgentInfo`. With it, only what was said is read, and what a lane of the forest has already stays out. */
+  key?: string;
 }
 
 /** The memory of Solum as the destination: pages are proposed there, and the user approves each one. */
@@ -43,6 +49,7 @@ export interface ForestIdentity {
   agent: string;
   /** Hash of `.forest/setup/<agent>.json`, or `memory:<kind>` for a memory of Solum, which has no such file. */
   setup: string;
+  key?: string;
 }
 
 export interface AgentHistoryScope {
@@ -102,6 +109,8 @@ export interface AgentHistoryCounts {
   redacted: number;
   /** Said in a folder of somebody else's home on this computer. Always left out. */
   otherPeople: number;
+  /** What a lane of the connected forest has already, also when its own agents have brought it there. */
+  inForest?: number;
 }
 
 export interface AgentHistorySourceSummary {
@@ -159,6 +168,8 @@ export interface AgentHistoryHandover {
   forest: ForestIdentity;
   /** JSONL lines `{at, session, role, text, id}`: only what the owner or an agent said. Empty when the batch is only data. */
   transcript: string;
+  /** Goes before the others when the batch does not begin with something that the owner said, because the forest waits for that. It has it once all the same. */
+  opener?: string;
   /** Position of the first record of the batch in the frozen batch. */
   first: number;
   /** Records in the batch. */
@@ -234,7 +245,7 @@ export function forestIdentity(forest: AgentHistoryForest | AgentHistoryMemory):
   } catch {
     throw new AgentHistoryError(`The Memory Forest at ${dir} has not set up "${agent}" as an agent.`);
   }
-  return { dir, real, agent, setup };
+  return { dir, real, agent, setup, ...(forest.key && { key: forest.key }) };
 }
 
 const DIGEST_VERSION = "agent-history/1";
@@ -299,7 +310,7 @@ export async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, 
   const store = new AgentHistoryStore(db);
   const chosen = [...new Map(request.sources.map((choice, index) => [choice.id, { choice, index }])).values()].sort((a, b) => (a.choice.id < b.choice.id ? -1 : 1));
   const scans: SourceScan[] = [];
-  for (const { choice } of chosen) scans.push(await scanChoice(choice, computer, { speechOnly: "memory" in request.forest }));
+  for (const { choice } of chosen) scans.push(await scanChoice(choice, computer, { speechOnly: "memory" in request.forest || !!request.forest.key }));
 
   const candidates: { record: ReadAgentRecord; source: number }[] = [];
   scans.forEach((scan, source) => { for (const record of scan.records) candidates.push({ record, source }); });
@@ -311,6 +322,11 @@ export async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, 
     if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1;
     return left.recordId < right.recordId ? -1 : left.recordId > right.recordId ? 1 : 0;
   });
+
+  const inside = ({ at }: { at: string }) => (scope.since === undefined || at >= scope.since) && (scope.until === undefined || at <= scope.until);
+  const toForest = !("memory" in request.forest), internal = new Set(toForest ? ownWork(candidates.map(({ record }) => record)) : []), ledger = ledgerOf(forest);
+  const dated = forest.key ? candidates.filter(({ record }) => inside(record)) : [];
+  const there = dated.length ? await inLanes(forest.real, dated[0]!.record.at, dated.at(-1)!.record.at) : () => false;
 
   const summaries: AgentHistorySourceSummary[] = scans.map((scan) => ({
     id: scan.id, provider: scan.provider, name: scan.name, root: scan.root, contentHash: scan.contentHash,
@@ -331,12 +347,15 @@ export async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, 
   for (const { record, source } of candidates) {
     const summary = summaries[source]!;
     const key = sessionKey(record.provider, record.sessionId);
-    const inRange = (scope.since === undefined || record.at >= scope.since) && (scope.until === undefined || record.at <= scope.until);
     if (isOtherPersons(record.project, computer.home)) {
       counts.otherPeople++;
       continue;
     }
-    const excluded = !inRange || scope.excludeProjects?.includes(record.project) || scope.excludeSessions.includes(key) || scope.excludeSessions.includes(record.sessionId)
+    if (internal.has(key)) {
+      counts.leftOut++;
+      continue;
+    }
+    const excluded = !inside(record) || scope.excludeProjects?.includes(record.project) || scope.excludeSessions.includes(key) || scope.excludeSessions.includes(record.sessionId)
       || scope.excludeTerms.some((term) => record.text.toLowerCase().includes(term));
     if (excluded) {
       counts.excluded++;
@@ -346,9 +365,13 @@ export async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, 
     // Before anything is persisted or handed over: what looks like a credential is masked, never kept.
     const { text, removed } = removeSecrets(record.text);
     const digest = contentDigest(record.role, record.at, text);
-    if (ids.has(record.recordId) || digests.has(digest) || store.imported(record.recordId, digest)) {
+    if (ids.has(record.recordId) || digests.has(digest) || store.imported(ledger, record.recordId, digest)) {
       counts.duplicates++;
       summary.duplicates++;
+      continue;
+    }
+    if (there(record)) {
+      counts.inForest = (counts.inForest ?? 0) + 1;
       continue;
     }
     ids.add(record.recordId);
@@ -394,10 +417,22 @@ export async function previewAgentHistory(db: OneDb, request: AgentHistoryReques
   return (await planAgentHistory(db, request, computerWith(options.computer))).preview;
 }
 
-function transcriptOf(records: { position: number; provider: string; sessionId: string; at: string; role: string; text: string; recordId: string }[]): string {
+const HOME = /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
+/** The lines that a forest gets. `place` is what leads back to the source, with the folder, which the forest cannot know otherwise. */
+export function transcriptOf(records: readonly StagedAgentRecord[]): string {
   return records.filter((record) => record.role !== "tool").map((record) => JSON.stringify({
     at: record.at, session: sessionKey(record.provider, record.sessionId), role: record.role === "owner" ? "owner" : "agent", text: record.text, id: record.recordId,
+    source: { place: record.locator + (record.project && ` in ${record.project.replace(HOME, "~")}`) },
   }) + "\n").join("");
+}
+
+/** A session that the keeper of a forest was started for opens with this line. It is no conversation, and the forest takes in nothing of a file that opens so. */
+const opensAsWork = (text: string) => /^\ufeff?[ \t]*MEMORY_FOREST_INTERNAL[ \t]*(?:\n|\r|$)/.test(text);
+/** `records` are the oldest first. */
+function ownWork(records: readonly ReadAgentRecord[]): string[] {
+  const first = new Map<string, boolean>();
+  for (const { role, provider, sessionId, text } of records) if (role === "owner" && !first.has(sessionKey(provider, sessionId))) first.set(sessionKey(provider, sessionId), opensAsWork(text));
+  return [...first].filter(([, work]) => work).map(([key]) => key);
 }
 
 /**
@@ -406,14 +441,15 @@ function transcriptOf(records: { position: number; provider: string; sessionId: 
  * The first call replans and takes no receipt but the one of the same sources, scope and forest; on a difference it
  * throws `StaleAgentHistoryError` and writes nothing. The approved batch is then frozen in one transaction. A batch
  * that fails (or a later call with `batches`) leaves the batch and its checkpoint as they are: the next call with the
- * same receipt resumes only those frozen records and does not read the sources again.
+ * same receipt resumes only those frozen records and does not read the sources again, so it needs no `request`.
  */
-export async function importAgentHistory(db: OneDb, request: AgentHistoryRequest, receipt: string, options: AgentHistoryImportOptions = {}): Promise<AgentHistoryImportResult> {
+export async function importAgentHistory(db: OneDb, request: AgentHistoryRequest | undefined, receipt: string, options: AgentHistoryImportOptions = {}): Promise<AgentHistoryImportResult> {
   assertNotIncognito(db);
   const store = new AgentHistoryStore(db), now = options.now ?? (() => new Date().toISOString());
   const resumed = store.get(receipt) !== undefined;
   let staged = 0;
   if (!resumed) {
+    if (!request) throw told(AgentHistoryError, "There is nothing here to go on with.");
     const plan = await planAgentHistory(db, request, computerWith(options.computer));
     if (plan.preview.receipt !== receipt) {
       throw told(StaleAgentHistoryError, "Stale preview: the agent histories, the choice or the Memory Forest have changed since the preview was made. Nothing was imported. Look at the new preview first.");
@@ -444,16 +480,20 @@ export async function importAgentHistory(db: OneDb, request: AgentHistoryRequest
     const transcript = transcriptOf(pending);
     // The checkpoint moves only after the forest has taken this batch: a failure leaves it pending for a retry. A batch of
     // tool data alone has nothing spoken to hand over; its records stay in staging as data.
-    if (transcript) await handOver({ receipt, forest, transcript, first: pending[0]!.position, count: pending.length, total });
+    const speaks = pending.find(({ role }) => role === "owner"), opener = speaks && !opensAsWork(speaks.text) ? undefined : store.said(receipt).find(({ text }) => !opensAsWork(text));
+    if (transcript) await handOver({ receipt, forest, transcript, ...(opener && { opener: transcriptOf([opener]) }), first: pending[0]!.position, count: pending.length, total });
     db.transaction(() => {
       assertNotIncognito(db);
-      store.markHanded(receipt, pending, now());
+      store.markHanded(receipt, pending, now(), ledgerOf(forest));
     });
     handedNow += pending.length;
   }
   const count = store.counts(receipt);
   return { receipt, staged, resumed, handed: handedNow, total, remaining: count.remaining, done: store.get(receipt)!.state === "done" };
 }
+
+/** For a forest whose settings or answers keep these messages out. `note` is in its own words. */
+export const leftOut = (note: string) => told(ForestError, "The forest did not take these messages: {reason}", { reason: note });
 
 function ensureForest(forest: ForestIdentity): void {
   let real: string | undefined, setup: string | undefined;
@@ -468,29 +508,29 @@ function ensureForest(forest: ForestIdentity): void {
   }
 }
 
+/** The forest as it is now, when it is still the one of the user's yes. Its answers can be others by now, such as those about who keeps it. */
+function sameForest(db: OneDb, forest: ForestIdentity, run: ForestRunner): string {
+  if (!forest.key) { ensureForest(forest); return forest.real; }
+  const { real, id, key, conversations } = new ForestAgent(db, run).need();
+  if (key !== forest.key || id !== forest.agent) throw told(ForestError, "These conversations are for another forest, or for one that you have set Solum up in anew since. Take this back, and choose them again: {folder}", { folder: forest.dir });
+  if (conversations === "none") throw takesNone();
+  return real;
+}
+
 /**
  * Hands one batch to the raw intake lane of the destination forest through its own `forest intake --from=jsonl`
  * command (the same handover the chats use). The forest keeps each record by the ID in its line, so a retried batch is
  * not taken twice. Nothing else of the forest is written here.
  */
 export function forestIntake(db: OneDb, run: ForestRunner = runForest): AgentHistoryHandOver {
-  return async ({ forest, receipt, transcript }) => {
-    ensureForest(forest);
+  // The forest goes by the name of a file. What it has once left out by its settings it never takes from that name, also when the settings are others.
+  const once = randomUUID().slice(0, 8);
+  return async ({ forest, receipt, transcript, opener = "" }) => {
+    const root = sameForest(db, forest, run);
     if (!transcript) return;
-    const folder = join(db.workspaceDir, "forest");
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const info = lstatSync(folder);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw told(ForestError, "This has to be a folder, not a link: {folder}", { folder });
-    const file = join(folder, `handover-${forest.agent}-${receipt.slice(0, 12)}.jsonl`);
-    rmSync(file, { force: true });
-    try {
-      writeFileSync(file, transcript, { mode: 0o600, flag: "wx" });
-      chmodSync(file, 0o600);
-      const answer = (await run(["intake", "--from=jsonl", `--as=${forest.agent}`, `--transcript=${file}`, "--once", `--root=${forest.real}`, "--json"])) as { files?: { read_to_end?: boolean }[] };
-      const files = Array.isArray(answer?.files) ? answer.files : [];
-      if (files.length !== 1 || !files[0]!.read_to_end) throw told(ForestError, "The forest has not taken every message yet. Solum tries it again with the next one.");
-    } finally {
-      rmSync(file, { force: true });
-    }
+    const { whole, note } = await handToForest(db.workspaceDir, run, { root, agent: forest.agent, name: `${forest.agent}-${receipt.slice(0, 12)}-${once}`, lines: opener + transcript });
+    // It says that it has read all, also when its settings had it leave all out.
+    if (note && whole) throw leftOut(note);
+    if (!whole) throw told(ForestError, "The forest has not taken every message yet. “Go on” tries the same ones again, and none is there twice.");
   };
 }

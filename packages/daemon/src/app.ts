@@ -21,7 +21,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, attachmentLine, ONLY_TEXT_HERE, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -36,9 +36,11 @@ import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
+import { ownJobReach } from "./ownJobReach.js";
 import { mayKeepProjects } from "./homeProjects.js";
-import { placeInProject,projectView } from "./projectRoutes.js";
+import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
@@ -59,7 +61,7 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
-import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
+import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, showHistoryMessages, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
@@ -103,7 +105,7 @@ import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
-import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, type HomeAttempt } from "./homeConversation.js";
+import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate, type HomeAttempt } from "./homeConversation.js";
 import { addsToWhich, choicesOf, NEXT_HELD, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
@@ -451,6 +453,7 @@ export async function createSolumContext(
     ctx.closing = new AbortController();
     scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
+    scheduler.reachFor(ownJobReach(ctx));
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
@@ -1569,7 +1572,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Not saved yet either.
   if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
   if(run?.change)return {reply:HOME_CHANGE_TEXTS[run.change.made==="create"?"created":"edited"],modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,change:run.change};
-  if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),job:run.jobProposal}}]};
+  if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.job.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),...run.jobProposal}}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -1687,7 +1690,7 @@ async function chat(call: RouteCall) {
 async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
   const conversationId = optString(body, "conversationId");
   // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
-  if (isIncognito(ctx.db)) return incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null);
+  if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
   requireHomePolicy(ctx.db,home);
   const onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
@@ -1744,7 +1747,15 @@ async function homeDraft(call:RouteCall) {
     if(selection.modelId==="grok"&&!picked.available&&owner.store.draft().modelId!=="grok")throw refuse(409,picked.compatibility?GROK_COMPATIBILITY_NOTES[picked.compatibility]:"It is not available.");
   }
   requireHomePolicy(call.ctx.db,call.home);
-  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
+  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection,optBoolean(body,"privateMode"))};
+}
+/** For the conversation, from the next request on. It adds to the settings and to what a single message says, and takes nothing away from them. */
+function homePrivateMode(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
+  const owner=canonicalOwner(call),on=optBoolean(call.body,"on");
+  if(on===undefined)throw new InputError("on must be true or false.");
+  owner.store.setPrivate(on);
+  return {privateMode:on};
 }
 /** Much more than the JPEG that the app cuts out of a picture, which is at most 1280 pixels long. */
 const MAX_MARK_BYTES = 1_500_000;
@@ -1806,13 +1817,13 @@ async function mayAskHome(ctx:SolumContext,home:HomePolicy,{modelId,effort,onDev
 }
 /** Answers the running turn. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
 async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:string) {
-  const {ctx}=call,owner=homeConversation(ctx);
+  const {ctx}=call,owner=homeConversation(ctx),covered=owner.store.answersPrivately();
   try {
     for(;;){
       const round=attempt.round=new AbortController(),{message,files}=owner.store.running(attempt.id)??{message:reqString(call.body,"message"),files:[]};
       try {
         // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
-        const result=await chat({...call,body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id});
+        const result=await inPrivatePlace(covered,()=>chat({...call,body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id}));
         return finishHomeAttempt(ctx,attempt.id,result);
       }catch(error){
         if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempt!==attempt||isIncognito(ctx.db))throw error;
@@ -1870,10 +1881,10 @@ async function judgeNext(ctx:SolumContext,id:string):Promise<void> {
   const stop=new AbortController();
   owner.forget(id);owner.judging.set(id,stop);
   try {
-    const to=await addsToWhich(ctx.db,next,chosenNow(ctx.db,next.modelId),earlier,AbortSignal.any([stop.signal,...(ctx.closing?[ctx.closing.signal]:[])]),()=>{
+    const to=await inPrivatePlace(()=>!!next.help.privateMode||owner.store.private(),()=>addsToWhich(ctx.db,next,chosenNow(ctx.db,next.modelId),earlier,AbortSignal.any([stop.signal,...(ctx.closing?[ctx.closing.signal]:[])]),()=>{
       stop.signal.throwIfAborted();
       if(isIncognito(ctx.db)||policyNow(ctx.db)!==next.policy||whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.privacy,undefined,"stopped");
-    });
+    }));
     if(!to||stop.signal.aborted||isIncognito(ctx.db))return;
     if(owner.attempt?.id===to)owner.join(next);else if(rows.get(to))rows.belongs(id,next.revision,to);
   }catch(error){
@@ -1913,7 +1924,7 @@ async function homeAsk(call:RouteCall) {
   const message=reqString(body,"message"),modelId=optString(body,"modelId"),effort=optEnum(body,"effort",EFFORTS),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
   if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
   const attached=await mayAskHome(ctx,call.home,{modelId,effort,onDevice,files}),chosen=chosenNow(ctx.db,modelId);
-  const help:NextHelp={web:optString(body,"web"),tools:optString(body,"tools"),toolsGrant:optString(body,"toolsGrant")};
+  const help:NextHelp={web:optString(body,"web"),tools:optString(body,"tools"),toolsGrant:optString(body,"toolsGrant"),...((optBoolean(body,"privateMode")||owner.store.wantsPrivate(message))&&{privateMode:true})};
   // It waits for its turn while something else is answered, and behind what was sent before it.
   if(owner.attempt||owner.going||owner.store.next.first()){
     const id=owner.store.enqueue({message,onDevice,modelId,effort,files:attached.map(({id,name})=>({id,name})),help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized},homeRevision(body));
@@ -1922,7 +1933,7 @@ async function homeAsk(call:RouteCall) {
   }
   if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
-  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosen,effort);
+  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosen,effort,!!help.privateMode);
   return runHomeTurn(call,owner.begin(claimed.id,choicesOf({onDevice,modelId,effort,help})),claimed.conversationId);
 }
 async function homeDecide(call:RouteCall) {
@@ -1931,7 +1942,7 @@ async function homeDecide(call:RouteCall) {
   if(!attempt||attempt.waiting?.id!==id)throw new HttpError(409,"This shared tool question is no longer open.");
   const waiting=attempt.waiting;
   owner.store.resume(attempt.id,id);attempt.waiting=undefined;
-  try { return finishHomeAttempt(call.ctx,attempt.id,await decideCall({...call,signal:attempt.controller.signal})); }
+  try { return finishHomeAttempt(call.ctx,attempt.id,await inPrivatePlace(owner.store.answersPrivately(),()=>decideCall({...call,signal:attempt.controller.signal}))); }
   catch(error){
     if(owner.attempt?.id===attempt.id&&!isIncognito(call.ctx.db)){
       // A refused standing approval can leave the exact original question open; no new turn can slip in.
@@ -2154,6 +2165,9 @@ const TASK_PROPOSED: Record<Language, string> = {
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
 };
 
+/** A model has put the message into a private project, so from now on it is private like the others in there. */
+const inPrivateProject = ({ db }: SolumContext, step?: ToolStep) => step?.project?.id && projectRules(db, step.project.id).privateMode ? { privateMode: true as const } : {};
+
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken,home }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   if(!canonicalToken&&!take)refuseLegacyHome(ctx,conversationId);
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
@@ -2169,7 +2183,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
       if(kept)tools.push(kept);
-      const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[]},undefined,
+      const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[],...inPrivateProject(ctx,kept)},undefined,
         ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
       if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
       return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
@@ -2205,7 +2219,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     const kept = place && homeConversation(ctx).store.canPlan(canonicalToken!,conversationId!,message) && mayKeepProjects(ctx.db) ? new Projects(ctx.db).keep(place) : undefined;
     if (kept) tools = [...allSteps, kept];
     const saved = conversations.addInTransaction(conversationId, {
-      message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })),
+      message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })), ...inPrivateProject(ctx, kept),
     }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
     if (!saved && kept) throw refuse(409, "This chat was deleted while Solum was answering.");
     return saved;
@@ -2671,6 +2685,12 @@ function jobVersion({ ctx, body, query, params }: RouteCall): [string, number] {
   const version = optCount("version" in body ? body : query, "version");
   if (version === undefined) throw new InputError("version is required.");
   return [found(ctx.scheduler.ownJobs().find(({ id }) => id === params[0]), "Job").id, version];
+}
+
+/** As it came from the app. Whether the memory tells when a page changes is known only here. */
+function ownJobBody({ ctx, body }: RouteCall): unknown {
+  if ((body.job as Input | undefined)?.schedule === "@page-changed" && !ctx.scheduler.ownJobPlaces(ctx.memoryHub).pages) throw told(TypeError, "The memory in use does not tell Solum when a page changes, so a job cannot wait for that.");
+  return body.job;
 }
 
 /** The steps of a job, with what the app needs to describe each kind. */
@@ -3446,6 +3466,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
+  route("PUT", "/api/projects/:id/rules", decidesAccess(changeProjectRules)),
   route("PUT", "/api/project-receipts/:id", placeInProject),
   route("GET", "/api/quick-write", startsPrograms(quickWriteState)),
   route("POST", "/api/quick-write", startsPrograms(writeQuickly)),
@@ -3553,6 +3574,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/dashboards", createDashboard),
   route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
   route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
+  route("PUT", "/api/home/private-mode", decidesAccess(homePrivateMode)),
   route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
   route("POST", "/api/home/ask", startsPrograms(homeAsk)),
   route("POST", "/api/home/moment", homeMoment),
@@ -3687,6 +3709,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/agent-history", startsPrograms(listHistoryRuns)),
   route("POST", "/api/agent-history/look", startsPrograms(lookForHistories)),
   route("POST", "/api/agent-history/preview", startsPrograms(previewHistories)),
+  route("POST", "/api/agent-history/messages", startsPrograms(showHistoryMessages)),
   route("POST", "/api/agent-history/start", startsPrograms(startHistories)),
   route("POST", "/api/agent-history/:id/stop", startsPrograms(stopHistories)),
   route("POST", "/api/agent-history/:id/go-on", startsPrograms(goOnWithHistories)),
@@ -3723,11 +3746,11 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/channels/:id/chats/:chat", disconnectChannel),
   route("DELETE", "/api/channels/:id/others/:other", leaveOtherChat),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
-  route("GET", "/api/scheduler/own", ({ ctx }) => ({ jobs: ctx.scheduler.ownJobs() })),
+  route("GET", "/api/scheduler/own", ({ ctx }) => ({ jobs: ctx.scheduler.ownJobs(), places: { ...ctx.scheduler.ownJobPlaces(ctx.memoryHub), tasks: !!ctx.taskLifecycle } })),
   // Each saves a prompt that will go to a model by itself, so each needs the yes to what the preview has shown.
-  route("POST", "/api/scheduler/own/preview", ({ ctx, body }) => ({ preview: ctx.scheduler.previewOwnJob(body.job) })),
-  route("POST", "/api/scheduler/own", startsPrograms(({ ctx, body }) => ({ job: ctx.scheduler.createOwnJob(body.job, reqString(body, "yes"), optString(body, "proposalId")) }))),
-  route("PUT", "/api/scheduler/own/:id", startsPrograms(async (call) => ({ job: await call.ctx.scheduler.changeOwnJob(...jobVersion(call), call.body.job, reqString(call.body, "yes")) }))),
+  route("POST", "/api/scheduler/own/preview", (call) => ({ preview: call.ctx.scheduler.previewOwnJob(ownJobBody(call)) })),
+  route("POST", "/api/scheduler/own", startsPrograms((call) => ({ job: call.ctx.scheduler.createOwnJob(ownJobBody(call), reqString(call.body, "yes"), optString(call.body, "proposalId")) }))),
+  route("PUT", "/api/scheduler/own/:id", startsPrograms(async (call) => ({ job: await call.ctx.scheduler.changeOwnJob(...jobVersion(call), ownJobBody(call), reqString(call.body, "yes")) }))),
   route("DELETE", "/api/scheduler/own/:id", (call) => { call.ctx.scheduler.deleteOwnJob(...jobVersion(call)); return { deleted: true }; }),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");
@@ -3850,6 +3873,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
+  route("GET", "/api/task-runs/for/:id", managedTask(recordWork)),
+  route("POST", "/api/task-runs/for/:id/plan", managedTask(planRecordStart)),
+  route("DELETE", "/api/task-runs/for/:id/plan", managedTask((task,call)=>{task.withdrawOwn(call.params[0]!);return recordWork(task,call);})),
+  route("POST", "/api/task-runs/for/:id/agent", managedTask((task,call)=>giveRecordToAgent(task,call,name=>authorizeUserAction(call.ctx,"agent_service_call",`a task for ${name}`)))),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
   route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
   route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>{

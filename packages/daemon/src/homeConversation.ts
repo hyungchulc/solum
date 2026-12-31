@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,ModelError,reasonOf,textOf,Conversations,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
+import { AnswerFeedbackStore,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
@@ -9,7 +9,7 @@ type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
 const list=(raw:unknown):string[]=>JSON.parse(typeof raw==="string"?raw:"[]") as string[];
 const activeBusy=(row:Row)=>typeof row.active_id==="string"&&row.active_phase!=="interrupted";
-const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL,active_partial=NULL,active_end=NULL,active_restored=NULL,active_additions=NULL";
+const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL,active_partial=NULL,active_end=NULL,active_restored=NULL,active_additions=NULL,active_private_mode=NULL";
 /** What a turn without an answer leaves: the text that was there, and what ended it. */
 interface Left {partial:string;end:Unfinished}
 type Addition={id:string;message:string};
@@ -48,8 +48,15 @@ export class HomeConversationStore {
  private row():Row{return this.db.sqlite.prepare("SELECT * FROM home_conversation WHERE singleton=1").get()!}
  private turnCount(id:string|null):number{return id?Number(this.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE conversation_id=?").get(id)!.n):0}
  private rawDraft(row=this.row()):Omit<HomeDraft,"attachments">{
-  return {value:String(row.draft),onDevice:row.draft_private===1,attachmentIds:list(row.draft_files),revision:Number(row.revision),...(typeof row.draft_model==="string"&&{modelId:row.draft_model}),...(typeof row.draft_effort==="string"&&{effort:row.draft_effort as Effort})};
+  return {value:String(row.draft),onDevice:row.draft_private===1,attachmentIds:list(row.draft_files),revision:Number(row.revision),...(typeof row.draft_model==="string"&&{modelId:row.draft_model}),...(typeof row.draft_effort==="string"&&{effort:row.draft_effort as Effort}),...(row.draft_private_mode===1&&{privateMode:true as const})};
  }
+ /** Private mode for all of the conversation. It counts for the message that is being answered too. */
+ private(row=this.row()):boolean{return row.private_mode===1}
+ /** Whether a message goes out in private mode: by its draft, the conversation, or a private project that it names. */
+ wantsPrivate(message:string):boolean{const row=this.row();return row.draft_private_mode===1||this.private(row)||namesPrivateProject(this.db,message);}
+ /** Whether what is asked for the running turn is. What it began with holds until its end, and the conversation can become private meanwhile. */
+ answersPrivately():()=>boolean{const began=this.row().active_private_mode===1;return ()=>began||this.private();}
+ setPrivate(on:boolean):void{this.db.sqlite.prepare("UPDATE home_conversation SET private_mode=? WHERE singleton=1").run(Number(on));}
  draft(row=this.row()):HomeDraft{
   const raw=this.rawDraft(row),byId=new Map((raw.attachmentIds.length?this.db.listAttachments():[]).map(item=>[item.id,item]));
   return {...raw,attachments:raw.attachmentIds.map(id=>byId.get(id)).filter((item):item is AttachmentMeta=>!!item)};
@@ -61,12 +68,13 @@ export class HomeConversationStore {
  state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[],live?:TurnLive):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
-   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(additionsOf(row).length&&{additions:additionsOf(row)}),
+   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...(additionsOf(row).length&&{additions:additionsOf(row)}),
    ...(live?.turn===row.active_id?live.state():row.active_phase==="interrupted"&&typeof row.active_partial==="string"&&{partial:row.active_partial})}:undefined;
+  const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
   const next=this.next.list().map(shownNext);
-  return{workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
+  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
  }
- saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort}):HomeDraft{
+ saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort},privateMode?:boolean):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
   const known=new Set((files.length?this.db.listAttachments():[]).map(x=>x.id));
   if(files.some(id=>!known.has(id)))throw conflict("A draft attachment is no longer available.");
@@ -75,8 +83,10 @@ export class HomeConversationStore {
    const old=this.rawDraft(row),modelId=selection&&(Object.hasOwn(selection,"modelId")||!Object.hasOwn(selection,"effort"))?selection.modelId:old.modelId,effort=selection&&Object.hasOwn(selection,"effort")?selection.effort:old.effort;
    // Selecting another provider must not silently publish a draft that was marked local-only.
    if(old.onDevice && (old.value.trim()||old.attachmentIds.length) && (value.trim()||files.length))onDevice=true;
-   if(old.value===value&&old.onDevice===onDevice&&old.modelId===modelId&&old.effort===effort&&JSON.stringify(old.attachmentIds)===JSON.stringify(files))return this.draft(row);
-   this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_files=?,draft_model=?,draft_effort=?,revision=revision+1 WHERE singleton=1").run(value,Number(onDevice),JSON.stringify(files),modelId??null,effort??null);
+   // Whoever does not speak of it, such as another window, leaves it as it is.
+   const covered=privateMode??!!old.privateMode;
+   if(old.value===value&&covered===!!old.privateMode&&old.onDevice===onDevice&&old.modelId===modelId&&old.effort===effort&&JSON.stringify(old.attachmentIds)===JSON.stringify(files))return this.draft(row);
+   this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_files=?,draft_model=?,draft_effort=?,draft_private_mode=?,revision=revision+1 WHERE singleton=1").run(value,Number(onDevice),JSON.stringify(files),modelId??null,effort??null,Number(covered));
    return this.draft();
   });
  }
@@ -86,13 +96,13 @@ export class HomeConversationStore {
   if(draft.revision!==expected||draft.value.trim()!==message.trim()||!message.trim()||draft.onDevice!==onDevice||draft.modelId!==modelId||draft.effort!==effort||
     JSON.stringify(draft.attachmentIds)!==JSON.stringify(files))throw conflict("The shared draft changed. Refresh it before sending.");
  }
- claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen?:string,effort?:Effort):{id:string;conversationId:string}{
+ claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen?:string,effort?:Effort,privateMode=false):{id:string;conversationId:string}{
   return this.db.transaction(()=>{
    const row=this.row();
    if(activeBusy(row))throw conflict("The shared conversation already has an active turn.");
    this.sentDraft(row,message,onDevice,files,expected,modelId,effort);
-   const id=randomUUID(),conversationId=this.begin(row,{id,message,onDevice,files,modelId,chosen,effort},[],expected+1);
-   this.db.sqlite.exec("UPDATE home_conversation SET draft='',draft_private=0,draft_files='[]',revision=revision+1 WHERE singleton=1");
+   const id=randomUUID(),conversationId=this.begin(row,{id,message,onDevice,files,modelId,chosen,effort,privateMode:privateMode||row.draft_private_mode===1},[],expected+1);
+   this.db.sqlite.exec("UPDATE home_conversation SET draft='',draft_private=0,draft_private_mode=0,draft_files='[]',revision=revision+1 WHERE singleton=1");
    return{id,conversationId};
   });
  }
@@ -101,7 +111,7 @@ export class HomeConversationStore {
   return this.db.transaction(()=>{
    this.sentDraft(this.row(),next.message,next.onDevice,next.files.map(({id})=>id),expected,next.modelId,next.effort);
    const id=this.next.add(next);
-   this.db.sqlite.exec("UPDATE home_conversation SET draft='',draft_private=0,draft_files='[]',revision=revision+1 WHERE singleton=1");
+   this.db.sqlite.exec("UPDATE home_conversation SET draft='',draft_private=0,draft_private_mode=0,draft_files='[]',revision=revision+1 WHERE singleton=1");
    return id;
   });
  }
@@ -112,7 +122,7 @@ export class HomeConversationStore {
    if(activeBusy(row)||isIncognito(this.db)||now?.state!=="waiting"||now.revision!==next.revision)return;
    const along=this.next.along(now),files=[...new Set([now,...along].flatMap(item=>item.files.map(({id})=>id)))];
    for(const {id} of [now,...along])this.next.take(id);
-   const conversationId=this.begin(row,{...now,files},along.map(({id,message})=>({id,message})),Number(row.revision));
+   const conversationId=this.begin(row,{...now,files,privateMode:now.help.privateMode},along.map(({id,message})=>({id,message})),Number(row.revision));
    return{conversationId,message:saidIn(this.row()),files};
   });
  }
@@ -138,22 +148,22 @@ export class HomeConversationStore {
    if(isIncognito(this.db)||row.active_id!==id||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))return false;
    const ids=list(row.active_files),names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]);
    if(row.active_partial)this.db.markScrubNeeded();
-   this.next.insert({...next,message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"held",reason,revision:next.revision+1});
+   this.next.insert({...next,help:{...next.help,...(row.active_private_mode===1&&{privateMode:true as const})},message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"held",reason,revision:next.revision+1});
    this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
    return true;
   });
  }
  /** Makes it the running turn. The caller holds the transaction. */
- private begin(row:Row,{id,message,onDevice,files,modelId,chosen,effort}:{id:string;message:string;onDevice:boolean;files:string[];modelId?:string;chosen?:string;effort?:Effort},additions:Addition[],cleared:number):string {
+ private begin(row:Row,{id,message,onDevice,files,modelId,chosen,effort,privateMode}:{id:string;message:string;onDevice:boolean;files:string[];modelId?:string;chosen?:string;effort?:Effort;privateMode?:boolean},additions:Addition[],cleared:number):string {
    let conversationId=row.conversation_id as string|null;
    if(conversationId && Number(this.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue WHERE conversation_id=?").get(conversationId)!.n)>0)
      throw conflict("A message of the shared conversation still waits. Resolve it before sending another.");
    if(!conversationId)conversationId=this.conversations.touch(undefined,message,modelId,onDevice);
    if(!conversationId)throw conflict("The shared conversation is unavailable.");
    this.settleLeft(row,conversationId,[message,...additions.map(item=>item.message)].join("\n\n"));
-   this.db.sqlite.prepare(`UPDATE home_conversation SET conversation_id=?,active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_effort=?,active_phase='running',active_started=?,active_call=NULL,
+   this.db.sqlite.prepare(`UPDATE home_conversation SET conversation_id=?,active_private_mode=?,active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_effort=?,active_phase='running',active_started=?,active_call=NULL,
     active_owner=?,active_workspace=?,active_clear_revision=?,active_turn_count=?,active_partial=NULL,active_end=NULL,active_restored=NULL,active_additions=? WHERE singleton=1`)
-    .run(conversationId,id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,cleared,this.turnCount(conversationId),additions.length?JSON.stringify(additions):null);
+    .run(conversationId,Number(!!privateMode||this.private(row)),id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,cleared,this.turnCount(conversationId),additions.length?JSON.stringify(additions):null);
    return conversationId;
  }
  /** Binds one direct user turn including message and canonical session, and excludes a duplicate receipt. */
@@ -188,7 +198,7 @@ export class HomeConversationStore {
   if(!reply&&row.active_restored===1)return;
   const names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]),model=typeof row.active_model==="string"?row.active_model:undefined;
   this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
-   files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted"});
+   files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
  }
  private interrupt(row:Row,{partial,end}:Left):void {
   // Restore only the draft this claim cleared. Never overwrite edits from another window.
@@ -196,8 +206,8 @@ export class HomeConversationStore {
   // An answer that was thrown away takes with it what was written down of it.
   if(row.active_partial&&!partial)this.db.markScrubNeeded();
   if(restores){
-   this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_files=?,revision=revision+1 WHERE singleton=1")
-    .run(saidIn(row),Number(row.active_private??0),String(row.active_files??"[]"));
+   this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_private_mode=?,draft_files=?,revision=revision+1 WHERE singleton=1")
+    .run(saidIn(row),Number(row.active_private??0),Number(row.active_private_mode??0),String(row.active_files??"[]"));
   }
   this.db.sqlite.prepare("UPDATE home_conversation SET active_phase='interrupted',active_call=NULL,active_owner=NULL,active_partial=?,active_end=?,active_restored=? WHERE singleton=1").run(partial||null,end,Number(restores));
  }
@@ -232,7 +242,7 @@ export class HomeConversationStore {
    this.db.sqlite.exec("DELETE FROM chat_queue; DELETE FROM home_next; DELETE FROM conversation_turns; DELETE FROM conversations;");
    // What was put into a chat has no other place where anybody could find or remove it.
    dropAllChatFiles(this.db);
-   this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,legacy_history=0,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,revision=revision+1,"+clearActive+" WHERE singleton=1");
+   this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,legacy_history=0,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,draft_private_mode=0,revision=revision+1,"+clearActive+" WHERE singleton=1");
    this.db.markScrubNeeded();
   });
   this.db.removeDeletedFiles({scrub:false});
@@ -325,6 +335,11 @@ export function countTurnOfSolum(db:OneDb,id:string):void {
 export function sharedHomeId(db:OneDb):string|undefined {
  if(!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())return undefined;
  return (db.sqlite.prepare("SELECT conversation_id AS id FROM home_conversation WHERE singleton=1").get()?.id??undefined) as string|undefined;
+}
+/** Private mode of the conversation, without opening it. */
+export function homeIsPrivate(db:OneDb):boolean {
+ return !!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name='private_mode'").get()&&
+  !!db.sqlite.prepare("SELECT 1 FROM home_conversation WHERE private_mode=1").get();
 }
 /** Check the durable owner without initializing/adopting a conversation. Legacy callers may
  * still read old chats, but cannot create a second composer or delete the shared session. */
