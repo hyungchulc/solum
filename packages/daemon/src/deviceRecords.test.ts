@@ -34,7 +34,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers(); vi.restoreAllMocks();
   await stop();
-  await rm(path.dirname(workspaceDir), { recursive: true, force: true });
+  // The search still puts many new records into its index then, and has the database open for a moment more.
+  await rm(path.dirname(workspaceDir), { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** The app. */

@@ -1,8 +1,9 @@
-import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { isWindowsScript } from "../models/commandFiles.js";
 import { findExecutable } from "../models/providers.js";
+import { askInstalled } from "../startProgram.js";
 
 export type TunnelProgram = "tailscale" | "cloudflared";
 export interface TunnelCheck {
@@ -21,8 +22,10 @@ const QUESTIONS: Record<TunnelProgram, string[]> = { tailscale: ["status", "--js
 export const TAILSCALE_APP = { /** Tests give another one, so that they never start a real one. */ path: "/Applications/Tailscale.app/Contents/MacOS/Tailscale" };
 
 export async function findTailscale(): Promise<string | undefined> {
-  const { path } = TAILSCALE_APP;
-  return await findExecutable("tailscale") ?? access(path, constants.X_OK).then(() => path, () => undefined);
+  const { path } = TAILSCALE_APP, found = await findExecutable("tailscale");
+  // The small programs that keep a port start it by themselves (`GUARD`, `KEEPER`), and Node starts no script on Windows. Tailscale itself is never one.
+  if (found && !isWindowsScript(found)) return found;
+  return access(path, constants.X_OK).then(() => path, () => undefined);
 }
 
 /** Asks the installed programs whether they are signed in. Only when the user wants to know, because it starts them. */
@@ -37,7 +40,7 @@ export async function checkTunnels({ signal, timeoutMs = LOOK_MS }: { signal?: A
 
 function ask(path: string, args: string[], timeout: number, signal?: AbortSignal) {
   return new Promise<{ failed: boolean; stdout: string; stderr: string }>((resolve) => {
-    execFile(path, args, { cwd: tmpdir(), env: { ...process.env, TAILSCALE_BE_CLI: "1" }, timeout, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, windowsHide: true, signal }, (error, stdout, stderr) => resolve({ failed: !!error, stdout, stderr }));
+    askInstalled(path, args, { cwd: tmpdir(), env: { ...process.env, TAILSCALE_BE_CLI: "1" }, timeout, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, windowsHide: true, signal }, (error, stdout, stderr) => resolve({ failed: !!error, stdout, stderr }));
   });
 }
 

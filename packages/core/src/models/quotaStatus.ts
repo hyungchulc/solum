@@ -1,8 +1,8 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { endsWithAll, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { isOther, programSaid } from "./programs.js";
 import { checkSignIn, CODEX_OFF, findExecutable } from "./providers.js";
 import type { ModelLimit } from "./limits.js";
@@ -131,7 +131,7 @@ async function cliQuota(path: string, model: string, signal: AbortSignal, { run,
     return await new Promise<{ quota?: unknown; account?: unknown }>((resolve) => {
       if (signal.aborted) return resolve({});
       const codex = model === "codex";
-      const child = spawn(path, [...run?.args ?? [], ...codex ? ["app-server", "--listen", "stdio://", ...CODEX_OFF] : ["usage", "--json"]],
+      const child = startProgram(path, [...run?.args ?? [], ...codex ? ["app-server", "--listen", "stdio://", ...CODEX_OFF] : ["usage", "--json"]],
         { cwd, ...(run && { env: run.env }), stdio: [codex ? "pipe" : "ignore", "pipe", "ignore"], windowsHide: true, detached: inGroup() });
       const end = endsWithAll(child);
       let finished = false, data = "", bytes = 0, answer: { quota?: unknown; account?: unknown } = {}, account: unknown, quota: unknown;
