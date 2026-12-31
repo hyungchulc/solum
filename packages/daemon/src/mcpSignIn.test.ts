@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server, remote: http.Server, origin: string, calls: string[], valid: Set<string>, lasts: number;
 beforeEach(async () => {
@@ -23,7 +24,7 @@ afterEach(async () => {
   for (const { run, timer } of ctx.toolRuns.values()) { clearTimeout(timer); run.close(); }
   await ctx.mcpServers.close();
   for (const each of [server, remote]) { each.closeAllConnections(); await new Promise((resolve) => each.close(resolve)); }
-  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** An MCP server and the service where one signs in for it, in one place. */
@@ -75,7 +76,7 @@ it("signs in for a tool of the chat, and no token gets to the app, the log, a ba
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
     fs.appendFileSync(${JSON.stringify(join(dir, "seen"))}, input);
     console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
   const id = await signedIn(), seen: unknown[] = [];
   const keep = async (...what: Parameters<typeof call>) => { const answer = await call(...what); seen.push(answer.data); return answer; };
   const shown = (await keep("GET", "/api/mcp/servers")).data.servers[0];

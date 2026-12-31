@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, chmodSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyQuota, codexQuota, refreshQuotaStatus } from "./quotaStatus.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const now = new Date("2030-01-01T12:00:00Z");
 const reset = now.getTime()/1000+3600;
@@ -27,11 +28,11 @@ describe("reported subscription quota",()=>{
     expect(row).not.toHaveProperty("resetsAt");
   });
   const dirs:string[]=[]; const oldPath=process.env.PATH;
-  afterEach(()=>{process.env.PATH=oldPath; for(const d of dirs.splice(0))rmSync(d,{recursive:true,force:true});});
+  afterEach(()=>{process.env.PATH=oldPath; for(const d of dirs.splice(0))rmSync(d,{recursive:true,force:true, maxRetries: 10});});
   it("only launches fixed status/read operations, no sessions/prompts, captures no account fields",async()=>{
     const dir=mkdtempSync(join(tmpdir(),"quota-fake-"));dirs.push(dir);
     process.env.PATH=dir;
-    const install=(model:string,body:string)=>{const path=join(dir,model);writeFileSync(path,"#!"+process.execPath+"\n"+body);chmodSync(path,0o755);};
+    const install=(model:string,body:string)=>{const path=join(dir,model);writeFileSync(path,"#!"+process.execPath+"\n"+body);runnable(path);};
     install("codex", `
       const args=process.argv.slice(2).join(" ");
       if(args==="login status") process.exit(0);

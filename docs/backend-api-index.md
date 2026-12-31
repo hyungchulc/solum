@@ -130,7 +130,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity, what this computer can do …); in recovery-only mode only the recovery status |
 | GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work. `awake` while Solum keeps this Mac from falling asleep (#748) |
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
-| GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
+| GET | `/api/tray-status` | — | read | — | — | State for the menu bar and the icon: workspace key, recording alive, agents busy, capture enabled, incognito, how many notices nobody has seen |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
 | POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
@@ -496,14 +496,14 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
-| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`) and since when, waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
 | POST | `/api/devices/wishes/:id` | — | write | — | — | Allows a paired device what this one question is about, or a part of it (`may`) |
 | DELETE | `/api/devices/wishes/:id` | — | write | — | — | Refuses that |
-| PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once |
+| PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once. Or which records it may read: `reads` with `kinds` and `tags` (null for whatever its tags are) |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
 | GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "expired" \| "revoked" \| "restored"`, never the token value; `tokenEndsAt`, `tokenDays`, `icon`; files of an answer only by name, type and size; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |

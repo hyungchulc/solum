@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { runnable } from "./testing/stand-in.mjs";
 
 const script = fileURLToPath(new URL("../.github/scripts/merge-queue.mjs", import.meta.url));
 const workflow = fileURLToPath(new URL("../.github/workflows/merge-queue.yml", import.meta.url));
@@ -45,7 +46,7 @@ else if (args[0] === "pr" && args[1] === "view" && args.length === 7) {
 `;
     // .cjs explicitly avoids ESM in the fake CLI.
     const executable = join(tmp, "gh");
-    writeFileSync(executable, fake, { mode: 0o700 });
+    runnable(executable, fake);
     const result = spawnSync(process.execPath, [script, ...args], {
       env: { ...process.env, PATH: tmp, CALLS: log, GITHUB_REPOSITORY: "fixture/repo", GH_TOKEN: "synthetic" },
       encoding: "utf8",
@@ -54,7 +55,7 @@ else if (args[0] === "pr" && args[1] === "view" && args.length === 7) {
     try { calls = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse); }
     catch (e) { if (e.code !== "ENOENT") throw e; }
     return { ...result, calls };
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  } finally { rmSync(tmp, { recursive: true, force: true, maxRetries: 10 }); }
 }
 
 test("all observer branches are read-only and green CI is not authorization", () => {

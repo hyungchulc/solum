@@ -1,8 +1,7 @@
-import { open } from "node:fs/promises";
-import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
+import { openPlain, READ_NOW } from "../openPlain.js";
 import {accountIn,withoutAccount} from "./accountIds.js";
 import {accountHome,atAccount} from "./aiAccounts.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
@@ -26,9 +25,9 @@ export const ledgerOf=(id:string)=>{const found=accountIn(id);return found&&acco
 
 /** Bounded noncredential catalog only: never read config.toml, auth.json or custom model/provider paths. */
 async function codexCache(home=process.env.CODEX_HOME||join(homedir(),".codex")):Promise<unknown> {
-  let file:Awaited<ReturnType<typeof open>>|undefined;
+  let file:Awaited<ReturnType<typeof openPlain>>|undefined;
   try {
-    file=await open(join(home,"models_cache.json"),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    file=await openPlain(join(home,"models_cache.json"),READ_NOW);
     const identity=await file.stat();
     if(!identity.isFile()||identity.size<=0||identity.size>MAX_BYTES)return;
     const buffer=Buffer.alloc(identity.size+1);

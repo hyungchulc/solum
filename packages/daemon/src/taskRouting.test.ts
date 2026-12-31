@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,7 @@ import { LimitLog, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { setTaskRouting } from "./taskRouting.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 const SECRET_TITLE = "Wire the Stripe key sk_live_TITLE_SECRET";
 const SECRET_BODY = "token=ghp_BODY_SECRET and private notes";
@@ -21,7 +22,7 @@ beforeEach(async () => {
   // The workspace is the same machine for every run: one CLI program on PATH is a local executor, so the detected
   // models do not depend on what the computer running the tests has installed. No ollama means no local model.
   binDir = await mkdtemp(path.join(os.tmpdir(), "solum-task-routing-bin-"));
-  await writeFile(path.join(binDir, "claude"), "", { mode: 0o755 });
+  runnable(path.join(binDir, "claude"), "");
   ctx = await createSolumContext({ workspaceDir, port: 0 });
   vi.stubEnv("PATH", binDir);
   // The workspace starts with sample tasks; a test plans only the tasks it makes itself.
@@ -35,8 +36,8 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
-  await rm(workspaceDir, { recursive: true, force: true });
-  await rm(binDir, { recursive: true, force: true });
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
+  await rm(binDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown) {

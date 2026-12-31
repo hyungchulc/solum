@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
@@ -45,7 +46,7 @@ function claude(questions: Record<string, string>, then = "") {
     fs.appendFileSync(dir + "/asked", JSON.stringify({ system, input }) + "\\n"); ${then}
     const question = ${JSON.stringify(questions)}[JSON.parse(input).path] ?? "";
     console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ question }), usage: { input_tokens: 3, output_tokens: 4 } }));`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
 }
 const QUESTIONS = Object.fromEntries(Object.entries(PAGES).map(([path, [, question]]) => [path, question]));
 const asked = () => existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { system: string; input: string }) : [];

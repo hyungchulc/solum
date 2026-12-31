@@ -1,4 +1,4 @@
-import {chmodSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import type {Server} from "node:http";
@@ -6,12 +6,13 @@ import {afterEach,expect,it,vi} from "vitest";
 import {Conversations} from "@solum/core";
 import {createSolumContext,createSolumServer,type SolumContext} from "./app.js";
 import {homeConversation,sharedHomeOwns} from "./homeConversation.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined;
 afterEach(async()=>{
  if(dir)writeFileSync(join(dir,"release"),"release");
  if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
- ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true});
+ ctx?.db.close();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true, maxRetries: 10});
 });
 const waitFor=async(condition:()=>boolean)=>{
  for(let i=0;i<300;i++){if(condition())return;await new Promise(resolve=>setTimeout(resolve,10));}
@@ -19,7 +20,7 @@ const waitFor=async(condition:()=>boolean)=>{
 };
 it("isolates legacy chat/delete/call mutations from the shared owner and does not adopt while a legacy answer is pending",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-legacy-canonical-fixture-"));
- vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+ vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
  const log=join(dir,"calls"),release=join(dir,"release");
  const fake=join(dir,"claude");
  writeFileSync(fake,`#!${process.execPath}
@@ -27,7 +28,7 @@ const fs=require("node:fs"),input=fs.readFileSync(0,"utf8"),log=${JSON.stringify
 fs.appendFileSync(log,"call\\n");
 const timer=setInterval(()=>{if(fs.existsSync(release)){clearInterval(timer);console.log(JSON.stringify({type:"result",result:JSON.stringify({answer:"SYNTHETIC"}),is_error:false}));}},10);
 setTimeout(()=>{clearInterval(timer);process.exit(2)},5000).unref();`);
- chmodSync(fake,0o755);
+ runnable(fake);
  ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
  const conv=new Conversations(ctx.db),old=conv.add(undefined,{message:"old",reply:"old answer",modelId:"claude",modelUsed:"claude",onDevice:false,context:[],files:[]})!;
  server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));

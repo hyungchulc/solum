@@ -19,7 +19,8 @@ const put = (path: string, text = "") => { const file = join(home, path); mkdirS
 const program = (path: string) => { const file = put(path); chmodSync(file, 0o755); return file; };
 const added = () => withProgramFolders(given, home).slice(given.length + 1).split(delimiter).filter(Boolean).map((folder) => folder.slice(home.length + 1));
 
-it("finds programs where nvm, fnm, asdf and the others put them, which the app from the Dock did not", async () => {
+// These are folders of macOS and Linux, and a program there has no ending.
+it.skipIf(process.platform === "win32")("finds programs where nvm, fnm, asdf and the others put them, which the app from the Dock did not", async () => {
   const places = [
     ".nvm/versions/node/v22.11.0/bin", "Library/Application Support/fnm/aliases/default/bin", ".asdf/shims", ".volta/bin", ".bun/bin", "Library/pnpm", ".local/share/pnpm", ".local/share/mise/shims", ".npm-global/bin",
   ];
@@ -43,7 +44,8 @@ it("keeps the order that was there, adds only folders that are there, and nothin
   expect(withProgramFolders(once, home)).toBe(once);
 });
 
-describe("with nvm", () => {
+// The nvm for Windows is another program, with other folders.
+describe.skipIf(process.platform === "win32")("with nvm", () => {
   beforeEach(() => { for (const version of ["v9.11.2", "v20.18.0", "v22.2.0", "v22.11.0", "v24.1.0", "system"]) mkdirSync(join(home, ".nvm/versions/node", version, "bin"), { recursive: true }); });
   const chosen = () => added().map((folder) => /node\/(.*)\/bin$/.exec(folder)?.[1]);
 
@@ -85,7 +87,7 @@ describe("with nvm", () => {
     expect(chosen()).toEqual(["v24.1.0"]);
   });
 
-  it.skipIf(process.platform === "win32")("does not read alias links or non-regular alias files", () => {
+  it("does not read alias links or non-regular alias files", () => {
     const alias = join(home, ".nvm/alias/default");
     const other = realpathSync(mkdtempSync(join(tmpdir(), "solum-alias-outside-")));
     try {
@@ -110,7 +112,7 @@ describe("with nvm", () => {
     } finally { rmSync(other, { recursive: true, force: true }); }
   });
 
-  it.skipIf(process.platform === "win32")("rejects alias parents escaping the nvm root", () => {
+  it("rejects alias parents escaping the nvm root", () => {
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "solum-alias-parent-")));
     try {
       writeFileSync(join(outside, "default"), "20");
@@ -138,6 +140,7 @@ describe("with nvm", () => {
   });
 });
 
+// These are folders of macOS and Linux.
 it.skipIf(process.platform === "win32")("skips outside-home install links and canonical duplicates but keeps trusted PATH order", () => {
   const outside = realpathSync(mkdtempSync(join(tmpdir(), "solum-install-outside-")));
   try {
