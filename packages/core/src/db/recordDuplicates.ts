@@ -79,17 +79,20 @@ const textOf = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
 const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 
-/** Words as they are compared: whole letters, lower case, Korean particles taken off, stop words left out. */
+/** Words as they are compared: whole letters, lower case, stop words left out. A Korean word that ends like a particle is
+ * kept both as it is and without the ending, so that "휴가" and "휴가를" meet at "휴가" (and "회의" keeps "회의", not only
+ * "회"). */
 export function wordsOf(text: string): Set<string> {
   const words = new Set<string>();
+  const add = (word: string) => {
+    if (word && !STOP.has(word) && !(/^[a-z]+$/.test(word) && word.length < 2)) words.add(word);
+  };
   for (const raw of text.normalize("NFKC").toLowerCase().match(WORD) ?? []) {
-    let word = raw;
-    if (word.length >= 2) {
-      const stem = word.replace(PARTICLES, "");
-      if (stem) word = stem;
+    add(raw);
+    if (raw.length >= 2) {
+      const stem = raw.replace(PARTICLES, "");
+      if (stem && stem !== raw) add(stem);
     }
-    if (!word || STOP.has(word) || (/^[a-z]+$/.test(word) && word.length < 2)) continue;
-    words.add(word);
   }
   return words;
 }
@@ -251,7 +254,10 @@ export function lookForExisting(
       reasons, ...(sourceKey && { sourceKey }), newDetails: details,
     };
     if (sourceKey) sameSource.push(candidate);
-    else if (finished && details.length === 0) staysFinished.push(candidate);
+    // A finished record stays finished only when the incoming one is the same thing: the same source (handled above)
+    // or the same title. Sharing only a word or a day is not enough to call it the same task, so anything else goes to
+    // `candidates` even when it is finished; otherwise a new task beside an old finished one would be dropped.
+    else if (finished && details.length === 0 && sameTitle) staysFinished.push(candidate);
     else candidates.push(candidate);
   }
 

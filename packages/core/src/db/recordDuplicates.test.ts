@@ -38,6 +38,23 @@ describe("source keys", () => {
     expect([...wordsOf("여권을 갱신하기")]).toContain("여권");
     expect(wordsOf("the a of")).toEqual(new Set());
   });
+
+  it("keeps both forms of a Korean word that ends like a particle, so 휴가, 회의 and 사과 find themselves", () => {
+    // Without the ending, 휴가 became 휴 and 회의 became 회, so "휴가" and "휴가를" did not meet.
+    for (const [bare, withParticle, common] of [
+      ["휴가 신청", "휴가를 냈는지 확인", "휴가"],
+      ["회의 잡기", "회의를 잡았는지 확인", "회의"],
+      ["사과 사기", "사과를 샀는지 확인", "사과"],
+    ] as const) {
+      expect(wordsOf(bare.split(" ")[0]!)).toContain(common);
+      expect(wordsOf(withParticle.split(" ")[0]!)).toContain(common);
+      const existing = record("r", { title: withParticle });
+      const found = lookForExisting({ type: "task", title: bare }, [existing], { now: new Date("2027-02-01T12:00:00.000Z") });
+      expect(found.candidates.map(({ recordId }) => recordId)).toEqual(["r"]);
+      expect(found.candidates[0]!.matchedWords).toContain(common);
+      expect(found.candidates[0]!.reasons).toContain("title-words");
+    }
+  });
 });
 
 describe("what a finished record has new", () => {
@@ -107,6 +124,20 @@ describe("looking for what is there before making a record", () => {
     const oneDay = lookForExisting({ type: "event", title: "Dentist", startAt: "2027-01-20T15:00" }, [morning], { now });
     expect(oneDay.sameSource).toEqual([]);
     expect(oneDay.candidates.map(({ recordId }) => recordId)).toEqual(["m"]);
+  });
+
+  it("keeps a finished record out of staysFinished when only the day or one word is in common", () => {
+    // "Buy milk" was done on 20 January and a different task for that day comes in: it is a candidate, never "stays finished".
+    const milk = record("milk", { title: "Buy milk", status: "done", dueAt: "2027-01-20", updatedAt: "2027-01-25T00:00:00.000Z" });
+    const passport = lookForExisting({ type: "task", title: "Renew the passport", dueAt: "2027-01-20" }, [milk], { now });
+    expect(passport.staysFinished).toEqual([]);
+    expect(passport.candidates.map(({ recordId, newDetails }) => [recordId, newDetails])).toEqual([["milk", []]]);
+
+    // "Call Bob" after a finished "Call Ana" shares one word only: it is a candidate too.
+    const ana = record("ana", { title: "Call Ana", status: "done", updatedAt: "2027-01-25T00:00:00.000Z" });
+    const bob = lookForExisting({ type: "task", title: "Call Bob" }, [ana], { now });
+    expect(bob.staysFinished).toEqual([]);
+    expect(bob.candidates.map(({ recordId, newDetails }) => [recordId, newDetails])).toEqual([["ana", []]]);
   });
 
   it("keeps a finished task finished when a plugin brings it again, unless something is new", () => {
