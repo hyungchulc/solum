@@ -28,7 +28,8 @@ export class HomeConversationStore {
  readonly next:NextMessages;
  /** Which messages came from a paired device. */
  private readonly questions:DeviceQuestions;
- constructor(private readonly db:OneDb,readonly workspaceKey:string){
+ /** `sole`: this is the solumd with the lock of the workspace, so there is no other one that still answers. */
+ constructor(private readonly db:OneDb,readonly workspaceKey:string,sole=false){
   this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);this.next=new NextMessages(db);this.questions=new DeviceQuestions(db);
   this.db.transaction(()=>{
    const row=this.row();
@@ -39,8 +40,9 @@ export class HomeConversationStore {
     db.sqlite.prepare("UPDATE home_conversation SET initialized=1,legacy_history=?,conversation_id=? WHERE singleton=1").run(Number(legacy),latest??null);
    }
    // After a crash, or restoring a different workspace generation, never replay an accepted send.
-   // A live PID's claim in the same generation is not stolen (even another local context).
-   if(activeBusy(row)&&(row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
+   // A live PID's claim in the same generation is not stolen (even another local context). The system gives the number of a solumd that has
+   // ended to another program, or to this one, so with the lock of the workspace it says nothing.
+   if(activeBusy(row)&&(sole||row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
     const turns=this.turnCount(row.conversation_id as string|null);
     if(turns>Number(row.active_turn_count??0)) this.answered(row);
     else{
@@ -285,7 +287,7 @@ export class HomeConversationController {
  readonly store:HomeConversationStore;
  attempt?:HomeAttempt;
  private preview?:{token:string;digest:string;until:number};
- constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey);
+ constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey,ctx.holdsWorkspace);
   // Solum has just started. The message before it may be over or not, and time has passed, so nothing goes out before the user says so.
   if(!this.store.busy)this.store.next.holdAll(NEXT_HELD.closed);
  }
