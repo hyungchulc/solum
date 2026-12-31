@@ -10,6 +10,7 @@ import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus } from "../types.js";
 import { DEVICE_FILE_LIMITS, deviceNoteId, DeviceFiles, type DeviceFileState, type NewDeviceFile } from "./deviceFiles.js";
 import { DeviceQuestions } from "./deviceQuestions.js";
+import { DeviceRecords, NO_READS, readsOf, type DeviceReads, type DeviceRecord } from "./deviceRecords.js";
 
 /**
  * The user's own phones and other devices, and how one is let in:
@@ -62,7 +63,7 @@ export const DEVICE_LIMITS = {
 } as const;
 
 /** All that a device can be allowed. Nothing else has a route on its port. */
-export const DEVICE_RIGHTS = ["note", "today", "done", "ahead", "files", "chat"] as const;
+export const DEVICE_RIGHTS = ["note", "today", "done", "ahead", "files", "chat", "records", "change"] as const;
 export type DeviceRight = typeof DEVICE_RIGHTS[number];
 
 export interface DeviceDoor {
@@ -80,6 +81,8 @@ export interface Device {
   since: Partial<Record<DeviceRight, string>>;
   /** What it has asked for and may not do. The user can allow it at any time. */
   mayNot: DeviceRight[];
+  /** Which records it may see, once it has the right `records`. */
+  reads: DeviceReads;
   pairedAt: string; lastSeenAt?: string;
 }
 /** `name` is what the device calls itself, so anybody can choose it. `check` is shown on the device too. */
@@ -120,6 +123,8 @@ export class Devices {
   readonly files: DeviceFiles;
   /** What devices ask in the Home chat. */
   readonly questions: DeviceQuestions;
+  /** What devices may read in One DB, and change there. */
+  readonly records: DeviceRecords;
   /** One for each device, by its id. */
   private readonly wished = new Map<string, { id: string; more: DeviceRight[]; from: number }>();
   /** Since when the user is not asked, by the device and the right. */
@@ -129,8 +134,14 @@ export class Devices {
     db.sqlite.exec(TABLES);
     // Since when it has each right, as JSON, and null for one that it only has asked for. A device of before has none, and has had all since it was paired.
     addColumn(db, "devices", "rights", "TEXT");
+    // Which kinds and tags of records the user has chosen for it, as JSON. Null is none.
+    addColumn(db, "devices", "reads", "TEXT");
     this.files = new DeviceFiles(db, now, (device) => this.used(device));
     this.questions = new DeviceQuestions(db, now);
+    this.records = new DeviceRecords(db, {
+      reads: (id) => this.get(id)?.reads ?? NO_READS, deciding: () => this.list().flatMap(({ reads }) => reads.tags ?? []),
+      once: (id, request) => this.once(id, request), used: (device) => this.used(device),
+    });
   }
 
   // The user, in the app
@@ -223,6 +234,12 @@ export class Devices {
     const changed = this.change(id, [right], on);
     if (!on && right === "files") this.files.sweep();
     return changed;
+  }
+
+  /** Which records a device may see. It counts at once, and it has to have the right too. Null when there is no such device. */
+  setReads(id: string, reads: { kinds: readonly string[]; tags: readonly string[] | null }): Device | null {
+    this.db.sqlite.prepare("UPDATE devices SET reads = ? WHERE id = ?").run(JSON.stringify(readsOf(reads)), id);
+    return this.get(id);
   }
 
   private change(id: string, rights: readonly DeviceRight[], on: boolean): Device | null {
@@ -338,6 +355,12 @@ export class Devices {
     return this.files.start(device, file);
   }
 
+  /** See `DeviceRecords`. */
+  changeRecord(device: Pick<Device, "id" | "name">, wanted: Parameters<DeviceRecords["change"]>[1]): DeviceRecord {
+    checkKey(wanted.key);
+    return this.records.change(device, wanted);
+  }
+
   /** Open tasks and events up to the end of this day, by the clock of this computer. Titles and times only. */
   dueToday(device: Pick<Device, "id" | "name">): { day: string; timeZone: string; items: DueItem[]; more: boolean } {
     const now = new Date(this.now());
@@ -385,15 +408,21 @@ export class Devices {
     checkKey(key);
     if (id.length > DEVICE_LIMITS.key) throw new TypeError(`id can have at most ${DEVICE_LIMITS.key} characters.`);
     return this.db.transaction(() => {
-      const { sqlite } = this.db, request = hash(JSON.stringify([device, key, id, done])).toString("hex");
-      const isNew = sqlite.prepare("INSERT OR IGNORE INTO device_requests (id, device_id) VALUES (?, ?)").run(request, device).changes > 0;
-      if (isNew) sqlite.prepare("DELETE FROM device_requests WHERE device_id = ?1 AND rowid <= (SELECT rowid FROM device_requests WHERE device_id = ?1 ORDER BY rowid DESC LIMIT 1 OFFSET ?2)").run(device, DEVICE_LIMITS.requests);
+      const isNew = this.once(device, [key, id, done]);
       const state = this.taskState(id), task = isNew && (state === "open" || state === "done") && (state === "done") !== done && this.db.getRecord(id);
       this.used({ id: device, name });
       if (!task || !this.isDueByToday(task)) return { id, state };
       new ChangeReceipts(this.db).edit(id, { status: done ? "done" : this.statusBefore(id) }, "device", { by: "device", name });
       return { id, state: this.taskState(id) };
     });
+  }
+
+  /** Whether this very request comes for the first time. The caller holds the transaction, so that it is only known when what it wanted was done. */
+  private once(device: string, request: readonly unknown[]): boolean {
+    const { sqlite } = this.db, id = hash(JSON.stringify([device, ...request])).toString("hex");
+    const isNew = sqlite.prepare("INSERT OR IGNORE INTO device_requests (id, device_id) VALUES (?, ?)").run(id, device).changes > 0;
+    if (isNew) sqlite.prepare("DELETE FROM device_requests WHERE device_id = ?1 AND rowid <= (SELECT rowid FROM device_requests WHERE device_id = ?1 ORDER BY rowid DESC LIMIT 1 OFFSET ?2)").run(device, DEVICE_LIMITS.requests);
+    return isNew;
   }
 
   private taskState(id: string): DeviceTaskState {
@@ -478,6 +507,7 @@ function toDevice(row: Record<string, unknown>): Device {
   return {
     id: row.id as string, name: row.name as string, may, since: Object.fromEntries(may.map((right) => [right, iso(rights[right] ?? row.paired_at)])),
     mayNot: DEVICE_RIGHTS.filter((right) => right in rights && !may.includes(right)),
+    reads: typeof row.reads === "string" ? JSON.parse(row.reads) as DeviceReads : NO_READS,
     pairedAt: iso(row.paired_at), ...(row.last_seen_at !== null && { lastSeenAt: iso(row.last_seen_at) }),
   };
 }
