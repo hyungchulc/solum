@@ -544,7 +544,7 @@ describe("what a server speaks", () => {
 describe("a program over stdio", () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-mcpsession-")); });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
   function program(body: string) {
     const file = join(dir, "server.mjs");

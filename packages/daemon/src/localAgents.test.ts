@@ -51,7 +51,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const program of programs) program.kill("SIGKILL");
   await close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = ASKED) {

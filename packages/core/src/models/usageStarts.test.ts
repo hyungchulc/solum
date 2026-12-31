@@ -11,7 +11,7 @@ import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-starts-")); vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ""); });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const file = (name: string) => join(dir, name), text = (name: string) => existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
 /** A stand-in that notes with which words it was started. */

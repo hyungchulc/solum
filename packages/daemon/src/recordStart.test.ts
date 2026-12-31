@@ -102,7 +102,7 @@ setTimeout(() => process.exit(9), 30_000).unref();`);
 afterEach(async () => {
   await end("SIGKILL");
   ollama.closeAllConnections(); ollama.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("shows who gets exactly what before anything starts, starts it once at the yes, and leaves the result on the task that the user has", async () => {

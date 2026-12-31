@@ -35,7 +35,7 @@ beforeEach(async () => {
   await hub.init(); await engine.init();
   for (const [path, [content]] of Object.entries(PAGES)) put(path, content);
 });
-afterEach(() => { db.close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** Keeps what it was given, and has a question for each page that is in `questions`. */
 function claude(questions: Record<string, string>, then = "") {
