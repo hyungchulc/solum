@@ -1949,7 +1949,7 @@ export const ko = {
   "Who writes the pages": "페이지를 쓸 모델",
   "No model gets anything. Each page only lists the days, the program and how each conversation began.": "어떤 모델에도 보내지 않습니다. 페이지에는 날짜와 프로그램, 각 대화의 첫마디만 적힙니다.",
   "When you ask Claude, Codex, Grok, Gemini or OpenCode, it gets your message, rules, and matching notes and records. With the preset “Only on this computer”, Auto asks no model elsewhere.": "Claude, Codex, Grok, Gemini 또는 OpenCode에 물으면 메시지와 규칙, 내용에 맞는 메모와 기록이 전달됩니다. “이 컴퓨터에서만” 프리셋을 고르면 자동은 다른 곳에 있는 모델에 묻지 않습니다.",
-  "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum이 제때 답하지 않았습니다. 그래도 처리되었을 수 있으니, 다시 하기 전에 확인하십시오.",
+  "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum이 제때 답하지 않았습니다. 그래도 처리되었을 수 있으니, 다시 하기 전에 확인하세요.",
   "The conversations stay on this computer.": "대화는 이 컴퓨터를 떠나지 않습니다.",
   "{mode} gives what is left of the conversations to the models that it picks.": "{mode}가 고른 모델들에 남은 대화를 보냅니다.",
   "{model} gets what is left of the conversations.": "{model} 모델에 남은 대화를 보냅니다.",
