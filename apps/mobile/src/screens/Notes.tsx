@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Alert, Keyboard, StyleSheet, View } from "react-native";
 import type { MessageKey } from "../../../desktop/src/i18n";
 import { canSave, NOTE_LIMIT, titleOf, type Note, type PhoneState, type Right, type Trouble } from "../phone/phone";
+import { files, pick, type Picked } from "../system/files";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Field, Row, useColors, Words } from "../ui";
@@ -12,24 +13,35 @@ export const TROUBLE: Record<Exclude<Trouble, "not_allowed" | "ended">, MessageK
 };
 
 /** A note that is written here, comes from another app, or is changed while it waits. */
-export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus }: { start?: string; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
+export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus, more, children }: { start?: string; /** There is something besides the words, so they can be missing. */ more?: boolean; children?: ReactNode; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
   const [text, setText] = useState(start), long = text.length > NOTE_LIMIT;
   return <>
     <Field testID="note" multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
     {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
+    {children}
     <Row>
-      <Button main label={t("Save")} disabled={!canSave(text)} onPress={() => { Keyboard.dismiss(); onSave(text); setText(""); }} />
+      <Button main label={t("Save")} disabled={long || !more && !canSave(text)} onPress={() => { Keyboard.dismiss(); onSave(text); setText(""); }} />
       {onCancel && <Button label={t("Cancel")} onPress={onCancel} />}
     </Row>
   </>;
 }
 
 export function NewNote({ state, texts }: { state: PhoneState; texts: Texts }) {
-  const { t } = texts, [last, setLast] = useState<string>(), waits = last !== undefined && state.notes.some(({ key }) => key === last);
+  const { t } = texts, [last, setLast] = useState<string>(), [photos, setPhotos] = useState<Picked[]>([]), [said, setSaid] = useState<MessageKey>(), waits = last !== undefined && state.notes.some(({ key }) => key === last);
+  // An older Solum on the computer takes no files.
+  const { computer } = state, may = !computer || computer.ended || (computer.knows ?? []).includes("files");
+  const add = async (from: "library" | "camera") => {
+    setSaid(undefined);
+    try { const got = await pick(from); if (got === "refused") setSaid("The camera is switched off for Solum in the settings of this phone."); else setPhotos((all) => [...all, ...got]); } catch { setSaid("That photo could not be read."); }
+  };
   return (
     <Box>
       <Words look="head">{t("Write a note")}</Words>
-      <Editor label={t("Write a note")} texts={texts} onSave={(text) => setLast(phone.write(text) ?? undefined)} />
+      <Editor label={t("Write a note")} texts={texts} more={photos.length > 0} onSave={(text) => { setLast(phone.write(text, photos) ?? undefined); setPhotos([]); }}>
+        {photos.map((photo) => <Row key={photo.place}><Words look="small" style={styles.name}>{photo.name}</Words><Button label={t("Remove")} hint={photo.name} onPress={() => { files.delete(photo.place); setPhotos((all) => all.filter((one) => one !== photo)); }} /></Row>)}
+        {said && <Words look="warning" live>{t(said)}</Words>}
+        {may && <Row><Button label={t("Add photos")} onPress={() => void add("library")} /><Button label={t("Take a photo")} onPress={() => void add("camera")} /></Row>}
+      </Editor>
       {last !== undefined && !(waits && state.sending) && <Words look="small" live>{waits ? t("Saved on this phone. It goes to your computer when that can be reached.") : t("Saved on your computer.")}</Words>}
     </Box>
   );
@@ -41,6 +53,7 @@ const OFF: Record<Right, MessageKey> = {
   done: "Checking tasks off is switched off for this phone on your computer.",
   ahead: "Seeing the next two weeks is switched off for this phone on your computer.",
   chat: "Chatting is switched off for this phone on your computer.",
+  files: "Sending photos is switched off for this phone on your computer.",
 };
 
 /** The question for a right that was switched off at the computer. */
@@ -59,8 +72,11 @@ export function Missing({ right, texts: { t } }: { right: Right; texts: Texts })
   </>;
 }
 
+const FULL = { day_full: "Your devices have sent as much as they may for today. The photos go later by themselves.", too_many: "Other files are still on their way. The photos go after them.", no_room: "Your computer has too little free space for the photos." } as const satisfies Record<string, MessageKey>;
+const NOT = { too_large: "{name} has more than 100 MB, so your computer does not take it.", place: "Your computer cannot take the place where it was taken out of {name}. Send it with the place?", refused: "Your computer does not take {name}." } as const satisfies Record<string, MessageKey>;
+
 /** Everything that is not on the computer yet, and why. */
-export function Waiting({ state: { notes, trouble, computer, sending }, texts }: { state: PhoneState; texts: Texts }) {
+export function Waiting({ state: { notes, trouble, fileTrouble, computer, sending }, texts }: { state: PhoneState; texts: Texts }) {
   const { t } = texts, colors = useColors();
   if (!notes.length) return null;
   return (
@@ -71,19 +87,22 @@ export function Waiting({ state: { notes, trouble, computer, sending }, texts }:
           <Words look="small" live>{t(TROUBLE[trouble])} {t("The notes stay here until then.")}</Words>
           <Row><Button label={t("Try again")} disabled={sending} onPress={() => void phone.send()} /></Row>
         </>}
+      {notes.some(({ files }) => files.length) && computer && !computer.ended && (fileTrouble === "not_allowed" ? <Missing right="files" texts={texts} /> : fileTrouble && fileTrouble in FULL && <Words look="small" live>{t(FULL[fileTrouble as keyof typeof FULL])}</Words>)}
       {notes.map((note) => <View key={note.key} style={[styles.one, { borderColor: colors.line }]}><One note={note} texts={texts} /></View>)}
     </Box>
   );
 }
 
 function One({ note, texts }: { note: Note; texts: Texts }) {
-  const { t, moment } = texts, [edits, setEdits] = useState(false), title = titleOf(note.text) || note.text.trim() || "…";
+  const { t, moment } = texts, [edits, setEdits] = useState(false), title = titleOf(note.text) || note.text.trim() || note.files[0]?.name || "…";
   // Once it was sent, another text would be another note there.
-  if (edits && !note.sentAs) return <Editor focus start={note.text} label={t("Edit")} texts={texts} onCancel={() => setEdits(false)} onSave={(text) => { phone.rewrite(note.key, text); setEdits(false); }} />;
+  if (edits && !note.sentAs) return <Editor focus start={note.text} label={t("Edit")} texts={texts} more={note.files.length > 0} onCancel={() => setEdits(false)} onSave={(text) => { phone.rewrite(note.key, text); setEdits(false); }} />;
   const remove = () => Alert.alert(t("Delete this note?"), title, [{ text: t("Cancel"), style: "cancel" }, { text: t("Delete"), style: "destructive", onPress: () => phone.drop(note.key) }]);
   return <>
     <Words>{title}</Words>
-    <Words look="small">{moment(note.writtenAt)}</Words>
+    <Words look="small">{moment(note.writtenAt)}{note.files.length ? ` · ${t("Photos: {count}", { count: note.files.length })}` : ""}</Words>
+    {note.files.filter(({ why }) => why).map(({ key, name, why }) => <View key={key} style={styles.ask}><Words look="warning">{t(NOT[why as keyof typeof NOT] ?? NOT.refused, { name })}</Words>
+      <Row>{why === "place" && <Button label={t("Send it with the place")} hint={name} onPress={() => phone.decideFile(key, true)} />}<Button label={t("Do not send it")} hint={name} onPress={() => phone.decideFile(key, false)} /></Row></View>)}
     {note.unsure && <Words look="warning">{t("It may be on your computer already.")}</Words>}
     {note.refused && <Words look="bad">{t("Your computer does not take this note.")}</Words>}
     <Row>
@@ -95,6 +114,8 @@ function One({ note, texts }: { note: Note; texts: Texts }) {
 }
 
 const styles = StyleSheet.create({
+  name: { flexShrink: 1, alignSelf: "center" },
+  ask: { gap: 8 },
   note: { minHeight: 96, maxHeight: 320 },
   one: { borderTopWidth: 1, paddingTop: 12, gap: 8 },
 });

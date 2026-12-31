@@ -34,9 +34,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Solum reads the pairing code of your computer with the camera.",
+          "cameraPermission": "Solum reads the pairing code of your computer with the camera, and takes photos for your notes.",
           "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Solum reads the pairing code of your computer with the camera, and takes photos for your notes.",
+          "microphonePermission": false,
+          "photosPermission": false
         }
       ],
       [

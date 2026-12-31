@@ -1,5 +1,5 @@
 // The app without its screens, against the real solumd over HTTP. Only the way between them and the phone are made up.
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -15,13 +15,13 @@ import { Handset, sqlOf } from "./world";
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
 let folder: string, ctx: SolumContext, server: http.Server, port: number, said: string[], handset: Handset;
 /** What becomes of a request: it comes through, the phone has no way out, or the way breaks before the answer is back. */
-let way: "open" | "closed" | "lost", asked: string[];
+let way: "open" | "closed" | "lost", asked: string[], cut: (method: string) => boolean;
 
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 const over: Fetch = (url, { method, headers, body, signal }) => new Promise((resolve, reject) => {
   const { origin, pathname, search } = new URL(url), now = way;
   asked.push(`${method} ${pathname}`);
-  if (origin !== ADDRESS || now === "closed") { reject(new TypeError("Network request failed")); return; }
+  if (origin !== ADDRESS || now === "closed" || cut(method)) { reject(new TypeError("Network request failed")); return; }
   const req = http.request({ host: "127.0.0.1", port, method, path: pathname + search, agent: false, signal, headers: { ...headers, Host: `${NAME}:9443`, ...(body !== undefined && { "Content-Length": String(Buffer.byteLength(body)) }) } }, (res) => {
     let raw = "";
     res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => {
@@ -51,7 +51,7 @@ async function pair() {
 const quiet = () => vi.waitFor(() => { expect(state()).toMatchObject({ sending: false, looking: false }); });
 
 beforeEach(async () => {
-  said = []; asked = []; way = "open";
+  said = []; asked = []; way = "open"; cut = () => false;
   for (const name of ["log", "warn", "error"] as const) vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); });
   folder = await mkdtemp(path.join(os.tmpdir(), "solum-phone-"));
   await mkdir(path.join(folder, "workspace"));
@@ -79,13 +79,13 @@ describe("the app on the phone with the real solumd", () => {
     expect(await handset.phone.pair("https://example.com", "Phone")).toBe("no_code");
     const code = await newCode();
     expect(await handset.phone.pair(code, "Phone")).toBeNull();
-    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead", "chat"] }]);
+    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat"] }]);
     // Closed while the person walks to the computer.
     await handset.start();
     await app("POST", `devices/waiting/${state().asked!.id}`);
     expect(await handset.phone.asks()).toBe("allowed");
     await quiet();
-    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead", "chat"] } });
+    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat"] } });
     expect(await handset.phone.pair(code, "Phone")).toBe("used");
     const [token] = handset.kept.values();
     expect([handset.kept.size, token]).toEqual([1, expect.stringMatching(/^solum_device_/)]);
@@ -181,7 +181,7 @@ describe("the app on the phone with the real solumd", () => {
     const { id } = state().computer!;
     for (const right of ["note", "today"]) await app("PATCH", `devices/${id}`, { right, allowed: false });
     handset.phone.write("Waits"); await quiet(); await handset.phone.look();
-    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead", "chat"] }, due: undefined, notes: [{ text: "Waits" }] });
+    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead", "files", "chat"] }, due: undefined, notes: [{ text: "Waits" }] });
     expect(state().notes[0]!.sentAs).toBeUndefined();
     // The person has just said no.
     expect(await handset.phone.askFor("note")).toBe("lately");
@@ -240,6 +240,60 @@ describe("the app on the phone with the real solumd", () => {
     ctx.db.updateRecord(call.id, { status: "done" }, "user");
     way = "open"; await handset.phone.open(); await quiet();
     expect([told().map(([title]) => title), isOver(call.id, state()), isOver(tax.id, state())]).toEqual([["Tax"], true, false]);
+  });
+
+  it("sends the photos of a note in parts, goes on after a break, and makes one note of them", async () => {
+    await pair();
+    const big = new Uint8Array(5_000_000).map((_, index) => index % 251), small = new Uint8Array([1, 2, 3]);
+    handset.stored.set("a.bin", big); handset.stored.set("b.bin", small);
+    way = "closed";
+    handset.phone.write("The harbor #trip", [{ name: "harbor.bin", place: "a.bin", size: big.length }, { name: "b.bin", place: "b.bin", size: 3 }]);
+    await quiet();
+    expect(state()).toMatchObject({ trouble: "unreachable", notes: [{ text: "The harbor #trip", files: [{ name: "harbor.bin" }, { name: "b.bin" }] }] });
+    await handset.start();
+    // The line breaks after the first part of the first one.
+    let parts = 0; cut = (method) => method === "PUT" && ++parts === 2;
+    way = "open"; await handset.phone.open(); await quiet();
+    expect(state().trouble).toBe("unreachable"); expect(handset.stored.size).toBe(2);
+    cut = () => false;
+    await handset.phone.open(); await quiet();
+    expect([state().notes, handset.stored.size, parts]).toEqual([[], 0, 2]);
+    const [note, ...more] = notes();
+    expect([more, note!.title, note!.tags]).toEqual([[], "The harbor", ["trip"]]);
+    const kept = await Promise.all((await readdir(path.join(folder, "workspace"), { recursive: true, withFileTypes: true })).filter((file) => file.isFile() && !/^solum\.db/.test(file.name)).map((file) => readFile(path.join(file.parentPath, file.name))));
+    for (const bytes of [big, small]) expect(kept.filter((one) => one.equals(Buffer.from(bytes)))).toHaveLength(1);
+    // Three parts, and none of them twice.
+    expect(asked.filter((one) => one.startsWith("PUT")).length).toBeLessThanOrEqual(5);
+  });
+
+  it("asks before a film goes with its place, and sends the note alone when the person says no", async () => {
+    await pair();
+    const film = new Uint8Array([0, 0, 0, 24, ...Buffer.from("ftypisom"), 0, 0, 2, 0, ...Buffer.from("isommp42"), ...new Uint8Array(100)]);
+    for (const place of ["one", "two", "three"]) handset.stored.set(place, film);
+    handset.phone.write("At the lake", [{ name: "lake.mp4", place: "one", size: film.length }]); await quiet();
+    expect(state()).toMatchObject({ trouble: undefined, notes: [{ files: [{ name: "lake.mp4", why: "place" }] }] });
+    // Nothing of it is on the computer, so it can still be changed, and other notes go past it.
+    expect(state().notes[0]!.sentAs).toBeUndefined();
+    handset.phone.write("Another"); await quiet();
+    expect(notes().map(({ title }) => title)).toEqual(["Another"]);
+    handset.phone.decideFile(state().notes[0]!.files[0]!.key, false); await quiet();
+    expect([notes().map(({ title }) => title).sort(), state().notes, handset.stored.has("one")]).toEqual([["Another", "At the lake"], [], false]);
+    handset.phone.write("", [{ name: "pond.mp4", place: "two", size: film.length }]); await quiet();
+    handset.phone.decideFile(state().notes[0]!.files[0]!.key, true); await quiet();
+    expect([notes().length, state().notes]).toEqual([3, []]);
+    // Deleted here, its photo goes too.
+    way = "closed"; handset.phone.write("", [{ name: "sea.mp4", place: "three", size: film.length }]); await quiet();
+    handset.phone.drop(state().notes[0]!.key);
+    expect([state().notes, handset.stored.size]).toEqual([[], 0]);
+  });
+
+  it("goes on with the notes while photos are not allowed", async () => {
+    await pair();
+    await app("PATCH", `devices/${state().computer!.id}`, { right: "files", allowed: false });
+    handset.stored.set("p", new Uint8Array([1]));
+    handset.phone.write("With a photo", [{ name: "p.bin", place: "p", size: 1 }]); handset.phone.write("Without"); await quiet();
+    expect(state()).toMatchObject({ trouble: undefined, fileTrouble: "not_allowed", notes: [{ text: "With a photo" }] });
+    expect(notes().map(({ title }) => title)).toEqual(["Without"]);
   });
 
   it("goes on with the others when the computer does not take one", async () => {

@@ -1,5 +1,5 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Solum reads the pairing code of your computer with the camera."
+    "NSCameraUsageDescription": "Solum reads the pairing code of your computer with the camera, and takes photos for your notes."
   }
 }

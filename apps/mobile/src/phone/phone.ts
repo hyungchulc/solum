@@ -2,17 +2,20 @@ import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/q
 import { Chat } from "./chat";
 import { hostOf, readCode } from "./code";
 import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
-import type { Keep, WaitingNote } from "./keep";
+import type { Keep, WaitingFile, WaitingNote } from "./keep";
 import { ask, Unreachable, type Answer, type Fetch } from "./requests";
 
 /** Where the system keeps passwords, on this one phone only. Null when there is none. */
 export interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
 
 /** What this app can do. A computer that knows more is no trouble. */
-export const WISHES = ["note", "today", "done", "ahead", "chat"] as const;
+export const WISHES = ["note", "today", "done", "ahead", "chat", "files"] as const;
 export type Right = typeof WISHES[number];
 /** In characters, as solumd counts them. */
 export const NOTE_LIMIT = 20_000;
+
+/** So much of a file goes in one request, so that a break loses little. */
+const PART = 2 * 1024 * 1024;
 
 /** The two places for a token: the one of the computer that lets this phone in, and the one of a computer that is asked. */
 const PLACES = ["solum.token.1", "solum.token.2"] as const;
@@ -40,6 +43,7 @@ export type PairTrouble = "no_code" | "used" | "address" | "later" | "unreachabl
 export interface Note extends WaitingNote {
   /** It was sent as another device, so it may be there twice when it is sent again. The person decides. */
   unsure?: boolean;
+  files: WaitingFile[];
 }
 export interface PhoneState {
   computer?: Computer;
@@ -47,6 +51,8 @@ export interface PhoneState {
   notes: Note[];
   /** Why the notes wait. */
   trouble?: Trouble;
+  /** Why the photos of notes wait, when it is something else. */
+  fileTrouble?: Trouble | "day_full" | "too_many" | "no_room";
   sending: boolean;
   due?: DueList;
   /** Why the lists are not newer. */
@@ -61,7 +67,8 @@ export interface PhoneState {
   looking: boolean;
 }
 
-export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): number; key(): string; /** Tests wait shorter. */ rest?: (ms: number) => Promise<void> }
+export interface Files { read(place: string, at: number, length: number): Promise<Uint8Array<ArrayBuffer>>; /** As hex. */ sha256(place: string): Promise<string>; delete(place: string): void }
+export interface World { keep: Keep; secrets: Secrets; fetch: Fetch; now(): number; key(): string; /** The storage of the app, for photos and files. */ files: Files; /** Tests wait shorter. */ rest?: (ms: number) => Promise<void> }
 
 /**
  * The phone's side of docs/devices.md, without anything of a screen: pairing, the notes that wait, and what is due. The screens show
@@ -102,7 +109,7 @@ export class Phone {
   /** What is on the disk is what is true. */
   private refresh(change: Partial<PhoneState> = {}) {
     const { keep } = this.world, computer = keep.get<Computer>("computer");
-    const notes = keep.notes().map((note) => ({ ...note, ...(note.sentAs && computer && note.sentAs !== computer.id && { unsure: true }) }));
+    const files = keep.files(), notes = keep.notes().map((note) => ({ ...note, files: files.filter((one) => one.note === note.key), ...(note.sentAs && computer && note.sentAs !== computer.id && { unsure: true }) }));
     const checked = { ...Object.fromEntries(Object.entries(this.settled).map(([id, done]) => [id, { done, waits: false }])), ...Object.fromEntries(keep.checks().map(({ id, done }) => [id, { done, waits: true }])) };
     this.show({ computer, asked: keep.get<Asked>("asked"), notes, due: keep.get<DueList>("due"), ahead: keep.get<AheadList>("ahead"), checked, remind: !!keep.get("remind"), ...change });
   }
@@ -184,11 +191,11 @@ export class Phone {
   // What is written
 
   /** It is on the disk after this, whatever happens next. Null when there is nothing to save. */
-  write(written: string): string | null {
+  write(written: string, files: readonly Pick<WaitingFile, "name" | "place" | "size">[] = []): string | null {
     const text = plain(written);
-    if (!canSave(text)) return null;
+    if (files.length ? text.length > NOTE_LIMIT : !canSave(text)) return null;
     const key = this.world.key();
-    this.world.keep.add({ key, text, writtenAt: this.world.now() });
+    this.world.keep.add({ key, text, writtenAt: this.world.now() }, files.map((file) => ({ ...file, key: this.world.key(), note: key })));
     this.refresh();
     void this.send();
     return key;
@@ -196,15 +203,36 @@ export class Phone {
 
   /** False when it is on its way already. */
   rewrite(key: string, written: string): boolean {
-    const text = plain(written);
-    if (!canSave(text)) return false;
+    const text = plain(written), more = this.world.keep.files().some(({ note }) => note === key);
+    if (more ? text.length > NOTE_LIMIT : !canSave(text)) return false;
     this.world.keep.rewrite(key, text);
     this.refresh();
     void this.send();
     return this.state.notes.some((note) => note.key === key && note.text === text);
   }
 
-  drop(key: string): void { this.world.keep.drop(key); this.refresh(); }
+  drop(key: string): void {
+    const { keep, files } = this.world, gone = keep.files().filter(({ note }) => note === key);
+    for (const one of gone) keep.dropFile(one.key);
+    keep.drop(key);
+    this.refresh();
+    for (const { place } of gone) files.delete(place);
+  }
+
+  /** The person sends a photo with the place in it, or does not send it. */
+  decideFile(key: string, send: boolean): void {
+    const { keep, files } = this.world, one = keep.files().find((file) => file.key === key);
+    if (!one) return;
+    if (send) keep.fileWithPlace(key);
+    else {
+      keep.dropFile(key); files.delete(one.place);
+      const note = keep.notes().find((note) => note.key === one.note), left = keep.files().some((file) => file.note === one.note);
+      // A photo alone was all of it. What was written goes on by itself, unless it has gone with another photo already.
+      if (note && !left && (note.sentAs || !canSave(note.text))) keep.drop(note.key);
+    }
+    this.refresh();
+    void this.send();
+  }
 
   /** The person says that a note which may be there already is to be sent all the same. */
   sendAgain(key: string): void { this.world.keep.sentAs(key, null); this.refresh(); void this.send(); }
@@ -252,6 +280,13 @@ export class Phone {
       const note = keep.notes().find((one) => one.key === key);
       if (!note || note.refused || (note.sentAs && note.sentAs !== computer.id)) continue;
       if (this.until > this.world.now()) return "later";
+      if (keep.files().some((file) => file.note === key)) {
+        const trouble = await this.sendFiles(note, computer);
+        this.refresh({ fileTrouble: trouble });
+        // Of a photo that has to wait, the other notes know nothing.
+        if (trouble === "unreachable" || trouble === "ended" || trouble === "later") return trouble;
+        continue;
+      }
       keep.sentAs(key, computer.id);
       const got = await this.request("POST", "/v1/note", { body: { text: note.text, key } }, computer);
       const taken = typeof got !== "string" && got.status === 200 && typeof got.data.saved === "string";
@@ -263,6 +298,61 @@ export class Phone {
       return "later";
     }
     return undefined;
+  }
+
+  /** The files of one note, one after the other. The text goes with each, and the computer makes one note of them. */
+  private async sendFiles(note: WaitingNote, computer: Computer): Promise<PhoneState["fileTrouble"]> {
+    const { keep, files } = this.world, sent = note.sentAs === computer.id;
+    let there = sent;
+    for (const { key, name, place, size, keepPlace, why } of keep.files().filter((file) => file.note === note.key)) {
+      if (why) continue;
+      keep.sentAs(note.key, computer.id);
+      const start = { key, name, size, note: note.key, ...(note.text.trim() && { text: note.text }), ...(keepPlace && { keepPlace }) };
+      // Once more from the beginning, when the computer has lost it or it came through damaged.
+      for (let tries = 0; ; tries++) {
+        const got = await this.sendFile(start, place, computer);
+        if (got === "again" && tries < 2) continue;
+        if (got === "saved") { there = true; keep.dropFile(key); files.delete(place); break; }
+        // Nothing of the note is there yet, so it can still be changed.
+        const no = got === "too_large" || got === "place" || got === "refused" || got === "not_allowed" || got === "day_full" || got === "too_many" || got === "no_room";
+        if (no && !there) keep.sentAs(note.key, null);
+        if (got === "too_large" || got === "place" || got === "refused") { keep.fileWhy(key, got); break; }
+        this.refresh();
+        return got === "again" ? "later" : got;
+      }
+      this.refresh();
+    }
+    if (there && !keep.files().some((file) => file.note === note.key)) keep.drop(note.key);
+    this.refresh();
+    return undefined;
+  }
+
+  private async sendFile(start: { key: string; size: number }, place: string, computer: Computer): Promise<"saved" | "again" | "too_large" | "place" | "refused" | NonNullable<PhoneState["fileTrouble"]>> {
+    const { files } = this.world, { size } = start;
+    const no = (got: Answer) => {
+      const { why } = got.data;
+      if (why === "offset") return undefined;
+      if (why === "gone" || why === "damaged") return "again" as const;
+      if (why === "too_large" || why === "place" || why === "day_full" || why === "too_many" || why === "no_room") return why;
+      return got.status === 400 || got.status === 413 ? "refused" as const : "later" as const;
+    };
+    let got = await this.request("POST", "/v1/files", { body: start }, computer);
+    if (typeof got === "string") return got;
+    if (got.status !== 200) return no(got) ?? "later";
+    if (got.data.state === "saved") return "saved";
+    const { id } = got.data;
+    for (let at = Number(got.data.at), stuck = 0; at < size;) {
+      got = await this.request("PUT", `/v1/files/${id}?at=${at}`, { bytes: await files.read(place, at, Math.min(PART, size - at)), waitMs: 120_000 }, computer);
+      if (typeof got === "string") return got;
+      const wrong = got.status === 200 ? undefined : no(got), next = Number(got.data.at);
+      if (wrong) return wrong;
+      // The computer says where to go on. When it does not get further, something else is wrong.
+      if (!(next > at) && ++stuck > 3 || Number.isNaN(next)) return "later";
+      at = next;
+    }
+    got = await this.request("POST", `/v1/files/${id}/done`, { body: { size, sha256: await files.sha256(place) }, waitMs: 60_000 }, computer);
+    if (typeof got === "string") return got;
+    return got.status === 200 && got.data.state === "saved" ? "saved" : no(got) ?? "again";
   }
 
   private async sendChecks(): Promise<Trouble | undefined> {
@@ -327,7 +417,7 @@ export class Phone {
 
   // To the computer that lets this phone in
 
-  private async request(method: "GET" | "POST" | "DELETE", path: string, more: { body?: object; etag?: string; waitMs?: number }, computer = this.world.keep.get<Computer>("computer")): Promise<Answer | Trouble> {
+  private async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, more: { body?: object; bytes?: Uint8Array<ArrayBuffer>; etag?: string; waitMs?: number }, computer = this.world.keep.get<Computer>("computer")): Promise<Answer | Trouble> {
     if (!computer || computer.ended) return "ended";
     let token: string | null;
     // Before the phone is unlocked for the first time after a start, the system gives nothing out.
