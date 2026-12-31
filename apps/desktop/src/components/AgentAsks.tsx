@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plug } from 'lucide-react'
-import type { AgentAsk, AgentAskList, ExpiredAsk, UnclearAsk } from '../api'
+import type { AgentAsk, AgentAskList, ExpiredAsk, RecordField, UnclearAsk } from '../api'
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import { jobDescription, jobName } from '../i18n/jobLabels'
 import { useApi } from '../workspace'
 import { comingUp } from '../../../../packages/core/src/calendar/repeat'
 import { ChangeReceipt } from './ChangeReceipt'
 import { DirectiveWarning } from './DirectiveWarning'
+import { fields } from './RecordHistory'
 import { repeatText, zoneHere } from './Repeats'
-import { errorMessage, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
+import { errorMessage, longDate, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
 
-const TITLES = { record: 'Add a record', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
+const TITLES = { record: 'Add a record', event: 'Change an event', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
+/** Where a change of an event goes, before the yes to it. */
+const REACH = { one: 'It goes to the calendar “{calendar}” too, for this one time only.', following: 'It goes to the calendar “{calendar}” too, for this one and all that follow.', all: 'It goes to the calendar “{calendar}” too, for all times of this event.' } as const satisfies Record<string, MessageKey>
 /** The way in is what Solum knows. The name is only what comes with it. */
 export const AGENT_WAYS = { mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp' } as const satisfies Record<AgentAsk['way'], MessageKey>
 export const agentWords = (t: ReturnType<typeof useI18n>['t'], way: AgentAsk['way'], name?: string, known?: boolean) => known && name ? t('“{name}”, an agent on this computer that you have let in.', { name }) : `${t(AGENT_WAYS[way])}. ${name ? t('It calls itself “{name}”.', { name }) : t('It has given no name.')}`
@@ -25,7 +28,8 @@ function About({ change }: { change: ExpiredAsk['change'] }) {
   const { t } = useI18n()
   return <p className="break-words">{change.kind === 'record' ? `${t(recordTypes[change.type])}: ${change.title}`
     : change.kind === 'job' ? `${t('Job')}: ${jobName(change.job.id, change.job.type, change.job.name, t)}`
-      : change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')}</p>
+      : change.kind === 'event' ? change.title ?? t('It is not there any more.')
+        : change.paths.map(path => SETTINGS[path] ? t(SETTINGS[path]) : path).join(', ')}</p>
 }
 
 function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
@@ -40,6 +44,13 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
   if (change.kind === 'job') {
     const { id, type, name, description } = change.job
     return <dl className="space-y-2">{line(t('Job'), jobName(id, type, name, t))}{description && line(t('What it does'), jobDescription(id, type, description, t))}</dl>
+  }
+  if (change.kind === 'event') {
+    const { event: { title, startAt, calendar }, sends, scope, changes } = change, shown = (field: RecordField, value: string | null) => value === null ? t('Empty') : field === 'startAt' || field === 'endAt' ? longDate(value, locale) : value
+    return <><p className="break-words"><strong>{title}</strong>{startAt && ` · ${longDate(startAt, locale)}`}</p>
+      <dl className="space-y-2">{changes.map(({ field, from, to }) => line(t(field === 'location' ? 'Place' : fields[field]), t('{from} becomes {to}', { from: shown(field === 'location' ? 'title' : field, from), to: shown(field === 'location' ? 'title' : field, to) })))}</dl>
+      <p className="muted break-words">{calendar && sends ? t(scope ? REACH[scope] : 'It goes to the calendar “{calendar}” too.', { calendar }) : t('It stays in Solum.')}</p>
+      {flag && <DirectiveWarning text={changes.map(({ to }) => to ?? '').join('\n')}/>}</>
   }
   const { type, title, body, status = 'inbox', priority = 'medium', dueAt, repeat, tags } = change.record
   return <><dl className="space-y-2">
@@ -80,7 +91,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
   // The app says itself when solumd is out of reach. Here it matters only for what is shown and may be over.
   if (!asks.length && !unclear.length && !expired.length && !made.length && !done && !error) return null
   return <section className="card space-y-4" aria-labelledby="agent-asks">
-    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length && !expired.length ? 'What agents have added' : 'Agents want to change something')}</h2>
+    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length && !expired.length && made.some(({ changed }) => changed) ? 'What agents have done' : made.length && !expired.length ? 'What agents have added' : 'Agents want to change something')}</h2>
     <p ref={status} role="status" tabIndex={-1} className={done ? '' : 'sr-only'}>{done}</p>
     {(error || problem) && <p role="alert">{error || problem}</p>}
     {!!unclear.length && <ul className="divide-y">{unclear.map(ask => <li key={ask.id} className="py-3 space-y-3">
@@ -116,12 +127,12 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
       </li>)}</ul>
       {!!moreExpired && <p className="muted">{t('Older ones that are not shown: {count}.', { count: moreExpired })}</p>}
     </div>}
-    {!!made.length && <div className="space-y-2">
-      <h3>{t('Added in the last day, after your yes')}</h3>
-      <ul className="divide-y">{made.map(one => <li key={one.receiptId} className="py-2 space-y-1">
+    {([[undefined, 'Added in the last day, after your yes'], [true, 'Changed in the last day, after your yes']] as const).map(([kind, heading]) => ({ kind, heading, list: made.filter(({ changed }) => changed === kind) })).map(({ kind, heading, list }) => !!list.length && <div key={String(kind)} className="space-y-2">
+      <h3>{t(heading)}</h3>
+      <ul className="divide-y">{list.map(one => <li key={one.receiptId} className="py-2 space-y-1">
         <ChangeReceipt change={one} onUndone={refresh}/>
         <p className="muted text-xs break-words">{agentWords(t, one.way, one.agent, one.known)} · {formatMoment(locale, one.at)}</p>
       </li>)}</ul>
-    </div>}
+    </div>)}
   </section>
 }

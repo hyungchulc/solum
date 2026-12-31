@@ -32,18 +32,31 @@ type Difference = Note['differences'][number]['what'] | 'missing' | 'unclear'
 const otherwise = {
   status: 'A status that Solum has no name for stays as a property.', guessed: 'Markdown and CSV do not say what kind a column is, so Solum tells it from the values. An HTML export says it.',
   computed: 'Formulas and rollups come as the values that they had.', people: 'People come as names.', columns: 'Columns of a page come one below the other.', toggle: 'Toggles come as lists, and open.',
+  sources: 'A database with several sources comes as one database for each of them, with its number of rows.',
   callout: 'Callouts come as quotes.', bookmark: 'Previews of websites come as links.', equation: 'Equations come as text in TeX.',
 } satisfies Partial<Record<Difference, MessageKey>>
 const lost = {
   view: 'Views, filters and sorting of a database are not in an export.', relation: 'Relations to pages that are not in the export come only as names.', link: 'Links to pages that are not in the export stay as they are.',
   missing: 'Files that are linked and not in the export.', unclear: 'Files with a name that several have. None is taken.', place: 'Pages that could be below several pages come without one above them.', color: 'Colors and underlines.', unsupported: 'What Notion does not give to other apps.',
+  comments: 'Notion did not give all comments of these pages. Those that came before stay.',
 } satisfies Partial<Record<Difference, MessageKey>>
 /** The same without an export. */
 const lostDirectly: Record<keyof typeof lost, MessageKey> = { ...lost,
-  view: 'Notion does not give the views, filters and sorting of a database to other apps.', relation: 'Relations to pages that the connection cannot see come only as addresses.',
+  view: 'Notion did not give all views of these databases.', relation: 'Relations to pages that the connection cannot see come only as addresses.',
   link: 'Links to pages that the connection cannot see stay as they are.', missing: 'Files that Notion did not give, or that are too large.',
 }
-const noComments = (direct: boolean): MessageKey => direct ? 'Solum does not read comments, or who changed a page and when.' : 'Solum does not read comments, and an export does not say who changed a page and when.'
+/** What was asked for, and what the connection may read. An export has comments only when it was made with them. */
+const saidOf: Record<NonNullable<ImportPreview['comments']>['how'], MessageKey> = {
+  pages: 'Open comments on whole pages: {count}. They are at the end of their page. Those beside a text were not read.', all: 'Open comments: {count}. They are at the end of their page.',
+  refused: 'The connection may not read comments, so none came. Allow it to read comments in its settings in Notion, and read again.',
+}
+type View = ImportPreview['views'][number]
+const modes: Record<NonNullable<View['mode']>, MessageKey> = { Table: 'Table', Board: 'Board', Gallery: 'Gallery', Calendar: 'Calendar' }
+const kinds: Record<string, MessageKey> = { timeline: 'In Notion it is a timeline.', list: 'In Notion it is a list.', chart: 'It is a chart. Solum has no such view.', form: 'It is a form. Solum has no such view.', map: 'It is a map. Solum has no such view.', dashboard: 'It is a dashboard. Its parts are not views of their own.' }
+const parts: Record<View['lost'][number]['what'], MessageKey> = {
+  filter: 'Without its filter by: {names}', sort: 'Not sorted by: {names}', group: 'Not grouped by: {names}', date: 'As a table, because a calendar of Solum does not go by: {names}', hidden: 'These columns are not hidden: {names}',
+}
+const viewStates: Record<View['action'], MessageKey> = { create: 'New', update: 'Brought up to date', duplicate: 'Here already', edited: 'You have changed it in Solum, so it stays.', deleted: 'You have deleted it in Solum.', none: 'Does not come' }
 const attachments: Record<ExportedNotes['leftOut'][number]['reason'], MessageKey> = { missing: 'The file is missing.', folder: 'It is a folder. Its files are there one by one.' }
 
 const EVERY = 1000
@@ -98,7 +111,8 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
   const [asked, setAsked] = useState<NotesToImport & { name: string }>()
   const [preview, setPreview] = useState<ImportPreview>()
   const [result, setResult] = useState<ImportResult>()
-  const [token, setToken] = useState('')
+  const [token, setToken] = useState(''), [everyComment, setEveryComment] = useState(false)
+  const [views, setViews] = useState<ReadonlySet<string>>(new Set())
   const [reading, setReading] = useState<NotionReadingState | null>(null)
   const shown = useRef('')
   const running = !!reading?.running, waiting = !!busy || running
@@ -125,14 +139,17 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     // It is not kept any longer than the request, also when that fails.
     const typed = token.trim()
     setToken(''); setAsked(undefined); setPreview(undefined); setResult(undefined)
-    setReading(await api.readNotion(workspace, typed))
+    setReading(await api.readNotion(workspace, typed, everyComment))
   })
 
   async function look(next: NotesToImport & { name: string }) {
     const before = asked?.source.notion
     if (before && before !== next.source.notion) void api.stopNotion(before).catch(() => {})
-    setAsked(next); setPreview(undefined); setResult(undefined)
-    setPreview((await api.previewNotes(next)).preview)
+    const full = { ...next, options: { ...next.options, language: locale } }
+    setAsked(full); setPreview(undefined); setResult(undefined)
+    const seen = (await api.previewNotes(full)).preview
+    setViews(new Set(seen.views.flatMap(view => view.ticked ? [view.identity] : [])))
+    setPreview(seen)
   }
   const pick = (list: FileList | null) => {
     const files = useful([...list ?? []])
@@ -150,7 +167,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
   }
   const bring = () => void run('import', async () => {
     try {
-      setResult((await api.importNotes(asked!, preview!.receipt)).result)
+      setResult((await api.importNotes(asked!, preview!.receipt, [...views])).result)
       setPreview(undefined)
     } catch (e) {
       // Something changed. The user decides again by what it is now.
@@ -159,7 +176,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     }
     await refresh()
   })
-  const typed = path.trim(), writes = preview ? preview.counts.create + preview.counts.copy + preview.counts.update : 0
+  const typed = path.trim(), writes = preview ? preview.counts.create + preview.counts.copy + preview.counts.update + views.size : 0
 
   return <>
     <p className="muted">{t('Bring in an Obsidian vault, an export of Notion (HTML, or Markdown and CSV) or a folder with Markdown notes. You see first what would happen. A later import brings only what is new or has changed there, and what you have changed in Solum stays.')}</p>
@@ -176,11 +193,12 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     </form>
     <details><summary>{t('Or read a workspace from Notion directly')}</summary>
       <form className="space-y-2 pt-1" onSubmit={e => { e.preventDefault(); if (token.trim() && !waiting) read() }}>
-        <p className="muted">{t('In Notion, make an internal connection at notion.so/my-integrations that can only read content, and add it to your pages in their menu under Connections. The pages below them come along. Solum sends the token only to Notion and forgets it when the reading ends.')}</p>
+        <p className="muted">{t('In Notion, make an internal connection at notion.so/my-integrations that can only read content and, if you want them, comments. Add it to your pages in their menu under Connections. The pages below them come along. Solum sends the token only to Notion and forgets it when the reading ends.')}</p>
         <div className="flex flex-wrap gap-2">
           <input className="field flex-1 min-w-48" type="password" autoComplete="off" spellCheck={false} aria-label={t('Token of the connection')} value={token} disabled={waiting} onChange={e => setToken(e.target.value)}/>
           <button className="btn" disabled={waiting || !token.trim()}>{t('Read from Notion')}</button>
         </div>
+        <label className="flex gap-2 items-center"><input type="checkbox" checked={everyComment} disabled={waiting} onChange={e => setEveryComment(e.target.checked)}/>{t('Also comments beside a text. This takes many times as long, because Notion gives them paragraph by paragraph.')}</label>
       </form></details>
     {reading && (running ? <div className="flex gap-3 items-center">
       <p role="status" className="muted flex-1">{t('Reading from Notion: {read} of {known} pages, {files} files', { read: formatNumber(locale, reading.read), known: formatNumber(locale, reading.known), files: formatNumber(locale, reading.files) })}</p>
@@ -202,6 +220,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
       {preview.readOnly && <p role="alert">{t('This memory is read-only in Solum.')}</p>}
       {!!preview.others && <p>{t(preview.destination === 'records' ? 'This export also has memory pages: {count}. Import them into the memory in use.' : 'This export also has records: {count}. Import them into One DB.', count(preview.others))}</p>}
       {preview.format === 'notion' && <Differences preview={preview} direct={!!asked.source.notion} run={run} busy={waiting}/>}
+      {!!preview.views.length && <Views views={preview.views} chosen={views} choose={setViews} busy={waiting}/>}
       {!!preview.leftOut.length && <details><summary>{t('Left out: {count}', count(preview.leftOut.length))}</summary>
         <ul className="muted max-h-40 overflow-y-auto break-all">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
       {preview.notes.length ? <ul className="space-y-2 max-h-72 overflow-y-auto" aria-label={t('What would happen')}>{preview.notes.slice(0, MOST_SHOWN).map(note => <Planned key={note.source} note={note} memory={preview.destination === 'memory'}/>)}</ul> : <p>{t('No notes were found.')}</p>}
@@ -210,11 +229,31 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     </section>}
 
     {result && <div role="status" className="space-y-2">
-      <p>{[(!!result.created || !(result.proposed || result.updated)) && t('Imported: {count}.', count(result.created)), !!result.updated && t('Brought up to date: {count}.', count(result.updated)), !!result.proposed && t('Waiting for you in Memory: {count}.', count(result.proposed))].filter(Boolean).join(' ')}</p>
+      <p>{[(!!result.created || !(result.proposed || result.updated || result.views)) && t('Imported: {count}.', count(result.created)), !!result.updated && t('Brought up to date: {count}.', count(result.updated)), !!result.views && t('Views: {count}.', count(result.views)), !!result.proposed && t('Waiting for you in Memory: {count}.', count(result.proposed))].filter(Boolean).join(' ')}</p>
       {!!result.failed.length && <details open><summary>{t('Not imported: {count}', count(result.failed.length))}</summary>
         <ul className="max-h-40 overflow-y-auto break-all">{result.failed.slice(0, MOST_SHOWN).map(({ source, reason }) => <li key={source}>{source}: {typeof reason === 'string' ? reason : inLocale(reason, locale)}</li>)}</ul></details>}
     </div>}
   </>
+}
+
+type T = ReturnType<typeof useI18n>['t']
+const viewFacts = ({ kind, lost }: View, t: T) => [
+  Object.hasOwn(kinds, kind) && t(kinds[kind]),
+  ...(Object.keys(parts) as (keyof typeof parts)[]).map(what => { const names = lost.flatMap(part => part.what === what ? [part.name] : []); return !!names.length && t(parts[what], { names: names.join(', ') }) + '.' }),
+].filter((fact): fact is string => !!fact)
+
+/** The views of the databases, each with what it does not have here. Those that Solum only suggests are not ticked. */
+function Views({ views, chosen, choose, busy }: { views: View[]; chosen: ReadonlySet<string>; choose: (next: ReadonlySet<string>) => void; busy: boolean }) {
+  const { t, locale } = useI18n()
+  const tick = (id: string, on: boolean) => { const next = new Set(chosen); if (on) next.add(id); else next.delete(id); choose(next) }
+  return <details open={views.some(view => view.ticked)}><summary>{t('Views of databases: {count}', { count: formatNumber(locale, views.length) })}</summary>
+    <div className="space-y-2 max-h-72 overflow-y-auto pt-1">
+      {views.some(({ suggested }) => suggested) && <p className="muted">{t('Solum can make views by the columns of a database of which Notion has said no view. They come only when you tick them.')}</p>}
+      <ul className="space-y-1">{views.map(view => <li key={view.identity}>
+        <label className="flex gap-2 items-baseline"><input type="checkbox" checked={chosen.has(view.identity)} disabled={busy || !['create', 'update', 'deleted'].includes(view.action)} onChange={e => tick(view.identity, e.target.checked)}/>
+          <span className="min-w-0 break-words">{view.name} <span className="muted">{[view.mode && t(modes[view.mode]), t(viewStates[view.action])].filter(Boolean).join(' · ')}</span></span></label>
+        {!!viewFacts(view, t).length && <p className="muted break-words pl-6">{viewFacts(view, t).join(' ')}</p>}</li>)}</ul>
+    </div></details>
 }
 
 /** What is not in Solum as it was in Notion, by kind and then by page. The list on the screen can be cut, and the saved one is whole. */
@@ -233,6 +272,8 @@ function Differences({ preview, direct, run, busy }: { preview: ImportPreview; d
     }
     return all
   }, [preview])
+  const { comments } = preview, notes = [comments ? t(saidOf[comments.how], count(comments.count)) : t('Comments are only in an HTML export that was made with them.'), t('Notion\'s history of who changed a page and when does not come along.')]
+  const viewLine = (view: View) => [view.name + ': ' + t(viewStates[view.action]), ...viewFacts(view, t)].join(' ')
   const line = ({ title, names }: { title: string; names: string[] }) => names.length ? `${title}: ${names.join(', ')}` : title
   const kindsOf = (texts: Partial<Record<Difference, MessageKey>>) => (Object.entries(texts) as [Difference, MessageKey][]).flatMap(([what, text]) => found.has(what) ? [[text, found.get(what)!] as const] : [])
   const groups = [['Comes over in another way: {count}', kindsOf(otherwise)], ['Does not come over: {count}', kindsOf(direct ? lostDirectly : lost)]] as const
@@ -240,14 +281,14 @@ function Differences({ preview, direct, run, busy }: { preview: ImportPreview; d
   const saveAll = (trusted:boolean) => void run('export',async()=>{const content=[
     ...groups.flatMap(([heading, kinds]) => kinds.length ? [t(heading, total(kinds)), ...kinds.flatMap(([text, items]) => ['', t(text), ...items.map(item => '- ' + line(item))]), ''] : []),
     ...(preview.leftOut.length ? [t('Left out: {count}', count(preview.leftOut.length)), ...preview.leftOut.map(file => `- ${file.path}: ${t(leftOut[file.reason])}`), ''] : []),
-    t(noComments(direct)), '',
+    ...preview.views.map(view => `- ${viewLine(view)}`), ...(preview.views.length ? [''] : []), ...notes, '',
   ].join('\n'); await saveFile(api,`solum-notion-${new Date().toLocaleDateString('sv')}.txt`,new Blob([content],{type:'text/plain;charset=utf-8'}),trusted)})
   return <div className="space-y-2">
     {groups.map(([heading, kinds]) => !!kinds.length && <details key={heading}><summary>{t(heading, total(kinds))}</summary>
       <div className="space-y-2 max-h-72 overflow-y-auto pt-1">{kinds.map(([text, items]) => <div key={text}><p>{t(text)}</p>
         <ul className="muted break-words">{items.slice(0, MOST_SHOWN).map((item, i) => <li key={i}>{line(item)}</li>)}</ul>
         {items.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}</div>)}</div></details>)}
-    <p className="muted">{t(noComments(direct))}</p>
+    <p className="muted">{notes.join(' ')}</p>
     <button type="button" className="btn" disabled={busy} onClick={event=>saveAll(event.nativeEvent.isTrusted)}><Download />{t('Save the whole list')}</button>
   </div>
 }
