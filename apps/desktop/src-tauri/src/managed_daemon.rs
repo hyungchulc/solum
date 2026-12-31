@@ -12,6 +12,7 @@ use solum_managed_launch::{
 use solum_managed_launch::{
     start_owned_authenticated_with_writer_channel, OwnedCaptureWriterChannel,
 };
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::{HashMap, VecDeque},
@@ -260,10 +261,13 @@ impl Requests {
 
 /// Private owned-generation identity: Arc pointer cannot be replayed as a
 /// PID, port, public readiness digest, renderer token or saved setting.
+/// On Windows nothing asks for it yet: no capture, and no links or saved files (#759).
+#[cfg_attr(windows, allow(dead_code))]
 struct CaptureGeneration {
     token: Arc<ManagedHttpToken>,
     pid: u32,
 }
+#[cfg_attr(windows, allow(dead_code))]
 impl CaptureGeneration {
     fn same(&self, other: &Self) -> bool {
         self.pid == other.pid && Arc::ptr_eq(&self.token, &other.token)
@@ -459,6 +463,7 @@ impl ManagedDaemonHost {
             .clone()
             .ok_or("The verified local daemon is unavailable.")
     }
+    #[cfg_attr(windows, allow(dead_code))]
     fn capture_generation(&self) -> Option<CaptureGeneration> {
         let before = self.connection().ok()?;
         let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -468,6 +473,7 @@ impl ManagedDaemonHost {
         };
         generation.matches_slot(&slot).then_some(generation)
     }
+    #[cfg_attr(windows, allow(dead_code))]
     fn capture_generation_current(&self, expected: &CaptureGeneration) -> bool {
         self.capture_generation()
             .is_some_and(|current| expected.same(&current))
@@ -605,10 +611,23 @@ fn resource_file(root: &Path, parts: &[&str]) -> Option<PathBuf> {
     if path.canonicalize().ok()? != path || !path.starts_with(root) {
         return None;
     }
-    Some(path)
+    Some(plain(path))
+}
+/// A real path has a form on Windows in which Node and the programs that it starts cannot work.
+#[cfg(windows)]
+fn plain(path: PathBuf) -> PathBuf {
+    let short = path.to_str().and_then(crate::windows_session::plain);
+    short.map_or(path, PathBuf::from)
+}
+#[cfg(unix)]
+fn plain(path: PathBuf) -> PathBuf {
+    path
 }
 fn bundled_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let node = resource_file(root, &["runtime", "bin", "node"])?;
+    let program = if cfg!(windows) { "node.exe" } else { "node" };
+    let node = resource_file(root, &["runtime", "bin", program])?;
+    // Windows has no such mark.
+    #[cfg(unix)]
     if fs::metadata(&node).ok()?.permissions().mode() & 0o111 == 0 {
         return None;
     }
@@ -618,6 +637,7 @@ fn bundled_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
 /// Optional file-only speech helper from the exact bundled resource tree.
 /// The daemon must still revalidate the owned executable/file before each launch.
 /// Never inherit a path, probe PATH, or supply this capability for an old/incomplete bundle.
+#[cfg(unix)]
 pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
     use std::{io::Read, os::unix::fs::{MetadataExt, OpenOptionsExt}};
     let path = resource_file(root, &["speech", "bin", "solum-local-speech-file"])?;
@@ -654,6 +674,12 @@ pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
+/// There is none for Windows.
+#[cfg(windows)]
+fn bundled_speech_path(_root: &Path) -> Option<PathBuf> {
+    None
+}
+
 fn configure_bundled_speech(command: &mut Command, root: &Path) {
     command.env_remove("SOLUM_SPEECH_HELPER");
     if let Some(helper) = bundled_speech_path(root) {
@@ -666,7 +692,7 @@ fn workspace(home: &Path) -> Option<PathBuf> {
     if !home.is_absolute() || !home.is_dir() {
         return None;
     }
-    let path = home.join(".solum");
+    let path = plain(home).join(".solum");
     match fs::symlink_metadata(&path) {
         Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -676,6 +702,7 @@ fn workspace(home: &Path) -> Option<PathBuf> {
 }
 // Finder launches do not inherit an interactive shell PATH. Use known install
 // locations without executing login startup scripts or accepting inherited PATH.
+#[cfg(unix)]
 fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
     let mut path = vec![
         PathBuf::from("/opt/homebrew/bin"),
@@ -693,6 +720,7 @@ fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
     std::env::join_paths(path).ok()
 }
 
+#[cfg(unix)]
 fn valid_username(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
@@ -703,6 +731,7 @@ fn valid_username(name: &str) -> bool {
 
 /// Resolve the process's effective OS account, not inherited USER/LOGNAME.
 /// Only the non-secret account name is copied; do not inspect any auth files.
+#[cfg(unix)]
 fn effective_username() -> Option<String> {
     let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
     let mut result = std::ptr::null_mut();
@@ -728,6 +757,7 @@ fn effective_username() -> Option<String> {
     valid_username(name).then(|| name.to_owned())
 }
 
+#[cfg(unix)]
 fn configure_daemon_env(
     command: &mut Command,
     home: &Path,
@@ -745,6 +775,24 @@ fn configure_daemon_env(
     if let Some(name) = username.filter(|name| valid_username(name)) {
         command.env("USER", name).env("LOGNAME", name);
     }
+    Some(())
+}
+
+/// On Windows the launcher gives solumd what is set here and nothing else.
+#[cfg(windows)]
+fn configure_daemon_env(command: &mut Command, home: &Path, work: &Path, port: u16) -> Option<()> {
+    command
+        .env_clear()
+        .env("SOLUM_PORT", port.to_string())
+        .env("SOLUM_WORKSPACE_DIR", work)
+        .env("SOLUM_HOST", "127.0.0.1");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    crate::windows_session::pass_on(
+        command,
+        plain(home.to_owned()).to_str()?,
+        std::env::split_paths(&path).map(PathBuf::into_os_string),
+        |name| std::env::var_os(name),
+    );
     Some(())
 }
 
@@ -775,10 +823,15 @@ fn launch(
         return Err(Reason::StartupFailed);
     }
     let mut command = Command::new(node);
-    command.arg(&entry).current_dir(root);
-    let username = effective_username();
-    configure_daemon_env(&mut command, home, &work, port, username.as_deref())
-        .ok_or(Reason::StartupFailed)?;
+    command.arg(&entry).current_dir(plain(root.to_owned()));
+    #[cfg(unix)]
+    let configured = {
+        let username = effective_username();
+        configure_daemon_env(&mut command, home, &work, port, username.as_deref())
+    };
+    #[cfg(windows)]
+    let configured = configure_daemon_env(&mut command, home, &work, port);
+    configured.ok_or(Reason::StartupFailed)?;
     #[cfg(target_os = "linux")]
     crate::linux_session::pass_on(&mut command);
     #[cfg(target_os = "macos")]
@@ -1446,14 +1499,23 @@ pub fn managed_daemon_last_error(
     last_error(&workspace(&app.path().home_dir().ok()?)?)
 }
 fn last_error(work: &Path) -> Option<serde_json::Value> {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    use std::io::Read;
+    // A link itself is opened, not what it leads to.
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(unix)]
+    let no_link = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
+    #[cfg(windows)]
+    let no_link = 0x0020_0000; // FILE_FLAG_OPEN_REPARSE_POINT
     let folder = work.join("recovery");
     if !fs::symlink_metadata(&folder).ok()?.is_dir() {
         return None;
     }
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(no_link)
         .open(folder.join("last-error.json"))
         .ok()?;
     if !file.metadata().ok()?.is_file() {
@@ -1520,6 +1582,8 @@ fn capture_identity_for_owned_child(
 // No general loopback HTTP route and no renderer-supplied confirmation or
 // destination path. A dedicated native GUI review binds this exact action to
 // the focused packaged main and still-current owned daemon/workspace.
+// Not on Windows yet (#759).
+#[cfg(unix)]
 async fn desktop_generation(window:&WebviewWindow,workspace:&str)->Result<CaptureGeneration,String>{
     if !crate::desktop_actions::trusted(window){return Err("Invalid native caller.".into())}
     let app=window.app_handle();
@@ -1534,9 +1598,11 @@ async fn desktop_generation(window:&WebviewWindow,workspace:&str)->Result<Captur
         ||!host.capture_generation_current(&generation)||!crate::desktop_actions::trusted(window){return Err("Desktop action unavailable.".into())}
     Ok(generation)
 }
+#[cfg(unix)]
 async fn desktop_current(window:&WebviewWindow,workspace:&str,generation:&CaptureGeneration)->bool{
     desktop_generation(window,workspace).await.is_ok_and(|now|now.same(generation))
 }
+#[cfg(unix)]
 #[tauri::command]
 pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:String,language:String)->Result<bool,String>{
     use crate::desktop_actions as desktop;
@@ -1549,6 +1615,7 @@ pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:Str
     desktop::open(&window,url,move||app.state::<ManagedDaemonHost>().capture_generation_current(&generation)).await?;
     Ok(true)
 }
+#[cfg(unix)]
 #[tauri::command]
 pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String,content_base64:String,language:String)->Result<Option<String>,String>{
     use crate::desktop_actions as desktop;
@@ -1786,10 +1853,9 @@ pub fn media_protocol(
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
-    use std::{
-        io::{Read, Write},
-        thread,
-    };
+    use std::io::{Read, Write};
+    #[cfg(unix)]
+    use std::thread;
 
     #[test]
     #[ignore = "spawned by native lifecycle tests"]
@@ -1803,6 +1869,10 @@ mod tests {
             .collect();
         println!("\nSOLUM_MANAGED_READY {{\"version\":1,\"digest\":\"{digest}\",\"pid\":{},\"port\":43217}}",std::process::id());
         std::io::stdout().flush().unwrap();
+        // The wish to end is a signal on Unix, and a line on Windows.
+        #[cfg(windows)]
+        assert_eq!(std::io::stdin().read(&mut [0u8; 16]).unwrap_or(0), 5);
+        #[cfg(unix)]
         thread::sleep(Duration::from_secs(15));
     }
     fn child() -> (OwnedChild, ManagedHttpToken) {
@@ -1822,6 +1892,7 @@ mod tests {
         )
         .unwrap()
     }
+    #[cfg(unix)]
     #[test]
     fn daemon_env_adds_only_valid_effective_identity() {
         use std::ffi::{OsStr, OsString};
@@ -1869,6 +1940,7 @@ mod tests {
         assert!(!valid_username(&"a".repeat(256)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn managed_cli_path_includes_known_install_locations() {
         let home = Path::new("/Users/test");
@@ -1886,6 +1958,7 @@ mod tests {
         assert!(entries.iter().all(|entry| entry.is_absolute()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn staged_resources_and_workspace_reject_symlinks() {
         use std::os::unix::fs::{symlink, PermissionsExt};

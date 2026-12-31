@@ -25,7 +25,8 @@ export interface FoundCalendar {
   tasks?: { readonly?: boolean };
 }
 export type Change =
-  | { href: string; etag: string | null; text: string }
+  /** `fixed`: it can only be read there, whatever the user says. */
+  | { href: string; etag: string | null; text: string; fixed?: true }
   /** A whole subscription, read already while it came. */
   | { href: string; etag: string | null; feed: Feed }
   /** It is not there any more. */
@@ -44,6 +45,16 @@ export interface CalendarProvider {
   /** Drops what is over, so what is missing in the past was not deleted. */
   readonly dropsPast: boolean;
 }
+
+/** One that Solum can write to where the user lets it: a CalDAV account, or one of Google that is dressed as such. */
+export interface CalendarServer extends CalendarProvider {
+  files(calendar: string, asked: readonly string[], signal: AbortSignal): Promise<Map<string, { etag?: string; text: string } | null>>;
+  standing(calendar: string, signal: AbortSignal): Promise<{ mark?: string; readonly?: boolean }>;
+  tasks(calendar: string, signal: AbortSignal): Promise<{ href: string; etag?: string; text?: string }[]>;
+  write(calendar: string, path: string, text: string, etag: string | null, signal: AbortSignal): Promise<string | undefined>;
+  erase(calendar: string, path: string, etag: string, signal: AbortSignal): Promise<void>;
+}
+export const isServer = (provider: CalendarProvider): provider is CalendarServer => "write" in provider;
 
 /** To see that something has changed without keeping what it was. */
 export const digest = (value: string | null | undefined) => createHash("sha256").update(value ?? "\0").digest("base64url").slice(0, 16);

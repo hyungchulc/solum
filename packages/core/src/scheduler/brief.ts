@@ -66,7 +66,7 @@ export interface Brief {
 }
 type Found = BriefItem & { said: string };
 
-const WAITS: Notice["kind"][] = ["proposal", "agent_change", "forest_ask"], NEWS: Notice["kind"][] = ["job_failed", "job_done", "task_ended", "case_failed", "eval_low", "meeting_summary"];
+const WAITS: Notice["kind"][] = ["proposal", "agent_change", "forest_ask", "task_waiting"], NEWS: Notice["kind"][] = ["job_failed", "job_done", "task_ended", "case_failed", "eval_low", "meeting_summary"];
 
 export interface BriefWhen { now: Date; /** "" is this computer's. */ timeZone: string }
 

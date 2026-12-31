@@ -11,7 +11,9 @@ import { setSafeMode } from "../recovery/recovery.js";
 import { Notices } from "../notices.js";
 import { Recordings } from "./recordings.js";
 import { MeetingCompletion } from "./meetingCompletion.js";
-import { summaryOf,transcriptOf } from "./transcript.js";
+import { makeMeetingTasks,undoMeetingTasks } from "./meetingTasks.js";
+import { leftOpen,tickItems,todosOf } from "./todos.js";
+import { summaryOf,transcriptOf,withSummary } from "./transcript.js";
 
 let dir:string,db:OneDb;
 beforeEach(()=>{dir=mkdtempSync(join(tmpdir(),"solum-auto-summary-fixture-"));db=new OneDb({workspaceDir:dir});});
@@ -182,4 +184,30 @@ it("restore forces explicit Off even when the saved workspace and fresh defaults
   expect(new MeetingCompletion(db).status(old.id)?.state).not.toBe("transcribing");
   expect(new MeetingCompletion(db).status(stopOwned().id)).toBeNull();
  }finally{rmSync(external,{recursive:true,force:true});}
+});
+
+it("points to where each item was said, and tells of what is left to do until that is dealt with",async()=>{
+  enable();updateSettings(db,{scheduler:{timeZone:"UTC"}});
+  const record=stopOwned(),service=new MeetingCompletion(db),ticket=await claim(record.id);
+  db.updateRecord(record.id,{startAt:"2026-12-31T09:00:00.000Z"});
+  // Of the four bytes of sound there is only the first moment.
+  expect(service.complete(ticket,{version:1,status:"transcribedPieces",lines:[{ms:0,text:"We decided on blue. I will call them by Friday. The price is still not decided."}],missing:[]},true)?.state).toBe("done");
+  expect(summaryOf(db.getRecord(record.id)!.body)).toBe("**Decisions**\n\n- We decided on blue. · [00:00]\n\n**To do**\n\n- [ ] I will call them by Friday. · Due: 2027-01-01 (inferred) · [00:00]\n\n**Open questions**\n\n- [ ] The price is still not decided. · [00:00]");
+  const left=()=>service.notices().map(({todos,questions})=>[todos,questions]),body=()=>db.getRecord(record.id)!.body;
+  expect(left()).toEqual([[1,1]]);
+  const {made}=makeMeetingTasks(db,record.id,[todosOf(body())[0]!.key])!;expect(left()).toEqual([[0,1]]);
+  db.updateRecord(record.id,{body:tickItems(body(),leftOpen(body(),new Set()).map(({line})=>line),true)});expect(left()).toEqual([]);
+  // An unticked one is open again.
+  db.updateRecord(record.id,{body:body().replace("[x] The price","[ ] The price")});expect(left()).toEqual([[0,1]]);
+  expect(undoMeetingTasks(db,record.id,made,"user").undone).toBe(1);
+});
+
+it("tells of a summary that the user has saved only while something in it is open, and of none from before",()=>{
+  const service=new MeetingCompletion(db),make=(summary:string)=>db.createRecord({type:"event",title:"Weekly",startAt:"2026-12-31T09:00:00.000Z",body:withSummary("",summary,"Summary"),provenance:"user_direct",properties:{kind:"meeting"}}).id;
+  make("**To do**\n\n- Of an older summary");make("**Main points**\n\n- [ ] Not to do");make("**To do**\n\n- [x] Done");
+  const id=make("**To do**\n\n- [ ] Call Ana\n- [ ] Send it\n\n**Open questions**\n\n- [ ] Who pays?");
+  expect(service.notices()).toEqual([{id:`meeting-summary:${id}`,at:"2026-12-31T09:00:00.000Z",recordId:id,title:"Weekly",todos:2,questions:1}]);
+  // The user has just saved it, so it is only behind the bell.
+  expect(service.claimNotice(id)).toBe(false);
+  expect(service.notices(new Date(Date.now()+31*86_400_000))).toEqual([]);
 });

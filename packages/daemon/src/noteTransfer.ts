@@ -1,8 +1,8 @@
 import path from "node:path";
-import { assertNotIncognito, exportNotes, importChats, importNotes, isIncognito, noteImport, previewChats, previewImport, writeFolder, writeZip, type ImportKind, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
+import { assertNotIncognito, exportNotes, importChats, importNotes, isIncognito, LANGUAGES, noteImport, previewChats, previewImport, writeFolder, writeZip, type ImportKind, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
-import { InputError, optBoolean, optString, reqEnum, reqString, type Input } from "./validate.js";
+import { InputError, optBoolean, optEnum, optString, reqEnum, reqString, type Input } from "./validate.js";
 
 /** For a zip that goes through the app. It is one text in one answer, and those have a limit of their own. */
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
@@ -30,7 +30,8 @@ export function requireWorkspace(ctx: SolumContext, body: Input) {
 /** The memory in use and its connection, taken together, so that everything after goes to this one. */
 function placeOf(ctx: SolumContext, body: Input): [ImportTarget, ImportSource, ImportOptions] {
   requireWorkspace(ctx, body);
-  const options: ImportOptions = { destination: reqEnum(body, "destination", ["records", "memory"]), conflicts: reqEnum(body, "conflicts", ["skip", "copy"]) };
+  const options: ImportOptions = { destination: reqEnum(body, "destination", ["records", "memory"]), conflicts: reqEnum(body, "conflicts", ["skip", "copy"]) }, language = optEnum(body, "language", LANGUAGES);
+  if (language) options.language = language;
   if (options.destination === "memory") ctx.memoryHub.requireReachable();
   const notion = optString(body, "notion");
   if (notion !== undefined && (body.path !== undefined || body.files !== undefined)) throw new InputError("Give only one of path, files and notion.");
@@ -48,8 +49,9 @@ async function noted<T>({ db }: SolumContext, what: ImportKind, work: () => Prom
 }
 
 export async function bringNotes(ctx: SolumContext, body: Input) {
-  const place = placeOf(ctx, body), receipt = reqString(body, "receipt"), notion = optString(body, "notion");
-  const result = await noted(ctx, "notes", () => importNotes(...place, receipt));
+  const place = placeOf(ctx, body), receipt = reqString(body, "receipt"), notion = optString(body, "notion"), { views } = body;
+  if (views !== undefined && !(Array.isArray(views) && views.every((view) => typeof view === "string"))) throw new InputError("views must be a list of texts.");
+  const result = await noted(ctx, "notes", () => importNotes(...place, receipt, views as string[] | undefined));
   if (notion !== undefined && !result.failed.length) ctx.notionImport.release(notion);
   return { result };
 }
@@ -58,7 +60,7 @@ export async function bringNotes(ctx: SolumContext, body: Input) {
 export function readFromNotion(ctx: SolumContext, body: Input) {
   requireWorkspace(ctx, body);
   assertNotIncognito(ctx.db);
-  return { reading: ctx.notionImport.start(reqString(body, "token")) };
+  return { reading: ctx.notionImport.start(reqString(body, "token"), optBoolean(body, "everyComment") ?? false) };
 }
 
 /** Chats from the export of another app. */

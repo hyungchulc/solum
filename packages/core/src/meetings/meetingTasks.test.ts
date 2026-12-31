@@ -66,3 +66,14 @@ it("takes back exactly what was made, and only while nobody has worked on it", a
   // It can be made again after that.
   expect(makeMeetingTasks(db, id, keys(id))).toMatchObject({ made: [{}], there: 1 });
 });
+
+it("gives a task who and until when as the summary says it, or as the user has changed that", () => {
+  const { id } = meet("**할 일**\n\n- [ ] 견적 보내기 · 담당: 민수 (추정) · 기한: 2027-01-08 · [01:05] [02:00]\n- [ ] 예약 · 담당: 민수 · 기한: 2027-01-08\n- [ ] 전화 · 기한: 2027-01-09 (추정)\n- 그냥"), [offer, book, call, plain] = keys(id);
+  makeMeetingTasks(db, id, [offer!, book!, call!, plain!], [{ key: book!, title: " 회의실  예약 ", who: "", due: "2027-01-10" }, { key: call!, who: "지수", due: "" }]);
+  expect(Object.fromEntries(tasks().map(({ title, dueAt, properties: { meetingTodo: _, ...properties } }) => [title, [dueAt, properties]]))).toEqual({
+    "견적 보내기": ["2027-01-08", { 담당: "민수", meetingAt: "01:05" }], "회의실 예약": ["2027-01-10", {}], 전화: [undefined, { 담당: "지수" }], 그냥: [undefined, {}],
+  });
+  // Another name or day beside it, or another place, is still the same to-do.
+  db.updateRecord(id, { body: withSummary("", "**To do**\n\n- 견적 보내기 · Who: Ana · [03:00]", "Summary") });
+  expect(makeMeetingTasks(db, id, keys(id))).toEqual({ made: [], there: 1 });
+});

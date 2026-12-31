@@ -298,7 +298,7 @@ describe("a restore", () => {
 
   it("turns MCP servers off, with tools that allow no more than here", async () => {
     const servers = () => new McpServers(db);
-    const tools = (modes: Record<string, string>, digest = "d") => JSON.stringify(Object.entries(modes).map(([name, mode]) => ({ name, description: "", inputSchema: {}, readOnly: true, digest, mode, ...(mode === "free" && { warned: true, targets: ["call"] }) })));
+    const tools = (modes: Record<string, string>, digest = "d") => JSON.stringify(Object.entries(modes).map(([name, mode]) => ({ name, description: "", inputSchema: {}, readOnly: true, digest, mode, ...(mode === "free" && { warned: true, targets: ["call"], reach: "any" }) })));
     const put = (id: string, url: string, list: string, offs: number) => db.sqlite.prepare("INSERT OR REPLACE INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check, offs) VALUES (?, ?, ?, '[]', 1, ?, '{}', ?)").run(id, id, url, list, offs);
     servers();
     put("known", "https://a.test/", tools({ a: "free", b: "free", c: "ask", gone: "ask", odd: "always", both: "free" }), 1);
@@ -314,8 +314,8 @@ describe("a restore", () => {
     expect(servers().list().map(({ id, enabled, offs, tools: all }) => [id, enabled, offs, all.map(({ mode }) => mode)])).toEqual([
       ["known", false, 5, ["ask", "off", "ask", "off", "off", "ask"]], ["moved", false, 1, ["off"]], ["theirs", false, 1, ["off"]],
     ]);
-    // No yes that was for one call either.
-    expect(JSON.stringify(servers().list())).not.toMatch(/warned|targets/);
+    // No yes that was for one call either, and none for everybody.
+    expect(JSON.stringify(servers().list())).not.toMatch(/warned|targets|reach/);
     for (const { id } of servers().list()) servers().setEnabled(id, true);
     expect(servers().grants().chat).not.toBe(before);
   });

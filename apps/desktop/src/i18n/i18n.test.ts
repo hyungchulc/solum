@@ -4,7 +4,6 @@ import { en, type MessageKey } from './locales/en'
 import { ja } from './locales/ja'
 import { ko } from './locales/ko'
 import { ONLY_TEXT_HERE } from '../../../../packages/core/src/adapters/channelAttachments'
-import { TODO_HEADINGS } from '../../../../packages/core/src/meetings/todos'
 import { createI18nController, formatCurrency, formatDate, firstSupported, formatNumber, intlLocale, languageStorageKey, LOCALES, resolveLocale, SUPPORTED_LOCALES, translate } from './index'
 
 const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
@@ -38,10 +37,6 @@ describe('translation catalogs', () => {
   })
   it.each(['en', 'ko', 'ja'] as const)('has the sentence that solumd itself writes into a chat with the same words in %s', locale => {
     expect(translate(locale, ONLY_TEXT_HERE.en as MessageKey)).toBe(ONLY_TEXT_HERE[locale])
-  })
-  it.each(SUPPORTED_LOCALES)('writes the to-dos of a summary under words that Solum finds again in %s', async locale => {
-    const messages = LOCALES[locale].messages ?? await LOCALES[locale].load!()
-    expect(TODO_HEADINGS[locale]).toContain(messages['To do'])
   })
   it('calls every language by its own name', () => {
     expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Português (Brasil)', 'Français', 'Deutsch'])

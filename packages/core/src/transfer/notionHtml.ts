@@ -45,6 +45,14 @@ export interface NotionPage {
   /** Notion did not give all of it to Solum. */
   isUnread: boolean;
   differences: Difference[];
+  /** As Markdown. Nothing when nobody has looked for them. */
+  comments?: Comments;
+}
+
+/** What people have said about a page: about all of it, and beside its texts. "" says that there are none, and nothing that nobody knows. */
+export interface Comments {
+  page?: string;
+  lines?: string;
 }
 
 /** A link from one note of an import to another one, by its identity. */
@@ -181,9 +189,9 @@ class Reader {
     const { tag, children } = node;
     if (hasClass(node, "collection-content")) return this.table(node);
     if (hasClass(node, "table_of_contents")) return [];
-    // Only Solum writes this, for what the API of Notion has kept back.
-    if (hasClass(node, "not-given")) {
-      this.tell("unsupported", oneLine(textOf(node)));
+    // Only Solum writes these, for what the API of Notion has kept back or gives in another way.
+    for (const [name, what] of [["not-given", "unsupported"], ["source-count", "sources"]] as const) if (hasClass(node, name)) {
+      this.tell(what, oneLine(textOf(node)));
       return [];
     }
     if (hasClass(node, "callout")) {
@@ -305,6 +313,29 @@ function joined(blocks: Block[]): string {
 /** Other HTML as Markdown, such as the text of a note in Apple Notes. */
 export const markdownOf = (nodes: readonly HtmlNode[]): string => joined(new Reader("").blocks(nodes));
 
+/**
+ * An HTML export has comments when it was made with them. Those that stand within the text of the page come as the text that they are.
+ * What stands beside it is told by its name, because Notion does not say how it writes them.
+ */
+function commentsIn(article: HtmlElement, reader: Reader): Comments | undefined {
+  const own = findOne(article, (element) => hasClass(element, "solum-comments"));
+  if (own) {
+    const part = (name: string) => own.children.filter((child) => hasClass(child, name)).map((child) => joined(reader.blocks((child as HtmlElement).children)))[0];
+    const page = part("of-page"), lines = part("of-lines");
+    return { ...(page !== undefined && { page }), ...(lines !== undefined && { lines }) };
+  }
+  const beside: HtmlElement[] = [], look = (element: HtmlElement) => {
+    for (const child of element.children) {
+      if (!isElement(child) || hasClass(child, "page-body")) continue;
+      if (/(?:^|[\s_-])(?:comments?|discussions?)(?:$|[\s_-])/i.test(child.attrs.get("class") ?? "")) beside.push(child);
+      else look(child);
+    }
+  };
+  look(article);
+  const page = joined(reader.blocks(beside));
+  return page ? { page } : undefined;
+}
+
 /** A page of an HTML export of Notion as Markdown. Nothing for any other HTML. */
 export function readNotionPage(html: string, own: string): NotionPage | undefined {
   const article = findOne(parseHtml(html), (element) => element.tag === "article" && hasClass(element, "page"));
@@ -318,10 +349,11 @@ export function readNotionPage(html: string, own: string): NotionPage | undefine
   });
   const shown = body?.children.filter((child) => isElement(child) || child.trim()) ?? [];
   const isTable = shown.length === 1 && hasClass(shown[0]!, "collection-content");
+  const comments = commentsIn(article, reader);
   // What is said about a database stays with it. The table itself becomes records.
   const above = reader.blocks(description?.children ?? []), below = reader.blocks(body?.children ?? []);
   return {
     id: idOf(article), title: oneLine(textOf(first("page-title") ?? "")), icon: oneLine(textOf(first("page-header-icon") ?? "")), cover: first("page-cover-image")?.attrs.get("src") ?? "",
-    properties, body: joined(isTable ? above : [...above, ...below]), tables: reader.tables, isTable, isUnread: hasClass(article, "unread"), differences: reader.differences(),
+    properties, body: joined(isTable ? above : [...above, ...below]), tables: reader.tables, isTable, isUnread: hasClass(article, "unread"), differences: reader.differences(), ...(comments && { comments }),
   };
 }
