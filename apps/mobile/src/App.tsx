@@ -1,0 +1,62 @@
+import { clearSharedPayloads, useIncomingShare } from "expo-sharing";
+import { StatusBar } from "expo-status-bar";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { AppState, KeyboardAvoidingView, Linking, Platform, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { readCode } from "./phone/code";
+import { noteOf } from "./phone/shared";
+import { Connect } from "./screens/Connect";
+import { Due } from "./screens/Due";
+import { Editor, NewNote, Waiting } from "./screens/Notes";
+import { Settings } from "./screens/Settings";
+import { useTexts } from "./system/texts";
+import { phone, ready } from "./system/world";
+import { Box, Button, useColors, Words } from "./ui";
+
+export const App = () => <SafeAreaProvider><Main /></SafeAreaProvider>;
+
+/** One page: a note, what waits, and what is due. */
+function Main() {
+  const texts = useTexts(), { t } = texts, colors = useColors(), state = useSyncExternalStore(phone.subscribe, () => phone.state);
+  const [now, setNow] = useState(() => Date.now()), [link, setLink] = useState<string>(), [settings, setSettings] = useState(false);
+  const { sharedPayloads, refreshSharePayloads } = useIncomingShare(), shared = noteOf(sharedPayloads);
+
+  useEffect(() => {
+    const open = () => { setNow(Date.now()); void ready.then(() => phone.open()); };
+    open();
+    const clock = setInterval(() => setNow(Date.now()), 30_000), app = AppState.addEventListener("change", (next) => { if (next === "active") open(); });
+    return () => { clearInterval(clock); app.remove(); };
+  }, []);
+  // The camera of the phone and other apps can open a code. Everything else that comes by a link is not for this page.
+  useEffect(() => {
+    const take = (url?: string | null) => { if (url && readCode(url)) setLink(url); };
+    void Linking.getInitialURL().then(take);
+    const links = Linking.addEventListener("url", ({ url }) => take(url));
+    return () => links.remove();
+  }, []);
+
+  const { computer } = state, connected = !!computer && !computer.ended;
+  const done = () => { clearSharedPayloads(); refreshSharePayloads(); };
+  return (
+    <SafeAreaView style={[styles.all, { backgroundColor: colors.canvas }]}>
+      <StatusBar style="auto" />
+      <KeyboardAvoidingView style={styles.all} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={connected ? <RefreshControl refreshing={state.looking} onRefresh={() => void phone.open()} /> : undefined}>
+          <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Button label={t("Settings")} onPress={() => setSettings(true)} />}</View>
+          {shared !== "" && <Box><Words look="head">{t("Save in Solum")}</Words><Editor key={shared} start={shared} label={t("Save in Solum")} texts={texts} onCancel={done} onSave={(text) => { phone.write(text); done(); }} /></Box>}
+          {connected && settings && <Settings computer={computer} texts={texts} onClose={() => setSettings(false)} />}
+          {(!connected || state.asked || link) && <Connect asked={state.asked} computer={computer} link={link} onLink={setLink} texts={texts} />}
+          {shared === "" && <NewNote state={state} texts={texts} />}
+          <Waiting state={state} texts={texts} />
+          {connected && <Due state={state} now={now} texts={texts} />}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  all: { flex: 1 },
+  page: { padding: 16, gap: 16, width: "100%", maxWidth: 640, alignSelf: "center" },
+  top: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
+});

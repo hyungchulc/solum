@@ -1,0 +1,92 @@
+import { useState } from "react";
+import { Alert, StyleSheet, View } from "react-native";
+import type { MessageKey } from "../../../desktop/src/i18n";
+import { canSave, NOTE_LIMIT, titleOf, type Note, type PhoneState, type Right, type Trouble } from "../phone/phone";
+import type { Texts } from "../system/texts";
+import { phone } from "../system/world";
+import { Box, Button, Field, Row, useColors, Words } from "../ui";
+
+export const TROUBLE: Record<Exclude<Trouble, "not_allowed" | "ended">, MessageKey> = {
+  unreachable: "Your computer cannot be reached. It may be asleep, or Tailscale may be off on one of the two.",
+  later: "Your computer asks to wait a moment. Try again soon.",
+};
+
+/** A note that is written here, comes from another app, or is changed while it waits. */
+export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus }: { start?: string; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
+  const [text, setText] = useState(start), long = text.length > NOTE_LIMIT;
+  return <>
+    <Field multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
+    {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
+    <Row>
+      <Button main label={t("Save")} disabled={!canSave(text)} onPress={() => { onSave(text); setText(""); }} />
+      {onCancel && <Button label={t("Cancel")} onPress={onCancel} />}
+    </Row>
+  </>;
+}
+
+export function NewNote({ state, texts }: { state: PhoneState; texts: Texts }) {
+  const { t } = texts, [last, setLast] = useState<string>(), waits = last !== undefined && state.notes.some(({ key }) => key === last);
+  return (
+    <Box>
+      <Words look="head">{t("Write a note")}</Words>
+      <Editor label={t("Write a note")} texts={texts} onSave={(text) => setLast(phone.write(text) ?? undefined)} />
+      {last !== undefined && !(waits && state.sending) && <Words look="small" live>{waits ? t("Saved on this phone. It goes to your computer when that can be reached.") : t("Saved on your computer.")}</Words>}
+    </Box>
+  );
+}
+
+/** The question for a right that was switched off at the computer. */
+export function Missing({ right, texts: { t } }: { right: Right; texts: Texts }) {
+  const [said, setSaid] = useState<MessageKey>(), [busy, setBusy] = useState(false);
+  const ask = async () => {
+    setBusy(true);
+    const answer = await phone.askFor(right);
+    setBusy(false);
+    setSaid(answer === "asked" ? "Now say yes on your computer." : answer === "lately" ? "You were asked about this on your computer less than an hour ago. You can switch it on there yourself." : answer === "unreachable" || answer === "later" ? TROUBLE[answer] : undefined);
+  };
+  return <>
+    <Words look="warning">{t(right === "note" ? "Writing notes is switched off for this phone on your computer." : "Seeing what is due is switched off for this phone on your computer.")}</Words>
+    {said && <Words look="small" live>{t(said)}</Words>}
+    <Row><Button label={t("Ask for it")} disabled={busy} onPress={() => void ask()} /></Row>
+  </>;
+}
+
+/** Everything that is not on the computer yet, and why. */
+export function Waiting({ state: { notes, trouble, computer, sending }, texts }: { state: PhoneState; texts: Texts }) {
+  const { t } = texts, colors = useColors();
+  if (!notes.length) return null;
+  return (
+    <Box>
+      <Words look="head">{t("Waiting on this phone: {count}", { count: notes.length })}</Words>
+      {computer && !computer.ended && trouble === "not_allowed" ? <Missing right="note" texts={texts} />
+        : (trouble === "unreachable" || trouble === "later") && <>
+          <Words look="small" live>{t(TROUBLE[trouble])} {t("The notes stay here until then.")}</Words>
+          <Row><Button label={t("Try again")} disabled={sending} onPress={() => void phone.send()} /></Row>
+        </>}
+      {notes.map((note) => <View key={note.key} style={[styles.one, { borderColor: colors.line }]}><One note={note} texts={texts} /></View>)}
+    </Box>
+  );
+}
+
+function One({ note, texts }: { note: Note; texts: Texts }) {
+  const { t, moment } = texts, [edits, setEdits] = useState(false), title = titleOf(note.text) || note.text.trim() || "…";
+  // Once it was sent, another text would be another note there.
+  if (edits && !note.sentAs) return <Editor focus start={note.text} label={t("Edit")} texts={texts} onCancel={() => setEdits(false)} onSave={(text) => { phone.rewrite(note.key, text); setEdits(false); }} />;
+  const remove = () => Alert.alert(t("Delete this note?"), title, [{ text: t("Cancel"), style: "cancel" }, { text: t("Delete"), style: "destructive", onPress: () => phone.drop(note.key) }]);
+  return <>
+    <Words>{title}</Words>
+    <Words look="small">{moment(note.writtenAt)}</Words>
+    {note.unsure && <Words look="warning">{t("It may be on your computer already.")}</Words>}
+    {note.refused && <Words look="bad">{t("Your computer does not take this note.")}</Words>}
+    <Row>
+      {note.unsure && <Button label={t("Send anyway")} hint={title} onPress={() => phone.sendAgain(note.key)} />}
+      {!note.sentAs && <Button label={t("Edit")} hint={title} onPress={() => setEdits(true)} />}
+      <Button bad label={t("Delete")} hint={title} onPress={remove} />
+    </Row>
+  </>;
+}
+
+const styles = StyleSheet.create({
+  note: { minHeight: 96, maxHeight: 320 },
+  one: { borderTopWidth: 1, paddingTop: 12, gap: 8 },
+});
