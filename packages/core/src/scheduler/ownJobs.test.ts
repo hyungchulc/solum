@@ -181,6 +181,19 @@ describe("a run", () => {
     expect(await engine.nextRuns()).toEqual({ [id]: "2027-01-01T23:00:00.000Z" });
   });
 
+  it("takes new ones after fifty single times that are over, and still no more than fifty that go on", () => {
+    for (let i = 0; i < 50; i++) make({ name: `Once ${i}`, schedule: "@once 2026-12-31T08:00" });
+    expect(() => make({ name: "One more" })).toThrow("You can have 50 jobs of your own at most. Delete one that you no longer need.");
+    // Months later each of them has run, and is off for good.
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE type = 'own'");
+    at("2027-03-01T00:00:00Z");
+    make({ name: "The next one", schedule: "@once 2027-03-02T08:00" });
+    expect(engine.ownJobs()).toHaveLength(51);
+    for (let i = 0; i < 49; i++) make({ name: `Daily ${i}` });
+    // One that the user has only switched off can go on again, so it counts.
+    engine.switchOff(engine.ownJobs().at(-1)!.id);
+    expect(() => make({ name: "One more" })).toThrow(/50 jobs/);
+  });
   it("catches up on the latest missed time only, once, also after a crash", async () => {
     const { id } = make();
     at("2027-01-03T03:00:00Z");

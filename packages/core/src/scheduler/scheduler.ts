@@ -642,7 +642,8 @@ export class SchedulerEngine {
       const made = proposalId && this.own.ofProposal(proposalId);
       if (made) return this.find(made.id)!;
       const own = this.agreed(value, yes, now), id = newOwnId();
-      if (this.own.list().length >= MAX_OWN_JOBS) throw told(Error, "You can have {count} jobs of your own at most. Delete one that you no longer need.", { count: MAX_OWN_JOBS });
+      // Those that are over by themselves do not count, such as a reminder of last month. They stay for their answers.
+      if (this.own.list().filter(({ id, schedule, ended }) => this.find(id)!.enabled || !ended && !isOnce(schedule)).length >= MAX_OWN_JOBS) throw told(Error, "You can have {count} jobs of your own at most. Delete one that you no longer need.", { count: MAX_OWN_JOBS });
       const job = this.save(withTimeZone<SchedulerJob>({ id, name: own.name, type: "own", schedule: own.schedule, owner: "solum_daemon", enabled: true, description: "" }, own.timeZone), now);
       this.own.write(id, 1, own, proposalId);
       return job;
