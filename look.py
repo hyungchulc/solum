@@ -14,16 +14,20 @@ for program in programs:
     ignored = subprocess.run([os.path.join(os.getcwd(), program), "--list", "--ignored"], capture_output=True, text=True).stdout
     tests += [(program, name) for name in re.findall(r"^(\S+): test$", listed, re.M) if name + ": test" not in ignored]
 post(f"{len(programs)} programs, {len(tests)} tests")
+program = next(p for p in programs if "/earlier-" in p)
+skip = {"1": ["never_ends"], "2": ["kills_one"], "3": ["ends_a_service"], "4": [], "5": ["never_ends", "kills_one"]}[copy]
+words = [word for name in skip for word in ("--skip", name)]
+import threading
+state = {"since": time.time(), "round": 0}
+def watch():
+    while True:
+        time.sleep(10)
+        if time.time() - state["since"] > 25:
+            post(f"HANGS without {skip} round {state['round']}: " + open("/tmp/out.txt").read()[-90:].replace("\n", "|")); time.sleep(20)
+threading.Thread(target=watch, daemon=True).start()
 began, round = time.time(), 0
-while time.time() - began < 420:
-    round += 1
-    if copy in "12":
-        # As CI does it: all at the same time.
-        for program in programs:
-            post(f"round {round} all of {program.split('/')[-1]}")
-            subprocess.run([program], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        for program, name in tests:
-            post(f"round {round} {program.split('/')[-1].split('-')[0]} {name}")
-            subprocess.run([program, "--exact", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-post(f"over after {round} rounds")
+while time.time() - began < 200:
+    round += 1; state.update(since=time.time(), round=round)
+    if round % 10 == 1: post(f"round {round} without {skip}")
+    with open("/tmp/out.txt", "w") as out: subprocess.run([program, *words], stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+post(f"over after {round} rounds without {skip}")
