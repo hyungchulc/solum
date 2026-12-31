@@ -55,6 +55,7 @@ export function LiveActivity({activity,models,onOpenModelSettings,onOpenRecord}:
   const work=selection?.kind==='work'?(activity.items.find(item=>item.id===selection.item.id)??activity.recent.find(item=>item.id===selection.item.id)??selection.item):undefined
   return <section ref={activitySection} className="live-activity" aria-label={t('Live activity')}>
     <h3 ref={activityHeading} tabIndex={-1}>{t('Live activity')}</h3>
+    {activity.awake&&<p className="muted" role="status">{t('Solum keeps this Mac awake while a Task works. With the lid closed, it sleeps as always.')}</p>}
     {!groups.length?<EmptyState icon={<Activity/>} title={t('No agents are currently running.')} description={t('Background Tasks and jobs appear here when they actually start.')}/>:groups.map(group=><div key={group.projectId??'workspace'} className="live-group">
       <h4>{group.title||t('Not in a project')}{group.projectId&&group.items.every(item=>item.projectMatch!=="link")&&<span className="muted"> · {t('Matched by name in the task')}</span>}</h4>
       <ul>{group.items.map(item=><ActivityRow key={item.id} item={item} modelName={modelName} open={()=>pick(item)}/>)}</ul>

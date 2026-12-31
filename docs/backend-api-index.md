@@ -128,7 +128,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/health` | — | read | — | — | `{ ok: true, workspaceDir, version }`; answers in recovery-only mode too |
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity, what this computer can do …); in recovery-only mode only the recovery status |
-| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work |
+| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work. `awake` while Solum keeps this Mac from falling asleep (#748) |
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
@@ -170,7 +170,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recovery/errors` | yes | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); no workspace needed, and not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
 
-### 3.2 Records, capture, search & timeline (50)
+### 3.2 Records, capture, search & timeline (69)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -237,6 +237,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
 | POST | `/api/dashboards` | — | write | — | — | Creates a dashboard |
+| GET | `/api/widgets` | — | read | — | #768 | The widgets of the user's own with what they show. Those in `?hidden=id,id` come without it |
+| POST | `/api/widgets/look` | — | read | — | #768 | `{ widget, before? }`: what a description would show, and in what it goes beyond `before`. Saves nothing |
+| POST | `/api/widgets` | — | write | — | #770 | `{ widget, id?, wish?, chat? }`: adds one. An unknown part → 400 with every reason; with `chat`, 409 in incognito |
+| PUT | `/api/widgets/:id` | — | write | — | #770 | `{ widget, seen, agreed?, wish?, chat? }`: changes one. 409 when it has changed since `seen`, or with `adds` when it shows or does more and `agreed` is missing |
+| DELETE | `/api/widgets/:id` | — | write | — | #770 | `{ seen }`: removes one and answers with what it was, for Undo |
+| POST | `/api/widgets/check` | — | write | — | #768 | `{ id }`: marks an open task as done, with a receipt for `/api/records/:id/changes/:receipt/undo` |
 
 ### 3.3 Screen annotations (#520) (4)
 
@@ -277,13 +283,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
-| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717), or wait for a connection (`offline`, #737). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
 | PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
-| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
+| POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty. The same comes when nobody got it and it waits for a connection (#737) |
 | PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
 | DELETE | `/api/home/next/:id` | yes | write | — | #717 | Takes a message that waits back, and answers with it. 409 when it has gone out |
-| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now. 409 when it has gone out |
+| POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now, or tries one that waits for a connection. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
@@ -295,7 +301,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |
 | DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
 | POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
-| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
+| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges the chat and channel queues and what waits on Home) |
 | GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`). `shared` is the id of the one that Home shows |
 | GET | `/api/conversations/:id` | — | read | — | — | One conversation |
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |

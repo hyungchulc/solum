@@ -3,9 +3,9 @@ import { computerAbilities } from "./computer.js";
 
 describe("what a computer can do", () => {
   it("is everything on a Mac, and no part that only a Mac has elsewhere", () => {
-    expect(computerAbilities("darwin")).toEqual({ system: "mac", capture: true, speech: true, appleApps: true, smallWindows: true, globalKeys: true });
-    expect(computerAbilities("win32")).toEqual({ system: "windows", capture: false, speech: false, appleApps: false, smallWindows: true, globalKeys: true });
-    expect(computerAbilities("freebsd", { DISPLAY: ":0" })).toEqual({ system: "other", capture: false, speech: false, appleApps: false, smallWindows: false, globalKeys: false });
+    expect(computerAbilities("darwin")).toEqual({ system: "mac", capture: true, speech: true, appleApps: true, smallWindows: true, globalKeys: true, staysAwake: true });
+    expect(computerAbilities("win32")).toEqual({ system: "windows", capture: false, speech: false, appleApps: false, smallWindows: true, globalKeys: true, staysAwake: false });
+    expect(computerAbilities("freebsd", { DISPLAY: ":0" })).toEqual({ system: "other", capture: false, speech: false, appleApps: false, smallWindows: false, globalKeys: false, staysAwake: false });
   });
   it("has a key for every app on Linux only where X11 is seen", () => {
     for (const [env, there] of [

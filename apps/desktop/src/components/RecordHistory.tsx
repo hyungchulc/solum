@@ -39,7 +39,7 @@ export function RecordHistory({recordId,busy,revert,undo}:{recordId:string;busy:
     return ()=>{ current=false }
   },[recordId])
   const who=({actor,receipt}:RecordChange)=>receipt?.from.by==='agent'?t(AGENT_WAYS[receipt.from.way as keyof typeof AGENT_WAYS]??'An agent at the MCP address')+(receipt.from.name?` (“${receipt.from.name}”)`:'')
-    :receipt?.from.by==='device'?`${t('A paired device')} (“${receipt.from.name}”)`:receipt?.from.by==='plugin'?t('An import with the plugin “{name}”',{name:receipt.from.name}):receipt?t('Your assistant, as you asked in the chat'):actor==='desktop_ui'||actor==='import-undo'?t('You'):actor==='sync'?t('Another device'):actor
+    :receipt?.from.by==='device'?`${t('A paired device')} (“${receipt.from.name}”)`:receipt?.from.by==='plugin'?t('An import with the plugin “{name}”',{name:receipt.from.name}):receipt?.from.by==='home'?t('Your assistant, as you asked in the chat'):receipt||actor==='desktop_ui'||actor==='import-undo'?t('You'):actor==='sync'?t('Another device'):actor
   if(failure) return <p role="alert">{failure}</p>
   if(!history) return <p role="status">{t('Loading…')}</p>
   return <><p className="muted mb-3">{t('Earlier versions keep the old text, also after you change it. They go when the record is deleted for good.')}</p><ol className="space-y-3 max-h-72 overflow-y-auto" aria-label={t('History')}>
