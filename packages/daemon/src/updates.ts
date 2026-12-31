@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   compareVersions, DATA_FORMAT, downloadUpdate, feedAddress, fetchUpdateFeed, installBlockers, isUpdateFile, placeOfUpdates, requireRoom, textOf, told, UPDATE_CHANNELS, UpdateCheckError, UPDATE_SOURCE,
   verifyUpdateFeed, writeAtomic,
-  type InstallBlocker, type InstallState, type ReadRoom, type SolumText, type UpdateChannel, type UpdateFetch, type UpdateFile, type UpdateRelease, type UpdateSource,
+  type InstallBlocker, type InstallState, type ReadRoom, type ReadyUpdate, type UpdateChannel, type UpdateFetch, type UpdateFile, type UpdateNews, type UpdateRelease, type UpdateSource, type UpdateView,
 } from "@solum/core";
 
 /**
@@ -13,26 +13,8 @@ import {
  */
 export const UPDATES_FOLDER = "updates";
 const STATE = "state.json";
-/** What is new, for the user to read. */
-export interface UpdateNews { version: string; notes: string; notesIn?: UpdateRelease["notesIn"]; publishedAt: string }
-export interface UpdateView {
-  /** The version that runs. */
-  version: string;
-  /** Whether this build has a place for updates. Without one nothing below ever happens. */
-  offered: boolean;
-  channel: UpdateChannel;
-  checkedAt?: string;
-  /** Newer than what runs. `bytes` is missing where the release has no file for this computer. `wentBack` when the user has had it before. */
-  found?: UpdateNews & { bytes?: number; wentBack?: true };
-  phase: "idle" | "checking" | "downloading" | "ready";
-  doneBytes?: number;
-  problem?: { error: string; errorText?: SolumText };
-  /** After an update, until the user has seen it. */
-  news?: UpdateNews & { from: string };
-}
 /** What the window says of itself: only it knows whether it has the microphone. */
 export interface InstallWish { version: string; microphone: boolean }
-export interface ReadyUpdate { version: string; sha256: string; size: number; dataFormat: number; backup?: string }
 
 interface Stored {
   /** The last try, also one that failed. */

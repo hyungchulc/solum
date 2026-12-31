@@ -242,6 +242,20 @@ describe("the places of Solum", () => {
     ]);
   });
 
+  it("have what an update of the app has left beside it on a Mac, and the downloads in the workspace", async () => {
+    const apps = join(base, "Applications");
+    put(join(apps, ".Solum-before/Contents/Info.plist"));
+    put(join(workspace, "updates/state.json"), "{}");
+    computer = { ...computer, program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
+    expect(await of("app_before")).toMatchObject([{ path: join(apps, ".Solum-before"), owner: "solum", items: [{ path: join(apps, ".Solum-before"), folder: true }] }]);
+    expect((await of("workspace"))[0]!.parts!.find(({ kind }) => kind === "upkeep")!.names).toContain("updates");
+    // Neither beside a program that is in no app, nor on another system.
+    computer = { ...computer, program: join(apps, "solum/daemon/dist/server.js") };
+    expect(await of("app_before")).toEqual([]);
+    computer = { ...computer, platform: "linux", program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
+    expect(await of("app_before")).toEqual([]);
+  });
+
   it("leave everything that is the user's, and name what Solum has written there", async () => {
     const wiki = join(base, "wiki"), plugin = join(base, "plugin"), forest = join(base, "forest");
     put(join(wiki, "index.md"), "mine"); put(join(wiki, ".solum-meta/state.json"), "{}"); put(join(plugin, "main.js"));
@@ -494,6 +508,8 @@ describe("what this list goes by", () => {
       // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      // The download of an update, in the folder `updates` of the workspace, and what is known of updates there (#134).
+      "packages/core/src/updates/updateFetch.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
       // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
@@ -503,6 +519,7 @@ describe("what this list goes by", () => {
       "packages/daemon/src/speechCopies.ts",
       // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
       "packages/daemon/src/spokenNotes.ts",
+      "packages/daemon/src/updates.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -586,7 +603,12 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["autostart.rs", [
+    })).toEqual([["app_update.rs", [
+      // An update of the app on a Mac: `.Solum-new` and `.Solum-before` beside the app, which findPlaces lists, and `updates/install.json` in the workspace. It reads the head of the database, and the list of the new app.
+      "fs,", "fs::{DirBuilderExt, OpenOptionsExt}", "fs::read_to_string", "fs::symlink_metadata", "fs::DirBuilder", "fs::read_dir", "fs::OpenOptions", "fs::symlink_metadata", "fs::remove_dir_all", "fs::remove_file", "fs::rename", "fs::OpenOptions", "fs::OpenOptions", "fs::rename", "fs::remove_file", "fs::File",
+      // Test fixtures, an app and a workspace of their own in the temporary folder.
+      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all", "fs::write", "fs::read_dir", "fs::write", "fs::create_dir_all", "fs::write", "fs::write", "fs::write", "fs::write", "fs::symlink", "fs::symlink", "fs::rename", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all", "fs::write",
+    ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
       "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
@@ -657,13 +679,17 @@ describe("what this list goes by", () => {
     const quickSource = readFileSync(quick,"utf8");
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
+    // An update of the app takes the new one out of its archive with a tool of macOS, and opens the app again. Only a Mac has that part.
+    const update = readFileSync(native.find((path) => basename(path) === "app_update.rs")!, "utf8").split("#[cfg(test)]\nmod tests")[0]!;
+    expect([...update.matchAll(/Command::new\("([^"]+)"\)/g)].map((match) => match[1])).toEqual(["/usr/bin/ditto", "/usr/bin/open"]);
+    expect([...update.matchAll(/Command::new/g)]).toHaveLength(2);
     expect(native.filter((path) => {
       if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      "app_update.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

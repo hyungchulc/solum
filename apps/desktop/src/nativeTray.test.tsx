@@ -48,6 +48,7 @@ describe('tray labels', () => {
       note: '메모나 할 일 쓰기',
       pause: '캡처 일시 정지',
       resume: '캡처 재개',
+      updates: '업데이트 확인',
       quit: 'Solum 종료',
     })
     expect(trayLabels(key => translate('ja', key)).open).toBe('Solum を開く')

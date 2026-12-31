@@ -15,6 +15,8 @@ export interface TrayLabels {
   note: string
   pause: string
   resume: string
+  /** On a Mac also in the menu of the app at the top of the screen. */
+  updates: string
   quit: string
 }
 
@@ -30,6 +32,7 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
     note: t('Write a note or a task'),
     pause: t('Pause capture'),
     resume: t('Resume capture'),
+    updates: t('Check for updates'),
     quit: t('Quit Solum'),
   }
 }

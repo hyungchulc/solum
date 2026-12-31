@@ -3,3 +3,4 @@ export * from "./updateCheck.js";
 
 export * from "./updateFetch.js";
 export * from "./updateSource.js";
+export * from "./updateView.js";
