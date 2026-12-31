@@ -11,7 +11,7 @@ const door:InboxState['door'] = {enabled:false,open:false,agentsOff:false,port:4
 const agent = (extra:Partial<Agent>={}):Agent => ({id:'p',kind:'pickle',name:'Pickle',createdAt:'2026-12-01T00:00:00Z',token:'active',tokenMadeAt:'2026-12-01T00:00:00Z',waiting:0,claimed:0,tasks:[],...extra})
 const task = (number:number,extra:Partial<InboxTask>={}):InboxTask => ({number,id:'t'+number,text:'Task '+number,createdAt:'2026-12-01T00:00:00Z',state:'waiting',claims:0,notes:[],noteCount:0,late:[],...extra})
 const TOKEN = 'solum_inbox_made-up'
-const api = {inbox:vi.fn(),changeInbox:vi.fn(),lookAtFunnel:vi.fn(),openFunnel:vi.fn(),closeFunnel:vi.fn(),checkInbox:vi.fn(),inboxTunnels:vi.fn(),addInboxAgent:vi.fn(),renewInboxToken:vi.fn(),revokeInboxToken:vi.fn(),removeInboxAgent:vi.fn(),noteInboxAgent:vi.fn(),inboxTasks:vi.fn(),postInboxTask:vi.fn(),cancelInboxTask:vi.fn(),giveInboxTaskAgain:vi.fn(),deleteInboxTask:vi.fn()}
+const api = {inbox:vi.fn(),changeInbox:vi.fn(),lookAtFunnel:vi.fn(),openFunnel:vi.fn(),closeFunnel:vi.fn(),checkInbox:vi.fn(),inboxTunnels:vi.fn(),addInboxAgent:vi.fn(),renewInboxToken:vi.fn(),revokeInboxToken:vi.fn(),removeInboxAgent:vi.fn(),noteInboxAgent:vi.fn(),iconOfInboxAgent:vi.fn(),saveInboxFile:vi.fn(),inboxTasks:vi.fn(),postInboxTask:vi.fn(),cancelInboxTask:vi.fn(),giveInboxTaskAgain:vi.fn(),deleteInboxTask:vi.fn()}
 const click = async(name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const show = async(state:Partial<InboxState>,flag=true) => {
   api.inbox.mockResolvedValue({door,agents:[],...state})
@@ -125,7 +125,7 @@ it('shows a new token once and never puts it into the text for the agent',async(
   const open = {...door,enabled:true,open:true,url:'https://mac.tail1.ts.net'}
   const view = await show({door:open})
   api.addInboxAgent.mockResolvedValueOnce({door:open,agents:[agent()],id:'p',token:TOKEN})
-  await click('Connect Pickle'); expect(api.addInboxAgent).toHaveBeenCalledExactlyOnceWith('pickle','Pickle')
+  await click('Connect Pickle'); expect(api.addInboxAgent).toHaveBeenCalledExactlyOnceWith('pickle','Pickle',{days:0})
   const group = screen.getByRole('group',{name:'Token of Pickle'}); within(group).getByText(TOKEN); expect(document.activeElement).toBe(group)
   const text = card().getByText(/check\.sh/).textContent!
   expect(text).toContain('https://mac.tail1.ts.net/v1/inbox/count'); expect(text).not.toContain(TOKEN)
@@ -234,7 +234,7 @@ it('registers a named custom agent only after explicit token creation and does n
   expect(api.addInboxAgent).not.toHaveBeenCalled()
   api.addInboxAgent.mockResolvedValueOnce({door:open,agents:[agent({id:'custom',kind:'other',name:'My custom agent'})],id:'custom',token:TOKEN})
   await click('Create agent token')
-  expect(api.addInboxAgent).toHaveBeenCalledExactlyOnceWith('other','My custom agent')
+  expect(api.addInboxAgent).toHaveBeenCalledExactlyOnceWith('other','My custom agent',{days:0})
   card('My custom agent').getByText('No check-in yet')
   expect(api.changeInbox).not.toHaveBeenCalled()
   expect(api.postInboxTask).not.toHaveBeenCalled()
@@ -290,4 +290,49 @@ it('does not show an older token check-in as evidence for a newly issued token',
   await show({door:{...door,enabled:true,open:true},agents:[agent({tokenMadeAt:new Date(now-1000).toISOString(),lastSeenAt:new Date(now-2000).toISOString(),lastRoute:'http'})]})
   expect(card().getByText('No check-in yet')).toBeTruthy()
   expect(card().queryByText('Checks in')).toBeNull()
+})
+
+it('says when a token ends, a week before and after, and makes a new one with one press',async()=>{
+  const day=86_400_000, ends=(days:number)=>new Date(Date.now()+days*day).toISOString(), open={...door,enabled:true,open:true}, mine=(extra:Partial<Agent>)=>agent({kind:'other',name:'Mine',tokenDays:30,...extra})
+  await show({door:open,agents:[mine({tokenEndsAt:ends(8)})]}); card('Mine').getByText('Token good until:'); expect(card('Mine').queryByText(/The token of Mine ends/)).toBeNull(); cleanup()
+  await show({door:open,agents:[mine({tokenEndsAt:ends(6.9)})]}); card('Mine').getByText(/The token of Mine ends .*After that it gets nothing/); cleanup()
+  await show({door:open,agents:[agent({name:'Mine'})]}); expect(card('Mine').queryByText('Token good until:')).toBeNull(); cleanup()
+  await show({door:open,agents:[mine({token:'expired',tokenEndsAt:ends(-1),tasks:[task(1)]})]})
+  card('Mine').getByText('No good token'); card('Mine').getByText(/The token of Mine ended .*Open tasks stay/); expect(card('Mine').queryByLabelText('Task for Mine')).toBeNull()
+  api.renewInboxToken.mockResolvedValueOnce({door:open,agents:[mine({tokenEndsAt:ends(30)})],id:'p',token:TOKEN})
+  await click('Make a new token'); expect(api.renewInboxToken).toHaveBeenCalledExactlyOnceWith('p'); screen.getByText(TOKEN)
+  // While one is good it is asked first, and another end can be chosen.
+  await click('New token'); const group=within(screen.getByRole('group',{name:'Make a new token'})), select=group.getByLabelText('How long the token is good') as HTMLSelectElement
+  expect([select.value,[...select.options].map(option=>option.text)]).toEqual(['30',['No end','30 days','90 days','1 year']])
+  fireEvent.change(select,{target:{value:'0'}}); api.renewInboxToken.mockResolvedValueOnce({door:open,agents:[mine({})],id:'p',token:TOKEN})
+  await click('Make a new token'); expect(api.renewInboxToken).toHaveBeenLastCalledWith('p',0)
+})
+
+it('gives an agent an icon of its own or a small picture, and loads nothing from an address',async()=>{
+  const small='data:image/png;base64,iVBORw0KGgo=', view=await show({agents:[agent({icon:'https://example.com/a.png'}),agent({id:'q',name:'Rabbit',icon:'rabbit'}),agent({id:'r',name:'Photo',icon:small})]})
+  expect([...view.container.querySelectorAll('img')].map(img=>img.getAttribute('src'))).toEqual([small])
+  expect(view.container.querySelectorAll('[data-assistant-icon="rabbit"]')).toHaveLength(1)
+  await click('Change the icon of Pickle'); const picker=within(screen.getByRole('group',{name:'Icon of the agent'}))
+  expect(picker.queryByRole('button',{name:'Solum icon'})).toBeNull(); expect(picker.getByRole('button',{name:'Cloud icon'}).getAttribute('aria-pressed')).toBe('true')
+  api.iconOfInboxAgent.mockResolvedValue({door,agents:[agent({icon:'cat'})]}); await click('Cat icon'); expect(api.iconOfInboxAgent).toHaveBeenLastCalledWith('p','cat')
+  const close=vi.fn(), draw=vi.fn()
+  vi.stubGlobal('createImageBitmap',vi.fn(async()=>({width:400,height:200,close})))
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
+  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(function(this:HTMLCanvasElement){ expect([this.width,this.height]).toEqual([64,64]);return small })
+  try {
+    const pick=(file:File)=>act(async()=>{ fireEvent.change(screen.getByLabelText('Use a picture…'),{target:{files:[file]}}) })
+    await pick(new File(['x'],'me.jpg',{type:'image/jpeg'})); expect(api.iconOfInboxAgent).toHaveBeenLastCalledWith('p',small)
+    expect(draw.mock.calls[0]!.slice(1)).toEqual([100,0,200,200,0,0,64,64]); expect(close).toHaveBeenCalledOnce()
+    vi.stubGlobal('createImageBitmap',vi.fn(async()=>{ throw new Error('') })); await pick(new File(['x'],'broken.png')); screen.getByText(/This picture cannot be used as an icon/)
+    expect(api.iconOfInboxAgent).toHaveBeenCalledTimes(2)
+  } finally { vi.unstubAllGlobals();vi.restoreAllMocks() }
+})
+
+it('names the files that came with an answer, opens none, and saves one only when it is pressed',async()=>{
+  const files=[{id:'f1',name:'table.csv',type:'text/plain',size:8},{id:'f2',name:'photo.png',type:'image/png',size:2048,savedAs:'r1'}], done=task(1,{state:'done',claims:1,answer:{at:'2026-12-01T00:02:00Z',text:'Here',status:'done',files}})
+  const view=await show({agents:[agent({tasks:[done]})]})
+  card().getByText(/Files from Pickle\. Nobody has checked them/); card().getByText('table.csv'); card().getByText('Text, 8 bytes'); expect(view.container.querySelectorAll('img, a[download], iframe')).toHaveLength(0)
+  expect(api.saveInboxFile).not.toHaveBeenCalled(); expect(card().queryByRole('button',{name:'Save into One DB: photo.png'})).toBeNull()
+  api.saveInboxFile.mockRejectedValueOnce(new Error('Full')).mockResolvedValueOnce({record:'r2',door,agents:[agent({tasks:[{...done,answer:{...done.answer!,files:files.map(file=>({...file,savedAs:'r'}))}}]})]})
+  await click('Save into One DB: table.csv'); screen.getByText('Full'); await click('Save into One DB: table.csv'); expect(api.saveInboxFile).toHaveBeenLastCalledWith('f1'); expect(card().getAllByText('Saved in One DB')).toHaveLength(2)
 })
