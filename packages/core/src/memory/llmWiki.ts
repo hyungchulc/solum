@@ -16,6 +16,8 @@ export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
       .find(layer => path.startsWith("topics/" + folders[layer] + "/")) ?? "wiki";
   }
 
+  protected override upkept(path: string) { return path === "index.md" || path === "log.md"; }
+
   protected async seed(paths: string[]) {
     if (!paths.includes("log.md")) await this.save("log.md", "# Wiki log\n");
     if (!paths.includes("index.md")) await this.updateIndex(paths);

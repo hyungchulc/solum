@@ -61,6 +61,6 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
     } },
     // While the agents are switched off in the settings, each request to the inbox is refused.
     inbox: { open: door.enabled && !door.agentsOff },
-    messengers: db.sqlite.prepare("SELECT channel FROM channel_connections WHERE enabled = 1").all().map(({ channel }) => ({ id: String(channel), enabled: true })),
+    messengers: db.sqlite.prepare("SELECT DISTINCT channel FROM channel_connections WHERE enabled = 1").all().map(({ channel }) => ({ id: String(channel), enabled: true })),
   });
 }

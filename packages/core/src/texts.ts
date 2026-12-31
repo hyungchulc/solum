@@ -46,6 +46,8 @@ export const RUN_TEXTS = [
   "Removed the sound of {count} meetings older than {days} days.",
   "Kept the sound of {count} that are bookmarked or have no transcript.",
   "Removed {count} records from the trash.",
+  "Removed {count} deleted memory pages.",
+  "Removed {count} earlier versions of memory pages.",
   "Skipped. The connected memory is maintained outside Solum.",
   "Skipped. The disk is almost full, so this waits until there is room.",
   "Things for today: {count}.",
@@ -128,10 +130,12 @@ export const STEP_TEXTS = [
   "Size of the deleted sound",
   "Meetings that keep it",
   "Empty the old trash",
-  "Deletes for good what has been in the trash for longer than the number of days you have set. Old captures in there go by the number of days for captures.",
+  "Deletes for good what has been in the trash for longer than the number of days you have set, with deleted pages of the memory. Old captures in there go by the number of days for captures, and earlier versions of memory pages by their own.",
   "The trash",
   "Deletes items of the trash and their files",
+  "Deletes earlier versions of memory pages",
   "Deleted from the trash",
+  "Earlier versions of pages removed",
   "Collect daily notes",
   "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Pages with text from your screen are left out. Steps after it work with these lines.",
   "Daily notes of the memory in use",
@@ -226,6 +230,8 @@ export const LOCAL_TEXTS = [
   "No AI is connected yet. Connect one and I can answer.",
   "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
   "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
+  // To a chat of a messenger, when only a picture or a file came.
+  "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
@@ -341,6 +347,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}.",
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
+  "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
@@ -375,11 +382,13 @@ export const ERROR_TEXTS = [
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
   "Its limit is used up.",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.",
   // the windows of a limit, as models/limits.ts puts them in
   "5-hour",
   "weekly",
   "weekly Opus",
   "weekly Sonnet",
+  "billing period",
   "This message may only go to a model on this computer. Choose one of those.",
   "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.",
   "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.",
@@ -690,6 +699,7 @@ export const ERROR_TEXTS = [
   "Solum is still busy with this messenger. Try again in a moment.",
   "A chat is connected already. Disconnect it first.",
   "This chat was changed or switched off meanwhile, so it was not switched on.",
+  "This chat is not on the list any more.",
   "Only the first part of an answer was sent. Solum does not send it again.",
   "This chat went back and forth so often that Solum may be answering itself or another program, so it has paused. Write there again after a minute, or switch the chat off and on, to go on.",
   "The people in this chat have changed. Look at it again before you connect it.",
@@ -752,6 +762,14 @@ export const ERROR_TEXTS = [
   "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
+  "This page was changed elsewhere while it was open here. Nothing was put back.",
+  "This page was changed elsewhere while it was open here. Nothing was deleted.",
+  "This page was changed after that. Nothing was put back. Look at both texts first.",
+  "Stale choice: this earlier version is not kept any more. Nothing was changed.",
+  "Stale list: an earlier version was added or removed since you looked. Nothing was removed now. Look at the list again.",
+  "Solum writes this page itself, so it cannot be deleted.",
+  "This memory is looked after outside Solum, so its pages can only be read here.",
+  "A plugin keeps the pages of this memory, so Solum cannot put earlier versions back or delete pages here.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
   "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.",
   "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}",
@@ -798,6 +816,7 @@ export const ERROR_TEXTS = [
   "It is still allowed, or was allowed again at the same moment. Look at it again.",
   "It has changed since you saw it, so it was not taken back. Look at it again.",
   "This does not wait any more, so nothing was done.",
+  "This was not answered in time, so nothing was done. It is under “Not answered in time”, where you can let the agent ask again.",
   "It has changed since you saw it, so nothing was done. Look at it again.",
   "Job is not started any more, because Solum is closing.",
   "Only for the exact call that was shown can a tool that acts be allowed without a question.",
@@ -1220,8 +1239,8 @@ export interface SolumText {
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
-/** A param with this name is a moment, as ISO. Whoever shows it says it in the time of this computer. */
-export const MOMENT = "resetsAt";
+/** A param with one of these names is a moment, as ISO. Whoever shows it says it in the time of this computer. */
+export const MOMENTS: readonly string[] = ["resetsAt", "readAt"];
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** Params with these names are numbers of bytes. Whoever shows them says them as a size. */
@@ -1235,7 +1254,7 @@ export function sizeText(bytes: number, locale = "en-US"): string {
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : MOMENTS.includes(name) ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();

@@ -155,7 +155,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
 | POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
 | POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
-| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
+| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes of Claude Code, Codex, Grok, Antigravity and Cursor) and lets a whole reading with room end a limit; `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
@@ -268,7 +268,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/inbox/tasks/:id/again` | — | write | — | — | Lets a task that its agent went silent on be picked up once more |
 | DELETE | `/api/inbox/tasks/:id` | — | write | — | — | Forgets an inbox task |
 
-### 3.5 Home, chat, conversations, channels & model providers (25)
+### 3.5 Home, chat, conversations, channels & model providers (28)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -296,10 +296,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
 | POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
-| POST | `/api/channels/:id/chats` | — | read | — | — | Lists the confirmed chats of a channel (e.g. iMessage) |
-| POST | `/api/channels/:id` | — | write | — | — | Connects a channel; `records: true` once the user was told that it reads records |
-| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
-| DELETE | `/api/channels/:id` | — | write | — | — | Disconnects a channel |
+| POST | `/api/channels/:id/chats` | — | read | — | — | Lists the chats of a messenger to choose from (e.g. iMessage). With `like`, the ID of a connected chat, over its saved login and without the connected ones |
+| POST | `/api/channels/:id` | — | write | — | — | Connects a chat of a messenger, also one more with `like`; `records: true` once the user was told that it reads records |
+| PATCH | `/api/channels/:id` | — | write | — | — | Switches all connected chats of a messenger on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
+| DELETE | `/api/channels/:id` | — | write | — | — | Disconnects all chats of a messenger |
+| PATCH | `/api/channels/:id/chats/:chat` | — | write | — | #753 | The same for one connected chat |
+| DELETE | `/api/channels/:id/chats/:chat` | — | write | — | #753 | Disconnects one chat |
+| DELETE | `/api/channels/:id/others/:other` | — | write | — | #753 | A no to somebody who has written in a chat that is not connected. Nothing is sent |
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
 
@@ -355,6 +358,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`) |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
 | POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
+| GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |
+| GET | `/api/memory/versions/one` | yes | read | — | #744 | One change: the text before it, what was different, and the page now (`revision`) |
+| POST | `/api/memory/versions/put-back` | — | write | — | #744 | Gives a page the text from before a change. 409 with the page as it is now when that has changed and `seen` does not fit |
+| GET | `/api/memory/versions/forget` | yes | read | — | #744 | What removing earlier versions for good would take, of one page or all, with a `digest` |
+| POST | `/api/memory/versions/forget` | — | write | — | #744 | Removes exactly that for good, 409 otherwise |
+| GET | `/api/memory/pages/deleted` | yes | read | — | #744 | Deleted pages of the memory in use |
+| POST | `/api/memory/pages/delete` | — | write | — | #744 | Moves a page to the trash of its memory, when it is still the one that was `seen` |
 | GET | `/api/forest` | yes | read | — | — | Memory Forest status |
 | POST | `/api/forest/preview` | yes | read | — | — | Previews setting up a Memory Forest |
 | POST | `/api/forest/setup` | yes | write | — | — | Sets up the Memory Forest |
@@ -576,9 +586,9 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
-| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, and as `made` what agents have added in the last day, with their receipts |
+| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, as `expired` the newest that nobody answered in time (`moreExpired` counts the others), and as `made` what agents have added in the last day, with their receipts |
 | POST | `/api/agent-asks/:id` | yes | write | — | — | Answers an agent's change question |
-| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask |
+| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask that is unclear, or one that nobody answered in time. The same call is a new question then; it allows nothing |
 | GET | `/api/sent` | — | read | — | — | "What leaves your computer" log (`before`, `limit` ≤ 200) |
 | GET | `/api/sent/export` | — | read | ⚠ sent text | — | Exports the sent log (`format=json\|csv`), including kept text |
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
