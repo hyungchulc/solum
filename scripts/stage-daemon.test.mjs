@@ -75,7 +75,7 @@ test('staged daemon relocates, runs without pnpm or developer dependencies, and 
     assert.ok(tree.includes(join('daemon','dist','server.js')));
     assert.ok(tree.includes(join('node_modules','@solum','core','dist','index.js')));
     assert.ok(tree.includes('LICENSE'));
-    assert.ok(tree.every(name => !/\.test\.js$|\.map$|\.ts$/.test(name)));
+    assert.ok(tree.every(name => !/\.test\w*\.js$|\.fixtures\.js$|testVault|benchmarks|\.map$|\.ts$/.test(name)), tree.filter(name => /test|fixture|bench/i.test(name)).join(', '));
     assert.equal(await readFile(join(root,'new resource','LICENSE'),'utf8'), await readFile(join(repo,'LICENSE'),'utf8'));
     const relocated = join(root,'relocated resource');
     await rename(output, relocated);
@@ -163,4 +163,28 @@ test('missing compiled module fails before creating the output directory', async
     assert.match(result.stderr,/Missing or non-regular compiled module/);
     await assert.rejects(lstat(output),{code:'ENOENT'});
   } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
+});
+
+test('a module that goes in may need none that only tests use', async ()=>{
+  const root=await mkdtemp(join(tmpdir(),'solum-stage-left-out-'));
+  try {
+    const scripts=join(root,'scripts'); await mkdir(scripts);
+    await writeFile(join(scripts,'stage-daemon.mjs'),await readFile(script)); await writeFile(join(root,'LICENSE'),'synthetic');
+    for (const name of ['core','daemon']) {
+      const pkg=join(root,'packages',name), meta=JSON.parse(await readFile(join(repo,'packages',name,'package.json'),'utf8'));
+      for (const dir of ['src','dist']) await mkdir(join(pkg,dir),{recursive:true});
+      await writeFile(join(pkg,'package.json'),JSON.stringify(meta));
+      for (const file of ['index', ...Object.values(meta.bin ?? {}).map(path=>path.slice(7,-3))]) for (const [dir,end] of [['src','.ts'],['dist','.js']]) {
+        await mkdir(dirname(join(pkg,dir,file)),{recursive:true}); await writeFile(join(pkg,dir,file+end),'export {};\n');
+      }
+      for (const [dir,end] of [['src','.ts'],['dist','.js']]) await writeFile(join(pkg,dir,'slack.testServer'+end),'export const a = 1;\n');
+    }
+    const run=output=>spawnSync(process.execPath,[join(scripts,'stage-daemon.mjs'),join(root,output)],{cwd:root,encoding:'utf8'});
+    const good=run('good'); assert.equal(good.status,0,good.stderr);
+    assert.deepEqual((await files(join(root,'good'))).filter(name=>/testServer/.test(name)),[]);
+    await writeFile(join(root,'packages','core','dist','index.js'),'export { a } from "./slack.testServer.js";\n');
+    const bad=run('bad'); assert.notEqual(bad.status,0);
+    assert.match(bad.stderr,/core\/dist\/index\.js needs \.\/slack\.testServer\.js/);
+    await assert.rejects(lstat(join(root,'bad')),{code:'ENOENT'});
+  } finally { await rm(root,{recursive:true,force:true}); }
 });
