@@ -20,7 +20,7 @@ export const App = () => <SafeAreaProvider><Main /></SafeAreaProvider>;
 /** One page: a note, what waits, and what is due. */
 function Main() {
   const texts = useTexts(), { t } = texts, colors = useColors(), state = useSyncExternalStore(phone.subscribe, () => phone.state);
-  const [now, setNow] = useState(() => Date.now()), [link, setLink] = useState<string>(), [settings, setSettings] = useState(false), [other, setOther] = useState<"chat" | "records">();
+  const [now, setNow] = useState(() => Date.now()), [link, setLink] = useState<string>(), [settings, setSettings] = useState(false), /* The page moves only for a pull, not each time that it looks by itself. */ [pulled, setPulled] = useState(false), [other, setOther] = useState<"chat" | "records">();
   const { sharedPayloads, refreshSharePayloads } = useIncomingShare(), shared = noteOf(sharedPayloads);
 
   useEffect(() => {
@@ -61,7 +61,7 @@ function Main() {
         {connected && other && !link && !state.asked && shared === "" ? <>
           <View style={[styles.top, styles.head]}><Words look="title">{t(other === "chat" ? "Chat" : "Records")}</Words><Button label={t(inside ? "Back" : "Close")} onPress={() => back()} /></View>
           {other === "chat" ? <Chat computer={computer} texts={texts} /> : <Records computer={computer} texts={texts} />}
-        </> : <ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={/* Always there: without it, all of the page would begin anew. */ <RefreshControl refreshing={connected && state.looking} onRefresh={() => void phone.open()} />}>
+        </> : <ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={/* Always there: without it, all of the page would begin anew. */ <RefreshControl refreshing={pulled} onRefresh={() => { setPulled(true); void phone.open().finally(() => setPulled(false)); }} />}>
           <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Row><Button main label={t("Chat")} onPress={() => setOther("chat")} /><Button label={t("Records")} onPress={() => setOther("records")} /><Button label={t("Settings")} onPress={() => setSettings(true)} /></Row>}</View>
           {shared !== "" && <Box><Words look="head">{t("Save in Solum")}</Words><Editor key={shared} start={shared} label={t("Save in Solum")} texts={texts} onCancel={done} onSave={(text) => { phone.write(text); done(); }} /></Box>}
           {connected && settings && <Settings computer={computer} remind={state.remind} texts={texts} onClose={() => setSettings(false)} />}
