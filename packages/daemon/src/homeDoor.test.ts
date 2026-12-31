@@ -23,7 +23,8 @@ describe("the certificate that Solum makes", () => {
       const key = newHomeKey(), { cert, pin } = homeCertificate(key);
       await writeFile(file, cert);
       const text = openssl("x509", "-in", file, "-noout", "-text");
-      for (const part of [/Version: 3/, /Issuer: CN ?= ?home\.invalid\n/, /Subject: CN ?= ?home\.invalid\n/, /Not Before: Jan {2}1 00:00:00 2020 GMT/, /Not After ?: Dec 31 23:59:59 9999 GMT/, /NIST CURVE: P-256/, /Basic Constraints: critical\s+CA:FALSE/, /Key Usage: critical\s+Digital Signature\n/, /Extended Key Usage:\s+TLS Web Server Authentication\n/, /DNS:home\.invalid\n/, /ecdsa-with-SHA256/]) expect(text).toMatch(part);
+      // OpenSSL ends its lines with \r\n on Windows.
+      for (const part of [/Version: 3/, /Issuer: CN ?= ?home\.invalid\r?\n/, /Subject: CN ?= ?home\.invalid\r?\n/, /Not Before: Jan {2}1 00:00:00 2020 GMT/, /Not After ?: Dec 31 23:59:59 9999 GMT/, /NIST CURVE: P-256/, /Basic Constraints: critical\s+CA:FALSE/, /Key Usage: critical\s+Digital Signature\r?\n/, /Extended Key Usage:\s+TLS Web Server Authentication\r?\n/, /DNS:home\.invalid\r?\n/, /ecdsa-with-SHA256/]) expect(text).toMatch(part);
       for (const name of [os.hostname(), os.userInfo().username]) if (name.length > 4) expect(text).not.toContain(name);
       expect(text).not.toMatch(/solum/i);
       expect(openssl("verify", "-x509_strict", "-purpose", "sslserver", "-CAfile", file, file)).toContain("OK");
@@ -374,8 +375,10 @@ describe.runIf(has)("the way in from the home network", () => {
       const answer = await send(phone, "GET", "/v1/device", { headers });
       expect([answer.status, Object.keys(answer.headers).filter((name) => /access-control|cookie/.test(name))], JSON.stringify(headers)).toEqual([403, []]);
     }
-    // As through a port that the router leads here from outside, or from another part of a large network.
+    // As from another part of a large network, or through a port that the router leads here from outside with the sender as it was.
     await expect(send(phone, "GET", "/v1/device", { from: "127.0.1.9" })).rejects.toThrow();
+    // Some routers put their own address there. Then it can knock like everybody in this network, and has to show a token like them.
+    expect((await send({ ...phone, token: undefined }, "GET", "/v1/device", { from: AT_HOME.router })).status).toBe(401);
     expect((await send(phone, "GET", "/v1/device", { from: "127.0.0.9" })).status).toBe(200);
   });
 
@@ -408,6 +411,32 @@ describe.runIf(has)("the way in from the home network", () => {
       // Who says nothing is cut off after a few seconds, without having shown a token.
       await vi.waitFor(() => expect((door() as any).wires.size).toBe(0), { timeout: HOME_LIMITS.handshakeMs + 3_000, interval: 200 });
     } finally { for (const socket of held) socket.destroy(); }
+  }, 20_000);
+
+  it("holds its limits also when many come in one turn, before the end of any was told", async () => {
+    await open(); const phone = await pair(), mine = await slow(phone, "Still here"), { wires: all } = door() as any, most = new Map<string, number>(), ends: net.Socket[] = [], held: net.Socket[] = [];
+    await vi.waitFor(() => expect(wires()).toEqual([phone.id]));
+    // What the system hands over in one turn cannot be steered from outside, so these are taken by hand, as real sockets of another server.
+    const waiting = net.createServer(), taken: net.Socket[] = [], from = (one: number) => `127.0.0.${70 + one}`, count = (address?: string) => [...all.values()].filter((wire: any) => !address || wire.from === address).length;
+    waiting.on("connection", (socket) => { taken.push(socket.on("error", () => {})); });
+    await new Promise<void>((resolve) => waiting.listen(0, HOME, resolve));
+    const bring = async (one: number, many: number) => { for (let i = 0; i < many; i++) await new Promise<void>((resolve) => { held.push(net.connect({ port: (waiting.address() as net.AddressInfo).port, host: HOME, localAddress: from(one) }, resolve).on("error", () => {}).resume()); }); };
+    const take = () => { for (const socket of taken.splice(0)) { ends.push(socket); (door() as any).take(socket, AT_HOME.subnet); const { remoteAddress: address = "" } = socket; most.set(address, Math.max(most.get(address) ?? 0, count(address))); most.set("all", Math.max(most.get("all") ?? 0, count())); } };
+    try {
+      await bring(0, HOME_LIMITS.each * 3); await vi.waitFor(() => expect(taken).toHaveLength(HOME_LIMITS.each * 3));
+      take();
+      expect([most.get(from(0)), count()]).toEqual([HOME_LIMITS.each, HOME_LIMITS.each + 1]);
+      // Each one that is not on the list any more is really closed, and the newest are the ones that stay.
+      expect(ends.map(({ destroyed }) => destroyed)).toEqual(ends.map((_, i) => i < HOME_LIMITS.each * 2));
+      for (let one = 1; one < 9; one++) await bring(one, HOME_LIMITS.each);
+      await vi.waitFor(() => expect(taken).toHaveLength(HOME_LIMITS.each * 8));
+      take();
+      expect([most.get("all"), count(), ends.filter(({ destroyed }) => !destroyed).length]).toEqual([HOME_LIMITS.connections, HOME_LIMITS.connections, HOME_LIMITS.connections - 1]);
+      // The ends that are told now take nobody else off the list, and the phone has kept its place.
+      await vi.waitFor(() => expect(ends.filter(({ closed }) => closed)).toHaveLength(HOME_LIMITS.each * 11 - HOME_LIMITS.connections + 1));
+      expect(count()).toBe(HOME_LIMITS.connections);
+      mine.finish(); await vi.waitFor(() => expect(mine.heard.text).toContain("200 OK"));
+    } finally { for (const socket of [...held, ...ends]) socket.destroy(); await new Promise((resolve) => waiting.close(resolve)); }
   }, 20_000);
 
   it("is on the list of what is allowed, and is taken back there without the other way in", async () => {

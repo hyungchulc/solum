@@ -24,7 +24,7 @@ To take the address away again: `tailscale serve --https=9443 off`. Solum cannot
 
 **In my home network, without Tailscale** is a switch of its own, off until you turn it on, and off again after a restore and when you close the door. Solum then takes the same requests with the same rights also from the network that this computer is in. Nobody opens a terminal, and nobody else is in between.
 
-**What it means:** everybody in this network can reach the door, and nobody comes in without your yes. A guest in your Wi-Fi can knock, and gets no more than "This needs a good token."
+**What it means:** everybody in this network can reach the door, and nobody comes in without your yes. A guest in your Wi-Fi can knock, and gets no more than "This needs a good token." Do not lead a port of your router to the door: with some routers the whole internet can then knock in the same way. From outside, use an address such as from Tailscale Serve.
 
 1. Solum shows the network, such as `192.168.1.0/24` with the router `192.168.1.1`. Your yes is for this one.
 2. It then listens with TLS on the private address of this computer in this network, on the same port as the door. Not on a public address, not on the one of a VPN or Tailscale, not in the network of a container, and with no other port of Solum. The page shows where, such as `192.168.1.23:47824`.

@@ -259,9 +259,10 @@ export class HomeDoor {
     // Asleep until just now, so nobody knows yet where this is.
     if (this.asleep()) { raw.destroy(); void this.watch(); return; }
     if (!isWithin(subnet, from) || this.brakesOf(from).opens.hit()) { raw.destroy(); return; }
-    const all = [...wires.values()], own = all.filter((one) => one.from === from), full = own.length >= HOME_LIMITS.each ? own : all.length >= HOME_LIMITS.connections ? all : [];
-    // The oldest goes, strangers first.
-    (full.find(({ device }) => !device) ?? full[0])?.raw.destroy();
+    const all = [...wires], own = all.filter(([, one]) => one.from === from), full = own.length >= HOME_LIMITS.each ? own : all.length >= HOME_LIMITS.connections ? all : [];
+    // The oldest goes, strangers first. It is off the list at once: its end is told only later, and until then the next ones would choose it again.
+    const oldest = full.find(([, { device }]) => !device) ?? full[0];
+    if (oldest) { wires.delete(oldest[0]); oldest[1].raw.destroy(); }
     wires.set(key, { raw, from });
     raw.on("close", () => { if (wires.get(key)?.raw === raw) wires.delete(key); });
   }
