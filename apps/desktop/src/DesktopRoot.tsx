@@ -4,7 +4,7 @@ import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
 import { managedDaemonSnapshot, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
 import { showWorkspace } from './api'
-import { openLinksOutside } from './desktopFiles'
+import { openLinksOutside,refuseStrayDrops } from './desktopFiles'
 import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
@@ -49,6 +49,7 @@ function ManagedRoot() {
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()
+  useEffect(refuseStrayDrops,[])
   useEffect(()=>{
     if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isCaptionsOverlay() || isQuickWriteWindow()) return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})

@@ -95,7 +95,7 @@ it('has what macOS needs to ask the user, and nothing more',()=>{
   const {files,...rest}=JSON.parse(read('tauri.conf.json')).bundle.macOS
   expect(rest).toEqual({entitlements:'./Entitlements.plist'})
   expect(Object.keys(files).filter(name=>!/^Resources\/[\w-]+\.lproj\/InfoPlist\.strings$/.test(name))).toEqual([])
-  expect([...read('Entitlements.plist').matchAll(/<key>([^<]*)<\/key>/g)].map(([,key])=>key)).toEqual(['com.apple.security.automation.apple-events','com.apple.security.personal-information.location'])
+  expect([...read('Entitlements.plist').matchAll(/<key>([^<]*)<\/key>/g)].map(([,key])=>key)).toEqual(['com.apple.security.automation.apple-events','com.apple.security.device.audio-input','com.apple.security.personal-information.location'])
   // codesign can refuse a file of entitlements that has a comment.
   expect(read('Entitlements.plist')).not.toContain('<!--')
 })
