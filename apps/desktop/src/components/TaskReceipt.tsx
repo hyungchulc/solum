@@ -11,23 +11,24 @@ type Proposal=NonNullable<ToolStep['taskProposal']>
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
 type Worker=Inspection['dispatch']['workers'][number]
 const workerLabels={queued:'Waiting',claimed:'Task worker claimed',sending:'Running',succeeded:'Done',failed:'Failed',held:'Task held',cancelled:'Cancelled'} as const satisfies Record<string,MessageKey>
-const destination=(value:{model:string;place:{at:string;name?:string}})=>`${value.place.name??value.place.at} (${value.model})`
 const money=(micros:number)=>`USD ${(micros/1_000_000).toFixed(6)}`
 const digestValid=(value:string)=>/^[a-f0-9]{64}$/.test(value)
 const positive=(value:number)=>Number.isSafeInteger(value)&&value>0
+/** Only a model on this computer costs nothing. */
+const costs=(value:number,{place}:{place:{at:string}})=>positive(value)||value===0&&place.at==='here'
 
 /** Approval is bound to the precise preview shown, not a mutable live response.
  * Reject malformed/mismatched snapshots instead of offering an execution control. */
 function approvalKey(state:Inspection|undefined,proposal:Proposal):string|undefined {
   if(!state||state.run.id!==proposal.runId||state.run.recordId!==proposal.recordId||state.run.state!=='admitted'||state.start!=='not_started'||state.run.uncertain||state.startBlocker||!state.run.plan)return
   const plan=state.run.plan,payloads=state.payloads
-  if(!payloads.length||payloads.length!==plan.workers.length||!positive(plan.budget.maxTokens)||!positive(plan.budget.maxCostMicros))return
+  if(!payloads.length||payloads.length!==plan.workers.length||!positive(plan.budget.maxTokens)||!plan.workers.every(({destination})=>costs(plan.budget.maxCostMicros,destination)))return
   const seenWorkers=new Set<string>(),seenDigests=new Set<string>()
   for(const payload of payloads){
     const worker=plan.workers.find(item=>item.id===payload.workerId)
     if(!worker||payload.runId!==proposal.runId||seenWorkers.has(payload.workerId)||seenDigests.has(payload.digest)||!digestValid(payload.digest)||
       typeof payload.system!=='string'||typeof payload.prompt!=='string'||JSON.stringify(worker.destination)!==JSON.stringify(payload.destination)||
-      !positive(worker.budget.maxTokens)||!positive(worker.budget.maxCostMicros))return
+      !positive(worker.budget.maxTokens)||!costs(worker.budget.maxCostMicros,worker.destination))return
     seenWorkers.add(payload.workerId);seenDigests.add(payload.digest)
   }
   // The last step is approved with the workers or the whole plan is not.
@@ -55,8 +56,9 @@ export function TaskReceiptList({steps,visible=true,onOpenRecord,onReviewHome,on
   return <>{proposals.map(proposal=><TaskReceipt key={proposal.runId} proposal={proposal} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>)}</>
 }
 
-export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,detailed=false,onOpenModelSettings}:{proposal:Proposal;visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;detailed?:boolean;onOpenModelSettings?:()=>void}) {
+export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,detailed=false,reviewing=false,onOpenModelSettings}:{proposal:Proposal;visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;detailed?:boolean;/** Shows the exact texts at once, because the user has just asked for the plan. */reviewing?:boolean;onOpenModelSettings?:()=>void}) {
   const {t,locale}=useI18n(),api=useApi()
+  const destination=(value:{model:string;place:{at:string;name?:string}})=>`${value.place.name??(value.place.at==='here'?t('This computer'):value.place.at)} (${value.model})`
   const [state,setState]=useState<Inspection>(),[failure,setFailure]=useState(''),[readOk,setReadOk]=useState(false)
   const [review,setReview]=useState<string>(),[accepted,setAccepted]=useState(false),[starting,setStarting]=useState(false),[cancelling,setCancelling]=useState(false)
   const alive=useRef(false),readSeq=useRef(0),readLock=useRef<number|undefined>(undefined),startLock=useRef(false),cancelLock=useRef(false)
@@ -82,6 +84,8 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     return()=>clearInterval(timer)
   },[refresh,review,starting,state?.start,telling,visible,timeline,detailed])
   useEffect(()=>{if(review&&review!==key){setReview(undefined);setAccepted(false)}},[key,review])
+  const offered=useRef(false)
+  useEffect(()=>{if(reviewing&&key&&!offered.current){offered.current=true;setReview(key)}},[reviewing,key])
   const start=async()=>{
     if(startLock.current||!state||!accepted||!review||review!==key)return
     const digests=[...state.payloads.map(payload=>payload.digest),...(state.answer?.payload?[state.answer.payload.digest]:[])]
@@ -172,7 +176,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       {onOpenRecord&&<button type="button" className="btn" onClick={()=>void openRecord()}>{t('Open task in One DB')}</button>}
       {!review&&!starting&&key&&<button type="button" className="btn" onClick={()=>{setFailure('');setReview(key);setAccepted(false)}}>{t('Review exact task payloads')}</button>}
       {!readOk&&!starting&&<button type="button" className="btn" onClick={()=>{setFailure('');void refresh()}}>{t('Check task status')}</button>}
-      {canCancel&&<button type="button" className="btn" disabled={cancelling} onClick={()=>void cancel()}>{t('Cancel task')}</button>}
+      {canCancel&&!(reviewing&&state.start==='not_started')&&<button type="button" className="btn" disabled={cancelling} onClick={()=>void cancel()}>{t('Cancel task')}</button>}
     </div>
     {starting&&<p role="status">{t('Start requested — waiting for confirmed status.')}</p>}
     {cancelling&&<p role="status">{t('Stopping…')}</p>}

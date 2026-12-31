@@ -36,7 +36,9 @@ import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
+import { ownJobReach } from "./ownJobReach.js";
 import { mayKeepProjects } from "./homeProjects.js";
 import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -450,6 +452,7 @@ export async function createSolumContext(
     ctx.closing = new AbortController();
     scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
+    scheduler.reachFor(ownJobReach(ctx));
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
@@ -1568,7 +1571,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Not saved yet either.
   if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
   if(run?.change)return {reply:HOME_CHANGE_TEXTS[run.change.made==="create"?"created":"edited"],modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,change:run.change};
-  if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),job:run.jobProposal}}]};
+  if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.job.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),...run.jobProposal}}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -2683,6 +2686,12 @@ function jobVersion({ ctx, body, query, params }: RouteCall): [string, number] {
   return [found(ctx.scheduler.ownJobs().find(({ id }) => id === params[0]), "Job").id, version];
 }
 
+/** As it came from the app. Whether the memory tells when a page changes is known only here. */
+function ownJobBody({ ctx, body }: RouteCall): unknown {
+  if ((body.job as Input | undefined)?.schedule === "@page-changed" && !ctx.scheduler.ownJobPlaces(ctx.memoryHub).pages) throw told(TypeError, "The memory in use does not tell Solum when a page changes, so a job cannot wait for that.");
+  return body.job;
+}
+
 /** The steps of a job, with what the app needs to describe each kind. */
 const pipelineOf = (ctx: SolumContext, id: string) => ({ pipeline: found(ctx.scheduler.pipeline(id), "Job with steps"), catalog: stepCatalog() });
 
@@ -3736,11 +3745,11 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/channels/:id/chats/:chat", disconnectChannel),
   route("DELETE", "/api/channels/:id/others/:other", leaveOtherChat),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
-  route("GET", "/api/scheduler/own", ({ ctx }) => ({ jobs: ctx.scheduler.ownJobs() })),
+  route("GET", "/api/scheduler/own", ({ ctx }) => ({ jobs: ctx.scheduler.ownJobs(), places: { ...ctx.scheduler.ownJobPlaces(ctx.memoryHub), tasks: !!ctx.taskLifecycle } })),
   // Each saves a prompt that will go to a model by itself, so each needs the yes to what the preview has shown.
-  route("POST", "/api/scheduler/own/preview", ({ ctx, body }) => ({ preview: ctx.scheduler.previewOwnJob(body.job) })),
-  route("POST", "/api/scheduler/own", startsPrograms(({ ctx, body }) => ({ job: ctx.scheduler.createOwnJob(body.job, reqString(body, "yes"), optString(body, "proposalId")) }))),
-  route("PUT", "/api/scheduler/own/:id", startsPrograms(async (call) => ({ job: await call.ctx.scheduler.changeOwnJob(...jobVersion(call), call.body.job, reqString(call.body, "yes")) }))),
+  route("POST", "/api/scheduler/own/preview", (call) => ({ preview: call.ctx.scheduler.previewOwnJob(ownJobBody(call)) })),
+  route("POST", "/api/scheduler/own", startsPrograms((call) => ({ job: call.ctx.scheduler.createOwnJob(ownJobBody(call), reqString(call.body, "yes"), optString(call.body, "proposalId")) }))),
+  route("PUT", "/api/scheduler/own/:id", startsPrograms(async (call) => ({ job: await call.ctx.scheduler.changeOwnJob(...jobVersion(call), ownJobBody(call), reqString(call.body, "yes")) }))),
   route("DELETE", "/api/scheduler/own/:id", (call) => { call.ctx.scheduler.deleteOwnJob(...jobVersion(call)); return { deleted: true }; }),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");
@@ -3862,6 +3871,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
+  route("GET", "/api/task-runs/for/:id", managedTask(recordWork)),
+  route("POST", "/api/task-runs/for/:id/plan", managedTask(planRecordStart)),
+  route("DELETE", "/api/task-runs/for/:id/plan", managedTask((task,call)=>{task.withdrawOwn(call.params[0]!);return recordWork(task,call);})),
+  route("POST", "/api/task-runs/for/:id/agent", managedTask((task,call)=>giveRecordToAgent(task,call,name=>authorizeUserAction(call.ctx,"agent_service_call",`a task for ${name}`)))),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
   route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
   route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>{

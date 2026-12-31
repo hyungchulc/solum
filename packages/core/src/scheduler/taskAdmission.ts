@@ -8,13 +8,13 @@ import { planQueue } from "./queuePlan.js";
 import { withoutAccount } from "../models/accountIds.js";
 
 /** Admission only. No model, inbox, tool, provider, process, claim, reservation or fallback is started here. */
-const SCHEMA = `
+const TABLE = `
 CREATE TABLE IF NOT EXISTS task_admissions (
   id TEXT PRIMARY KEY,
   submission_id TEXT NOT NULL UNIQUE,
   workspace_key TEXT NOT NULL,
   request_digest TEXT NOT NULL,
-  record_id TEXT NOT NULL UNIQUE,
+  record_id TEXT NOT NULL,
   conversation_id TEXT,
   policy_revision TEXT NOT NULL,
   plan TEXT,
@@ -22,8 +22,16 @@ CREATE TABLE IF NOT EXISTS task_admissions (
   reason TEXT,
   uncertain INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+  updated_at TEXT NOT NULL,
+  -- 1 for a run of a task that the user had before. Such a task can have several, one after the other. begun is set with its start:
+  -- from then on the user can go on writing in their task, because the worker has what they approved.
+  own_task INTEGER NOT NULL DEFAULT 0,
+  begun INTEGER NOT NULL DEFAULT 0,
+  -- 1 when the request came of a private message, so all that goes out for it is covered.
+  private_mode INTEGER NOT NULL DEFAULT 0
+);`;
+const REST = `
+CREATE INDEX IF NOT EXISTS task_admissions_record ON task_admissions(record_id);
 CREATE INDEX IF NOT EXISTS task_admissions_state ON task_admissions(state, created_at);
 -- A Task is a user-editable projection, not execution authority. Editing the request or marking the task done/archived
 -- cannot silently change admitted work. Trash/restore must never revive it, and the plan payload is removed on deletion.
@@ -31,13 +39,39 @@ CREATE TRIGGER IF NOT EXISTS task_admission_record_changed AFTER UPDATE OF type,
 WHEN OLD.type <> NEW.type OR OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.status <> NEW.status
 BEGIN
   UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-  WHERE record_id=OLD.id AND state='admitted';
+  WHERE record_id=OLD.id AND state='admitted' AND begun=0;
+END;
+-- Who is to do a task is a part of what the user said yes to.
+CREATE TRIGGER IF NOT EXISTS task_admission_target_changed AFTER UPDATE OF properties ON records
+WHEN json_extract(OLD.properties,'$.taskExecutionTarget') IS NOT json_extract(NEW.properties,'$.taskExecutionTarget')
+BEGIN
+  UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  WHERE record_id=OLD.id AND state='admitted' AND own_task=1 AND begun=0;
 END;
 CREATE TRIGGER IF NOT EXISTS task_admission_record_deleted AFTER DELETE ON records
 BEGIN
   UPDATE task_admissions SET state='cancelled',reason='record_removed',plan=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
   WHERE record_id=OLD.id;
 END;`;
+
+/** One from before a task could have several runs: `record_id` was unique, which only a new table can take back. */
+function install(db: OneDb) {
+  db.sqlite.exec(TABLE);
+  const columns = () => db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_admissions') WHERE name='own_task'").get();
+  if (!columns()) db.transaction(() => {
+    if (columns()) return;
+    const kept = "id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,reason,uncertain,created_at,updated_at";
+    // SQLite renames no table while a trigger names one that is not there. Those of others come back as they were.
+    const triggers = db.sqlite.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND sql LIKE '%task_admissions%'").all() as { name: string; sql: string }[];
+    for (const { name } of triggers) db.sqlite.exec(`DROP TRIGGER ${name}`);
+    db.sqlite.exec(`${TABLE.replace("IF NOT EXISTS task_admissions", "task_admissions_new")}
+      INSERT INTO task_admissions_new(${kept}) SELECT ${kept} FROM task_admissions ORDER BY rowid;
+      DROP TABLE task_admissions; ALTER TABLE task_admissions_new RENAME TO task_admissions;`);
+    for (const { name, sql } of triggers) if (name !== "task_admission_record_changed") db.sqlite.exec(sql);
+  });
+  if (!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_admissions') WHERE name = 'private_mode'").get()) db.sqlite.exec("ALTER TABLE task_admissions ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0");
+  db.sqlite.exec(REST);
+}
 
 export const TASK_ADMISSION_LIMITS = { workers: 16, recipients: 32, inputs: 32, text: 8_000, title: 200, id: 200, deadlineMs: 3_600_000 } as const;
 export interface TaskBudget { maxTokens: number; /** Integer millionths of a USD; zero is zero, not unlimited. */ maxCostMicros: number }
@@ -88,6 +122,8 @@ export type TaskAdmissionReason = "policy_changed" | "workspace_changed" | "reco
 export interface TaskAdmission {
   id: string; recordId: string; workspace: string; policyRevision: string; submissionId: string; requestDigest: string;
   conversationId?: string;
+  /** The record is a task of the user's own, and was there before. */
+  ownTask?: true;
   state: TaskAdmissionState; reason?: TaskAdmissionReason; uncertain: boolean;
   /** Removed permanently when its Task is trashed/deleted; never restored from record properties. */
   plan: TaskPlan | null;
@@ -188,7 +224,7 @@ function validatePlan(plan: TaskPlan, authority: TaskAdmissionAuthority, request
 function fromRow(row: Record<string, unknown>): TaskAdmission {
   return { id: row.id as string, recordId: row.record_id as string, workspace: row.workspace_key as string, policyRevision: row.policy_revision as string,
     submissionId: row.submission_id as string, requestDigest: row.request_digest as string, ...(row.conversation_id !== null && {conversationId: row.conversation_id as string}),
-    state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1, ...(row.private_mode === 1 && { privateMode: true }),
+    ...(row.own_task === 1 && { ownTask: true as const }), state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1, ...(row.private_mode === 1 && { privateMode: true }),
     plan: row.plan === null ? null : planOf(JSON.parse(row.plan as string)), createdAt: row.created_at as string, updatedAt: row.updated_at as string };
 }
 
@@ -204,10 +240,7 @@ export function taskAdmissionProposal(raw: unknown): TaskAdmissionRequest {
 
 /** The admission ledger is durable even when its Task is removed. No method can launch or resume a run. */
 export class TaskAdmissions {
-  constructor(private readonly db: OneDb, private readonly now = () => new Date()) {
-    db.sqlite.exec(SCHEMA);
-    if (!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_admissions') WHERE name = 'private_mode'").get()) db.sqlite.exec("ALTER TABLE task_admissions ADD COLUMN private_mode INTEGER NOT NULL DEFAULT 0");
-  }
+  constructor(private readonly db: OneDb, private readonly now = () => new Date()) { install(db); }
   private at() { return this.now().toISOString(); }
   private settle(workspace: string) {
     this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='workspace_changed',updated_at=? WHERE state='admitted' AND workspace_key<>?").run(this.at(),workspace);
@@ -249,6 +282,32 @@ export class TaskAdmissions {
       return use(fromRow(this.row(run)!));
     });
   }
+  /** A run of a task that the user has already, for a verified direct-user boundary as above. The title and the text of the record are what
+   * it is about, and any later change of them makes it stale. One that waits unchanged is given again, so two windows look at the same
+   * one. Every other one that waits for this record is over, so that no two of them can start. `free` throws when none may be made now. */
+  admitOwn(recordId: string, rawPlan: TaskPlan, approved: TaskAdmissionAuthority, free: () => void): TaskAdmission {
+    const authority = authorityOf(approved), plan = planOf(rawPlan);
+    return this.db.transaction(() => {
+      const workspace = workspaceKey(this.db), record = this.db.getRecord(recordId);
+      if (workspace !== authority.workspace || record?.type !== "task") throw new TypeError("Task admission workspace or record changed.");
+      free();
+      const digest = hash(JSON.stringify([null, record.title, record.body, plan])), waiting = this.waitingOwn(recordId);
+      if (waiting && waiting.request_digest === digest && waiting.policy_revision === authority.policyRevision && waiting.workspace_key === workspace) return fromRow(waiting);
+      this.withdrawOwn(recordId);
+      const run = randomUUID(), submission = `task:${run}`, at = this.at();
+      validatePlan(plan, authority, record.body, submission);
+      this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,policy_revision,plan,state,created_at,updated_at,own_task) VALUES(?,?,?,?,?,?,?,'admitted',?,?,1)`)
+        .run(run,submission,workspace,digest,recordId,authority.policyRevision,JSON.stringify(plan),at,at);
+      return fromRow(this.row(run)!);
+    });
+  }
+  private waitingOwn(recordId: string) { return this.db.sqlite.prepare("SELECT * FROM task_admissions WHERE record_id=? AND own_task=1 AND begun=0 AND state='admitted' ORDER BY rowid DESC").get(recordId); }
+  /** Ends what waits for a yes. It has started nothing, and the record stays as it is. */
+  withdrawOwn(recordId: string): void {
+    this.db.sqlite.prepare("UPDATE task_admissions SET state='cancelled',reason='user',updated_at=? WHERE record_id=? AND own_task=1 AND begun=0 AND state IN ('admitted','held')").run(this.at(),recordId);
+  }
+  /** In the transaction that starts it. */
+  begin(id: string): void { this.db.sqlite.prepare("UPDATE task_admissions SET begun=1 WHERE id=? AND own_task=1").run(id); }
   /** Internal dispatcher boundary: fresh policy and immutable Task identity are checked under the same transaction as
    * a claim or last pre-dispatch transition. `use` performs database work only, never I/O or an asynchronous call. */
   withCurrent<T>(id: string, currentAuthority: () => TaskAdmissionAuthority, use: (run: TaskAdmission & { plan: TaskPlan }) => T): T | null {
@@ -292,8 +351,8 @@ export class TaskAdmissions {
       const row = this.row(id); if (!row) return null;
       if (row.state !== "cancelled") {
         this.db.sqlite.prepare("UPDATE task_admissions SET state='cancelled',reason='user',updated_at=? WHERE id=?").run(this.at(),id);
-        // Projection only. Its editable state cannot resume the cancelled admission.
-        if (this.db.getRecord(row.record_id as string)?.type === "task") this.db.updateRecord(row.record_id as string,{status:"archived"});
+        // Projection only. Its editable state cannot resume the cancelled admission. A task that the user had before stays as it is.
+        if (row.own_task !== 1 && this.db.getRecord(row.record_id as string)?.type === "task") this.db.updateRecord(row.record_id as string,{status:"archived"});
       }
       return fromRow(this.row(id)!);
     });
