@@ -70,6 +70,8 @@ export interface CalendarEventFacts {
   calendar: string;
   /** Changes go there, when they are one that Solum can write. */
   writes: boolean; open: boolean;
+  /** Google rings only before an event begins, and never after that. */
+  google?: true;
   repeats: boolean; guests: number;
   /** The last change of it, as long as there is something to say about it. */
   change?: CalendarChangeInfo;
@@ -94,11 +96,11 @@ type Touched = { record: string; receipt?: string }[];
 type Row = Record<string, string | number | null>;
 type Place = CalendarPlace & { href: string };
 
-const FIELDS_OF: Record<keyof EventFields, readonly Field[]> = { title: ["title"], notes: ["body"], when: ["startAt", "endAt"], location: ["location"] };
+const FIELDS_OF: Record<keyof EventFields, readonly Field[]> = { title: ["title"], notes: ["body"], when: ["startAt", "endAt"], location: ["location"], alarms: ["alarms"] };
 const guestDigest = (guests: readonly Guest[]) => createHash("sha256").update(JSON.stringify(guests.map(({ address, organizer }) => [address.toLowerCase(), !!organizer]))).digest("base64url").slice(0, 24);
-const formOf = (record: OneDbRecord, calendar: string) => eventFields({ ...record, location: record.properties.location }, calendar);
-/** The location as One DB has it, among the properties. */
-const placed = (properties: Record<string, unknown>, location: string) => { const { location: _, ...others } = properties; return { ...others, ...(location && { location }) }; };
+const formOf = (record: OneDbRecord, calendar: string) => eventFields({ ...record, location: record.properties.location, alarms: record.properties.alarms }, calendar);
+/** The location or the alarms as One DB has them, among the properties. */
+const placed = (properties: Record<string, unknown>, name: "location" | "alarms", value: unknown) => { const { [name]: _, ...others } = properties; return { ...others, ...(typeof value === "string" && value && { [name]: value }) }; };
 
 /**
  * Where an event is, for a change that an agent asks for. It needs only the database, because an agent can ask through a program of its own. Undefined for one that is in no
@@ -168,7 +170,7 @@ export class EventChanges {
     const link = this.linkOf(record);
     if (!link) return null;
     const last = this.db.sqlite.prepare("SELECT * FROM calendar_changes WHERE calendar_id = ? AND uid = ? ORDER BY at DESC, rowid DESC LIMIT 1").get(link.calendar_id!, link.uid!) as Row | undefined;
-    return { calendar: link.name as string, writes: !!link.enabled && !!link.chosen && this.io.on(link.calendar_id as string), open: !!link.open, repeats: link.day !== "", guests: link.guests as number, ...(last && { change: this.infoOf(last) }) };
+    return { calendar: link.name as string, writes: !!link.enabled && !!link.chosen && this.io.on(link.calendar_id as string), open: !!link.open, repeats: link.day !== "", guests: link.guests as number, ...(link.kind === "google" && { google: true as const }), ...(last && { change: this.infoOf(last) }) };
   }
 
   private infoOf(row: Row): CalendarChangeInfo {
@@ -256,10 +258,10 @@ export class EventChanges {
   /** The same for another one of the row, as far as that had the same. What is right in the end comes with the file: this is only so that nobody has to wait for the server. */
   private alike(was: OneDbRecord, now: OneDbRecord, other: OneDbRecord | null, day: string, ownDay: string, names: readonly (keyof EventFields)[]): UpdateRecordInput | undefined {
     if (!other?.startAt || !was.startAt || !now.startAt) return undefined;
-    const patch: UpdateRecordInput = {}, place = now.properties.location;
+    const patch: UpdateRecordInput = {};
     if (names.includes("title") && other.title === was.title) patch.title = now.title;
     if (names.includes("notes") && other.body === was.body) patch.body = now.body;
-    if (names.includes("location") && (other.properties.location ?? null) === (was.properties.location ?? null)) patch.properties = placed(other.properties, typeof place === "string" ? place : "");
+    for (const name of ["location", "alarms"] as const) if (names.includes(name) && (other.properties[name] ?? null) === (was.properties[name] ?? null)) patch.properties = placed(patch.properties ?? other.properties, name, now.properties[name]);
     if (names.includes("when") && was.startAt.includes("T") === now.startAt.includes("T")) {
       const timed = was.startAt.includes("T"), zone = !timed ? "UTC" : typeof was.properties.timeZone === "string" ? was.properties.timeZone : this.options.zone(), wall = (value: string) => wallAt(Date.parse(value), zone), length = ({ startAt, endAt }: OneDbRecord) => (endAt ? Date.parse(endAt) - Date.parse(startAt!) : 0);
       const [from, mine] = [wall(was.startAt), wall(other.startAt)];

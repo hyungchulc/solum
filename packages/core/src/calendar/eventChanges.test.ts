@@ -244,3 +244,18 @@ it("shows the alarms of an event, and keeps them where a row is changed or split
   await change(day(3), { op: "edit", scope: "following", patch: { title: "New" } });
   expect([...fake.files.values()].map(({ text }) => text.match(/TRIGGER:-PT15M/g)?.length)).toEqual([2, undefined, 1]);
 });
+
+it("sets an alarm for one time of a row, for those that follow or for all, and takes that back", async () => {
+  const own = ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Soon", "TRIGGER:-PT5M", "END:VALARM"];
+  fake.put("a", text("a", "Standup", ...ROW, ...own)); await connect();
+  const alarms = () => events().map((one) => one.properties.alarms ?? ""), rings = (date: string, value?: string) => { const { alarms: _, ...others } = on(date).properties; return { patch: { properties: { ...others, ...(value && { alarms: value }) } } }; };
+  const one = await change(day(1), { op: "edit", scope: "one", ...rings(day(1), "60") });
+  expect([alarms(), [...fake.text("a")!.matchAll(/TRIGGER.*[^\r\n]/g)].map(([line]) => line)]).toEqual([["5", "60", "5", "5", "5"], ["TRIGGER:-PT5M", "TRIGGER:-PT60M"]]);
+  await change(day(0), { op: "edit", scope: "all", ...rings(day(0)) });
+  // The one with an alarm of its own keeps it.
+  expect(alarms()).toEqual(["", "60", "", "", ""]);
+  await change(day(3), { op: "edit", scope: "following", ...rings(day(3), "10, 1440") });
+  expect(alarms()).toEqual(["", "60", "", "10, 1440", "10, 1440"]);
+  for (let left = 3; left > 0; left--) { calendars.undoEvent(cal().changes[0]!.id, "desktop_ui"); await calendars.heard(account); await calendars.sync(account); }
+  expect([alarms(), calendars.changeInfo(one.id!), fake.files.size, fake.text("a")!.includes("TRIGGER:-PT60M")]).toEqual([["5", "5", "5", "5", "5"], undefined, 1, false]);
+});

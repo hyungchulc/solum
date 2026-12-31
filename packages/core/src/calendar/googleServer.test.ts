@@ -404,3 +404,36 @@ it("finishes a change of a row with guests that was cut off, also later, but tel
   fake.event({ ...fake.events.get("row")!, attendees: [{ email: "bo@example.com" }, { email: "new@example.com" }] }); fake.writes(); await pass();
   expect([calendars.changeInfo(second), fake.writes()]).toMatchObject([{ state: "failed", problem: "guests" }, []]);
 });
+
+it("sets reminders at Google beside those by mail, for single events and rows, and keeps the alarm of a task here", async () => {
+  fake.event({ id: "one", summary: "Lunch", ...timed(day(3), "12:00", "13:00") });
+  row({ reminders: { useDefault: false, overrides: [{ method: "email", minutes: 60 }, { method: "popup", minutes: 5 }] } });
+  await connect("calendar", true); fake.writes();
+  const lunch = () => events().find(({ title }) => title === "Lunch")!, rings = (id: string, alarms?: string) => { const { alarms: _, ...others } = db.getRecord(id)!.properties; return { properties: { ...others, ...(alarms && { alarms }) } }; };
+  expect(lunch().properties.alarms).toBe("30");
+  edit(lunch().id, rings(lunch().id, "10")); await pass(); await pass();
+  // Until then it had those of the calendar, one of them by mail.
+  expect(fake.writes().map(({ body }) => body)).toEqual([{ reminders: { useDefault: false, overrides: [{ method: "email", minutes: 60 }, { method: "popup", minutes: 10 }] } }]);
+  edit(lunch().id, rings(lunch().id)); await pass();
+  expect(fake.writes().map(({ body }) => body)).toEqual([{ reminders: { useDefault: false, overrides: [{ method: "email", minutes: 60 }] } }]);
+  // Google rings before an event and not after it has begun.
+  edit(lunch().id, rings(lunch().id, "-540")); await pass();
+  expect([fake.writes(), cal().refused, lunch().properties.alarms]).toEqual([[], 1, "-540"]);
+  const uid = lunch().properties.calendarEvent, all = await change(2, "edit", "all", rings(at(2).id, "60"));
+  expect(events().filter(({ properties }) => properties.calendarEvent !== uid).map(({ properties }) => properties.alarms)).toEqual(["60", "60", "60", "60", "60"]);
+  await undo(all);
+  expect(fake.events.get("row")!.reminders).toEqual({ useDefault: false, overrides: [{ method: "email", minutes: 60 }, { method: "popup", minutes: 5 }] });
+});
+
+it("keeps the alarm of a task of Google in Solum, for as long as it is the same day there", async () => {
+  fake.task({ id: "abc", title: "Milk", due: `${day(2)}T00:00:00.000Z` });
+  await connect("tasks", true);
+  const { id } = tasks()[0]!;
+  expect(calendars.taskFacts(id)).toEqual({ list: "My tasks", writes: true, google: true });
+  edit(id, { properties: { ...db.getRecord(id)!.properties, alarms: "900" } }); await pass(); await pass();
+  expect([fake.writes(), db.getRecord(id)!.properties.alarms]).toEqual([[], "900"]);
+  fake.task({ ...fake.tasks.get("abc")!, title: "Oat milk" }); await pass();
+  expect(db.getRecord(id)).toMatchObject({ title: "Oat milk", properties: { alarms: "900" } });
+  fake.task({ ...fake.tasks.get("abc")!, due: `${day(4)}T00:00:00.000Z` }); await pass(); await pass();
+  expect([fake.writes(), db.getRecord(id)!.dueAt, db.getRecord(id)!.properties.alarms]).toEqual([[], day(4), undefined]);
+});

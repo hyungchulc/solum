@@ -1,3 +1,4 @@
+import { alarmsIn, ringsOf, setAlarms } from "./alarms.js";
 import type { IcsCalendar, IcsDateTime, IcsEvent } from "./ics.js";
 import { parseIcs, parseProperty, unescapeText } from "./ics.js";
 import { MOST, times } from "./events.js";
@@ -16,7 +17,7 @@ const WEEK = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 /** Whom a change counts for: this one time, this one and those that follow, or all of them. One that does not repeat is all there is. */
 export type RowScope = "one" | "following" | "all";
 /** What is to be there. An empty text takes it away. `when` is as in `EventFields`: a start, or a start and an end with a slash between. */
-export interface RowPatch { title?: string; notes?: string; location?: string; when?: string }
+export interface RowPatch { title?: string; notes?: string; location?: string; when?: string; /** Minutes before it, as in `EventFields`. */ alarms?: string }
 export interface RowChange { op: "edit" | "delete"; scope: RowScope; /** Which one of the row it was done to. Empty for one that does not repeat. */ day: string; patch: RowPatch }
 /** Somebody who can get a message about a change, as the file names them. */
 export interface Guest { name?: string; address: string; organizer?: true }
@@ -160,7 +161,11 @@ const stamps = ({ sequence }: Pick<IcsEvent, "sequence">, now: number, guests: b
 const TEXTS = { title: "summary", notes: "description", location: "location" } as const;
 const textIn = (event: IcsEvent, name: keyof typeof TEXTS) => (event[TEXTS[name]] ?? "").replace(/\r\n?/g, "\n").trim();
 /** What of a patch goes into one that replaces a single time: only where that one had what the whole row had, so its own words stay. */
-const shared = (patch: RowPatch, event: IcsEvent, master: IcsEvent): RowPatch => Object.fromEntries((Object.keys(TEXTS) as (keyof typeof TEXTS)[]).filter((name) => patch[name] !== undefined && textIn(event, name) === textIn(master, name)).map((name) => [name, patch[name]]));
+const shared = (patch: RowPatch, event: IcsEvent, master: IcsEvent): RowPatch => ({
+  ...Object.fromEntries((Object.keys(TEXTS) as (keyof typeof TEXTS)[]).filter((name) => patch[name] !== undefined && textIn(event, name) === textIn(master, name)).map((name) => [name, patch[name]])), ...(patch.alarms !== undefined && alarmForm(event.alarms) === alarmForm(master.alarms) && { alarms: patch.alarms }),
+});
+/** One event of a file with other alarms, where the patch has some. */
+const rung = (text: string, { alarms }: RowPatch, here: string) => (alarms === undefined ? text : setAlarms(text, "VEVENT", alarmsIn(alarms), here));
 
 /** Changes the whole of what is in the file, as the one at `day` was changed. */
 function editWhole({ events, parts, at }: Working, base: Span, master: IcsEvent, one: Occurrence, patch: RowPatch, now: number, here: string, guests: boolean): { delta: number; length?: number } | undefined {
@@ -170,7 +175,7 @@ function editWhole({ events, parts, at }: Working, base: Span, master: IcsEvent,
   if (master.recurrence && moves && !rule) return undefined;
   const dates = (name: "EXDATE" | "RDATE", all: readonly IcsDateTime[] | undefined) => (all ?? []).map((date) => wallLine(name, master.start, wallIn(date, zone, here)! + delta));
   for (const [index, event] of events.entries()) {
-    const set = (lines: Record<string, string | null>, more: string[] = []) => { parts[at[index]!] = trimmed(edit(parts[at[index]!]!, "VEVENT", { ...lines, ...stamps(event, now, guests) }, more)); };
+    const set = (lines: Record<string, string | null>, more: string[] = [], rings: RowPatch = patch) => { parts[at[index]!] = rung(trimmed(edit(parts[at[index]!]!, "VEVENT", { ...lines, ...stamps(event, now, guests) }, more)), rings, here); };
     if (event === master) {
       const start = wall + delta, span = longer ?? length, end = momentOf(start, zone) + span, { end: until, duration, allDay } = master;
       const last = allDay ? start + span : until && !until.utc ? wallAt(end, spanOf({ ...master, start: until, end: undefined, duration: undefined }, here)!.zone) : until?.utc ? end : wallAt(end, zone);
@@ -183,7 +188,7 @@ function editWhole({ events, parts, at }: Working, base: Span, master: IcsEvent,
     set({
       ...textLines(mine ? patch : shared(patch, event, master)), ...(moves && { "RECURRENCE-ID": wallLine("RECURRENCE-ID", master.start, place + delta) }),
       ...(after && (mine ? times(event, patch.when!, here) : still && times(event, whenAt(place + delta, longer ?? length, zone, master.allDay), here))),
-    });
+    }, [], mine ? patch : shared(patch, event, master));
   }
   return { delta, ...(longer !== undefined && { length: longer }) };
 }
@@ -192,12 +197,13 @@ const lengthIn = ({ startAt, endAt, event: { allDay } }: Occurrence) => (endAt ?
 
 const whenOfOne = ({ startAt, endAt }: Occurrence) => (endAt && endAt !== startAt ? `${startAt}/${endAt}` : startAt);
 
-interface Told { startAt: string; endAt?: string; title: string; notes: string; location: string }
-const told = ({ event, startAt, endAt }: Occurrence): Told => ({ startAt, ...(endAt && { endAt }), title: textIn(event, "title"), notes: textIn(event, "notes"), location: textIn(event, "location") });
+interface Told { startAt: string; endAt?: string; title: string; notes: string; location: string; alarms: string }
+
+const tellOf = (one: Occurrence, here: string): Told => ({ startAt: one.startAt, ...(one.endAt && { endAt: one.endAt }), title: textIn(one.event, "title"), notes: textIn(one.event, "notes"), location: textIn(one.event, "location"), alarms: ringsOf(one, here) ?? "" });
 
 /** What becomes of the file when a person changes it like this. `newUid` is for the second half of a row that is split. */
 export function changeFile(open: OpenFile, { op, scope: wanted, day, patch }: RowChange, now: number, here: string, newUid: string): RowResult {
-  const { uid, master, repeats } = open, base = spanOf(master, here), guests = open.guests.length > 0, stay = (one: string) => ({ uid, day: one });
+  const { uid, master, repeats } = open, base = spanOf(master, here), guests = open.guests.length > 0, stay = (one: string) => ({ uid, day: one }), told = (one: Occurrence) => tellOf(one, here), rings = patch.alarms !== undefined;
   if (!base) return "cannot";
   const work: Working = { events: [...open.events], parts: [...open.parts], at: [...open.at] }, { zone } = base;
   if (!repeats) {
@@ -206,8 +212,8 @@ export function changeFile(open: OpenFile, { op, scope: wanted, day, patch }: Ro
     const [one] = occurrencesOf([master], { from: -Infinity, to: Infinity }, here).found, have = one && { ...told(one), when: whenOfOne(one) };
     if (!have) return "cannot";
     if ((Object.keys(patch) as (keyof RowPatch)[]).every((name) => patch[name] === have[name])) return "same";
-    work.parts[work.at[0]!] = trimmed(edit(work.parts[work.at[0]!]!, "VEVENT", { ...textLines(patch), ...(patch.when !== undefined && patch.when !== have.when && times(master, patch.when, here)), ...stamps(master, now, guests) }));
-    return checked(joined(work.parts), here, uid, new Map([["", { ...told(one), ...textsOf(patch), ...(patch.when !== undefined && spanTold(patch.when)) }]]), { from: -Infinity, to: Infinity }) ? { text: joined(work.parts), moved: stay } : "cannot";
+    work.parts[work.at[0]!] = rung(trimmed(edit(work.parts[work.at[0]!]!, "VEVENT", { ...textLines(patch), ...(patch.when !== undefined && patch.when !== have.when && times(master, patch.when, here)), ...stamps(master, now, guests) })), patch, here);
+    return checked(joined(work.parts), here, uid, new Map([["", { ...told(one), ...textsOf(patch), ...(patch.when !== undefined && spanTold(patch.when)) }]]), { from: -Infinity, to: Infinity }, rings) ? { text: joined(work.parts), moved: stay } : "cannot";
   }
   if (!day) return "gone";
   const around = { from: Date.parse(day) - BEFORE, to: Date.parse(day) + AFTER }, { found, unclear } = occurrencesOf(open.events, around, here), one = found.find((each) => each.day === day);
@@ -244,10 +250,11 @@ export function changeFile(open: OpenFile, { op, scope: wanted, day, patch }: Ro
     } else if (index >= 0) {
       const event = open.events[index]!, at = work.at[index]!;
       work.parts[at] = trimmed(edit(work.parts[at]!, "VEVENT", { ...textLines(patch), ...(patch.when !== undefined && times(event, patch.when, here)), ...stamps(event, now, guests) }));
+      work.parts[at] = rung(work.parts[at]!, patch, here);
     } else {
       const main = work.at[work.events.indexOf(master)]!, when = patch.when ?? whenOfOne(one);
       const copy = edit(work.parts[main]!, "VEVENT", { RRULE: null, RDATE: null, EXDATE: null, "RECURRENCE-ID": wallLine("RECURRENCE-ID", master.start, meant), ...times(master, when, here), ...textLines(patch), ...stamps(master, now, guests) });
-      work.parts.splice(main + 1, 0, trimmed(copy));
+      work.parts.splice(main + 1, 0, rung(trimmed(copy), patch, here));
     }
   } else {
     if (scope === "following") {
@@ -261,15 +268,15 @@ export function changeFile(open: OpenFile, { op, scope: wanted, day, patch }: Ro
     }
   }
   const text = joined(work.parts), other = second && joined(second.parts);
-  if (!checked(text, here, uid, new Map([...expected].filter(([key]) => key.startsWith(`${uid} `)).map(([key, value]) => [key.slice(uid.length + 1), value])), around, margin)) return "cannot";
-  if (other && !checked(other, here, newUid, new Map([...expected].filter(([key]) => key.startsWith(`${newUid} `)).map(([key, value]) => [key.slice(newUid.length + 1), value])), around, margin)) return "cannot";
+  if (!checked(text, here, uid, new Map([...expected].filter(([key]) => key.startsWith(`${uid} `)).map(([key, value]) => [key.slice(uid.length + 1), value])), around, rings, margin)) return "cannot";
+  if (other && !checked(other, here, newUid, new Map([...expected].filter(([key]) => key.startsWith(`${newUid} `)).map(([key, value]) => [key.slice(newUid.length + 1), value])), around, rings, margin)) return "cannot";
   const moved = (each: string) => (scope === "one" || op === "delete" || (scope === "following" && each < day) ? stay(each) : { uid: made ?? uid, day: later(each) });
   // The last one of a row that ends is gone, and an event without a date is none.
   if (op === "delete" && !left(parseIcs(text).events, here)) return { moved };
   return { text, ...(other && { made: { uid: newUid, text: other } }), moved };
 }
 
-const textsOf = ({ title, notes, location }: RowPatch) => ({ ...(title !== undefined && { title }), ...(notes !== undefined && { notes }), ...(location !== undefined && { location }) });
+const textsOf = ({ title, notes, location, alarms }: RowPatch) => ({ ...(title !== undefined && { title }), ...(notes !== undefined && { notes }), ...(location !== undefined && { location }), ...(alarms !== undefined && { alarms }) });
 const spanTold = (when: string) => { const [startAt = "", endAt] = when.split("/"); return { startAt, ...(endAt && { endAt }) }; };
 
 /** Whether a rule still has a date. One without an end always has. */
@@ -279,15 +286,15 @@ function left(events: readonly IcsEvent[], here: string): boolean {
   return occurrencesOf(events, { from: -Infinity, to: Infinity }, here).found.length > 0;
 }
 
-/** Reads the text back, as the next program will: it has exactly these dates, with these words. */
-function checked(text: string, here: string, uid: string, expected: ReadonlyMap<string, Told>, around: { from: number; to: number }, margin = 0): boolean {
+/** Reads the text back, as the next program will: it has exactly these dates, with these words, and with `rings` these alarms. Otherwise an alarm that counts from the end can have moved with it. */
+function checked(text: string, here: string, uid: string, expected: ReadonlyMap<string, Told>, around: { from: number; to: number }, rings: boolean, margin = 0): boolean {
   let file: IcsCalendar;
   try { file = parseIcs(text); } catch { return false; }
   if (!openFile(file, text) || file.events.some((event) => event.uid !== uid)) return false;
-  const { found, unclear } = occurrencesOf(file.events, around, here), form = ({ startAt, endAt, title, notes, location }: Told) => JSON.stringify([startAt, endAt && endAt !== startAt ? endAt : null, title, notes, location]);
+  const { found, unclear } = occurrencesOf(file.events, around, here), form = ({ startAt, endAt, title, notes, location, alarms }: Told) => JSON.stringify([startAt, endAt && endAt !== startAt ? endAt : null, title, notes, location, ...(rings ? [alarms] : [])]);
   // At the edges of the time that is compared, one can have moved in or out.
   const inside = (all: Iterable<[string, Told]>) => new Map([...all].filter(([, { startAt }]) => { const at = Date.parse(startAt); return at >= around.from + margin && at < around.to - margin; }).map(([day, one]) => [day, form(one)]));
-  const [is, was] = [inside(found.map((one) => [one.day, told(one)])), inside(expected)];
+  const [is, was] = [inside(found.map((one) => [one.day, tellOf(one, here)])), inside(expected)];
   return !unclear && is.size === was.size && [...was].every(([day, one]) => is.get(day) === one);
 }
 

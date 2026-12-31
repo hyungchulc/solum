@@ -3,7 +3,7 @@ import type { Reached } from "../adapters/mcpReach.js";
 import { GoogleError, GoogleLocked, GoogleSignInNeeded, type GoogleConnection } from "../connectors/google.js";
 import { scopeStringsFor, type ConnectorCapability } from "../connectors/registry.js";
 import { textOf, told } from "../texts.js";
-import { alarmText } from "./alarms.js";
+import { alarmText, ringsOfTask } from "./alarms.js";
 import { alarmsIn } from "./alarmTimes.js";
 import { begins, copyOf, isHalfway, ownOf, plainOne, recurrenceOf, sameRow, shapeOf, startAt, windowOf, type Event, type Reminder, type RowShape, type When } from "./googleRows.js";
 import { parseIcs, type IcsCalendar, type IcsDateTime, type IcsEvent } from "./ics.js";
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS calendar_google_tasks (
   task TEXT,
   sent TEXT,
   at INTEGER NOT NULL,
-  -- The time of day and the priority. Google Tasks keeps neither, so they are only here.
+  -- The time of day, the priority and the alarms. Google Tasks keeps none of them, so they are only here.
   extra TEXT,
   PRIMARY KEY (account, list, uid)
 ) WITHOUT ROWID;
@@ -39,7 +39,7 @@ const CLOCK_MS = 5 * 60_000;
 
 type Service = "calendar" | "tasks";
 interface Task { id: string; etag?: string; title?: string; notes?: string; status?: string; due?: string; completed?: string; updated?: string; deleted?: boolean; links?: { link?: string }[] }
-interface Extra { due?: { day: string; line: string }; priority?: number }
+interface Extra { due?: { day: string; line: string }; priority?: number; /** For this day, in minutes before the date. */ alarms?: { day: string; minutes: string } }
 interface TaskBody { title: string; notes: string; due: string | null; status: "needsAction" | "completed" }
 type Row = Record<string, string | number | null>;
 
@@ -436,7 +436,8 @@ export class GoogleServer implements CalendarServer {
       // The time counts as long as the day is still the one that it was for.
       const due = body.due && (extra.due?.day === body.due ? extra.due.line : `DUE;VALUE=DATE:${body.due.replaceAll("-", "")}`), link = text(one.links?.[0]?.link);
       return { href: pathFor(list, uid), ...(text(one.etag) && { etag: one.etag! }), text: wrapped(["BEGIN:VTODO", ...line("UID", uid), ...line("SUMMARY", body.title), ...line("DESCRIPTION", body.notes), ...(due ? [due] : []), ...(extra.priority ? [`PRIORITY:${extra.priority}`] : []),
-        `STATUS:${body.status === "completed" ? "COMPLETED" : "NEEDS-ACTION"}`, ...(body.status === "completed" ? stamp("COMPLETED", one.completed) : []), ...stamp("LAST-MODIFIED", one.updated), ...(/^https:\/\/\S+$/.test(link) ? [`URL:${link}`] : []), "END:VTODO"]) };
+        `STATUS:${body.status === "completed" ? "COMPLETED" : "NEEDS-ACTION"}`, ...(body.status === "completed" ? stamp("COMPLETED", one.completed) : []), ...stamp("LAST-MODIFIED", one.updated), ...(/^https:\/\/\S+$/.test(link) ? [`URL:${link}`] : []),
+        ...(body.due && extra.alarms?.day === body.due ? alarmsIn(extra.alarms.minutes).flatMap((minutes) => ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:-", `TRIGGER;RELATED=END:${minutes > 0 ? "-" : ""}PT${Math.abs(minutes)}M`, "END:VALARM"]) : []), "END:VTODO"]) };
     });
   }
 
@@ -445,7 +446,7 @@ export class GoogleServer implements CalendarServer {
     if (!todo) throw failure(403);
     const zone = todo.due && zoneOf(todo.due, this.options.zone()), day = !todo.due ? null : todo.due.kind === "date" ? todo.due.value : dayOf(wallAt(momentOf(atOf(todo.due), zone ?? "UTC"), this.options.zone()));
     const wanted: TaskBody = { title: clean(todo.summary, 50_000), notes: clean(todo.description ?? "", 50_000), due: day, status: todo.status?.toUpperCase() === "COMPLETED" ? "completed" : "needsAction" };
-    const extra: Extra = { ...(day && todo.due!.kind !== "date" && { due: { day, line: /^DUE[^\n]*/m.exec(next.replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, ""))![0] } }), ...(todo.priority && { priority: todo.priority }) };
+    const rings = ringsOfTask(todo, this.options.zone()), extra: Extra = { ...(day && todo.due!.kind !== "date" && { due: { day, line: /^DUE[^\n]*/m.exec(next.replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, ""))![0] } }), ...(todo.priority && { priority: todo.priority }), ...(rings && { alarms: { day: day!, minutes: rings } }) };
     const row = this.rows(list).find((one) => one.uid === uid), id = row ? row.task as string | null : etag === null ? null : uid, there = isId(id) ? await this.oneOf<Task>("tasks", `${own}/${id}`, signal) : undefined, now = there && !there.deleted ? there : undefined;
     // Asked right before, because the documents of Google Tasks do not say that it looks at the version by itself.
     if (etag === null ? now : now?.etag !== etag) throw failure(412);

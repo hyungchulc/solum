@@ -11,7 +11,7 @@ import { textOf, told, type SolumText } from "../texts.js";
 import type { ChangeSource } from "../db/changeReceipts.js";
 import type { GoogleConnection } from "../connectors/google.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
-import { alarmText } from "./alarms.js";
+import { ringsOf } from "./alarms.js";
 import { CalDav, type Lookup } from "./caldav.js";
 import { freeEvent } from "./events.js";
 import { EventChanges, type CalendarChangeInfo, type CalendarEventFacts, type WantedChange } from "./eventChanges.js";
@@ -20,9 +20,9 @@ import { IcsFeed, type Feed } from "./feed.js";
 import { GOOGLE_TASK_TABLES, GoogleServer } from "./googleServer.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
 import { CalendarError, digest, isServer, typedAddress, type CalendarProvider, type CalendarServer, type Change, type FoundCalendar } from "./provider.js";
-import { momentOf, occurrencesOf, type Occurrence } from "./recurrence.js";
+import { occurrencesOf, type Occurrence } from "./recurrence.js";
 import { guestsIn, openFile, type Guest } from "./rows.js";
-import { TaskLists, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
+import { TaskLists, type CalendarTaskFacts, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_accounts (
@@ -390,6 +390,8 @@ export class Calendars {
 
   /** What the app has to know before an event is changed. Null for a record that is in no calendar. */
   eventFacts(record: string): CalendarEventFacts | null { return this.changes.facts(record); }
+  /** The same for a task. */
+  taskFacts(record: string): CalendarTaskFacts | null { return this.taskLists.facts(record); }
 
   private async serverFor(calendar: string, signal: AbortSignal): Promise<{ server: CalendarServer; place: CalendarPlace & { href: string } }> {
     const row = this.db.sqlite.prepare("SELECT c.id AS calendar_id, c.name AS calendar_name, c.href, a.* FROM calendars c JOIN calendar_accounts a ON a.id = c.account_id WHERE c.id = ?").get(calendar) as Row | undefined, server = row && await this.providerOf(row, signal);
@@ -715,11 +717,8 @@ export class Calendars {
   }
 }
 
-function fieldsOf(words: Fields, uid: string, { event, day, startAt, endAt, starts, meant, zone }: Occurrence, here: string): Fields {
-  // A day begins when it does on this computer. An alarm at a moment is about the first one of a row, and says nothing of the others.
-  const start = event.allDay ? momentOf(starts, here) : starts, end = endAt === undefined ? start + (event.allDay ? DAY : 0) : event.allDay ? momentOf(Date.parse(endAt) + DAY, here) : Date.parse(endAt);
-  const alarms = alarmText(meant !== undefined && !event.recurrenceId ? event.alarms?.filter((one) => !("at" in one)) : event.alarms, { date: start, start, end });
-  return { ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim(), alarms };
+function fieldsOf(words: Fields, uid: string, one: Occurrence, here: string): Fields {
+  return { ...words, startAt: one.startAt, endAt: one.endAt ?? null, timeZone: one.zone ?? null, calendarEvent: `${uid} ${one.day}`.trim(), alarms: ringsOf(one, here) };
 }
 
 /** Looks each minute which calendar is due. */
