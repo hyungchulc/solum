@@ -4,12 +4,12 @@ import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { useAction } from './ui'
 
-const KINDS: Record<HiddenKind, MessageKey> = { person: 'names', email: 'email addresses', phone: 'phone numbers', card: 'card numbers', id: 'ID numbers', secret: 'keys and passwords' }
+export const HIDDEN_KINDS: Record<HiddenKind, MessageKey> = { person: 'names', place: 'addresses', birth: 'dates of birth', email: 'email addresses', phone: 'phone numbers', card: 'card numbers', id: 'ID numbers', secret: 'keys and passwords' }
 
 /** Such as "names 2 · phone numbers 1". */
 export function HiddenKinds({ kinds }: { kinds: Partial<Record<HiddenKind, number>> }) {
   const { t, locale } = useI18n()
-  return <>{(Object.keys(KINDS) as HiddenKind[]).filter(kind => kinds[kind]).map(kind => `${t(KINDS[kind])} ${formatNumber(locale, kinds[kind]!)}`).join(' · ')}</>
+  return <>{(Object.keys(HIDDEN_KINDS) as HiddenKind[]).filter(kind => kinds[kind]).map(kind => `${t(HIDDEN_KINDS[kind])} ${formatNumber(locale, kinds[kind]!)}`).join(' · ')}</>
 }
 
 /** What a model elsewhere would get instead of a text. Only solumd on this computer looks at it. */
