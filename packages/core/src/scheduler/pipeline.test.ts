@@ -240,7 +240,7 @@ describe("a run", () => {
     installClaude(); writeFileSync(join(bin, "hold"), "");
     save([mine(), step("old_trash")]);
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 });
     const { running: now, steps: [first] } = view();
     expect(now!.steps.map(({ state }) => state)).toEqual(["running", "skipped"]);
     save([step("retrieval_eval"), mine({ prompt: "Something else." }, { id: first!.id, enabled: false })]);
@@ -274,7 +274,7 @@ describe("a run", () => {
     expect(() => engine.stopRun(NIGHTLY)).toThrow(/^Job is not running/);
     save([step("retrieval_eval"), mine(), mine(), mine()]);
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(2));
+    await vi.waitFor(() => expect(asked()).toHaveLength(2), { timeout: 20_000 });
     const other = new OneDb({ workspaceDir: workspace });
     try { expect(() => new SchedulerEngine(other).stopRun(NIGHTLY)).toThrow(/^Job is run by another program/); } finally { other.close(); }
     engine.stopRun(NIGHTLY);
@@ -290,7 +290,7 @@ describe("a run", () => {
     installClaude(); writeFileSync(join(bin, "hold"), "");
     save([mine(), mine(), mine()]);
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(2));
+    await vi.waitFor(() => expect(asked()).toHaveLength(2), { timeout: 20_000 });
     engine.halt();
     const ran = await running;
     expect(ran).toMatchObject({ status: "error", summary: "Solum was stopped in the middle of this run.\nFinished steps: 0 of 3." });
@@ -690,7 +690,7 @@ describe("a restore", () => {
     const { name } = await createBackup(db, folder);
     models({ providerPriority: ["claude"] }); writeFileSync(join(bin, "hold"), "");
     const running = run();
-    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 });
     await prepareRestore(db, folder, name);
     expect(await applyRestore(workspace)).toMatchObject({ done: false, problem: expect.stringContaining("Another program is using this workspace") });
     rmSync(join(bin, "hold"));

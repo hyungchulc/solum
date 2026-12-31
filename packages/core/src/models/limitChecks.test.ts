@@ -25,7 +25,7 @@ beforeEach(() => {
   settings({ general: { onboardingCompleted: true }, models: { routingMode: "auto", providerPriority: ["claude", "codex"] } });
   codex();
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const settings = (patch: SettingsPatch) => updateSettings(db, patch);
 /** What one that is asked for an answer and one that is asked for its usage note apart, so that a test can count both. */
