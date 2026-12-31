@@ -130,6 +130,14 @@ describe("noticing a call", () => {
     helper.put({ names: { [ZOOM]: "", "us.zoom.ZoomClips": "", "us.zoom.CptHost": "" } }); begin(); runtime.follow(); expect(await pass(7)).toBeUndefined();
   });
 
+  it("knows an excluded app by its name in another writing", async () => {
+    const KAKAO = "com.kakao.KakaoTalkMac";
+    chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "kakaotalk", own: true });
+    updateSettings(db, { privacy: { excludeApps: ["카카오톡"] } }); helper.put({ using: [KAKAO], names: { [KAKAO]: "카카오톡" } }); runtime.follow();
+    expect(await pass(7)).toBeUndefined();
+    updateSettings(db, { privacy: { excludeApps: ["다른 앱"] } }); expect((await pass(7))!.state).toBe("own");
+  });
+
   it("hears the app of the call that the user has said yes to, and stops when the window is gone", async () => {
     const DISCORD = "com.hnc.Discord";
     chooseMeetings(db, { notice: true }); chooseMeetings(db, { others: true }); runtime.follow(); helper.put({ using: [DISCORD] });

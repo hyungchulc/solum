@@ -39,7 +39,7 @@ export class NativeMeetingOwner implements NativeMeetingPort {
     try { child = this.launch(); } catch { return undefined; }
     this.child = child;
     const over = () => { if (this.child === child) this.close(); };
-    child.stdout.setEncoding("latin1");
+    child.stdout.setEncoding("utf8");
     child.stdout.on("data", (text: string) => { if (this.child === child) this.consume(text); });
     child.on("error", over); child.on("close", over); child.stdin.on("error", over);
     return this.permission("status");
