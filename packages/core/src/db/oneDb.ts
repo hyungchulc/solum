@@ -26,6 +26,8 @@ import { rememberBackupFolder } from "./backupFolderPointer.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
+import { addColumn } from "./addColumn.js";
+export { addColumn };
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
 // kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
@@ -495,18 +497,6 @@ export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
   }
 }
 
-/** For a table that earlier versions of Solum made without it. */
-export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
-  const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
-  if (has()) return;
-  try {
-    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-  } catch (error) {
-    // Another process on the workspace can have added it in between.
-    if (!has()) throw error;
-  }
-}
-
 /**
  * A messenger had one chat, and was the key of its table. Now it can have more (#753). Each row goes over as it is, so a chat stays
  * connected, on or off, with its yes and its place. A version from before still finds the first chat of each messenger there.
@@ -542,7 +532,6 @@ function nameTheConnection(db: OneDb): void {
     db.sqlite.exec(`UPDATE ${table} SET connection = coalesce((SELECT id FROM channel_connections AS chat WHERE chat.channel = ${table}.channel ORDER BY chat.rowid LIMIT 1), '') WHERE connection = ''`);
   }
 }
-
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Date-only values are local calendar days; `new Date()` would read them as UTC. */

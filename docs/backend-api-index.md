@@ -155,7 +155,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
 | POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
 | POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
-| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
+| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes of Claude Code, Codex, Grok, Antigravity and Cursor) and lets a whole reading with room end a limit; `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |

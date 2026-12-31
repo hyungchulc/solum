@@ -40,10 +40,12 @@ function grokCanRun(help: string): boolean {
     "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
     "--max-turns", "--sandbox", "--permission-mode"].every((flag) => grokHasOption(help, flag));
 }
-function grokHasWhoami(help: string): boolean {
-  const commands = help.split(/\r?\nCommands:\s*\r?\n/)[1];
-  return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
+/** Only a line of its own in the list of commands, not an example. */
+export function helpHasCommand(help: string, command: string): boolean {
+  const commands = help.split(/(?:^|\r?\n)Commands:\s*\r?\n/)[1];
+  return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^\s{2,4}([\w-]+)(?:[\s|]|$)/.exec(line)?.[1] === command);
 }
+const grokHasWhoami = (help: string) => helpHasCommand(help, "whoami");
 
 /** Passive inventory does not execute Grok or claim an account is signed in. A current bounded explicit help
  * probe is the only compatibility evidence; a changed executable or old observation must be checked again.
