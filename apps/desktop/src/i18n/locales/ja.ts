@@ -5848,7 +5848,7 @@ export const ja = {
   "{name}, who invites": "{name}（主催者）",
   "Solum is looking who the guests are.": "参加者を確認しています。",
   "Without knowing who the guests are, Solum changes nothing in the calendar.": "参加者を確認できないあいだは、カレンダーを変更しません。",
-  "All of them": "すべて",
+  "Every repeat": "すべての繰り返し",
   "Change it and let them know": "変更して知らせる",
   "Change it only in Solum": "Solum でだけ変更",
   "Delete it only in Solum": "Solum からだけ削除",

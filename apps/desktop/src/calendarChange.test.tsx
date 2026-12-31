@@ -26,7 +26,7 @@ it('asks each time what a change of an event that repeats is for, and says what 
   screen.getByRole('alertdialog',{name:/repeats in the calendar “Work”/})
   await press('Keep writing')
   expect([save.mock.calls,local.mock.calls,screen.queryByRole('alertdialog')]).toEqual([[],[],null])
-  await press('Save changes');await press('All of them')
+  await press('Save changes');await press('Every repeat')
   expect(save).toHaveBeenCalledWith('e',{op:'edit',scope:'all',changes:{title:'Sync'},seen:{title:'Standup'}})
   expect([close.mock.calls.length,screen.getByRole('status').textContent]).toEqual([0,'The calendar has your change.'])
   await press('Undo')

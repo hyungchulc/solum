@@ -12,7 +12,7 @@ const PROBLEMS={
   guests:'The guests are not the ones you have seen, so nothing went to the calendar. Look at them again.',
   late:'The calendar could not be reached in time, so nobody gets a message and it is as it was there.',
 } satisfies Record<NonNullable<CalendarChangeInfo['problem']>,MessageKey>
-const SCOPES:[RowScope,MessageKey][]=[['one','Only this one'],['following','This one and all that follow'],['all','All of them']]
+const SCOPES:[RowScope,MessageKey][]=[['one','Only this one'],['following','This one and all that follow'],['all','Every repeat']]
 
 /** What has become of a change at the calendar, in words. */
 export function useChangeText() {

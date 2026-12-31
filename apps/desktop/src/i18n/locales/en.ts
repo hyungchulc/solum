@@ -5846,7 +5846,7 @@ export const en = {
   "{name}, who invites": "{name}, who invites",
   "Solum is looking who the guests are.": "Solum is looking who the guests are.",
   "Without knowing who the guests are, Solum changes nothing in the calendar.": "Without knowing who the guests are, Solum changes nothing in the calendar.",
-  "All of them": "All of them",
+  "Every repeat": "Every repeat",
   "Change it and let them know": "Change it and let them know",
   "Change it only in Solum": "Change it only in Solum",
   "Delete it only in Solum": "Delete it only in Solum",

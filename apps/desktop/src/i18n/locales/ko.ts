@@ -5848,7 +5848,7 @@ export const ko = {
   "{name}, who invites": "{name} (주최자)",
   "Solum is looking who the guests are.": "참석자를 확인하고 있습니다.",
   "Without knowing who the guests are, Solum changes nothing in the calendar.": "참석자가 누구인지 확인하지 못하면 캘린더는 바꾸지 않습니다.",
-  "All of them": "전체 반복",
+  "Every repeat": "전체 반복",
   "Change it and let them know": "바꾸고 알림이 가도록 하기",
   "Change it only in Solum": "Solum에서만 바꾸기",
   "Delete it only in Solum": "Solum에서만 삭제",
