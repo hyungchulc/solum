@@ -27,7 +27,7 @@ const OUTPUT = 128 * 1024;
 async function command(path: string, args: readonly string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<{ code: number | null; stdout: string }> {
   const cwd = await mkdtemp(join(tmpdir(), "solum-quota-"));
   try {
-    return await new Promise((resolve) => {
+    return await new Promise<{ code: number | null; stdout: string }>((resolve) => {
       const child = spawn(path, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: inGroup() });
       let stdout = "";
       const end = () => endTree(child);
@@ -36,7 +36,8 @@ async function command(path: string, args: readonly string[], env: NodeJS.Proces
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { if ((stdout += chunk).length > OUTPUT) { stdout = ""; end(); } });
       child.on("error", () => over(null));
       child.on("close", over);
-    });
+      // Windows throws at once when the file is no program.
+    }).catch(() => ({ code: null, stdout: "" }));
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 

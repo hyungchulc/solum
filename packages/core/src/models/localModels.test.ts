@@ -1,10 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { freeForModels, ollamaHere, pullOllamaModel, readLocalModels, removeOllamaModel, type PullProgress, type RemovalYes } from "./localModels.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 type Answer = (req: http.IncomingMessage, res: http.ServerResponse, body: any) => unknown;
 let home: string, server: http.Server, seen: string[], answers: Record<string, Answer>;
@@ -33,7 +34,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   server.closeAllConnections();
   server.close();
-  rmSync(home, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** An address where nothing listens. */
@@ -76,8 +77,7 @@ describe("what is in Ollama", () => {
     expect((await read()).state).toBe("unclear");
     vi.stubEnv("OLLAMA_HOST", await nobody());
     expect(await read()).toMatchObject({ state: "missing", models: [], listedBytes: null });
-    writeFileSync(join(home, "ollama"), "#!/bin/sh\nexit 1\n");
-    chmodSync(join(home, "ollama"), 0o755);
+    runnable(join(home, "ollama"), `#!${process.execPath}\nprocess.exit(1);`);
     expect((await read()).state).toBe("stopped");
   });
 

@@ -1,12 +1,13 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProbeArgs } from "./cliCapabilityProbe.js";
 import {
   cliCapabilityFingerprint, CLI_PROBE_TIMEOUT_CAP_MS, CLI_PROBE_TIMEOUT_MS, findCliOnPath, normalizeProbeCapabilities,
   probeCliCapabilities, type CliProbeCommandOptions, type CliProbeOutcome,
 } from "./cliPermissionProbe.js";
+import { ending, runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const CLAUDE_VERSION = "2.1.197 (Claude Code)\n";
 const CLAUDE_HELP = `Usage: claude [options]
@@ -21,14 +22,12 @@ function binDir(scripts: Record<string, string>, mode = 0o755): string {
   const dir = mkdtempSync(join(tmpdir(), "solum-cli-probe-"));
   dirs.push(dir);
   for (const [name, body] of Object.entries(scripts)) {
-    const file = join(dir, name);
-    writeFileSync(file, body);
-    chmodSync(file, mode);
+    if (mode & 0o111) runnable(join(dir, name), `#!${process.execPath}\n${body}`); else writeFileSync(join(dir, name), body, { mode });
   }
   return dir;
 }
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("CLI capability fingerprint", () => {
@@ -155,29 +154,20 @@ describe("probing an installed CLI", () => {
   });
 
   it("finds only an executable file on PATH", async () => {
-    const executable = binDir({ claude: "#!/bin/sh\nexit 0\n" });
-    expect(await findCliOnPath("claude", { PATH: executable })).toBe(join(executable, "claude"));
+    const executable = binDir({ claude: "" });
+    expect(await findCliOnPath("claude", { PATH: executable })).toBe(join(executable, "claude" + ending));
     expect(await findCliOnPath("codex", { PATH: executable })).toBeNull();
     const plain = binDir({ codex: "not executable\n" }, 0o644);
     expect(await findCliOnPath("codex", { PATH: plain })).toBeNull();
-    expect(await findCliOnPath("codex", { PATH: `${plain}:${executable}` })).toBeNull();
+    expect(await findCliOnPath("codex", { PATH: [plain, executable].join(delimiter) })).toBeNull();
   });
 });
 
 describe("the real probe runner", () => {
   it("runs a fake CLI with --version and --help through execFile and returns only parsed capabilities", async () => {
     const dir = binDir({
-      claude: `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "2.1.197 (Claude Code)"
-  echo "SECRET-TOKEN-0123456789" >&2
-  exit 0
-fi
-echo "Usage: claude [options]"
-echo ""
-echo "Options:"
-echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")'
-`,
+      claude: `if (process.argv[2] === "--version") { console.log(${JSON.stringify(CLAUDE_VERSION.trim())}); console.error("SECRET-TOKEN-0123456789"); process.exit(0); }
+        console.log(${JSON.stringify(CLAUDE_HELP)});`,
     });
     const outcome = await probeCliCapabilities("claude", { place: { home: dir, env: { PATH: dir } }, timeoutMs: 2_000 });
     expect(outcome.status).toBe("ok");
@@ -191,8 +181,8 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
 
   it("kills a CLI that hangs past the timeout and treats a non-zero exit as probe_failed", async () => {
     const dir = binDir({
-      claude: "#!/bin/sh\n/bin/sleep 10\n",
-      codex: "#!/bin/sh\necho 'codex-cli 0.163.0'\nexit 3\n",
+      claude: "setTimeout(() => {}, 10_000);",
+      codex: "console.log('codex-cli 0.163.0'); process.exit(3);",
     });
     const place = { home: dir, env: { PATH: dir } };
     const started = Date.now();

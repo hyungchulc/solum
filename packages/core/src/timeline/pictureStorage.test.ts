@@ -143,7 +143,7 @@ describe("old capture pictures", () => {
     const newPath = join(dir, after!.relativePath);
     expect(existsSync(newPath)).toBe(true);
     // The new file is this run's own file: private permissions, one link, and no temporary folder left behind.
-    expect(statSync(newPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(newPath).mode & 0o777).toBe(0o600); // Windows has no file modes.
     expect(statSync(newPath).nlink).toBe(1);
     expect(readdirSync(join(dir, "uploads"))).toEqual([basename(after!.relativePath)]);
     expect(pendingCount()).toBe(0);
@@ -156,7 +156,7 @@ describe("old capture pictures", () => {
     expect(sips[1]!.slice(0, 4)).toEqual(["-z", "40", "50", oldPath]);
     expect(sips[1]![4]).toBe("--out");
     const tempOut = sips[1]![5]!;
-    expect(dirname(tempOut)).toMatch(new RegExp(`^${join(dir, "uploads").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\.shrink-[0-9a-f-]{36}$`));
+    expect(dirname(tempOut)).toMatch(new RegExp(`^${join(dir, "uploads").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\\\/]\\.shrink-[0-9a-f-]{36}$`));
     expect(sips[2]).toEqual(["-g", "pixelWidth", "-g", "pixelHeight", tempOut]);
 
     // The next night has nothing left to do, and the picture is not halved again.

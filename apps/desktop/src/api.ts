@@ -86,6 +86,7 @@ import type { AppleMailDraft } from '../../../packages/core/src/connectors/apple
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
+import type { CalendarTaskFacts } from '../../../packages/core/src/calendar/taskLists'
 import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
 import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/core/src/calendar/taskLists'
@@ -243,7 +244,7 @@ export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:E
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { TaskPlace }
-export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
+export type { CalendarChangeInfo, CalendarEventFacts, CalendarTaskFacts, RowScope }
 export interface CalendarGuests {guests:Guest[];digest:string}
 export type { MadeWidget, WidgetAddition, WidgetSpec, WidgetValues }
 export type SavedWidget = MadeWidget & { values?: WidgetValues }
@@ -931,7 +932,7 @@ export const api = {
   takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   /** Of an event in a calendar: what there is to know before it is changed. Null for every other record. */
-  calendarEvent: (key:string) => request<{event:CalendarEventFacts|null}>('records/'+id(key)+'/calendar'),
+  calendarEvent: (key:string) => request<{event:CalendarEventFacts|null;task?:CalendarTaskFacts|null}>('records/'+id(key)+'/calendar'),
   /** Who may get a message about a change. The calendar is asked at this moment, and a yes sends back `digest`. */
   calendarEventGuests: (key:string) => request<CalendarGuests>('records/'+id(key)+'/calendar/guests','POST',{},undefined,ASKED),
   /** Changes or deletes it here and in its calendar. It answers once the calendar has, or after a while without that. */

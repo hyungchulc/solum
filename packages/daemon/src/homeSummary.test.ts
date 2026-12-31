@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Conversations } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext, server: Server;
@@ -11,11 +12,11 @@ const sent = (): { prompt: string; system: string }[] => existsSync(join(dir, "l
 const summaries = () => sent().filter(({ system }) => system.includes("Roll the previous synopsis"));
 /** A stand-in for a model that writes `summary` when it is asked for a synopsis, and else an answer. */
 function model(summary: string) {
-  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+  runnable(join(dir, "claude"), `#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(join(dir, "log"))},calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];
 const system=fs.readFileSync("instructions.txt","utf8");calls.push({prompt:fs.readFileSync(0,"utf8"),system});fs.writeFileSync(log,JSON.stringify(calls));
 console.log(JSON.stringify({type:"result",is_error:false,result:system.includes("Roll the previous synopsis")?${JSON.stringify(summary)}:JSON.stringify({answer:"Fine."})}));
-`, { mode: 0o755 });
+`);
 }
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${route}`, {

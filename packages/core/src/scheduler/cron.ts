@@ -62,14 +62,6 @@ export const MOST_MISSED = 20;
 /** How far a zone is ahead of UTC at a moment, in milliseconds. */
 type Offset = (time: number) => number;
 
-/**
- * Node looks up the zone of this computer once and keeps it, also when the computer has travelled or was set to another one since.
- * Taking the variable away, even one that is not there, makes it look again. One that is set stays, because it is a choice.
- */
-export function followTimeZone(): void {
-  if (process.env.TZ === undefined) delete process.env.TZ;
-}
-
 const machineOffset: Offset = (time) => -new Date(time).getTimezoneOffset() * 60_000;
 
 /** Throws for a zone that this computer does not know. */

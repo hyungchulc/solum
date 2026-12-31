@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,7 @@ import type { ConversationTurn, HomeConversationState, RatedAnswer, SavedEvalCas
 import { SentLog, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let root: string, ctx: SolumContext, server: http.Server;
 async function start() {
@@ -22,15 +23,15 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "solum-ratings-"));
   const bin = path.join(root, "bin");
   await mkdir(bin);
-  await writeFile(path.join(bin, "claude"), `#!${process.execPath}
+  runnable(path.join(bin, "claude"), `#!${process.execPath}
     if (["auth", "login"].includes(process.argv[2])) process.exit(0);
     require("node:fs").readFileSync(0);
-    console.log(JSON.stringify({ type: "result", is_error: false, result: "The heron flies on Monday.", usage: { input_tokens: 30, output_tokens: 7 } }));`, { mode: 0o755 });
+    console.log(JSON.stringify({ type: "result", is_error: false, result: "The heron flies on Monday.", usage: { input_tokens: 30, output_tokens: 7 } }));`);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   await start();
   await ctx.memoryHub.importEntries([{ path: "03-mtm/heron.md", layer: "mtm", title: "Heron", content: "# Heron\nThe heron flies over the harbour on Friday.", updatedAt: "2030-01-02T00:00:00Z" }], "test");
 });
-afterEach(async () => { await stop(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { await stop(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call<T>(method: string, route: string, body?: unknown, status = 200): Promise<T> {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, ...(body !== undefined && { body: JSON.stringify(body) }) });

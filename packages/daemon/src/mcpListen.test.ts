@@ -10,6 +10,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import { httpOut, LISTEN_LIMITS, type McpOut } from "./mcpListen.js";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 const META = "io.modelcontextprotocol/", ID = META + "subscriptionId", VERSION = "2026-07-28";
 const _meta = { [META + "protocolVersion"]: VERSION, [META + "clientCapabilities"]: {}, [META + "clientInfo"]: { name: "t", version: "1" } };
@@ -38,14 +39,18 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
-  await rm(workspaceDir, { recursive: true, force: true });
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const file = (page: string) => path.join(workspaceDir, "memory-forest", page);
 /** The way another program changes a page. */
 async function put(page: string, text: string) {
   await writeFile(file(page) + ".new", text);
-  await rename(file(page) + ".new", file(page));
+  // Windows refuses it while solumd reads the page, and other programs try again too.
+  for (let left = 50; ; left--) try { return await rename(file(page) + ".new", file(page)); } catch (error) {
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM" || !left) throw error;
+    await later(10);
+  }
 }
 const uri = (page = PAGE) => `solum://memory/${ctx.memoryHub.instance()}/${page}`;
 const later = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -358,7 +363,7 @@ it("keeps a tags-scope listener to the tagged pages, without list changes, and e
 }, 20_000);
 
 const start = (script: string, env: Record<string, string>) => {
-  const child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", `src/${script}`], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: workspaceDir, HOME: workspaceDir, USERPROFILE: workspaceDir, TMPDIR: workspaceDir, OLLAMA_HOST: "127.0.0.1:1", ...env }, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", `src/${script}`], { cwd: path.join(import.meta.dirname, ".."), env: { ...surroundings, PATH: workspaceDir, HOME: workspaceDir, USERPROFILE: workspaceDir, TMPDIR: workspaceDir, TEMP: workspaceDir, OLLAMA_HOST: "127.0.0.1:1", ...env }, stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio] });
   children.push(child);
   const lines: string[] = [], waiting: ((line: string) => void)[] = [];
   createInterface({ input: child.stdout! }).on("line", (line) => { const first = waiting.shift(); if (first) first(line); else lines.push(line); });
@@ -423,13 +428,13 @@ it("ends its streams when solumd stops, and does not wait for them", async () =>
     const stream = await listen({ resourcesListChanged: true }, { port });
     expect(await stream.next()).toEqual(acknowledged({ resourcesListChanged: true }));
     const began = Date.now();
-    solumd.child.kill("SIGTERM");
+    send(solumd.child, "SIGTERM");
     await expectEnd(stream, "Solum is stopping");
     expect(await stream.next()).toBeUndefined();
     expect(await solumd.ended).toBe(0);
     expect(Date.now() - began).toBeLessThan(2500);
   } finally {
     for (const child of children) child.kill("SIGKILL");
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10 });
   }
 }, 30_000);
