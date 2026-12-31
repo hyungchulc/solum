@@ -1127,6 +1127,8 @@ export const ja = {
   "{spent} of {limit} reported so far.": "{limit} のうち、これまでに {spent} の費用が報告されています。",
   "Show new notices as they come": "新しいお知らせをその場で表示",
   "The bell at the top counts them either way.": "オフでも、上のベルに件数は表示されます。",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solumが新しいレコードをまだ調べているため（残り{count}件）、ここに出ていないものがあるかもしれません。少し後でもう一度検索してください。",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solumがタイトルをまだ読んでいます。それまで{count}ページはファイル名で表示されます。",
   "New notices on the app icon": "アプリのアイコンに新しいお知らせを表示",
   "The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.": "上のベルと同じ数を表示します。Windows では点だけです。内容は表示されません。",
   "Tell me when an evaluation scores below (%)": "評価のスコアがこれを下回ったら知らせる(%)",

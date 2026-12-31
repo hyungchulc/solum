@@ -1162,6 +1162,8 @@ export const ko = {
   "{spent} of {limit} reported so far.": "지금까지 보고된 금액은 {limit} 중 {spent}입니다.",
   "Show new notices as they come": "새 알림을 바로 보여주기",
   "The bell at the top counts them either way.": "꺼도 위쪽 종 아이콘에 개수가 표시됩니다.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum이 새 기록을 아직 살펴보고 있어서({count}개 남음) 여기에 빠진 기록이 있을 수 있습니다. 잠시 뒤에 다시 검색하세요.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum이 제목을 아직 읽고 있습니다. 그때까지 페이지 {count}개는 파일 이름으로 표시됩니다.",
   "New notices on the app icon": "앱 아이콘에 새 알림 표시",
   "The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.": "위쪽 종 아이콘과 같은 숫자를 표시하고, Windows에서는 점만 표시합니다. 알림 내용은 나오지 않습니다.",
   "Tell me when an evaluation scores below (%)": "평가 점수가 이보다 낮으면 알림 (%)",

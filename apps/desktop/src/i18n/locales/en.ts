@@ -1161,6 +1161,8 @@ export const en = {
   "{spent} of {limit} reported so far.": "{spent} of {limit} reported so far.",
   "Show new notices as they come": "Show new notices as they come",
   "The bell at the top counts them either way.": "The bell at the top counts them either way.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum is still reading the titles. Until then, {count} pages are listed by their file names.",
   "New notices on the app icon": "New notices on the app icon",
   "The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.": "The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.",
   "Tell me when an evaluation scores below (%)": "Tell me when an evaluation scores below (%)",
