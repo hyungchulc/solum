@@ -1,0 +1,80 @@
+{
+  "expo": {
+    "name": "Solum",
+    "slug": "solum",
+    "scheme": "solum",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "locales": {
+      "en": "./locales/en.json",
+      "ko": "./locales/ko.json",
+      "ja": "./locales/ja.json"
+    },
+    "ios": {
+      "bundleIdentifier": "dev.solum.phone",
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "dev.solum.phone",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon-front.png",
+        "backgroundColor": "#FAF9F6"
+      },
+      "permissions": ["android.permission.CAMERA"],
+      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.VIBRATE", "android.permission.WRITE_EXTERNAL_STORAGE"]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Solum reads the pairing code of your computer with the camera.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/icon-front.png",
+          "imageWidth": 160,
+          "backgroundColor": "#FAF9F6",
+          "dark": {
+            "backgroundColor": "#18181A"
+          }
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1
+            }
+          },
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": ["text/*"]
+          }
+        }
+      ],
+      "expo-sqlite",
+      "expo-localization",
+      "expo-background-task"
+    ]
+  }
+}

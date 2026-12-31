@@ -1,0 +1,39 @@
+diff --git a/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt b/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
+index ebf1eb44a283d882912a43865aceff21497cd450..58396077c6d2ba1888e4908fa97078a452400410 100644
+--- a/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
++++ b/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
+@@ -20,7 +20,11 @@ internal class SimpleShareIntentDataParser {
+       val uri = intent.getParcelableExtraCompat<Uri>(Intent.EXTRA_STREAM)
+       val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeUnless { uri != null && it.isBlank() }
+ 
++      // Solum: the title of a page stands beside its address.
++      val title = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.takeUnless { it.isBlank() || text == null }
++
+       return listOfNotNull(
++        title?.let { createTextPayload(it) },
+         text?.let { createTextPayload(it) },
+         uri?.let { createUriPayload(context, it, type) }
+       )
+diff --git a/plugin/template-files/ios/ShareIntoViewController.swift b/plugin/template-files/ios/ShareIntoViewController.swift
+index b17d5849fe3a013ef15398b348d1fafc381d7d69..c5ea0f4e90274e01cf06f860dbfaff3f95d3b224 100644
+--- a/plugin/template-files/ios/ShareIntoViewController.swift
++++ b/plugin/template-files/ios/ShareIntoViewController.swift
+@@ -65,12 +65,18 @@ class ShareIntoViewController: SLComposeServiceViewController {
+ 
+     for item in items {
+       guard let attachments = item.attachments else { continue }
++      let before = results.count
+ 
+       for provider in attachments {
+         if let payload = await parseProvider(provider) {
+           results.append(payload)
+         }
+       }
++
++      // Solum: the title of a page stands beside its address.
++      if results.count > before, let title = (item.attributedTitle ?? item.attributedContentText)?.string, !title.isEmpty {
++        results.insert(SharePayload(type: .text, value: title, mimeType: "text/plain", metadata: nil), at: before)
++      }
+     }
+ 
+     return results

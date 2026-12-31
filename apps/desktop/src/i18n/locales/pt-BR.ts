@@ -4884,5 +4884,7 @@ export const ptBR: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "Esta escolha ou o programa instalado mudou desde que você viu, então nada foi alterado. Verifique o programa de novo.",
   "Copies of meeting sound": "Cópias do som de reuniões",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "Uma transcrição interrompida deixou cópias de uma gravação no espaço de trabalho, e o Solum não conseguiu removê-las nem provar que são dele. “Preparar a remoção do Solum” mostra os nomes delas. Encerre o Solum antes de apagar as suas. As gravações em si não são afetadas.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "O Solum ainda está percorrendo registros novos (faltam {count}), então alguns podem não aparecer aqui. Pesquise de novo daqui a pouco.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "O Solum ainda está lendo os títulos. Até lá, {count} páginas aparecem com o nome do arquivo.",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "O Solum não respondeu a tempo. Talvez isso tenha sido feito mesmo assim, então confira antes de tentar de novo.",
 }
