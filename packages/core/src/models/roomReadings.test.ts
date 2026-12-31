@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "");
   models({ routingMode: "quota", providerPriority: ["codex", "claude"] });
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const models = (patch: SettingsPatch["models"]) => updateSettings(db, { models: patch });
 /** Stand-ins that answer a message, and say what is left when they are asked for that. The numbers are what is left of a week, and for how many hours. */

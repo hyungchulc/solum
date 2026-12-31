@@ -2,14 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>NSContactsUsageDescription</key><string>Solum looks up people in your contacts only when you ask it to. It changes nothing there, and keeps and sends nothing of it.</string>
-<key>NSCalendarsUsageDescription</key><string>Solum can prepare a local Calendar connection when you choose. This setup step does not read or send events.</string>
-<key>NSCalendarsFullAccessUsageDescription</key><string>Apple requires full Calendar permission to read events. This setup step does not read, change or send events.</string>
-<key>NSRemindersUsageDescription</key><string>Solum can prepare a local Reminders connection when you choose. This setup step does not read or send reminders.</string>
-<key>NSRemindersFullAccessUsageDescription</key><string>Apple requires full Reminders permission for access. This setup step does not read, change or send reminders.</string>
+<key>NSCalendarsUsageDescription</key><string>Solum reads the calendars that you choose, so that their events are beside your tasks. It changes an event only where you switch that on.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Solum reads the calendars that you choose, so that their events are beside your tasks. It changes an event only where you switch that on. Apple has one permission for both.</string>
+<key>NSRemindersUsageDescription</key><string>Solum reads the lists that you choose, so that your reminders are beside your tasks. It changes a reminder only where you switch that on.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Solum reads the lists that you choose, so that your reminders are beside your tasks. It changes a reminder only where you switch that on. Apple has one permission for both.</string>
 <key>NSLocationUsageDescription</key><string>Solum looks up where you are once, when you press the button for it or when a chat with an AI needs it and you have switched that on. It is not kept, and no AI gets it before you say yes to that message.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Solum looks up where you are once, when you press the button for it or when a chat with an AI needs it and you have switched that on. It is not kept, and no AI gets it before you say yes to that message.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Solum can prepare an optional Photos connection when you choose. This setup step does not read, change or send photos.</string>
 <key>NSAppleEventsUsageDescription</key><string>Solum reads Apple Notes only in the folders that you choose, looks for mail in Apple Mail only in the mailboxes that you choose, and looks up people in Apple Contacts only when you ask it to. It changes nothing there and sends nothing. It opens a new draft or a reply in Mail only when you press the button for it.</string>
-<key>NSMicrophoneUsageDescription</key><string>Solum uses the microphone only when you explicitly start recording, live captions, speaking a message or Quick write. You can stop at any time.</string>
+<key>NSMicrophoneUsageDescription</key><string>Solum uses the microphone only when you start a recording, live captions, a spoken message or Quick write, and for calls of the apps that you let it record by itself. You can stop at any time.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Solum recognizes speech only for live captions, for a message or a Quick write that you speak, and for a recording that you choose to transcribe. Recordings, and what you speak where this Mac can, are recognized on this Mac. Otherwise it may use Apple's servers, only after you allow that in Solum.</string>
 </dict></plist>

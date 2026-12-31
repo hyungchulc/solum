@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -75,6 +75,7 @@ test('staged daemon relocates, runs without pnpm or developer dependencies, and 
     assert.ok(tree.includes(join('daemon','dist','server.js')));
     assert.ok(tree.includes(join('node_modules','@solum','core','dist','index.js')));
     assert.ok(tree.includes('LICENSE'));
+    assert.ok(tree.includes(join('node_modules','@solum','core','plugins','memory-plugin-markdown','index.mjs')));
     assert.ok(tree.every(name => !/\.test\w*\.js$|\.fixtures\.js$|testVault|benchmarks|\.map$|\.ts$/.test(name)), tree.filter(name => /test|fixture|bench/i.test(name)).join(', '));
     assert.equal(await readFile(join(root,'new resource','LICENSE'),'utf8'), await readFile(join(repo,'LICENSE'),'utf8'));
     const relocated = join(root,'relocated resource');
@@ -165,11 +166,47 @@ test('missing compiled module fails before creating the output directory', async
   } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
 });
 
+test('the plugins that come with Solum work in a staged app that has moved, and nothing is written beside them', {timeout:60_000}, async () => {
+  const root=await mkdtemp(join(tmpdir(),'solum-stage-plugins-'));
+  try {
+    const { PLUGINS } = await import('./stage-daemon.mjs'), { INCLUDED_PLUGINS } = await import('../packages/core/dist/includedPlugins.js');
+    assert.deepEqual([...PLUGINS].sort(), [...INCLUDED_PLUGINS.app,...INCLUDED_PLUGINS.memory].sort());
+    const first=join(root,'Old place'), second=join(root,'New place'), workspace=join(root,'workspace'), home=join(root,'home'), notes=join(root,'My notes');
+    assert.equal(stage(first,root).status,0);
+    const beside=join('node_modules','@solum','core','plugins'), before=await Promise.all((await files(join(first,beside))).map(async name=>[name,await readFile(join(first,beside,name),'utf8')]));
+    await mkdir(home); await mkdir(notes); await writeFile(join(notes,'trip.md'),'# Trip\n\nTo Jeju.\n');
+    const source=`solum:memory-plugin-markdown#${notes}`;
+    let imported;
+    await withDaemon(first,workspace,home,async url=>{
+      const { workspaceKey }=await (await fetch(url+'/api/bootstrap')).json();
+      const call=async (method,path,body)=>{ const res=await fetch(url+'/api/'+path,{method,headers:{'Content-Type':'application/json','X-Solum-Request':'1','X-Solum-Workspace':workspaceKey},...(body&&{body:JSON.stringify(body)})}); assert.ok(res.ok,await res.clone().text()); return res.json(); };
+      const { included }=await call('GET','app-plugins');
+      assert.deepEqual(included.map(({id})=>id),['wikipedia','csv-tasks','csv-table']);
+      const { preview }=await call('POST','app-plugins/preview',{dir:included[1].dir});
+      assert.equal((await call('POST','app-plugins',preview)).plugin.included,true);
+      imported=(await call('POST','app-plugins/csv-tasks/importers/tasks',{name:'a.csv',contentBase64:Buffer.from('title\nTea\n').toString('base64')})).preview.counts;
+      const look=(await call('POST','memory/plugins/look',{dirPath:source})).plugin;
+      assert.equal((await call('POST','memory/plugins',{dirPath:source,digest:look.digest})).kind,'custom:markdown-folder');
+      await call('POST','memory/switch',{kind:'custom:markdown-folder'});
+    });
+    assert.equal(imported.new,1);
+    await rename(first,second);
+    await withDaemon(second,workspace,home,async url=>{
+      const { plugins }=await (await fetch(url+'/api/app-plugins')).json(), { memoryStatuses, activeMemorySystem }=await (await fetch(url+'/api/bootstrap')).json();
+      assert.deepEqual(plugins.map(({id,enabled,included})=>[id,enabled,included]),[['csv-tasks',true,true]]);
+      assert.equal(activeMemorySystem,'custom:markdown-folder');
+      assert.equal(memoryStatuses.find(({kind})=>kind===activeMemorySystem).fileCount,1);
+    });
+    assert.deepEqual(await Promise.all((await files(join(second,beside))).map(async name=>[name,await readFile(join(second,beside,name),'utf8')])),before);
+  } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
+});
+
 test('a module that goes in may need none that only tests use', async ()=>{
   const root=await mkdtemp(join(tmpdir(),'solum-stage-left-out-'));
   try {
     const scripts=join(root,'scripts'); await mkdir(scripts);
     await writeFile(join(scripts,'stage-daemon.mjs'),await readFile(script)); await writeFile(join(root,'LICENSE'),'synthetic');
+    await cp(join(repo,'examples'),join(root,'examples'),{recursive:true});
     for (const name of ['core','daemon']) {
       const pkg=join(root,'packages',name), meta=JSON.parse(await readFile(join(repo,'packages',name,'package.json'),'utf8'));
       for (const dir of ['src','dist']) await mkdir(join(pkg,dir),{recursive:true});

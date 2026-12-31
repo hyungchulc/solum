@@ -166,14 +166,16 @@ describe("what somebody has decided about", () => {
     db.setSetting("appleNotes.choice", { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
     db.setSetting("appleContacts.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
     db.setSetting("appleMail.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
-    db.setSetting("appleLocation.connection", { on: true, exact: true }); db.setSetting("capture.consent", { workspace: "w", folder: "1", since: "2030-01-01T00:00:00.000Z", paused: false }); db.setSetting("homeLooks.allowed", ["apple-mail"]);
+    db.setSetting("appleLocation.connection", { on: true, exact: true }); db.setSetting("capture.consent", { workspace: "w", folder: "1", since: "2030-01-01T00:00:00.000Z", paused: false }); db.setSetting("telemetry.consent", { share: true, crash: false, termsVersion: 1, workspace: "w", since: "2030-01-01T00:00:00.000Z" });
+    db.setSetting("meetings.watch", { workspace: "w", folder: "1", notice: true, own: ["zoom"], others: true });
+    db.setSetting("homeLooks.allowed", ["apple-mail"]);
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_LOCATION_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CAPTURE_CONSENT_KEY", "CHOICES_KEY", "DEVICE_HOME_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "HOME_LOOKS_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "PROGRAMS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_LOCATION_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CAPTURE_CONSENT_KEY", "CHOICES_KEY", "DEVICE_HOME_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "HOME_LOOKS_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEETING_WATCH_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "PROGRAMS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "TELEMETRY_CONSENT_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -311,7 +313,7 @@ describe("an export of everything", () => {
     expect(servers.list()).toHaveLength(2);
     put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
     db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
-      INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
+      INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL, '{"source":"SECRET-source"}');
       INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 1, 0, 'SECRET-unread'); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
       INSERT INTO calendar_writes (calendar_id, writes) VALUES ('d', 1); INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('d', 'SECRET-uid', 'SECRET-wish');
       INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'd', 'SECRET-uid', '', 'm', 'SECRET-title', '2099-01-01', '{}', 'done', '[]', 'SECRET-file-of-an-event'); INSERT INTO calendar_event_facts VALUES ('d', 'SECRET-uid', 1, 1);
@@ -459,6 +461,9 @@ describe("an export of everything", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": wiki });
     symlinkSync(workspace, join(base, "link"));
     for (const place of ["relative", join(base, "none"), workspace, join(workspace, "uploads"), join(base, "link"), wiki, join(wiki, "in it")]) await expect(run({ folder: place }), place).rejects.toThrow();
+    // Also not into the notes of a memory plugin that comes with Solum, whose folder is behind its name.
+    mkdirSync(join(base, "notes")); db.setSetting("memory.plugins", { box: `solum:memory-plugin-markdown#${join(base, "notes")}` });
+    await expect(run({ folder: join(base, "notes") })).rejects.toThrow("folder of a memory");
     const now = new Date(2030, 0, 1);
     mkdirSync(join(folder, "solum-export-20300101-000000")); put(join(folder, "solum-export-20300101-000000-2"), "a file");
     expect((await run({ now })).folder).toBe(join(folder, "solum-export-20300101-000000-3"));

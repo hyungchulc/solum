@@ -52,6 +52,8 @@ export function createEar(rate: number) {
   return {
     /** Whether somebody speaks now, with the pauses within a message. */
     speaks: () => speaks,
+    /** For how long it has been quiet within what is said, or since it ended. */
+    quietMs: () => silent,
     /** At most one thing happens in the tenth of a second that a microphone gives at once. */
     hear(samples: Float32Array): 'begins' | 'ends' | undefined {
       let happened: 'begins' | 'ends' | undefined

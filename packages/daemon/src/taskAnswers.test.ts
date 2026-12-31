@@ -2,11 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb, updateSettings, workspaceKey } from "@solum/core";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
@@ -50,7 +50,7 @@ async function start() {
   const challenge = randomBytes(32).toString("hex");
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   log = "";
-  port = await new Promise<number>((resolve) => { const free = createServer().listen(0, "127.0.0.1", () => { const { port } = free.address() as { port: number }; free.close(() => resolve(port)); }); });
+  port = await freePort();
   solumd = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
     cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio],
     env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, CODEX_HOME: join(dir, "codex-home"), SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: "127.0.0.1:1" },

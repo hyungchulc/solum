@@ -7,6 +7,8 @@ export * from "./texts.js";
 export * from "./languages.js";
 export { mediaType } from "./mediaType.js";
 export * from "./notices.js";
+export * from "./pluginSource.js";
+export * from "./includedPlugins.js";
 export * from "./doctorReport.js";
 export * from "./problemReport.js";
 
@@ -38,6 +40,7 @@ export * from "./settings/index.js";
 export * from "./shortcuts/index.js";
 export * from "./sync/index.js";
 export * from "./team/index.js";
+export * from "./telemetry/index.js";
 export * from "./timeline/index.js";
 export * from "./transfer/index.js";
 export * from "./updates/index.js";

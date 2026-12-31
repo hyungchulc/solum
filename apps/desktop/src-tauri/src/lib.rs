@@ -2,6 +2,10 @@
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod app_menu;
+// Its decisions are tested on every Unix.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod app_update;
+mod apple_calendar;
 #[cfg(target_os = "macos")]
 mod apple_connections;
 #[cfg(target_os = "macos")]
@@ -176,6 +180,10 @@ mod tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // solumd asks for the calendar of this Mac. No window opens for that.
+    if apple_calendar::answered() {
+        return;
+    }
     // Development has no solumd of its own, so more than one window may be there.
     #[cfg(target_os = "linux")]
     let instance = if tauri::is_dev() {
@@ -222,6 +230,9 @@ pub fn run() {
                 });
                 app.manage(instance);
             }
+            // It says which version runs before anything else of it does.
+            #[cfg(target_os = "macos")]
+            app_update::began(app.handle());
             managed_daemon::start_for_app(app);
             if let Err(error) = tray::setup(app) {
                 eprintln!("Tray icon could not start: {error}");
@@ -274,6 +285,14 @@ pub fn run() {
             apple_location::apple_location_state,
             #[cfg(target_os = "macos")]
             apple_location::apple_location_once,
+            #[cfg(target_os = "macos")]
+            app_update::update_place,
+            #[cfg(target_os = "macos")]
+            app_update::update_stage,
+            #[cfg(target_os = "macos")]
+            app_update::update_install,
+            #[cfg(target_os = "macos")]
+            app_update::update_go_back,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,
@@ -285,6 +304,8 @@ pub fn run() {
             native_shortcuts::set_quick_ask_shortcut,
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_write_shortcut,
+            #[cfg(target_os = "macos")]
+            quick_write::app_in_front,
             #[cfg(target_os = "macos")]
             quick_write::quick_write_events,
             #[cfg(target_os = "macos")]
@@ -359,10 +380,14 @@ pub fn run() {
                 #[cfg(desktop)]
                 // ExitRequested may be cancelled; close admission only at final exit.
                 if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
-                    if let Some(Err(error)) = host.close() {
+                    let ended = host.close();
+                    if let Some(Err(error)) = &ended {
                         // Sanitized enum; child logs, arguments and paths are never printed.
                         eprintln!("Managed daemon shutdown did not complete: {error:?}");
                     }
+                    // Nothing runs from the bundle any more but this program itself.
+                    #[cfg(target_os = "macos")]
+                    app_update::finish(app, !matches!(ended, Some(Err(_))));
                 }
             }
         });

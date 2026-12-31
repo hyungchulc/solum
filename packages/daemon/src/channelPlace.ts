@@ -1,4 +1,4 @@
-import { getSettings, hasExcludedWords, LOCAL_MODEL, placeOf, privateMode, type AskedInChat, type OneDb } from "@solum/core";
+import { getSettings, hasExcludedWords, LOCAL_MODEL, needsNoAccount, placeOf, privateMode, type AskedInChat, type OneDb } from "@solum/core";
 import type { SourceFilter } from "./homeSources.js";
 
 /** Written longer ago than this, the model has to know when. */
@@ -16,10 +16,13 @@ const ago = (ms: number) => ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} minut
 /** What the model has to know of a message from a messenger: the present, when it was written, and what a chat there can and cannot do. */
 export function messengerSituation({ lines, now, records }: Pick<AskedInChat, "lines" | "now" | "records">): string {
   const old = lines.filter(({ sentAt }) => now - sentAt > LONG_AGO_MS);
+  // A message can have more than one line of its own, and the model counts those that it sees.
+  let last = 0;
+  const places = lines.map(({ text }) => { const first = last + 1; last += text.split("\n").length; return first === last ? `line ${first}` : `lines ${first} to ${last}`; });
   const times = !old.length ? [] : lines.length === 1 || lines.at(-1)!.sentAt - lines[0]!.sentAt <= LONG_AGO_MS
     ? [`The message was not written now, but on ${moment(lines.at(-1)!.sentAt)}, ${ago(now - lines.at(-1)!.sentAt)}. Words such as “today” or “tonight” in it are about that day, and it may be too late for what it asks.`]
     : ["The lines of the message were written at different times. Words such as “today” in a line are about the day of that line:",
-      ...lines.slice(-MOST_TIMES).map(({ sentAt }, i) => `- line ${Math.max(0, lines.length - MOST_TIMES) + i + 1}: ${moment(sentAt)}, ${ago(Math.max(0, now - sentAt))}`)];
+      ...lines.map(({ sentAt }, i) => ({ sentAt, place: places[i]! })).slice(-MOST_TIMES).map(({ sentAt, place }) => `- ${place}: ${moment(sentAt)}, ${ago(Math.max(0, now - sentAt))}`)];
   return [
     `This message comes from a messenger, from a chat that the user has confirmed as their own. It is now ${moment(now)}, ${zone()}, ${offset(now)}.`,
     ...times,
@@ -47,7 +50,7 @@ export const fromEarlierDay = ({ lines, now }: Pick<AskedInChat, "lines" | "now"
 
 /** Whether only a model on this computer gets what this one is asked. Nobody knows that of Auto before it has picked. */
 export const answersHere = async (db: OneDb, modelId: string): Promise<boolean> =>
-  modelId === LOCAL_MODEL || privateMode(db).localOnly || modelId.startsWith("ollama/") && (await placeOf(modelId)).at === "here";
+  modelId === LOCAL_MODEL || privateMode(db).localOnly || needsNoAccount(modelId) && (await placeOf(modelId)).at === "here";
 
 /** Labels mean something only where their sources are shown. */
 export const withoutLabels = (text: string) => text.replace(/[ \t]*\[(?:[RM]\d+|\?)\]/g, "");

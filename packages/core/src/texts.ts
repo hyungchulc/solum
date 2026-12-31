@@ -265,6 +265,19 @@ export const DASHBOARD_TEXTS = [
   "Events",
 ] as const;
 
+/** Whether Apple's model on this Mac can answer, as a note of the model and as the reason why it did not. See models/appleModel.ts. */
+const APPLE_TEXTS = [
+  "Apple's own model on this Mac. What it gets stays on this Mac, and it costs nothing. It can take in less at once than other models.",
+  "This copy of Solum was built without Apple Intelligence.",
+  "Apple Intelligence needs macOS 26 or newer.",
+  "This Mac cannot run Apple Intelligence.",
+  "Apple Intelligence is off. Turn it on in the System Settings of this Mac, then check again.",
+  "macOS is still getting the model of Apple Intelligence ready, which can take a while. Check again later.",
+  "The model of Apple Intelligence does not know the language of this Mac yet.",
+  "macOS did not say whether Apple Intelligence can answer now. Check again.",
+  "The program of Solum that asks Apple Intelligence could not be started. Install Solum again.",
+] as const;
+
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
 export const NOTE_TEXTS = [
   ...Object.values(GROK_COMPATIBILITY_NOTES),
@@ -295,6 +308,7 @@ export const NOTE_TEXTS = [
   "Runs on this computer.",
   "Runs on Ollama's servers, not on this computer.",
   "Runs on {host}, not on this computer.",
+  ...APPLE_TEXTS,
   "The {command} command was not found on PATH.",
   "{name} is signed in.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
@@ -310,6 +324,14 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "This build of Solum has no updates yet, because no place for them is set in it.",
+  "Solum could not reach the place for updates. Check the internet connection, then try again.",
+  "The place for updates did not answer as expected. Try again later.",
+  "What the place for updates sent was not signed by the maker of Solum, so Solum did not use it.",
+  "The place for updates offers an older version than before, so Solum did not use it.",
+  "The downloaded update is not the one that was announced, so Solum deleted it. Try again.",
+  "This update is not there any more. Check for updates again.",
+  "This workspace was last used with a newer version of Solum. Install that version again to open it.",
   "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.",
   "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.",
   "{name} was stopped, because you took back what it may do. What it had done until then stays.",
@@ -338,7 +360,7 @@ export const ERROR_TEXTS = [
   "{product} is on this computer already. Sign in to it.",
   "This installation is over. Press the button to sign in.",
   "Solum starts no sign-in for this.",
-  "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.",
+  "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.",
   "The selected model or Fast mode is no longer available. No request was sent.",
   "This model does not support the selected thinking level. No request was sent.",
   "The selected model is no longer in the provider catalog. No request was sent.",
@@ -382,6 +404,10 @@ export const ERROR_TEXTS = [
   "It is no longer in your list.",
   "This moment has no text to ask about.",
   "Only the Mac app can record the screen.",
+  "Solum cannot record calls of this app by itself.",
+  "Switch on the notice of a call first.",
+  "Only the Mac app can notice calls.",
+  "Stale call: it is over, or it was decided already.",
   "The picture of the marked part cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
@@ -504,6 +530,15 @@ export const ERROR_TEXTS = [
   "Ollama did not answer within 60 seconds.",
   "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
   "\"{model}\" runs on Ollama's servers, not on this computer.",
+  // models/appleModel.ts
+  ...APPLE_TEXTS,
+  "It answers only in the Solum app on a Mac.",
+  "This is too long for it: {input} of the {window} tokens that it can take in, together with its answer. Ask for less at once, or choose another model.",
+  "This is too long for it. Ask for less at once, or choose another model.",
+  "It declined to answer this. Say it in other words, or choose another model.",
+  "macOS does not let it answer right now. Try again in a moment.",
+  "It does not know the language of this text.",
+  "It broke off without an answer. Try again.",
   // models/localModels.ts and the downloads of solumd
   "What answers at {address} is not Ollama, or a version that Solum does not know.",
   "There is not enough free space for this model.",
@@ -582,6 +617,7 @@ export const ERROR_TEXTS = [
   "Only your main agent can keep the forest, because it reads what every agent has said. Change your answers first, so that Solum is the main agent there.",
   "The forest does not have your answers about Solum any more. Set Solum up there again.",
   "Ollama only answers. It has no program that works with tools step by step.",
+  "Apple Intelligence only answers. It has no program that works with tools step by step.",
   "Nobody has checked yet that this program can be kept to the tools of Solum and to nothing else.",
   "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.",
   "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.",
@@ -648,6 +684,8 @@ export const ERROR_TEXTS = [
   "No pending proposal for this id",
   "Stale baseRevision",
   "The plugin folder must be an absolute path.",
+  "This Solum does not come with this plugin.",
+  "Choose the folder with your notes first. It must be an absolute path.",
   "There is no {file} in {folder}.",
   "{file} is not valid JSON.",
   "The plugin's main file must export a function by default.",
@@ -911,6 +949,14 @@ export const ERROR_TEXTS = [
   "Write your name at the calendar server and its password.",
   "Solum cannot use this name or password.",
   "Google is not connected for this any more. Connect it again under Connections.",
+  "Calendar or Reminders on this Mac did not take this change.",
+  "Only the Solum app on a Mac can read Calendar and Reminders of that Mac.",
+  "Calendar and Reminders on this Mac did not answer in time.",
+  "Solum has not asked for this yet. Press “Allow on Mac” under Apple device connections, for Calendar or for Reminders.",
+  "macOS does not let Solum read this. Allow full access in System Settings, Privacy & Security, under Calendars or Reminders.",
+  "Solum could not ask Calendar and Reminders on this Mac.",
+  "This Mac does not have this calendar or list any more, or Solum may not see it. Look for new calendars.",
+  "Solum changes what is there in Calendar and Reminders on this Mac, and makes nothing new there.",
   "The address of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "Stale choice: this calendar was changed elsewhere. Look at it again.",

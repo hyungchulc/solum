@@ -47,6 +47,18 @@ describe("Markdown folder memory plugin example (#71)", () => {
     expect(await readFile(join(dataDir, "notes", "02-ltm", "first.md"), "utf8")).toBe("# First\n");
   });
 
+  it("comes with Solum: runs from where it is, in the folder that the user has named, and only by a name that is known", async () => {
+    const source = "solum:memory-plugin-markdown", notes = join(dir, "notes # 1");
+    await mkdir(notes);
+    await writeFile(join(notes, "a.md"), "# A\n", "utf8");
+    const manifest = await readManifest(`${source}#${notes}`);
+    expect(manifest).toMatchObject({ id: "markdown-folder", folder: notes });
+    const store = await openStore(manifest.mainPath, dataDir, manifest.folder);
+    expect(await store.list()).toEqual(["a.md"]);
+    expect(await readdir(dataDir)).toEqual([]);
+    for (const wrong of [source, `${source}#`, `${source}#notes`, `solum:../memory-plugin#${notes}`, `solum:memory-plugin-mem0#${notes}`, `solum:#${notes}`]) await expect(readManifest(wrong), wrong).rejects.toThrow(/Choose the folder|does not come with/);
+  });
+
   it("uses the notes folder from config.json and keeps existing Markdown files as pages", async () => {
     const notes = join(dir, "my notes");
     await mkdir(join(notes, "Projects"), { recursive: true });

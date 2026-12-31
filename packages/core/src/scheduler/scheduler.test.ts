@@ -33,7 +33,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.restoreAllMocks();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const job = (input: Partial<SchedulerJob> = {}): SchedulerJob => ({

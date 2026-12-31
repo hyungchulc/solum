@@ -4,6 +4,7 @@ import { addColumn, type OneDb } from "../db/oneDb.js";
 import type { PageChange } from "../memory/forestPasses.js";
 import { classifyTask, roleOf } from "../models/routing.js";
 import { AUTO_MODEL, LOCAL_MODEL } from "../models/modelRouter.js";
+import { needsNoAccount } from "../models/modelsHere.js";
 import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isChoosing, settingsIn, TIERS } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import type { LiveWait } from "../activity/liveActivity.js";
@@ -350,8 +351,8 @@ function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["rea
   // As in `listed` of models/routing.ts: the first of the roles that has a choice of its own, and else what holds for all of them.
   const order = ({ models }: SolumSettings) => roles.map((role) => models.roles[role].order).find((own) => own.length) ?? models.providerPriority;
   const asks = ({ settings }: PipelinesThen["reach"]) => new Set([roles.map((role) => settings.models.taskOverrides[role]).find(Boolean) ?? "", ...order(settings)]
-    // Solum Local sends nothing. A prompt that stays here can only go to Ollama.
-    .filter((id) => id && id !== LOCAL_MODEL && (!prompt.onDevice || ofOllama(id))));
+    // Solum Local sends nothing. A prompt that stays here can only go to Ollama or to the model of this Mac.
+    .filter((id) => id && id !== LOCAL_MODEL && (!prompt.onDevice || needsNoAccount(id))));
   const before = asks(from), now = asks(to);
   // "ollama" stands for the models on this computer alone, so a model of Ollama by its name can be more than that.
   if ([...now].some((id) => !before.has(id) && !(prompt.onDevice && before.has("ollama")))) return true;

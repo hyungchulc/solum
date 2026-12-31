@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, usePrograms, workspaceFilesystem, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, memoryPluginParts, usePrograms, workspaceFilesystem, workspaceRights, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -39,7 +39,7 @@ function paths(value: unknown): Record<string, string> {
   return value as Record<string, string>;
 }
 
-async function database(workspace: string, checks: DoctorCheck[]): Promise<Config | null> {
+async function database(workspace: string, checks: DoctorCheck[], windows?: Awaited<ReturnType<typeof workspaceRights>>): Promise<Config | null> {
   const dbPath = join(workspace, "solum.db");
   try {
     if (!(await stat(dbPath)).isFile()) throw new Error("Not a file");
@@ -54,8 +54,11 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
     return null;
   }
   // OneDb's constructor repairs modes and initializes tables. A diagnostic must observe, not repair, those conditions.
-  if (process.platform === "win32") checks.push(row("database.permissions", "warn", "POSIX file modes are unavailable. Check the database access controls manually."));
-  else {
+  if (windows) {
+    checks.push(windows.database === "shared" ? row("database.permissions", "fail", "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.")
+      : windows.database === "private" ? row("database.permissions", "pass", "Database and existing SQLite sidecars have private file modes.")
+        : row("database.permissions", "warn", "POSIX file modes are unavailable. Check the database access controls manually."));
+  } else {
     try {
       const modes = await Promise.all([dbPath, dbPath + "-wal", dbPath + "-shm"].map(async (file) => {
         try { return (await stat(file)).mode; } catch (error) { if (missing(error) && file !== dbPath) return 0; throw error; }
@@ -157,13 +160,15 @@ async function memoryChecks(config: Config, running?: DoctorOptions["running"]):
       : row(`memory.${kind}`, config.settings.memory.activeSystem===kind ? "fail" : "warn", "Connected memory folder is unavailable or not writable. Reconnect its drive or check permissions."));
   }
   let i = 0;
-  for (const [id, dir] of Object.entries(config.plugins)) {
+  for (const [id, source] of Object.entries(config.plugins)) {
     const key = `memory.plugin.${++i}`;
     try {
+      const { dir, folder } = memoryPluginParts(source);
+      if (folder !== undefined && !await directory(folder, true)) throw new Error("Unavailable");
       if (!await directory(dir, false)) throw new Error("Unavailable");
       const manifestInfo = await stat(join(dir, "solum-memory.json"));
       if (!manifestInfo.isFile() || manifestInfo.size > 65536) throw new Error("Invalid manifest");
-      const manifest = await readManifest(dir);
+      const manifest = await readManifest(source);
       if (manifest.id !== id || !(await stat(manifest.mainPath)).isFile()) throw new Error("Invalid plugin");
       const kind: MemorySystemKind = `custom:${id}`;
       checks.push(running ? running.backendReady(kind)
@@ -203,9 +208,12 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
   checks.push(workspaceOk ? row("workspace", "pass", "Workspace directory is readable and writable.")
     : workspaceMissing ? row("workspace", "warn", "Workspace has not been initialized. Start Solum once to create it.")
     : row("workspace", "fail", "Workspace exists but is inaccessible, not a directory, or not writable. Check its location and permissions."));
-  if (workspaceOk && process.platform !== "win32") {
+  const windows = workspaceOk && process.platform === "win32" ? await workspaceRights(workspace) : undefined;
+  if (workspaceOk) {
     try {
-      checks.push((await stat(workspace)).mode & 0o077
+      const rights = windows ? windows.folder : (await stat(workspace)).mode & 0o077 ? "shared" : "private";
+      // Then the row of the database says that it is not known.
+      if (rights !== "unknown") checks.push(rights === "shared"
         ? row("workspace.permissions", "warn", "Workspace directory permits access by other accounts. Restrict it to your user.")
         : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
     } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
@@ -225,7 +233,7 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
     // Only a leftover is worth a line. The names stay out of this report, which can be shared.
     if (await speechCopiesLeft(workspace).catch(() => 0)) checks.push(row("speech.copies", "warn", "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected."));
   }
-  const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
+  const config = workspaceOk ? await database(workspace, checks, windows) : workspaceMissing ? freshConfig() : null;
   checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));
   // The daemon has the choices of its workspace already. In a terminal, this process has to go by the same ones.
   if (!options.running) usePrograms(config?.programs);

@@ -67,7 +67,7 @@ What makes records without a press for each one:
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
 | Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once. A window that has not changed is not taken again | Settings → Privacy & Security → Record the screen, only in the Mac app |
 
-Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". A meeting is recorded by itself only for an app that the user has chosen for that. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
 ## Recording the screen (2026-12-31, issue 11)
 
@@ -82,6 +82,19 @@ Not in this list: messengers and the scheduled jobs of Solum itself make no reco
 | **No memory pages by themselves** | A page every ten seconds would bury the memory. The captures are found by the search and by an assistant that looks for them. |
 
 Accepted: macOS gives the permission to everything that Solum starts, so a tool server or a program of a model could take pictures of the screen while it is given. The settings say so.
+
+## Calls by themselves, and the sound of the others (2026-12-31, issues 13 and 492)
+
+| Decision | Why |
+|---|---|
+| **The use of the microphone by a known call app is the sign** | Core Audio tells it without a permission. Titles of windows need the permission for the screen and say less, and a calendar says what was planned. It is called a guess everywhere. |
+| **The window goes on recording** | It has the one microphone of the app, the bar and the Stop. A native recorder with its own microphone was built before and never switched on. It is removed, with its policy and its consent, so there is one way to record. |
+| **Never by itself in a browser** | A browser uses the microphone for more than calls. There the user is asked. |
+| **ScreenCaptureKit, and no tap of Core Audio** | For a tap, nobody can ask whether the permission is there: without it there is only silence. |
+| **Only the call app, or nothing** | The sound of the whole computer has music, messages and other people in it. |
+| **The captions of the Mac app use the helper for spoken messages, in pieces** | It takes the stream that a recording has, and keeps the sound on the Mac. The engine of WebKit takes no stream and may send the sound to Apple. The price is that the words come after each pause. A helper that hears live would need a second capture or the sound of the window as a stream. |
+| **On with the next microphone, but only when the one before is gone** | A headset that is only plugged in would change the sound in the middle for nothing: the microphone that the recording has still hears the user. |
+| **Mixed in solumd, into the one file** | The recording, its transcript and its summary stay what they are. Who spoke cannot be told from it. |
 
 ## Architecture Decision Records (ADRs)
 
@@ -105,6 +118,7 @@ Accepted: macOS gives the permission to everything that Solum starts, so a tool 
 ## CLI-First Model Execution (No Custom OAuth / No Token Harvesting)
 
 - **Decision (2026-12-28):** Every model provider runs exclusively through its official installed CLI (`claude`, `codex`, `grok`, `gemini`/`agy`, `cursor-agent`, `ollama`, etc.) using that CLI's own existing login.
+- **The model of macOS is the exception (#515).** Apple Intelligence has no command of its own, so the Mac app brings a small program that asks it. That program is a mode of the speech helper, so there is one native program to build, sign and check. It names what it cannot do in the words of macOS, and Solum shows them instead of a guess. A session of Apple is made anew for each request, because the conversation is in Solum: when its window is full, only less of the older turns goes along. The window is what macOS says, or 4,096 tokens where it says nothing. Setup shows it and never picks it by itself.
 - **MCP servers are not model providers:** a server that the user adds can ask for an OAuth sign-in, and Solum does that itself (#164). See [Security](security.md).
 - **Hard boundary:** Solum must never implement custom OAuth flows for model providers, never read/harvest/reuse CLI credential files or tokens, and never call provider HTTP APIs directly with harvested credentials.
 - **Single exception (GPT / OpenAI only):** In Settings > Models, GPT/OpenAI alone offers a product option between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. This is a product option, not an established provider capability: tie it to an officially supported integration for Solum and fail closed when unavailable; never reuse another client's OAuth client or CLI credentials; Codex CLI stays the working default. No other provider exposes an OAuth option. Until such an integration exists, Settings does not show the choice, because it could only be looked at (#6).
@@ -199,3 +213,13 @@ The owner: "그 solum에서도 병목은 최소화해야함" (Solum itself must 
 - **A picked model stays picked.** Another one is asked only where the user has chosen Auto or Quota, and only when it is certain that the first one failed. A yes to one exact model (a pass, a worker of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
 - **An agent elsewhere holds up nobody.** Each task in the inbox has a claim of its own, so one that is slow or silent keeps only its own task. Solum never gives that out again by itself, because it could be done twice.
 - **No new place to look.** Why something waits stands where the work is shown already: live activity, its details, and the steps in the Scheduler. What waits for a yes stands together at the top of the bell.
+
+## Updates of the app (2026-12-31, issue 134)
+
+Taken while building it, not yet confirmed by the owner. The address, the key and the first signed release are his ([updates.md](updates.md)).
+
+- **An own small feed and no updater of somebody else.** The rules for the signed feed were there. Sparkle or the updater of Tauri would add a dependency with a feed and a key of its own beside it.
+- **Two signatures.** The key of the owner says which file is the update, and the signature of Apple that it is from the same team as the running app. A place for files that was taken over can pass neither.
+- **The old and the new app change places in one step,** and the old one stays beside it. A copy would leave a moment with half an app, and going back would need a download.
+- **By itself only while nobody is at the window.** To install at the next quit would be simpler, but an app in the menu bar is hardly ever quit.
+- **No way back for the data.** The app goes back, the workspace does not. Where the old version cannot read it any more, Solum says so and names the backup, instead of restoring one over what was written since.

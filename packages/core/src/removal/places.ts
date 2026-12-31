@@ -14,6 +14,7 @@ import { meta } from "../memory/memoryForest.js";
 import { accountOfFolder } from "../models/accountIds.js";
 import { accountsFolder } from "../models/aiAccounts.js";
 import { canBeWithin } from "../paths.js";
+import { placeOfSource } from "../pluginSource.js";
 import { getSettings } from "../settings/settings.js";
 import { SYNC_FOLDER } from "../sync/folder.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
@@ -23,7 +24,7 @@ import { told } from "../texts.js";
 export const APP_NAMES = ["dev.solum.app", "solum-desktop"] as const;
 
 export type PartKind = "database" | "files" | "memory" | "passwords" | "before_restore" | "upkeep";
-export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "ai_accounts" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "sync" | "program";
+export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "ai_accounts" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "sync" | "app_before" | "program";
 
 /** A place where this Solum has something, found by looking. */
 export interface Place {
@@ -83,10 +84,19 @@ const PARTS: [PartKind, RegExp][] = [
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
   ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models|devices))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
-  ["upkeep", /^(?:agents|locks|forest|recovery|config-copies|skill-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
+  ["upkeep", /^(?:agents|locks|updates|forest|recovery|config-copies|skill-copies|telemetry|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
+/**
+ * What an update leaves beside the app on a Mac (#134, `app_update.rs`): the version from before, and for a moment the new one. Of a
+ * program that is in no app there is none.
+ */
+const BESIDE_APP = [".Solum-before", ".Solum-new"];
+const besideApp = (program: string | undefined) => {
+  const app = program && /^(.*)[\\/][^\\/]+\.app[\\/]Contents[\\/]Resources[\\/]/.exec(program)?.[1];
+  return app === undefined || app === "" ? [] : BESIDE_APP.map((name) => join(app, name));
+};
 /** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */
 // A run of a model has the id of the Solum that made it after "model", so that a crash can leave its folder to that Solum.
 const TEMPORARY = /^solum-(?:model(?:-\d+)?|model-catalog|plugin|memory-check|retrieval-eval|answer-adapter|quota|speech|install)-[A-Za-z0-9]{6}$/;
@@ -225,7 +235,7 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
     const stays = clashes(path, kind === "memory_notes" ? { ...yours, folders: yours.folders.filter((dir) => dir !== dirname(path)) } : yours);
     places.push(place(kind, path, "solum", { bytes: await sizeOf(path), items: stays.length ? [] : [{ path, folder: info.isDirectory() }], ...(stays.length && { stays }), ...more }));
   };
-  const connected = Object.entries(db.getSetting<Record<string, string>>(CONNECTED_DIRS_KEY) ?? {}), plugins = Object.entries(db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {});
+  const connected = Object.entries(db.getSetting<Record<string, string>>(CONNECTED_DIRS_KEY) ?? {}), plugins = Object.entries(db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {}).map(([id, source]) => [id, placeOfSource(source)] as const);
   const forest = db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY), { backupDir } = getSettings(db).advanced, sync = db.getSetting<{ dir: string; device: string; bytes: number; suspended?: true }>(SYNC_KEY);
   // A project of the user's. One can be the whole home folder, so being in it says nothing.
   const projects = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'project_profile_folders'").get() ? db.sqlite.prepare("SELECT folder FROM project_profile_folders").all().map(({ folder }) => folder as string) : [];
@@ -273,6 +283,8 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   for (const [name, dir] of plugins) places.push(place("plugin", dir, "yours", { name, there: await infoOf(dir) !== undefined, bytes: await sizeThere(dir) }));
   if (forest) places.push(place("forest_agent", forest.dir, "yours", { name: forest.name, there: await infoOf(forest.dir) !== undefined }));
   for (const [path, count] of keychains) places.push(place("keychain", path, "yours", { count, there: await infoOf(path) !== undefined }));
+  // Whether another person of this computer uses the same app, nobody can say here. It is only of use for the way back.
+  if (computer.platform === "darwin") for (const path of besideApp(computer.program)) await one("app_before", path);
   if (computer.program) places.push(place("program", computer.program, "yours"));
   // The settings files of other programs that an extension was added to. They are the user's and stay; Connections removes the entry.
   const extPlaces = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'extension_places'").get()

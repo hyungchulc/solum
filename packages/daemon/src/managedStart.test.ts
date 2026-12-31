@@ -3,12 +3,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Agent, get } from "node:http";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createBackup, OneDb, prepareRestore, recoveryStatus, type StartProgress } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { callOffRestore } from "./callOffRestore.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedProgress } from "./managedLaunch.js";
@@ -46,13 +46,6 @@ const BEFORE = `
 let dir: string, workspace: string, apps: App[];
 interface App { process: ChildProcess; port: number; token: string; log: () => string; pid: () => number; says: () => StartProgress[] }
 
-async function freePort() {
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  const { port } = free.address() as AddressInfo;
-  await new Promise((done) => free.close(done));
-  return port;
-}
 async function open(env: Record<string, string> = {}): Promise<App> {
   const log = join(dir, `app-${apps.length}.log`), port = await freePort(), challenge = randomBytes(32).toString("hex");
   const digest = createHash("sha256").update(challenge, "ascii").digest("hex");

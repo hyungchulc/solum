@@ -49,7 +49,7 @@ Two header rules matter for wiring:
   port. It is a browser-origin / CSRF-style marker, **not authentication of the workspace owner**: a local
   process can set it freely. Only the managed launch credential together with the exact `X-Solum-Workspace`
   distinguishes owner authority (see the next bullet and #607). A route in the table marked **yes** answers 403
-  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 78 routes) or
+  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 81 routes) or
   a check inside the handler (the list is in §4.3).
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
@@ -122,7 +122,7 @@ still references the model, and adds the read-only reference list. #523 (core ba
 
 Each table lists every registered route in the area, new and old, in `app.ts` order.
 
-### 3.1 Health, shell & settings (27)
+### 3.1 Health, shell & settings (31)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -134,6 +134,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/capture` | — | read | — | #11 | How the capture of the screen stands: whether this solumd can do it, the state and why it waits, and what macOS said last |
 | PATCH | `/api/capture` | yes | write | — | #11 | `{ on }` gives or ends the yes of the user, `{ paused }` pauses or goes on. The setting alone is no yes |
 | POST | `/api/capture/permission` | yes | — | — | #11 | Looks what macOS allows, and with `ask` lets macOS ask the user. Starts a helper for it |
+| GET | `/api/meetings/watch` | — | read | — | #13 | What the user has allowed about calls, whether this solumd can notice them, and the call of this moment |
+| PATCH | `/api/meetings/watch` | yes | write | — | #13 | One yes or no: `{ notice }`, `{ others }`, or `{ app, own }` for calls of one app without asking |
+| POST | `/api/meetings/watch/permission` | yes | — | — | #13 | Looks whether macOS lets Solum hear other apps, and with `ask` lets macOS ask the user. Starts a helper for it |
+| POST | `/api/meetings/watch/call` | yes | — | — | #13 | What becomes of the call `id`, once: `what` is `record`, `own` or `no`. `409` when it is over or decided |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
 | POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
@@ -144,6 +148,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
 | GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
+| GET | `/api/telemetry` | — | read | — | #170 | Telemetry preview, local only (nothing is sent in this build): the consent gate, the exact allowlisted field list (`schema`), the next payload while opted in (else `null`), the last payload and send history. Creates no file |
+| PUT | `/api/telemetry/consent` | yes | write | — | #170 | Saves or revokes the explicit local telemetry consent `{ share, crash, termsVersion }` (`telemetry.consent` + `privacy.telemetryShare`); revoking deletes the install ID, crash summaries and send history. Nothing is sent |
+| POST | `/api/telemetry/install-id/reset` | yes | write | — | #170 | Replaces the random install ID while consent is on; does nothing while it is off. Nothing is sent |
 | GET | `/api/settings` | — | read | — | — | `{ settings }` |
 | PATCH | `/api/settings` | — | write | — | — | Changes settings (typed patch) |
 | POST | `/api/settings/reset` | — | write | — | — | Restores default settings |
@@ -172,6 +179,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/recovery/stop` | — | write | — | — | The app shows the last stop (`as: "told"`), or the user has closed it (`as: "closed"`) |
 | POST | `/api/recovery/errors` | yes | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); no workspace needed, and not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
+
+The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TELEMETRY_ROUTES` spread in `app.ts` rather than literal `route(...)` lines, so the grep count above does not include them. They are local preview and local consent only: this build has no telemetry sender (transport is #134, server #172).
 
 ### 3.2 Records, capture, search & timeline (69)
 
@@ -206,8 +215,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/attachments/:id/image` | — | read | — | — | Attachment image bytes |
 | GET | `/api/attachments/:id/audio` | — | read | — | — | Attachment audio bytes |
 | GET | `/api/recording` | — | read | — | — | `{ recording }` state |
-| POST | `/api/recording` | — | write | — | — | Starts a manual recording (`title`, optional `lease`) |
-| POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording |
+| POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
+| POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording. With `others`, `behind` says how much sound fits between the end of the piece and now, and `resumed` that a pause was before it; the answer says whose sound is in it |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
 | POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
 | POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
@@ -363,7 +372,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/memory/read` | yes | read | — | — | Reads a memory page |
 | GET | `/api/memory/timeline` | yes | read | — | — | Memory timeline |
 | GET | `/api/memory/recent` | yes | read | — | — | Recent memory changes |
-| GET | `/api/memory/plugins` | — | read | — | — | Lists memory plugins |
+| GET | `/api/memory/plugins` | — | read | — | — | Lists memory plugins, and in `included` those that come with Solum |
 | POST | `/api/memory/plugins` | yes | write | — | — | Adds a memory plugin (loads its code) |
 | DELETE | `/api/memory/plugins/:id` | — | write | — | — | Removes a memory plugin |
 | POST | `/api/memory/switch` | — | write | — | — | Switches the active memory kind |
@@ -490,14 +499,14 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (33)
+### 3.10 App plugins, devices & agent inbox (34)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
+| GET | `/api/app-plugins` | — | read | — | — | Lists app plugins, and in `included` those that come with Solum and are not added |
 | POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder, with what Node.js does not keep it from (`gaps`) and the `look` that a yes needs |
 | POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin: `dir`, `digest` and `look` of the preview, once. Needs the current `X-Solum-Workspace` |
 | PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs. Allowing more needs the current `X-Solum-Workspace` |
@@ -510,6 +519,7 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/app-plugins/:id/exporters/:exporter` | yes | read | — | #194 | Gives the records in `ids` to an exporter, without what is excluded, and answers with its file |
 | POST | `/api/app-plugins/:id/connectors/:connector/search` | yes | read | — | #194 | Asks a connector. The words leave this computer |
 | POST | `/api/app-plugins/:id/connectors/:connector/read` | yes | read | — | #194 | The text of one that was found |
+| PUT | `/api/app-plugins/:id/connectors/:connector/home` | yes | write | — | #194 | Lets Home ask a connector (`on`), or takes that back. Allowing it needs the current `X-Solum-Workspace` |
 | GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry. `door.home` is the way in from the network at home (#774), missing while it is off: `open`, `at`, the `networks` of now with `sure` and `yes`, and `problem` |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
 | GET | `/api/devices/home` | yes | read | — | #774 | The home networks in which this computer is now: `id`, `subnet`, `router`, `address`, whether its router can be told from others (`sure`), and whether it has a yes. Starts small programs of the system on macOS and Windows, and opens nothing |
@@ -616,7 +626,7 @@ expires (12 h default, 7 d max) and can be revoked. Resolution re-reads the work
 expires/revocation, a switched-off person, an unknown/duplicated/missing/re-linked identity, no team, or another
 workspace. `resolveVerifiedChannelPerson` is read-only with no DDL. Real SSO / a shared sign-in transport stays out of scope.
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (66)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal, updates of the app (78)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -662,6 +672,13 @@ workspace. `resolveVerifiedChannelPerson` is read-only with no DDL. Real SSO / a
 | GET | `/api/removal` | — | read | — | — | What Solum added to other programs (places), MCP URL, added entries — looks only |
 | POST | `/api/removal/added` | yes | write | — | — | Takes back what Solum added to other programs |
 | POST | `/api/removal/plan` | — | pure | — | — | Plans the removal steps for the chosen ids against the digest |
+| GET | `/api/updates` | — | pure | — | — | **#134** What solumd knows of newer versions of the app; asks nobody |
+| POST | `/api/updates/check` | — | write | — | — | Asks the one address of the build, needs `X-Solum-Request: 1`, as all of these but `waits` |
+| POST | `/api/updates/download` | — | write | — | — | Begins to get `{ version }` as it was shown; `DELETE` stops it and leaves nothing |
+| POST | `/api/updates/prepare` | — | write | — | — | Checks the archive again and makes a backup; answers `ready`, `waits` or `needsBackupFolder` |
+| POST | `/api/updates/go` | — | write | — | — | The last look at what is running, right before the app ends solumd |
+| POST | `/api/updates/waits` | — | pure | — | — | What is running now, for the way back to the version before |
+| POST | `/api/updates/seen` | — | write | — | — | What is new was read |
 | GET | `/api/backups` | — | read | — | — | Backup list, restore state, encryption state |
 | POST | `/api/backups` | — | write | — | — | Makes a backup now |
 | PUT | `/api/backups/encryption` | — | write | no secrets | — | Turns on backup encryption with `{ passphrase, seen }`; answers only `{ encryption: <id> }` (key material stays in memory/OS) |
@@ -788,7 +805,7 @@ revoke and decline).
 
 ### 4.3 The `X-Solum-Request: 1` set, for reference
 
-Beyond the 78 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
+Beyond the 81 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
 `POST /api/annotations/prepare`, `POST /api/annotations/sent`, `POST /api/cli-permissions/audit/prune`,
 `POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`, the seven changes under `/api/forest-grants`,
 `POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,

@@ -519,4 +519,13 @@ it("cuts messages where one can, and never inside a character", () => {
   const faces = messageParts(`a${"😀".repeat(3000)}`);
   expect(faces.join("")).toBe(`a${"😀".repeat(3000)}`);
   for (const part of faces) { expect(part.length).toBeLessThanOrEqual(4096); expect(Buffer.from(part).toString()).toBe(part); }
+  // One sign on the screen can be many here: a family, a flag and a letter of Korean in its parts.
+  for (const sign of ["👨‍👩‍👧‍👦", "🇰🇷", "한".normalize("NFD"), "👍🏽"]) {
+    const signs = messageParts(`a${sign.repeat(2000)}`);
+    expect(signs.join("")).toBe(`a${sign.repeat(2000)}`);
+    for (const part of signs) { expect(part.length).toBeLessThanOrEqual(4096); expect(part.replace(/^a/, "").replaceAll(sign, "")).toBe(""); }
+  }
+  // Japanese and Chinese have no spaces, so a part ends with a sentence there.
+  const long = messageParts("会議は木曜日に移りました。".repeat(400));
+  expect(long.every((part) => part.endsWith("。") && part.length > 2048 || part === long.at(-1))).toBe(true);
 });

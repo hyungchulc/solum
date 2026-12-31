@@ -50,11 +50,18 @@ export const faqPage = (locale: Locale) => ({
   })),
 });
 
-export const breadcrumb = (locale: Locale, path: PagePath, title: string) => ({
+export const breadcrumbTrail = (locale: Locale, trail: [PagePath, string][]) => ({
   "@context": CONTEXT,
   "@type": "BreadcrumbList",
   itemListElement: [
     { "@type": "ListItem", position: 1, name: SITE_NAME, item: pageUrl(locale) },
-    { "@type": "ListItem", position: 2, name: title, item: pageUrl(locale, path) },
+    ...trail.map(([path, title], i) => ({
+      "@type": "ListItem",
+      position: i + 2,
+      name: title,
+      item: pageUrl(locale, path),
+    })),
   ],
 });
+
+export const breadcrumb = (locale: Locale, path: PagePath, title: string) => breadcrumbTrail(locale, [[path, title]]);
