@@ -52,8 +52,8 @@ const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
 function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? orderedName(data.models, id, t)
-  /** Of a change that an agent over MCP asked for. The log has a job by its id. */
-  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'change_record' ? t('Change an event') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
+  /** Of what an agent asked for. The log has a job by its id. */
+  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'change_record' ? t('Change an event') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target.startsWith('connection:') ? `${t('Use a connection')}: ${target.slice(11)}` : target
   // With the year, because this can be long ago.
   const time = (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' })
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
@@ -155,7 +155,7 @@ function History({ changes, texts: { t, title, changeName, time } }: { changes: 
     {error && <p role="alert">{error}</p>}
     {entries && !entries.length && <p className="muted">{t('Nothing here.')}</p>}
     <ol className="divide-y">{entries?.map(entry => <li key={entry.number} className="py-2 flex flex-wrap gap-x-3 gap-y-1">
-      <time className="muted" dateTime={entry.at}>{time(entry.at)}</time><strong>{t(eventOf(entry))}</strong><span className="break-all">{about(entry)}</span>{entry.by && <span className="muted">{BY[entry.by] ? t(BY[entry.by]!) : entry.by}</span>}</li>)}</ol>
+      <time className="muted" dateTime={entry.at}>{time(entry.at)}</time><strong>{entry.until ? t('Allowed until {time}', { time: time(entry.until) }) : t(eventOf(entry))}</strong><span className="break-all">{about(entry)}</span>{entry.by && <span className="muted">{BY[entry.by] ? t(BY[entry.by]!) : entry.by}</span>}</li>)}</ol>
     {next !== undefined && <button type="button" className="btn" onClick={() => load(next)}>{t('Show more')}</button>}
   </Disclosure>
 }

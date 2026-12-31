@@ -3884,6 +3884,7 @@ export const zhHans: LoadedTexts = {
   "{from} becomes {to}": "{from} 变为 {to}",
   "What it does": "具体做什么",
   "Asked {time}. It waits until {until}.": "{time} 提出，会等到 {until}。",
+  "Allowed until {time}": "允许到 {time}",
   "Refuse: {what}": "拒绝：{what}",
   "Allow once: {what}": "允许一次：{what}",
   "Doing it…": "正在执行…",

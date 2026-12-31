@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, CONNECTION_ASK, CONNECTION_BROKER_LIMITS, connectionAskWaits, connectorDefinition, connectorService, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
+  AGENT_ASK_LIMITS, AgentAsks, CONNECTION_ASK, CONNECTION_BROKER_LIMITS, connectionAskWaits, connectorDefinition, connectorService, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, isIncognito, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
   type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type ConnectionRequestDecision, type ConnectionWish, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
 } from "@solum/core";
 import { AgentView } from "./agentView.js";
@@ -31,8 +31,10 @@ interface Change {
   target(input: never): string;
   /** With what it is about as that is now. Nothing when it is so already. Throws when it cannot be done at all. It waits for nothing, so that it can be read in the transaction that makes the change. */
   shown(ctx: SolumContext, input: never): AgentChange | undefined;
-  /** In the transaction of the yes, for this question. */
-  make?(ctx: SolumContext, input: never, ask: AgentAskRow): object;
+  /** Of a right that goes on after the yes, for how long. */
+  lasts?(input: never): number;
+  /** In the transaction of the yes, for this question. `until` is the end of what `lasts`. */
+  make?(ctx: SolumContext, input: never, ask: AgentAskRow, until?: string): object;
   /** What takes longer than a transaction can. It has to call `take` in the one in which it begins. */
   start?(ctx: SolumContext, input: never, take: () => void): Promise<object>;
   /** How long the same call hears that it is done, and does nothing again. */
@@ -169,9 +171,10 @@ const CHANGES: Record<string, Change> = {
       const { scopesInWords = [], capabilities = wish.capabilities, connector, service, account } = connectionNow(db, wish);
       return { kind: "connection", connection: { connector, service, ...(account && { account }), capabilities, scopes: scopesInWords, ttlMs: wish.ttlMs }, ...(wish.reason && { reason: wish.reason }) };
     },
-    make: ({ db }, wish: ConnectionWish, { agent }) => {
+    lasts: ({ ttlMs }: ConnectionWish) => ttlMs,
+    make: ({ db }, wish: ConnectionWish, { agent }, until) => {
       const { scopes, capabilities = wish.capabilities } = connectionNow(db, wish), { agentId, connectorId, serviceId } = wish;
-      connectionBrokerOf(db, wish.accountId).grantConnection({ agentId, connectorId, serviceId, capabilities, ...(scopes && { scopes }), ...(agent && { agentName: agent }), expiresAt: new Date(Date.now() + wish.ttlMs) });
+      connectionBrokerOf(db, wish.accountId).grantConnection({ agentId, connectorId, serviceId, capabilities, ...(scopes && { scopes }), ...(agent && { agentName: agent }), expiresAt: until! });
       return {};
     },
     again: () => ({}),
@@ -293,7 +296,8 @@ export function listAsks(ctx: SolumContext): { asks: AgentAsk[]; unclear: Unclea
   store.settle();
   for (const row of store.waiting()) {
     const ask = look(ctx, row);
-    if (ask) asks.push(ask); else store.forget(row.id, "waiting");
+    // An incognito session only hides what an agent of the inbox asks for. It is there again after it, for as long as it waits.
+    if (ask) asks.push(ask); else if (row.tool !== CONNECTION_ASK || !isIncognito(ctx.db)) store.forget(row.id, "waiting");
   }
   const made = madeByAgents(ctx);
   return { asks, unclear: store.unclear().map((row) => unclearAsk(ctx, row)), ...expiredAsks(ctx, store.expired()), ...(made.length && { made }) };
@@ -317,6 +321,8 @@ export async function answerAsk(ctx: SolumContext, id: string, body: Input, owne
   // The permissions of an account are given by the app alone, as in Connections.
   if (row.tool === CONNECTION_ASK && answer === "once" && !owner && ((row.input as ConnectionWish).accountId !== LEGACY_CONNECTOR_ACCOUNT_ID || new ConnectorStore(db).accounts("google").some(({ accountId }) => accountId !== LEGACY_CONNECTOR_ACCOUNT_ID)))
     throw new HttpError(403, "Authenticated workspace Google account request required.");
+  /** The log says the very moment at which the right ends. */
+  const until = change.lasts && new Date(Date.now() + change.lasts(input)).toISOString();
   let taken = false;
   /** Runs in the transaction of what it decides about. So what counts is how things are then, and when it throws, nothing was done and nothing is used up. */
   const take = () => {
@@ -324,7 +330,7 @@ export async function answerAsk(ctx: SolumContext, id: string, body: Input, owne
     if (!now || now.way !== "inbox" && !mayAsk(ctx, now.way)) throw over();
     if (look(ctx, now)?.digest !== digest) throw refuse(409, "It has changed since you saw it, so nothing was done. Look at it again.");
     if (!asks.take(id)) throw over();
-    store.noteAnswer(answer === "once", `${row.way}:${row.agent ?? ""}`, target);
+    store.noteAnswer(answer === "once", `${row.way}:${row.agent ?? ""}`, target, until);
     if (answer === "once") assertExecutionAllowed(
       { action: change.action, target, provenance: "approved_plan", actor: row.way, approvalId: id, approvedAction: change.action, approvedTarget: target },
       (decision) => db.recordAudit({ ...decision, actor: row.way, summary: `${row.tool}, allowed by the user` }),
@@ -333,7 +339,7 @@ export async function answerAsk(ctx: SolumContext, id: string, body: Input, owne
   };
   const done = (output: object) => asks.end(id, "done", change.keepMs, change.idOf?.(output as never));
   if (answer === "refuse") db.transaction(() => { take(); asks.end(id, "refused", DAY); });
-  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input, row)); });
+  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input, row, until)); });
   else try {
     done(await change.start!(ctx, input, take));
   } catch (error) {

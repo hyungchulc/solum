@@ -760,7 +760,7 @@ over `TasksReader`, `FormsReadOnlyAdapter` over `FormsReader` and `MeetReadOnlyA
     it creates nothing, and only the user's yes writes a grant. With `needs_approval`, the user is asked (#540): the question waits with those of
     the agents over MCP (`agent_asks`, way `inbox`), behind the bell and in Security, with the name that the user gave the agent, the service, the
     account, the capabilities, for how long, and the reason as words of the agent. One question for the same service however often it is tried, none in an
-    incognito session. **Allow** writes exactly that grant, counted from the yes, and **Not now** holds for a day. It goes away with the token of the agent, with
+    incognito session, which hides one that waits already until it is over. **Allow** writes exactly that grant, counted from the yes, and **Not now** holds for a day. It goes away with the token of the agent, with
     the right itself and with the connection. What came of it is in `reason`.
   - `connections_call` — the grant and the connection state are read fresh before the adapter runs and again after it;
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of

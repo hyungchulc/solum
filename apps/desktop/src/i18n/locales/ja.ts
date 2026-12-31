@@ -5282,6 +5282,7 @@ export const ja = {
   "{from} becomes {to}": "{from} から {to} に変わります",
   "What it does": "内容",
   "Asked {time}. It waits until {until}.": "{time} に求められました。{until} まで待ちます。",
+  "Allowed until {time}": "{time} まで許可",
   "Refuse: {what}": "許可しない: {what}",
   "Allow once: {what}": "今回だけ許可: {what}",
   "Doing it…": "実行中…",

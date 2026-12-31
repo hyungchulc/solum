@@ -5067,6 +5067,7 @@ export const sv: LoadedTexts = {
   "{from} becomes {to}": "{from} blir {to}",
   "What it does": "Vad det gör",
   "Asked {time}. It waits until {until}.": "Frågade {time}. Väntar till {until}.",
+  "Allowed until {time}": "Tillåtet till {time}",
   "Refuse: {what}": "Neka: {what}",
   "Allow once: {what}": "Tillåt en gång: {what}",
   "Doing it…": "Utför…",

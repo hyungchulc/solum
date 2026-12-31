@@ -155,6 +155,15 @@ it('asks whether an agent of the inbox may use a connection, with "Not now" besi
   cleanup(); asks = []; expired = [{ id: 'e', at, way: 'inbox', agent: 'Pickle', change: { kind: 'connection', service: 'Gmail' } }]; await open(); expect(text()).toContain('Gmail')
 })
 
+it('says in the log until when an agent may use a connection, and "once" only of what was once', async () => {
+  const entry = (number: number, more: object) => ({ number, at, event: 'granted', subject: 'agent:inbox:Pickle', name: 'Pickle', capability: 'change_solum', target: 'connection:Gmail', by: 'user', ...more })
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.startsWith('/api/permissions/log') ? { entries: [entry(2, { until: '2026-12-30T10:00:00Z' }), entry(1, { event: 'denied' })] } : { recordedSince: at, permissions: [] }))
+  await open(<PermissionCenter data={data} refresh={refresh}/>)
+  const log = screen.getByText('What was allowed, refused, taken back and used').closest('details')!; act(() => { log.open = true; fireEvent(log, new Event('toggle')) })
+  const who = '“Pickle” comes in through the inbox, with the token that you gave it. Use a connection: Gmail'
+  await waitFor(() => expect(text()).toMatch(new RegExp(`Allowed until Dec 30, 2026, \\d+:00 [AP]M${who}`))); expect(text()).toContain(`Refused${who}`); expect(text()).not.toContain('Allowed once')
+})
+
 it('leads from the bell to what an agent of the inbox asks for', async () => {
   send.mockImplementationOnce(async () => Response.json({ unchecked: [], notices: [{ id: 'agent-ask:c', at, seen: false, kind: 'agent_change', agent: 'Pickle', viaInbox: true, tool: 'connections_request' }] }))
   const go = vi.fn(); await open(<NoticeCenter fresh={1} popups={false} memory="llm-wiki" go={go}/>); fireEvent.click(screen.getByRole('button', { name: /Notices/ }))

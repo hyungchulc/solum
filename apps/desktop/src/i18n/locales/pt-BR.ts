@@ -3884,6 +3884,7 @@ export const ptBR: LoadedTexts = {
   "{from} becomes {to}": "{from} passa a ser {to}",
   "What it does": "O que faz",
   "Asked {time}. It waits until {until}.": "Pedido {time}. Espera até {until}.",
+  "Allowed until {time}": "Permitido até {time}",
   "Refuse: {what}": "Recusar: {what}",
   "Allow once: {what}": "Permitir uma vez: {what}",
   "Doing it…": "Executando…",

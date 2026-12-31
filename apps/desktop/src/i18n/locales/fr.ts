@@ -3884,6 +3884,7 @@ export const fr: LoadedTexts = {
   "{from} becomes {to}": "{from} devient {to}",
   "What it does": "Ce que cela fait",
   "Asked {time}. It waits until {until}.": "Demandé {time}. En attente jusqu’à {until}.",
+  "Allowed until {time}": "Autorisé jusqu’au {time}",
   "Refuse: {what}": "Refuser : {what}",
   "Allow once: {what}": "Autoriser une fois : {what}",
   "Doing it…": "En cours…",

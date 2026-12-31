@@ -563,6 +563,15 @@ describe("an agent of the inbox asks for the right to use a connection (#540)", 
     await ok("POST", `/api/connection-grants/${grants[0].id}/revoke`); await request(agent.token); expect((await asks()).asks).toHaveLength(1);
   });
 
+  it("says in the log until when the right is given, by the names that the user knows, and says it of a no as well", async () => {
+    const log = async () => (await ok("GET", "/api/permissions/log")).entries.filter(({ capability }: { capability?: string }) => capability === "change_solum");
+    const agent = await addAgent(); await request(agent.token, { ttlMs: 48 * HOUR }); await answer((await asks()).asks[0]!, "once");
+    const { grants: [grant] } = await ok("GET", "/api/connection-grants"), [yes, ...more] = await log();
+    expect([yes, more]).toEqual([{ number: expect.any(Number), at: expect.any(String), event: "granted", subject: "agent:inbox:Pickle", name: "Pickle", capability: "change_solum", target: "connection:Gmail", until: grant.expiresAt, by: "user" }, []]);
+    const other = await addAgent("muse", "Muse"); await request(other.token); await answer((await asks()).asks[0]!, "refuse");
+    const [no] = await log(); expect(no).toMatchObject({ event: "denied", name: "Muse", target: "connection:Gmail" }); expect("until" in no || "level" in no).toBe(false);
+  });
+
   it("takes a no for a day, and says so to the agent", async () => {
     const agent = await addAgent(); await request(agent.token);
     const no = await answer((await asks()).asks[0]!, "refuse"); expect(no.data).toMatchObject({ done: false, asks: [] });
@@ -592,6 +601,10 @@ describe("an agent of the inbox asks for the right to use a connection (#540)", 
     await request(agent.token); expect(await bell()).toHaveLength(1);
     await ok("PUT", "/api/incognito", { on: true });
     expect([await bell(), (await asks()).asks]).toEqual([[], []]); await request(agent.token); expect(await bell()).toEqual([]);
+    // Security was open meanwhile. The question was only hidden, and an answer to it can still be given.
+    await ok("DELETE", "/api/incognito", { mark: (await ok("GET", "/api/incognito")).incognito.mark });
+    const [ask, ...more] = (await asks()).asks; expect([ask, more, await bell()]).toMatchObject([{ agent: "Pickle", change: { kind: "connection" } }, [], [{ agent: "Pickle" }]]);
+    expect((await answer(ask!, "once")).data.done).toBe(true);
   });
 
   it("ends when nobody answers, and is asked anew after the agent has heard of that", async () => {

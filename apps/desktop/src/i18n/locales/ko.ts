@@ -5282,6 +5282,7 @@ export const ko = {
   "{from} becomes {to}": "{from}에서 {to}(으)로 바뀝니다",
   "What it does": "하는 일",
   "Asked {time}. It waits until {until}.": "{time}에 요청했습니다. {until}까지 기다립니다.",
+  "Allowed until {time}": "{time}까지 허용됨",
   "Refuse: {what}": "허락하지 않기: {what}",
   "Allow once: {what}": "이번만 허락: {what}",
   "Doing it…": "실행하는 중…",

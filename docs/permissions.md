@@ -215,7 +215,7 @@ refused as before, and nobody is asked.
 - **What is kept:** the content only until it is made or refused. After that the id of what was made, and of an unclear job its id. Of one that nobody
   answered, see above. The table `agent_asks` is in no export and not synced, and a restore empties it. A backup that is made while something waits has it.
 - **In the log:** the yes or no of the user with the way in, the name and the kind of change, and each use. Never the content. A
-  question that waits or runs out is not in it.
+  question that waits or runs out is not in it. A yes counts once. That to a connection says until when the right lasts, in `scope`, and not `once`.
 
 An agent of the inbox that asks to use a connection waits in the same place, see [connectors.md](connectors.md). The switches for MCP and the strict gate do not end
 that, because the inbox has switches of its own.

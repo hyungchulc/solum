@@ -5281,6 +5281,7 @@ export const en = {
   "{from} becomes {to}": "{from} becomes {to}",
   "What it does": "What it does",
   "Asked {time}. It waits until {until}.": "Asked {time}. It waits until {until}.",
+  "Allowed until {time}": "Allowed until {time}",
   "Refuse: {what}": "Refuse: {what}",
   "Allow once: {what}": "Allow once: {what}",
   "Doing it…": "Doing it…",

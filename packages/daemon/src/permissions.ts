@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, captureChoice, channelPermission, chooseCapture, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, captureChoice, channelPermission, chooseCapture, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -174,10 +174,14 @@ export function listPermissions(ctx: SolumContext): PermissionList {
   };
 }
 
-/** With the name of a server that is still there, because its id says nothing to anybody. */
+/** With the name of a server that is still there, and of the service of a connection, because an id says nothing to anybody. */
 export function permissionLog({ db }: SolumContext, page: { before?: number; limit?: number }): { entries: PermissionLogEntry[]; next?: number } {
   const { entries, ...rest } = new PermissionStore(db).history(page), servers = new Map(new McpServers(db).list().map(({ id, name }) => [`mcp_server:${id}`, name]));
-  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? (entry.capability === "change_solum" ? entry.name.replace(/^mcp_\w+:/, "") : entry.name) })), ...rest };
+  return { entries: entries.map((entry) => {
+    if (entry.capability !== "change_solum") return { ...entry, name: servers.get(entry.subject) ?? entry.name };
+    const [kind, connector, service] = entry.target?.split(":") ?? [];
+    return { ...entry, name: entry.name.replace(/^(?:mcp_\w+|inbox):/, ""), ...(kind === "connection" && service && { target: `connection:${connectorService(connector!, service)?.name ?? service}` }) };
+  }), ...rest };
 }
 
 /** Takes back the yes that Home may search this memory plugin. */
