@@ -300,7 +300,7 @@ export const RESTORED: {
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
-    // Device sync is not in this build. What it wrote comes back, and it runs nothing.
+    // What device sync knows of versions comes back. The workspace is another one after a restore, so it runs nothing before a new yes.
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
     // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
     // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).

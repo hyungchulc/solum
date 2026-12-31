@@ -135,8 +135,9 @@ import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNo
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
 import type { AddedList } from '../../../packages/core/src/removal/added'
-import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
-export type { SyncChoice, SyncConflict, SyncStatus }
+import type { SyncChoice, SyncConflict, SyncLook, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+import type { SyncKind } from '../../../packages/core/src/sync/contents'
+export type { SyncChoice, SyncConflict, SyncKind, SyncLook, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -644,13 +645,16 @@ export const api = {
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
   sync: () => request<{sync:SyncStatus}>('sync'),
-  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  /** What a yes would mean, without writing anything. Without a folder it is about other kinds in the one where sync is on. */
+  lookAtSync: (kinds:SyncKind[],dir?:string) => request<{look:SyncLook}>('sync/look','POST',{kinds,...(dir!==undefined&&{dir})},undefined,ASKED),
   startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  /** More than before needs `seen` of what was shown. */
+  changeSync: (kinds:SyncKind[],seen?:string) => request<{sync:SyncStatus}>('sync','PATCH',{kinds,...(seen&&{seen})},undefined,ASKED),
   syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
   stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
   forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
   /** Only for the two versions that were shown. */
-  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => request<{sync:SyncStatus}>('sync/conflicts/'+conflict,'POST',{keep,seen},undefined,ASKED),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),

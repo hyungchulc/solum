@@ -133,7 +133,7 @@ Some things are changed on purpose:
 - **What models have cost** since the backup still counts for your budget and limits. What their programs have last reported about the limits of your accounts stays as it is known here.
 - **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).
 
-[Device sync](sync.md) is unavailable in this build. A restore never activates it or removes files from a previously used shared folder.
+[Device sync](sync.md) is switched off in this build. A restore never turns it on: it needs a new look and a new yes, and it removes no files from a shared folder.
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 
