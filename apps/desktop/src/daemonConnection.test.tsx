@@ -50,7 +50,7 @@ describe('packaged native connection',()=>{
   })
   it('waits for ready and closes again when the native child exits',async()=>{
     const fetch=packaged();let next:unknown={state:'starting'};invoke.mockImplementation(async()=>next)
-    render(<DesktopRoot/>);expect(await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})).toBeTruthy()
+    render(<DesktopRoot/>);expect(await screen.findByRole('heading',{name:'Starting Solum…'})).toBeTruthy()
     next=ready;expect(await screen.findByRole('heading',{name:'Development workspace'},{timeout:3000})).toBeTruthy()
     next={state:'unavailable',reason:'exited'};expect(await screen.findByRole('heading',{name:'Packaged workspace connection unavailable'},{timeout:3000})).toBeTruthy()
     expect(screen.queryByText('Development workspace')).toBeNull();expect(fetch).not.toHaveBeenCalled()
@@ -78,7 +78,7 @@ describe('packaged native connection',()=>{
     render(<DesktopRoot/>)
     await screen.findByText('The local service did not finish starting in time.')
     fireEvent.click(screen.getByRole('button',{name:'Retry'}))
-    await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})
+    await screen.findByRole('heading',{name:'Starting Solum…'})
     const same=retryManagedDaemon()
     await waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='managed_daemon_retry')).toHaveLength(1))
     expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()

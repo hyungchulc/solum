@@ -491,7 +491,8 @@ describe("what this list goes by", () => {
       "packages/core/src/recovery/recovery.ts",
       // Puts what one of the others in this list has written in the place of the old one (#830).
       "packages/core/src/replaceFile.ts",
-      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
+      // A full-size picture in the folder of an import, from where it moves to uploads/ (#131).
+      "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseFrames.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",
@@ -558,6 +559,9 @@ describe("what this list goes by", () => {
       "packages/daemon/src/devicesAwake.ts",
       "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
+      // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
+      "packages/daemon/src/movieFrames.ts",
+      // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
       "packages/daemon/src/nativeMeeting.testPrograms.ts",
       // Starts the same helper in its other role, which sees who uses the microphone and hears a call app. It writes no file.
