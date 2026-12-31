@@ -133,6 +133,14 @@ Not in this list: messengers and the scheduled jobs of Solum itself make no reco
 - **Only while a worker of a Task runs, or the answer is written from what they brought.** `-w` ends it with solumd, also after a crash, a forced quit and a switch of the workspace, which is another solumd.
 - **Not on Linux and Windows.** The idle lock of systemd is not followed by every desktop, and Windows wants a call from a program that stays. So the setting is not shown there.
 
+## Asking from a paired phone (2026-12-31, issue 769)
+
+- **A right of its own.** Decided by the owner, because a chat can start work and costs money. The apps that were looked at do it like that too.
+- **It is the Home chat and its queue.** A question from a phone is a row in `home_next` like one that was sent during an answer, so there is one order, one set of checks and one way in which nothing is sent twice. The draft on the computer is not touched by it. `device_questions` says only which rows and turns came from which device.
+- **The answer belongs to the chat and not to the phone.** After the end of a device, what is being written is finished, and what has not gone out is held.
+- **A yes from a phone is for once, and to exactly what was shown.** Everything that would last stays on the computer. So does what was allowed for messages that are sent in the app, such as a program that may do more than Manual.
+- **The phone asks with a request that waits,** as a window does, and not over a connection that stays open.
+
 ## What "always" means for a tool that acts (2026-12-31, issue 844)
 
 - **Always means every later message.** A yes that ends with the message it was given in is none, and being asked again and again teaches people
