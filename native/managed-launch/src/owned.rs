@@ -82,7 +82,9 @@ pub struct OwnedCaptureWriterChannel {
     live: Arc<AtomicBool>,
 }
 impl OwnedCaptureWriterChannel {
-    pub fn launch_digest(&self)->&str{&self.launch_digest}
+    pub fn launch_digest(&self) -> &str {
+        &self.launch_digest
+    }
     pub fn into_parts(self) -> (UnixStream, CaptureWriterKey, String, CaptureWriterLiveness) {
         (
             self.stream,

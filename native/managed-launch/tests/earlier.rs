@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -86,10 +87,16 @@ fn iso(time: SystemTime) -> String {
     )
 }
 
+/// One stand-in at a time. A Mac of GitHub froze as a whole, within a few rounds, whenever the test that stops its stand-in
+/// ran beside the one that starts another process of the same program. Without either of the two it went on for a thousand.
+static ONE: Mutex<()> = Mutex::new(());
+
 /// A service whose own parent has ended, as solumd after a crash of the app.
-struct Orphan(i32);
+struct Orphan(i32, #[allow(dead_code)] MutexGuard<'static, ()>);
 impl Orphan {
     fn new() -> Self {
+        // A test that failed has ended its stand-in too.
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let scratch = Scratch::new();
         let ready = scratch.0.join("ready");
         let output = Command::new("/bin/sh")
@@ -102,7 +109,7 @@ impl Orphan {
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
-        let orphan = Self(text.trim().parse().unwrap());
+        let orphan = Self(text.trim().parse().unwrap(), one);
         // The shell is a moment before its program, and macOS looks at a program that was just built before it lets it run.
         let deadline = Instant::now() + Duration::from_secs(20);
         while !ready.exists() {
