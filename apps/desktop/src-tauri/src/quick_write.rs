@@ -484,6 +484,8 @@ mod mac {
         .content_protected(true)
         .visible(false)
         .focused(false)
+        // It is told of a key or of new words while it is hidden, which macOS puts to sleep after some minutes.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .build()
         .map_err(|_| "Quick write unavailable")?;
         crate::native_timeline::overlay_spaces(&window)?;

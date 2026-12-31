@@ -72,6 +72,17 @@ test('files can be dropped into the main window', () => {
   assert.equal(main.dragDropEnabled, false);
 });
 
+test('a page that has to go on while its window is hidden is not put to sleep', () => {
+  // macOS stops the timers of a hidden page after some minutes. The main window, closed to the menu bar, looks for notices, tells the system of
+  // what is due, and hears the shortcuts of Quick Ask and of the captions. The others listen before they are shown.
+  const main = JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json')).app.windows.find(({ label }) => label === 'main');
+  assert.equal(main.backgroundThrottling, 'disabled');
+  const asleep = native.flatMap(({ name, text }) => [...text.matchAll(/WebviewWindowBuilder::new\([\s\S]*?\.build\(\)/g)]
+    .filter(([made]) => /\.visible\(false\)/.test(made) && !/\.background_throttling\(/.test(made)).map(() => name));
+  // Made new each time, and shown at once.
+  assert.deepEqual(asleep, ['native_timeline.rs']);
+});
+
 const keys = plist => [...plist.matchAll(/<key>([^<]+)<\/key>/g)].map(([, key]) => key);
 /** What macOS asks for each kind of data: a text for its question, and with the hardened runtime of a signed app an entitlement. Without either it says no and asks nobody. */
 const NEEDS = [
