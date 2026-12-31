@@ -16,7 +16,7 @@ beforeEach(() => {
   chooseCapture(db, true);
   helper = captureHelper(fixture);
 });
-afterEach(() => { owner?.close(); owner = undefined; other.close(); db.close(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { owner?.close(); owner = undefined; other.close(); db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 const start = async () => { owner?.close(); owner = new NativeCaptureOwner(db, helper.launch, () => mayCapture(db)); return owner.open(); };
 async function nothingStored() {
   expect([db.listRecords(), await new RecordSearch(db).search("nightjar"), db.listAttachments()]).toEqual([[], [], []]);

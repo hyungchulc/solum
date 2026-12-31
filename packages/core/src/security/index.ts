@@ -8,3 +8,4 @@ export * from "./agentAsks.js";
 export * from "./retrievalRbac.js";
 
 export { passwordGate, PasswordsLocked } from "./passwordGate.js";
+export { lookAtRights, workspaceRights } from "./windowsAcl.js";

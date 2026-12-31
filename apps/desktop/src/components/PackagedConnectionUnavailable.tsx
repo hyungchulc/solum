@@ -4,6 +4,7 @@ import { formatElapsed, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { cancelWaitingRestore, endEarlierService, managedLastError, type LastError, type ManagedStatus, type ManagedReason, type StartStep } from '../daemonConnection'
 import { placeWords } from './RecoveryPanel'
 import { stamp } from './ui'
+import { UpdateWayBack } from './Updates'
 const detail:Record<ManagedReason,MessageKey>={
   'not-bundled':'The packaged service files were not found.',
   'startup-failed':'The local service could not start.',
@@ -64,11 +65,13 @@ export function PackagedConnectionUnavailable({starting=false,reason,retry,progr
     {starting&&progress&&share===undefined&&progress.seconds>=LONG_SECONDS&&<p className="muted tabular-nums">{t('This step has taken {time} so far.',{time:formatElapsed(locale,progress.seconds)})}</p>}
     {!starting&&reason&&<p className="muted">{t(detail[reason])}</p>}
     {!starting&&progress&&!held&&<p className="muted">{t('It stopped at this step: {step}',{step:t(doing[progress.step])})}</p>}
+    {!starting&&error?.kind==='NewerDataError'&&<p className="muted">{t('This workspace was last used with a newer version of Solum. Install that version again to open it.')}</p>}
     {!starting&&error&&<p className="muted">{t('The last error, {time}: {error}',{time:stamp(error.at,locale),error:placeWords(error)})}</p>}
     {held&&<p className="muted">{earlier?.canEnd
       ?t('It belongs to a Solum that was closed without its service, and has been running since {time}. Ending it stops what it is still working on.',{time:stamp(earlier.since,locale)})
       :t('Solum cannot tell for certain that it was started by this app, so it does not end it. Close the other Solum, or end the service where you started it. If you do not know of any, restart the computer.')}</p>}
     {retry&&restore&&!held&&<p className="muted">{t('The backup from {date} has not replaced anything yet. If you cancel, Solum starts with your workspace as it was.',{date:stamp(restore.createdAt,locale)})}</p>}
+    {retry&&!starting&&!held&&<UpdateWayBack/>}
     {retry&&<div className="actions">
       {held&&earlier?.canEnd&&<button className="btn primary" onClick={()=>void endEarlierService(earlier.since)}>{t('End it and start Solum')}</button>}
       {!starting&&reason!=='child-state-unknown'&&<button className={held&&earlier?.canEnd?'btn':'btn primary'} onClick={retry}>{t('Retry')}</button>}

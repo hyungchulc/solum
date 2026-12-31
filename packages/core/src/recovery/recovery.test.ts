@@ -11,7 +11,7 @@ import {
 // The built one, because Node by itself finds no file of ours from a file that is not.
 const source = fileURLToPath(new URL("../../dist/recovery/recovery.js", import.meta.url));
 let dir: string;
-afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const recoveryDir = (ws: string) => join(ws, RECOVERY_FOLDER);
 const runFile = (ws: string) => join(recoveryDir(ws), "run.json");
