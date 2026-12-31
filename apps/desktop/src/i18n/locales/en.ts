@@ -6715,5 +6715,16 @@ export const en = {
   "Ends on": "Ends on",
   "Ends at": "Ends at",
   "The end is before the start.": "The end is before the start.",
+  "Export what this project may use": "Export what this project may use",
+  "Import what this project may use": "Import what this project may use",
+  "Copy from another project": "Copy from another project",
+  "The file holds this list and the name of the project, and nothing of what is in it.": "The file holds this list and the name of the project, and nothing of what is in it.",
+  "What “{name}” may use, for this project. This would change:": "What “{name}” may use, for this project. This would change:",
+  "Nothing would change.": "Nothing would change.",
+  "Let this project do more than now, too: {what}": "Let this project do more than now, too: {what}",
+  "The file also has settings that a project cannot have here. They are left out.": "The file also has settings that a project cannot have here. They are left out.",
+  "Take over": "Take over",
+  "Taken over": "Taken over",
+  "There are no settings of a project in this file that Solum can use.": "There are no settings of a project in this file that Solum can use.",
 } as const
 export type MessageKey = keyof typeof en

@@ -50,7 +50,14 @@ There is no choice of tools or sources, because a worker has none: it gets the m
 memory or files. The review of a Task shows what the project has set, before the yes. It does not touch what Home itself does with a message.
 
 It is kept as the [profile](profiles.md) with the id of the project, on this device: a sync does not take it along. It goes with the project
-when that is deleted for good. `PUT /api/projects/:id/rules` with `privateMode` and `programs` (left out: every one of the settings) sets all of it at once.
+when that is deleted for good. `PUT /api/projects/:id/rules` with `privateMode` and `programs` (left out: every one of the settings) sets all of it at once. With `seen`,
+what the user saw before, it saves nothing (409) when that has changed.
+
+**Export**, **Import** and **Copy from another project** are under it. The file has the form of an exported [profile](profiles.md#export-and-import), with these two
+settings and the name of the project and nothing else (`GET /api/projects/:id/rules/file`). A file is only read at first (`POST /api/projects/rules/read`),
+and what it would change is shown. What would let the project do more than now, such as private mode going off, is left out unless the user ticks that.
+Settings in the file that no project reads yet, such as models or MCP servers, are not taken over, and Solum says so: they would count one day without anybody
+having seen them.
 
 ## Undo and move
 

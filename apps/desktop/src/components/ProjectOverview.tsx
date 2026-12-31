@@ -45,7 +45,7 @@ export function ProjectOverview({ record, records, open, goOn }: {
       <span className="muted mr-auto">{detail && t('Last activity: {date}', { date: longDate(detail.lastActivityAt, locale) })}</span>
       {goOn && <button type="button" className="btn" disabled={busy || !open} title={open ? undefined : t('Save your changes first.')} onClick={() => void start()}>{t('Go on with this in Home')}</button>}
     </div>
-    {detail && <ProjectRulesForm id={record.id} rules={detail.rules} changed={rules => setDetail(now => now && { ...now, rules })}/>}
+    {detail && <ProjectRulesForm id={record.id} rules={detail.rules} others={records.filter(({ id, type }) => type === 'project' && id !== record.id)} changed={rules => setDetail(now => now && { ...now, rules })}/>}
     {detail?.runs.map(run => {
       const title = detail.parts.find(({ id }) => id === run.recordId)?.title ?? '', task = find(run.recordId)
       return <Disclosure key={run.runId} title={title + ' · ' + t(states[run.state])} onOpen={now => setShown(list => now ? [...list, run.runId] : list.filter(id => id !== run.runId))}>

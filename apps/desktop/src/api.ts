@@ -1140,7 +1140,10 @@ export const api = {
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   /** What has become of a note that the chat saved, and taking it back while nobody has changed it (409 otherwise). */
   project: (key:string) => request<ProjectDetail>('projects/'+id(key)),
-  setProjectRules: (key:string,rules:ProjectRules) => request<{rules:ProjectRules}>('projects/'+id(key)+'/rules','PUT',rules,undefined,ASKED),
+  /** `seen` is what the user saw before that. When it is something else by now, nothing is saved (409). */
+  setProjectRules: (key:string,rules:ProjectRules,seen?:ProjectRules) => request<{rules:ProjectRules}>('projects/'+id(key)+'/rules','PUT',{...rules,...(seen&&{seen})},undefined,ASKED),
+  projectRulesFile: (key:string) => request<{content:string}>('projects/'+id(key)+'/rules/file'),
+  readProjectRules: (content:string) => post<{name:string;rules:ProjectRules;more:boolean}>('projects/rules/read',{content}),
   placeInProject: (receipt:string,projectId:string|null) => request<{project:KeptProject;removed:boolean}>('project-receipts/'+id(receipt),'PUT',{projectId}),
   savedNote: (key:string,receipt:string) => request<SavedNoteState>('records/'+id(key)+'/saved-note?'+new URLSearchParams({receipt})),
   undoSavedNote: (key:string,receipt:string) => post<SavedNoteState>('records/'+id(key)+'/saved-note/undo',{receipt}),

@@ -85,7 +85,7 @@ pub fn valid_name(name:&str)->bool{
     if name=="solum-sidebar-layout.json"{return true}
     if matches!(name,"solum-sent.json"|"solum-sent.csv"){return true}
     // Each has a Save button. desktopFiles.test.tsx compares this list with them.
-    let date=[("solum-notes-",".zip"),("solum-problem-report-",".txt"),("solum-privacy-",".md"),("solum-notion-",".txt"),("solum-rated-answers-",".jsonl")]
+    let date=[("solum-notes-",".zip"),("solum-problem-report-",".txt"),("solum-privacy-",".md"),("solum-notion-",".txt"),("solum-rated-answers-",".jsonl"),("solum-project-settings-",".json")]
         .iter().find_map(|(start,end)|name.strip_prefix(start)?.strip_suffix(end));
     date.is_some_and(|s|s.len()==10&&s.bytes().enumerate().all(|(i,b)|if matches!(i,4|7){b==b'-'}else{b.is_ascii_digit()}))
 }
@@ -206,7 +206,7 @@ mod tests{
     #[test] fn exact_export_names_and_canonical_bounded_content(){
         assert!(valid_name("solum-sidebar-layout.json")&&!valid_name("solum-dashboard-layout.json"));
         assert_eq!(decode("solum-problem-report-2030-01-01.txt","YQ=="),Some(vec![b'a']));
-        for name in ["solum-notes-2030-01-01.zip","solum-privacy-2030-01-01.md","solum-notion-2030-01-01.txt","solum-sent.json"]{assert!(valid_name(name),"{name}");}
+        for name in ["solum-notes-2030-01-01.zip","solum-privacy-2030-01-01.md","solum-notion-2030-01-01.txt","solum-project-settings-2030-01-01.json","solum-sent.json"]{assert!(valid_name(name),"{name}");}
         for name in ["solum-privacy-2030-01-01.txt","solum-notion-2030-01-01.zip","solum-privacy-.md","solum-other-2030-01-01.txt","../solum-sent.csv","fake.txt","solum-sent.exe","solum-notes-2030-01-01.zip/","solum-sent.csv\n"]{assert!(!valid_name(name));}
         for data in ["YQ","YQ===","YQ==\n","Y!Q="]{assert!(decode("solum-sent.csv",data).is_none());}
     }

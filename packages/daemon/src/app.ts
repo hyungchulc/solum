@@ -44,7 +44,7 @@ import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { ownJobReach } from "./ownJobReach.js";
 import { mayKeepProjects } from "./homeProjects.js";
-import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.js";
+import { changeProjectRules,placeInProject,projectRulesAsFile,projectView,readProjectRules } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
@@ -3702,6 +3702,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
+  route("GET", "/api/projects/:id/rules/file", projectRulesAsFile),
+  route("POST", "/api/projects/rules/read", readProjectRules),
   route("PUT", "/api/projects/:id/rules", decidesAccess(changeProjectRules)),
   route("PUT", "/api/project-receipts/:id", placeInProject),
   route("GET", "/api/quick-write", startsPrograms(quickWriteState)),
