@@ -89,7 +89,8 @@ export const EXPORTED: Record<string, Kept> = {
   trash_links: { file: "trash-links", plain: "trash_id part_id whole_id created_at" },
   // `written` is what the last import wrote, to tell an edit of the user from it. The note itself is in the records.
   imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash written" },
-  dashboards: { file: "dashboards", plain: "id title description prompt created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
+  // With the widgets of the user's own: those have a version and a size.
+  dashboards: { file: "dashboards", plain: "id title description prompt version size created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
   // The same for views. The view itself is in the next one.
   imported_views: { file: "imported-views", plain: "identity view_id", not: "written" },
   saved_views: { file: "saved-views", plain: "id name created_at", json: "view", flags: "pinned" },

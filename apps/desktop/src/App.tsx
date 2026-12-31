@@ -60,6 +60,7 @@ import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
 import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
 import { sidebarTarget, type SidebarCommand } from './sidebarItems'
+import { widgetsForChat } from './widgets'
 import { setSidebarSectionCollapsed, type SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
@@ -818,6 +819,7 @@ export default function App() {
           </div>
           <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+            writeNote={openCapture} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
           </div>
           <Pages page={page}>
