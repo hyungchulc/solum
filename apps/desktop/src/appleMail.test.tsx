@@ -137,7 +137,7 @@ it('says how it is when macOS refuses and without a Mac, and stops and forgets w
 
 it('has a text for the question of macOS that is true for all three apps',()=>{
   const plist = readFileSync(join(import.meta.dirname,'../src-tauri/Info.plist'),'utf8')
-  expect(/<key>NSAppleEventsUsageDescription<\/key><string>([^<]+)<\/string>/.exec(plist)![1]).toMatch(/Apple Notes only in the folders.*Apple Mail only in the mailboxes.*Apple Contacts only when.*changes nothing there and sends nothing.*draft in Mail only when you press/)
+  expect(/<key>NSAppleEventsUsageDescription<\/key><string>([^<]+)<\/string>/.exec(plist)![1]).toMatch(/Apple Notes only in the folders.*Apple Mail only in the mailboxes.*Apple Contacts only when.*changes nothing there and sends nothing.*draft or a reply in Mail only when you press/)
 })
 
 it('lets Home look here only after a yes, which is offered once mailboxes are chosen and says what may then go to a model',async()=>{
