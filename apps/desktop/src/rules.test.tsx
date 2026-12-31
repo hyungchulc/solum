@@ -109,12 +109,14 @@ describe('Storage of captures',()=>{
   const plan={captures:40,textBytes:5000,before:'2026-09-29T10:00:00Z',kept:2,memoryPages:7,receipt:'r1'}
   it('removes nothing before the user has seen what goes and confirmed that same number of days',async()=>{
     vi.spyOn(api,'storage').mockResolvedValue(audit)
+    vi.spyOn(api,'spaceUse').mockResolvedValue({uses:[{kind:'pictures',bytes:7_000_000}],room:null})
     vi.spyOn(api,'planCleanup').mockResolvedValue(plan)
     const clean=vi.spyOn(api,'cleanStorage').mockResolvedValue({...plan,freedBytes:2_000_000,filesLeft:1,stopped:false}), removed=vi.fn(async()=>{})
     render(<StoragePanel removed={removed}/>)
     expect(await screen.findByText(/Captures: 1,200, with 3.4 MB of text. Bookmarked: 3/)).toBeTruthy()
     screen.getByText(/Meetings with sound: 3, 345 MB. The oldest is from/)
-    expect(within(screen.getByRole('list')).getByText('Unknown app')).toBeTruthy()
+    expect(await screen.findByText('Solum uses 7 MB on this disk.')).toBeTruthy()
+    expect(within(screen.getByRole('list',{name:'Captures by app'})).getByText('Unknown app')).toBeTruthy()
     await click('Check');expect(screen.getByText(/This removes 40 captures from before Sep 29, 2026 for good/)).toBeTruthy();expect(clean).not.toHaveBeenCalled()
     const days=screen.getByRole('spinbutton');fireEvent.change(days,{target:{value:'30'}});expect(screen.queryByRole('button',{name:'Remove for good'})).toBeNull()
     for(const wrong of ['0','36501','1.5','']){fireEvent.change(days,{target:{value:wrong}});expect(button('Check').disabled).toBe(true)}

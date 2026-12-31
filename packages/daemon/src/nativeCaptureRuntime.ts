@@ -1,4 +1,4 @@
-import { getSettings, isIncognito, workspaceKey, type OneDb } from "@solum/core";
+import { getSettings, isIncognito, isPausedForSpace, workspaceKey, type OneDb } from "@solum/core";
 
 export interface NativeCapturePort {
   arm():Promise<boolean>;
@@ -100,8 +100,8 @@ export class NativeCaptureRuntime {
     if(at!==this.epoch)return;
     if(!this.current(at)||this.state!=="running"||!this.owner?.isArmed()){this.block();return;}
     const owner=this.owner;
-    // The writer refuses in an incognito session. Not asked at all, the helper does not even look which windows are open. It goes on afterwards.
-    const work=Promise.resolve().then(()=>this.current(at)&&!isIncognito(this.db)&&owner.captureOnce());
+    // The writer refuses in an incognito session and on a disk that is almost full. Not asked at all, the helper does not even look which windows are open. It goes on afterwards.
+    const work=Promise.resolve().then(()=>this.current(at)&&!isIncognito(this.db)&&!isPausedForSpace(this.db)&&owner.captureOnce());
     this.pending=work;
     try{
       const captured=await work;
