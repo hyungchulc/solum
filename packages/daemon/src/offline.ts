@@ -113,7 +113,7 @@ export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts
   if (home.localOnly || web && !home.web) throw told(ModelError,"Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",undefined,"stopped");
   await ctx.followSettings();
   requireHomePolicy(ctx.db,home);
-  const attached = await read(files.map(({ id }) => id)).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
+  const attached = await read(files.map(({ id }) => id), chosen).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
   const question: ChatQuestion = {
     message, modelId, chosen, onDevice: false, conversationId, home, ...(web && { web: chosen }), because: WAITED,
     history: new Conversations(ctx.db).history(conversationId, false), ...attached,

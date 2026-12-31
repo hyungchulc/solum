@@ -36,6 +36,7 @@ import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
+import { attachedSnippet, roomForEach } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
@@ -237,12 +238,6 @@ export interface SolumContext {
 
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
-const ATTACHMENT_EXCERPT_BYTES = 2000;
-/**
- * How the text of a moment of the timeline begins, see `homeMoment`. More of it goes to a model than of another file: what the user asks
- * about can be at the end of the screen. A file of the user that begins the same gets no more than that either.
- */
-const SCREEN_TEXT = "On the screen at ", SCREEN_EXCERPT_BYTES = 24_000;
 const UI_ACTOR = "desktop_ui";
 
 /** The systems that can use a folder the user connects. */
@@ -1478,19 +1473,13 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
-  return Promise.all(items.map(async (item) => {
-    const label = `Attached ${item.kind}: ${item.name}`;
-    return isText(item) ? withExcerpt(label, await readFile(path.join(ctx.workspaceDir, item.relativePath))) : label;
-  }));
+/** What goes along of files, for whoever is chosen to get them. A small window gets less, because Ollama cuts the start of a long request away. */
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], { chosen, onDevice = false }: { chosen: string; onDevice?: boolean }): Promise<string[]> {
+  if (!items.length) return [];
+  const room = await roomForFiles(items.length, chosen, onDevice);
+  return Promise.all(items.map(async (item) => attachedSnippet(item, await readFile(path.join(ctx.workspaceDir, item.relativePath)), room)));
 }
-
-const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
-function withExcerpt(label: string, bytes: Buffer) {
-  const most = bytes.toString("utf8", 0, SCREEN_TEXT.length) === SCREEN_TEXT ? SCREEN_EXCERPT_BYTES : ATTACHMENT_EXCERPT_BYTES;
-  const excerpt = bytes.subarray(0, most).toString("utf8").trim();
-  return excerpt ? `${label}\n${excerpt}` : label;
-}
+const roomForFiles = async (count: number, chosen: string, onDevice: boolean) => roomForEach(count, isChoosing(chosen) ? onDevice ? LOCAL_WINDOW : undefined : await modelWindow(chosen));
 
 export interface Question {
   message: string;
@@ -1785,7 +1774,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const question: ChatQuestion = {
     message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
-    attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
+    attached: await attachmentSnippets(ctx, files, { chosen: chosenNow(ctx.db, modelId), onDevice }), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
   requireHomePolicy(ctx.db,home);
   const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
@@ -1868,7 +1857,7 @@ function homeMoment(call:RouteCall) {
   const name=`${time.replace(":",".")}${app&&" "+app.slice(0,60)}`;
   const attachment=ctx.db.addAttachment({
     name:`${name}.txt`,mimeType:"text/plain",
-    bytes:Buffer.from([`${SCREEN_TEXT}${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
+    bytes:Buffer.from([`On the screen at ${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
       ...(region?[`Marked by the user: a part of this screen, ${annotationPlaceInWords(region)}.`,
         "Not included: the picture of that part. The text below is of the whole screen, and which of it is inside the marked part is not known."]:[]),
       "",record.body].join("\n")),
@@ -2134,7 +2123,7 @@ function homeHands(ctx: SolumContext): HomeHands {
 const chatPartsOf = (ctx: SolumContext) => ({
   ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
   finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
-  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files) }; },
+  files: async (ids: string[], chosen: string) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files, { chosen }) }; },
 });
 export type ChatParts = ReturnType<typeof chatPartsOf>;
 
@@ -2179,10 +2168,11 @@ async function incognitoChat({ ctx, body, signal }: Pick<RouteCall, "ctx" | "bod
   const noDashboard = () => refuse(409, "Solum keeps a dashboard in One DB, so it makes none in incognito.");
   const reads = (session?.reads ?? true) && (optBoolean(body, "reads") ?? true), modelId = optString(body, "modelId") || undefined;
   const files = (optStrings(body, "attachmentIds") ?? []).map((id) => found(ctx.incognito.file(id), "Attachment"));
+  const chosen = chosenNow(ctx.db, modelId), room = files.length ? await roomForFiles(files.length, chosen, onDevice) : 0;
   const asked: ChatQuestion = {
-    message, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, situation: INCOGNITO_SITUATION, files: files.map(({ meta }) => meta),
+    message, modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, situation: INCOGNITO_SITUATION, files: files.map(({ meta }) => meta),
     history: held ? ctx.incognito.history(held.id, onDevice) : [],
-    attached: files.map(({ meta, bytes }) => { const label = `Attached ${meta.kind}: ${meta.name}`; return isText(meta) ? withExcerpt(label, bytes) : label; }),
+    attached: files.map(({ meta, bytes }) => attachedSnippet(meta, bytes, room)),
   };
   const question = ctx.incognito.ask(held?.id), either = AbortSignal.any([signal, question.signal]);
   try {
