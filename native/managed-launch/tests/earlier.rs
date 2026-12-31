@@ -104,8 +104,6 @@ impl Orphan {
         let text = String::from_utf8(output.stdout).unwrap();
         let orphan = Self(text.trim().parse().unwrap());
         // The shell is a moment before its program, and macOS looks at a program that was just built before it lets it run.
-        // One that is stopped in the middle of that keeps a lock of the system, and then everybody who asks for its
-        // arguments waits for ever: this test, `ps`, and with it the whole computer in CI.
         let deadline = Instant::now() + Duration::from_secs(20);
         while !ready.exists() {
             assert!(Instant::now() < deadline, "the stand-in did not start");
