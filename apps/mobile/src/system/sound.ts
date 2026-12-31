@@ -55,16 +55,17 @@ class Recording {
   }
 
   async discard(): Promise<void> {
-    const { recorder } = this;
     clearInterval(this.clock); this.show(OFF);
-    try { await recorder?.stop(); } catch { /* It goes anyway. */ }
-    try { if (recorder?.uri) new File(recorder.uri).delete(); } catch { /* The system cleans up there. */ }
+    try { await this.recorder?.stop(); } catch { /* It goes anyway. */ }
     await this.end();
   }
 
   private async end() {
     clearInterval(this.clock);
+    const left = this.recorder?.uri;
     this.recorder?.release(); this.recorder = undefined;
+    // What was saved is not here any more.
+    try { if (left && new File(left).exists) new File(left).delete(); } catch { /* The next start takes it away. */ }
     void deactivateKeepAwake(AWAKE).catch(() => {});
     this.show(OFF);
     // Music and others may play again.

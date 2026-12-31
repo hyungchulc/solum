@@ -30,7 +30,7 @@ const fixture = () => ({
     {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:''}, {id:'auto',name:'Auto',kind:'builtin',available:true,note:''}, {id:'quota',name:'Quota',kind:'builtin',available:true,note:''},
   ], savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
   jobs:[],runs:[],overlaps:[],channels:[],agentServices:[], grokBotBridge:{command:'ssh'}, grokBotMcpConfig:{mcpServers:{}},
-  exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[], repriseStatus:{enabled:false,note:'',requiredPermissions:[],config:{}},
+  exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[], capture: { supported: false, state: 'off', permission: 'unknown' },
 }) as unknown as Bootstrap
 beforeEach(() => {
   stored=structuredClone(DEFAULT_SOLUM_SETTINGS)

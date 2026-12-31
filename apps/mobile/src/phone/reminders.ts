@@ -6,6 +6,8 @@ export interface Reminder {
   /** The record. There is one for each at most, and a newer one takes the place of the older one. */
   id: string;
   type: "task" | "event";
+  /** Whether the phone may check it off. */
+  check: boolean;
   title: string;
   at: number;
   /** The same on the clock, for a whole day: it is at this time wherever the phone is then. */
@@ -23,7 +25,7 @@ const MOST = 60;
  * The next ones, by what the computer has said last. It decides when each is told, by the times and the calendars that the user has chosen
  * there. What was done here is left out at once.
  */
-export function remindersOf({ remind, due, ahead, checked }: Pick<PhoneState, "remind" | "due" | "ahead" | "checked">, now: number): Reminder[] {
+export function remindersOf({ remind, due, ahead, checked, computer }: Pick<PhoneState, "remind" | "due" | "ahead" | "checked" | "computer">, now: number): Reminder[] {
   if (!remind) return [];
   const next = new Map<string, Reminder>();
   // The newer list last, so that its word counts.
@@ -34,7 +36,7 @@ export function remindersOf({ remind, due, ahead, checked }: Pick<PhoneState, "r
     const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(item.tell!)?.slice(1).map(Number), begins = (item.type === "event" ? item.startAt : item.dueAt) ?? item.startAt ?? item.dueAt;
     if (!begins) continue;
     next.set(item.id, {
-      id: item.id, type: item.type, title: item.title, at, begins, known: list.at,
+      id: item.id, type: item.type, check: item.type === "task" && !!computer?.may.includes("done"), title: item.title, at, begins, known: list.at,
       ...(parts && { clock: { year: parts[0]!, month: parts[1]!, day: parts[2]!, hour: parts[3]!, minute: parts[4]! } }),
     });
   }

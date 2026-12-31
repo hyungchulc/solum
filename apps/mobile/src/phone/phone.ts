@@ -227,6 +227,13 @@ export class Phone {
     for (const { place } of gone) files.delete(place);
   }
 
+  /** What is still needed in the storage of the app: the files that wait and those of a note that is being written. */
+  places(): Set<string> {
+    let written: { place: string }[] = [];
+    try { written = JSON.parse(this.draft("photos") || "[]"); } catch { /* Then there are none. */ }
+    return new Set([...this.world.keep.files(), ...written].map(({ place }) => place));
+  }
+
   /** The person sends a photo with the place in it, or does not send it. */
   decideFile(key: string, send: boolean): void {
     const { keep, files } = this.world, one = keep.files().find((file) => file.key === key);
@@ -322,9 +329,9 @@ export class Phone {
         if (got === "again" && tries < 2) continue;
         if (got === "saved") { there = true; keep.dropFile(key); files.delete(place); break; }
         // Nothing of the note is there yet, so it can still be changed.
-        const no = got === "too_large" || got === "place" || got === "refused" || got === "not_allowed" || got === "day_full" || got === "too_many" || got === "no_room";
+        const no = got === "too_large" || got === "place" || got === "refused" || got === "unreadable" || got === "not_allowed" || got === "day_full" || got === "too_many" || got === "no_room";
         if (no && !there) keep.sentAs(note.key, null);
-        if (got === "too_large" || got === "place" || got === "refused") { keep.fileWhy(key, got); break; }
+        if (got === "too_large" || got === "place" || got === "refused" || got === "unreadable") { keep.fileWhy(key, got); break; }
         this.refresh();
         return got === "again" ? "later" : got;
       }
@@ -335,8 +342,10 @@ export class Phone {
     return undefined;
   }
 
-  private async sendFile(start: { key: string; size: number }, place: string, computer: Computer): Promise<"saved" | "again" | "too_large" | "place" | "refused" | NonNullable<PhoneState["fileTrouble"]>> {
+  private async sendFile(start: { key: string; size: number }, place: string, computer: Computer): Promise<"saved" | "again" | "too_large" | "place" | "refused" | "unreadable" | NonNullable<PhoneState["fileTrouble"]>> {
     const { files } = this.world, { size } = start;
+    // A file that is gone or damaged on this phone must not hold up the notes behind it.
+    const own = async <T>(read: () => Promise<T>) => { try { return await read(); } catch { return undefined; } };
     const no = (got: Answer) => {
       const { why } = got.data;
       if (why === "offset") return undefined;
@@ -344,13 +353,17 @@ export class Phone {
       if (why === "too_large" || why === "place" || why === "day_full" || why === "too_many" || why === "no_room") return why;
       return got.status === 400 || got.status === 413 ? "refused" as const : "later" as const;
     };
+    // Before the computer keeps room for it.
+    if (size && !(await own(() => files.read(place, 0, 1)))?.length) return "unreadable";
     let got = await this.request("POST", "/v1/files", { body: start }, computer);
     if (typeof got === "string") return got;
     if (got.status !== 200) return no(got) ?? "later";
     if (got.data.state === "saved") return "saved";
     const { id } = got.data;
     for (let at = Number(got.data.at), stuck = 0; at < size;) {
-      got = await this.request("PUT", `/v1/files/${id}?at=${at}`, { bytes: await files.read(place, at, Math.min(PART, size - at)), waitMs: 120_000 }, computer);
+      const from = at, bytes = await own(() => files.read(place, from, Math.min(PART, size - from)));
+      if (!bytes?.length) return "unreadable";
+      got = await this.request("PUT", `/v1/files/${id}?at=${at}`, { bytes, waitMs: 120_000 }, computer);
       if (typeof got === "string") return got;
       const wrong = got.status === 200 ? undefined : no(got), next = Number(got.data.at);
       if (wrong) return wrong;
@@ -358,7 +371,9 @@ export class Phone {
       if (!(next > at) && ++stuck > 3 || Number.isNaN(next)) return "later";
       at = next;
     }
-    got = await this.request("POST", `/v1/files/${id}/done`, { body: { size, sha256: await files.sha256(place) }, waitMs: 60_000 }, computer);
+    const sha256 = await own(() => files.sha256(place));
+    if (!sha256) return "unreadable";
+    got = await this.request("POST", `/v1/files/${id}/done`, { body: { size, sha256 }, waitMs: 60_000 }, computer);
     if (typeof got === "string") return got;
     return got.status === 200 && got.data.state === "saved" ? "saved" : no(got) ?? "again";
   }

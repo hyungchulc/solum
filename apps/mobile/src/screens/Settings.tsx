@@ -46,6 +46,7 @@ function Reminding({ on, days, texts: { t } }: { on: boolean; days: boolean; tex
     <Box>
       <Words look="head">{t("Reminders on this phone")}</Words>
       <Words look="small">{t("This phone tells you by itself when something is due, also without a connection. The times and calendars are the ones that you have chosen for reminders in Solum on your computer.")}</Words>
+      <Words look="small">{t("The lock screen shows the title too, unless the settings of this phone hide it.")}</Words>
       {on && <Words look="small">{t("Your computer tells you too, unless you switch that off in its settings.")}</Words>}
       {!days && <Words look="small">{t("Only what is due today is told, because this phone may not see the next two weeks.")}</Words>}
       {refused && <Words look="warning" live>{t("Notifications of Solum are switched off in the settings of this phone.")}</Words>}

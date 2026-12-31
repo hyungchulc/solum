@@ -372,6 +372,29 @@ describe("the app on the phone with the real solumd", () => {
     expect(notes()[0]!.body).toContain("There is no text of “Spoken note.wav” yet.");
   });
 
+  it("goes past a file that it cannot read any more, says which, and sends the rest", async () => {
+    await pair();
+    handset.stored.set("cut", new Uint8Array([1, 2])); handset.stored.set("good", new Uint8Array([7, 8, 9]));
+    handset.phone.write("Lost", [{ name: "lost.bin", place: "lost", size: 5 }, { name: "good.bin", place: "good", size: 3 }]);
+    handset.phone.write("Damaged", [{ name: "cut.bin", place: "cut", size: 5 }]);
+    handset.phone.write("Behind them"); await quiet();
+    expect(state()).toMatchObject({ trouble: undefined, fileTrouble: undefined, notes: [{ text: "Lost", files: [{ name: "lost.bin", why: "unreadable" }] }, { text: "Damaged", files: [{ name: "cut.bin", why: "unreadable" }] }] });
+    expect(notes().map(({ title }) => title).sort()).toEqual(["Behind them", "Lost"]);
+    // Nothing of the second is there, so what was written goes when the person leaves the file out.
+    for (const { files: [file] } of state().notes) handset.phone.decideFile(file!.key, false);
+    await quiet();
+    expect([state().notes, notes().map(({ title }) => title).sort(), handset.stored.size]).toEqual([[], ["Behind them", "Damaged", "Lost"], 0]);
+  });
+
+  it("knows which files it still needs", () => {
+    way = "closed";
+    handset.phone.write("Waits", [{ name: "a.jpg", place: "a", size: 1 }]);
+    handset.phone.keepDraft("photos", JSON.stringify([{ name: "b.jpg", place: "b", size: 1 }]));
+    expect([...handset.phone.places()].sort()).toEqual(["a", "b"]);
+    handset.phone.drop(state().notes[0]!.key); handset.phone.keepDraft("photos", "");
+    expect(handset.phone.places().size).toBe(0);
+  });
+
   it("goes on with the notes while photos are not allowed", async () => {
     await pair();
     await app("PATCH", `devices/${state().computer!.id}`, { right: "files", allowed: false });

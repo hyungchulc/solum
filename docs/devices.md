@@ -1,6 +1,6 @@
 # Your phone and other devices
 
-The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. A first [app for iPhone and Android](../apps/mobile/README.md) uses the rights `note` and `today`. It is in no store yet. A program of your own can use all of it.
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat, and read and change the records that you choose for it. A first [app for iPhone and Android](../apps/mobile/README.md) uses all of these rights, each only when you give it. It is in no store yet. A program of your own can use all of it.
 
 **Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
 

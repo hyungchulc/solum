@@ -1,14 +1,15 @@
+import AppKit
 import SolumScreenOCR
 
-// Production capture is deliberately not armed by a command-line flag or by
-// possession of inherited pipe descriptors. Test fixture is a separate target.
+/// The part of the Mac app that looks at the screen. solumd starts it and talks to it over the pipes that it was started with.
+/// Started by anything else, it ends before it has asked macOS for anything.
 @main struct NativeCaptureCommand {
     @MainActor static func main() async {
-        guard CommandLine.arguments.dropFirst().elementsEqual(["--owned-capture-v2"]),
-              let parent=NativeCaptureParentIdentity.verifyInherited(),parent.current() else{return}
-        // The authenticated v2 stream is diagnostic only: it has no native
-        // source or writer bridge, never checks TCC/AX, and reports unavailable.
-        // Do not enter the old v1 protocol or instantiate a capture source.
-        await runOwnedCaptureV2(parent:parent)
+        guard CommandLine.arguments.dropFirst().elementsEqual(["--owned-capture-v3"]),
+              let parent=NativeCaptureParentIdentity.verify() else{exit(3)}
+        // ScreenCaptureKit needs the connection to the window server that this makes. No icon in the Dock and no menu.
+        _=NSApplication.shared.setActivationPolicy(.prohibited)
+        await runOwnedCaptureProtocol(NativeOwnedCapture(source:MacWindowCaptureSource(),secureState:{NativeSecureFieldProbe.read()},
+            currentAuthority:{parent.current()},request:{_=CGRequestScreenCaptureAccess()}))
     }
 }

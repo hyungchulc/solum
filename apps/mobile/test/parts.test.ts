@@ -4,10 +4,31 @@ import { describe, expect, it, vi } from "vitest";
 import { resolveLocale } from "../../desktop/src/i18n";
 import { en } from "../../desktop/src/i18n/locales/en";
 import { readCode } from "../src/phone/code";
-import { aheadListOf, dayIn, daysAhead, dueListOf, isOfToday, timeOf, type AheadItem, type DueItem, type DueList } from "../src/phone/due";
+import { aheadListOf, dayIn, dayOn, daysAhead, dueListOf, isOfToday, moved, timeOf, type AheadItem, type DueItem, type DueList } from "../src/phone/due";
 import { isOver, remindersOf } from "../src/phone/reminders";
 import { ask, Unreachable, type Fetch } from "../src/phone/requests";
 import { noteOf } from "../src/phone/shared";
+import type { Computer, Right } from "../src/phone/phone";
+
+describe("the day of a task in the form", () => {
+  it("is the one on the clock of the phone, and its time stays when the day moves", () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    try {
+      // 08:00 in Seoul is still the day before in UTC.
+      const at = "2030-01-01T23:00:00.000Z";
+      expect(dayOn(at)).toBe("2030-01-02");
+      expect(moved("2030-01-05", at)).toBe("2030-01-04T23:00:00.000Z");
+      expect(moved("2030-01-02", at)).toBe(at);
+      expect(dayOn("2030-01-02T08:00:00+09:00")).toBe("2030-01-02");
+      // A day alone is that day everywhere and gets no time.
+      expect([dayOn("2030-01-02"), moved("2030-01-05", "2030-01-02"), moved("2030-01-05")]).toEqual(["2030-01-02", "2030-01-05", "2030-01-05"]);
+      // The clock counts, also over a change of it, and from the last day of a month.
+      vi.stubEnv("TZ", "Europe/Berlin");
+      expect(moved("2030-04-10", "2030-03-30T07:00:00.000Z")).toBe("2030-04-10T06:00:00.000Z");
+      expect(moved("2030-02-10", "2030-01-31T07:00:00.000Z")).toBe("2030-02-10T07:00:00.000Z");
+    } finally { vi.unstubAllEnvs(); }
+  });
+});
 
 describe("the reminders of this phone", () => {
   const now = Date.parse("2030-01-02T10:00:00Z"), at = now - 60_000;
@@ -24,7 +45,12 @@ describe("the reminders of this phone", () => {
   });
   it("have a time on the clock for a whole day, wherever the phone is", () => {
     const [one] = remindersOf({ remind: true, checked: {}, ahead: ahead(item("tax", "2030-01-05T09:00", { allDay: true, dueAt: "2030-01-05" })) }, now);
-    expect(one).toEqual({ id: "tax", type: "task", title: "tax", at: new Date(2030, 0, 5, 9).getTime(), begins: "2030-01-05", known: at, clock: { year: 2030, month: 1, day: 5, hour: 9, minute: 0 } });
+    expect(one).toEqual({ id: "tax", type: "task", check: false, title: "tax", at: new Date(2030, 0, 5, 9).getTime(), begins: "2030-01-05", known: at, clock: { year: 2030, month: 1, day: 5, hour: 9, minute: 0 } });
+  });
+  it("can be checked off only by a phone that may", () => {
+    const list = ahead(item("task", "2030-01-02T11:00:00.000Z"), item("event", "2030-01-02T12:00:00.000Z", { type: "event", startAt: "2030-01-02T12:00:00.000Z" })), may = (...rights: Right[]) => remindersOf({ remind: true, checked: {}, ahead: list, computer: { may: rights } as Computer }, now).map(({ check }) => check);
+    expect(may("today", "ahead", "done")).toEqual([true, false]);
+    expect(may("today", "ahead")).toEqual([false, false]);
   });
   it("go by the newer of the two lists, and are as many as a phone keeps", () => {
     const due = (when: number, ...items: object[]) => ({ day: "2030-01-02", timeZone: "UTC", items: items as DueItem[], more: false, at: when });

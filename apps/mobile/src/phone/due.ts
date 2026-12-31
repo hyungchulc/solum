@@ -43,6 +43,21 @@ export function aheadListOf(data: Record<string, unknown>, at: number, etag?: st
   return { until, items: known, more: more === true || known.length < items.length, at, ...(etag && { etag }) };
 }
 
+const two = (part: number) => String(part).padStart(2, "0");
+/** The day of a moment on the clock of this phone. A day alone is that day everywhere. */
+export function dayOn(when: string): string {
+  if (!when.includes("T")) return when.slice(0, 10);
+  const at = new Date(when);
+  return `${String(at.getFullYear()).padStart(4, "0")}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+}
+/** Another day at the same time of the clock, when there was a time. */
+export function moved(day: string, before?: string | null): string {
+  if (!before?.includes("T")) return day;
+  const [year, month, date] = day.split("-").map(Number), at = new Date(before);
+  at.setFullYear(year!, month! - 1, date!);
+  return at.toISOString();
+}
+
 const nextDay = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 /**
