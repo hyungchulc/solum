@@ -42,6 +42,7 @@ const http = {
   claim: (address: string) => `POST ${address}/v1/inbox/claim  {"key": "…"}`,
   progress: (address: string) => `POST ${address}/v1/inbox/progress  {"claim": "…", "text": "…", "key": "…"}`,
   reply: (address: string) => `POST ${address}/v1/inbox/reply  {"claim": "…", "text": "…", "status": "done"}`,
+  files: `"files": [{"name": "report.pdf", "contentBase64": "…"}]`,
 };
 
 /** What to do with a task, over HTTP. The same for every agent that asks by itself. */
@@ -55,6 +56,7 @@ const work: Record<Language, Write> = {
    Send it once more right before a step from point 3. If the answer is not 200, do not do that step. Stop.
 5. When you are done:
    ${http.reply(address)}
+   To hand in files that I asked for, add ${http.files} to it: at most 5, and 2 MB together.
    Use "failed" instead of "done" when it did not work, and say why. If no answer arrives, send exactly the same again. Do not do the work again.
 6. On 401, 404 or 409, read "error" and stop. On 429 or 5xx, wait a minute and try again.`,
   ko: (address) => `1. ${http.claim(address)}
@@ -66,6 +68,7 @@ const work: Record<Language, Write> = {
    3번에 있는 일을 하기 직전에도 한 번 더 보내. 응답이 200이 아니면 그 일을 하지 말고 멈춰.
 5. 끝나면 이렇게 보내:
    ${http.reply(address)}
+   내가 부탁한 파일을 함께 보내려면 ${http.files}를 더해. 5개까지, 모두 합쳐 2MB까지야.
    못 했으면 "done" 대신 "failed"를 쓰고 이유를 적어. 응답이 오지 않으면 똑같은 내용을 다시 보내. 일을 다시 하지는 마.
 6. 401, 404, 409가 오면 "error"를 읽고 멈춰. 429나 5xx가 오면 1분 뒤에 다시 시도해.`,
   ja: (address) => `1. ${http.claim(address)}
@@ -77,6 +80,7 @@ const work: Record<Language, Write> = {
    3 の操作の直前にも、もう一度送って。応答が 200 でなければ、その操作はしないで止まって。
 5. 終わったらこれを送って:
    ${http.reply(address)}
+   頼んだファイルも送るときは ${http.files} を足して。5 個まで、合わせて 2 MB まで。
    できなかったときは "done" の代わりに "failed" を使い、理由を書いて。応答が届かなければ、まったく同じ内容をもう一度送って。作業はやり直さないで。
 6. 401、404、409 のときは "error" を読んで止まって。429 や 5xx のときは 1 分待ってやり直して。`,
   "zh-Hans": (address) => `1. ${http.claim(address)}
@@ -88,6 +92,7 @@ const work: Record<Language, Write> = {
    在做第 3 点里的任何一步之前，再发一次。如果回应不是 200，就不要做那一步，停下来。
 5. 完成后：
    ${http.reply(address)}
+   要交我要的文件，就加上 ${http.files}：最多 5 个，合计 2 MB。
    没做成就用 "failed" 代替 "done"，并说明原因。如果没有收到回应，就原样再发一次，不要把工作重做一遍。
 6. 遇到 401、404 或 409，读 "error" 然后停下。遇到 429 或 5xx，等一分钟再试。`,
   "zh-Hant": (address) => `1. ${http.claim(address)}
@@ -99,6 +104,7 @@ const work: Record<Language, Write> = {
    在做第 3 點裡的任何一步之前，再送一次。如果回應不是 200，就不要做那一步，停下來。
 5. 完成後：
    ${http.reply(address)}
+   要交我要的檔案，就加上 ${http.files}：最多 5 個，合計 2 MB。
    沒做成就用 "failed" 代替 "done"，並說明原因。如果沒有收到回應，就原樣再送一次，不要把工作重做一遍。
 6. 遇到 401、404 或 409，讀 "error" 然後停下。遇到 429 或 5xx，等一分鐘再試。`,
   es: (address) => `1. ${http.claim(address)}
@@ -110,6 +116,7 @@ const work: Record<Language, Write> = {
    Envíalo una vez más justo antes de cualquier paso del punto 3. Si la respuesta no es 200, no hagas ese paso. Detente.
 5. Cuando termines:
    ${http.reply(address)}
+   Para entregar archivos que te pedí, añade ${http.files}: 5 como máximo y 2 MB en total.
    Usa "failed" en lugar de "done" si no funcionó, y di por qué. Si no llega ninguna respuesta, envía exactamente lo mismo otra vez. No repitas el trabajo.
 6. Con 401, 404 o 409, lee "error" y detente. Con 429 o 5xx, espera un minuto y vuelve a intentarlo.`,
   "pt-BR": (address) => `1. ${http.claim(address)}
@@ -121,6 +128,7 @@ const work: Record<Language, Write> = {
    Envie mais uma vez logo antes de qualquer passo do ponto 3. Se a resposta não for 200, não faça esse passo. Pare.
 5. Quando terminar:
    ${http.reply(address)}
+   Para entregar arquivos que eu pedi, acrescente ${http.files}: no máximo 5, e 2 MB no total.
    Use "failed" em vez de "done" se não deu certo, e diga por quê. Se nenhuma resposta chegar, envie exatamente a mesma coisa de novo. Não refaça o trabalho.
 6. Com 401, 404 ou 409, leia "error" e pare. Com 429 ou 5xx, espere um minuto e tente de novo.`,
   fr: (address) => `1. ${http.claim(address)}
@@ -132,6 +140,7 @@ const work: Record<Language, Write> = {
    Envoie-le encore une fois juste avant toute étape du point 3. Si la réponse n’est pas 200, ne fais pas cette étape. Arrête-toi.
 5. Quand tu as fini :
    ${http.reply(address)}
+   Pour joindre des fichiers que j’ai demandés, ajoute ${http.files} : 5 au plus, et 2 Mo en tout.
    Mets "failed" au lieu de "done" si cela n’a pas marché, et dis pourquoi. Si aucune réponse n’arrive, renvoie exactement la même chose. Ne refais pas le travail.
 6. En cas de 401, 404 ou 409, lis "error" et arrête-toi. En cas de 429 ou 5xx, attends une minute et réessaie.`,
   de: (address) => `1. ${http.claim(address)}
@@ -143,6 +152,7 @@ const work: Record<Language, Write> = {
    Schick es direkt vor jedem Schritt aus Punkt 3 noch einmal. Wenn die Antwort nicht 200 ist, mach diesen Schritt nicht. Hör auf.
 5. Wenn du fertig bist:
    ${http.reply(address)}
+   Um Dateien mitzuschicken, um die ich gebeten habe, nimm ${http.files} dazu: höchstens 5, zusammen 2 MB.
    Nimm "failed" statt "done", wenn es nicht geklappt hat, und sag warum. Wenn keine Antwort ankommt, schick genau dasselbe noch einmal. Mach die Arbeit nicht noch einmal.
 6. Bei 401, 404 oder 409 lies "error" und hör auf. Bei 429 oder 5xx warte eine Minute und versuch es noch einmal.`,
 };

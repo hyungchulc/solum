@@ -3960,7 +3960,6 @@ export const ptBR: LoadedTexts = {
   "Comes over in another way: {count}": "Vem de outra forma: {count}",
   "Does not come over: {count}": "Não vem: {count}",
   "Save the whole list": "Salvar a lista inteira",
-  "Solum does not read comments, and an export does not say who changed a page and when.": "O Solum não lê comentários, e uma exportação não diz quem alterou uma página nem quando.",
   "A status that Solum has no name for stays as a property.": "Um status para o qual o Solum não tem nome fica como propriedade.",
   "Markdown and CSV do not say what kind a column is, so Solum tells it from the values. An HTML export says it.": "Markdown e CSV não dizem de que tipo é uma coluna, então o Solum deduz pelos valores. Uma exportação em HTML diz.",
   "Formulas and rollups come as the values that they had.": "Fórmulas e rollups vêm com os valores que tinham.",
