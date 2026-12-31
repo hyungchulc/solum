@@ -25,6 +25,7 @@ import {
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, attachmentLine, ONLY_TEXT_HERE, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
+  installedPackage, isBackingUp, type LinuxPackage, type UpdateFetch, type UpdateSource,
   DiskSpace, isDiskFull, isPausedForSpace, NoSpaceError, spaceUse, type ReadRoom,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -70,6 +71,7 @@ import { DevicesAwake } from "./devicesAwake.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { AppUpdates, type InstallWish } from "./updates.js";
 import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, showHistoryMessages, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
@@ -139,6 +141,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
+  /** Newer versions of the app (#134). */
+  updates: AppUpdates;
   /** Memory pages from earlier conversations with agents. Close it before the database. */
   historyWork: HistoryWork;
   /** Installs and signs in to an AI for this workspace. Each run belongs to the workspace generation that began it. */
@@ -296,6 +300,7 @@ export async function createSolumContext(
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
     /** How Calendar and Reminders of this Mac are asked. Only the Mac app gives it. */ mac?: MacProgram;
     /** Test seam: a build that offers device sync, whatever `DEVICE_SYNC` says. It is no yes to anything. */ deviceSync?: boolean;
+    /** Test seam: another place for updates and another version than those of this build. */ updates?: { source: UpdateSource; fetcher: UpdateFetch; version?: string; platform?: string; package?: LinuxPackage };
     /** What the start is doing, for the window of the app. */ progress?: OnStart;
   } = {},
 ): Promise<SolumContext> {
@@ -457,7 +462,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -595,7 +600,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     dataExport,
     notionImport: new NotionImport(),
     funnel,
-    modelDownloads,
+    modelDownloads, updates: unavailable("updates") as unknown as AppUpdates,
     historyWork: new HistoryWork(db, unavailable("memoryHub") as MemoryHub, {}),
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
@@ -953,6 +958,32 @@ async function backups({ ctx }: RouteCall) {
   const backups = folder ? await listBackups(ctx.db, folder) : [], unfinished = folder ? await unknownUnfinished(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
   return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(unfinished.length && { unfinished }), ...(encryption && { encryption }) };
 }
+
+/** What an update of the app has to know of everything else here. */
+function appUpdates(folder: string, ctx: () => SolumContext, seam?: { source: UpdateSource; fetcher: UpdateFetch; version?: string; platform?: string; package?: LinuxPackage }): AppUpdates {
+  const incognito = () => isIncognito(ctx().db);
+  return new AppUpdates({
+    workspaceDir: folder, version: VERSION,
+    // What the package has beside `runtime` and `daemon`, seen from the folder of this file in there.
+    package: installedPackage(path.resolve(import.meta.dirname, "../../..")), ...seam, incognito,
+    channel: () => getSettings(ctx().db).general.updateChannel,
+    looks: () => getSettings(ctx().db).general.updateCheck,
+    read: (dir) => ctx().disk.read(dir),
+    state: () => {
+      const { db, scheduler, repriseImport, dataExport, notionImport, modelDownloads, taskLifecycle, live, workspaceDir } = ctx(), restore = restoreStatus(workspaceDir);
+      return {
+        recording: !!new Recordings(db).state(), taskRunning: taskLifecycle?.works() === true, answering: live.current().length > 0,
+        jobRunning: scheduler.works || !!repriseImport.current()?.running || !!dataExport.current()?.running || !!notionImport.current()?.running || modelDownloads.list().some(({ state }) => state === "running"),
+        backupRunning: isBackingUp(db) || !!restore && !restore.done,
+      };
+    },
+    backup: async () => {
+      const { db, disk, closing } = ctx(), to = backupDir(ctx());
+      return to ? (await createBackup(db, to, { signal: closing?.signal, read: disk.read })).name : undefined;
+    },
+  });
+}
+const wishOf = ({ body }: RouteCall): InstallWish => ({ version: reqString(body, "version"), microphone: optBoolean(body, "microphone") === true });
 
 /** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
 const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined, signal: ctx.closing?.signal, read: ctx.disk.read }) });
@@ -4064,6 +4095,15 @@ const ROUTES: Route[] = [
   }),
   route("GET", "/api/local-models", ({ ctx, signal,workspaceSeen }) => localModels(ctx, signal,workspaceSeen)),
   route("GET", "/api/models/local/:id/references", localModelReferences),
+  // Those that ask the network, write or end something are for the user's own window alone.
+  route("GET", "/api/updates", ({ ctx }) => ctx.updates.view()),
+  route("POST", "/api/updates/check", startsPrograms(({ ctx }) => ctx.updates.check())),
+  route("POST", "/api/updates/download", startsPrograms(({ ctx, body }) => ctx.updates.download(reqString(body, "version")))),
+  route("DELETE", "/api/updates/download", startsPrograms(({ ctx }) => ctx.updates.stop())),
+  route("POST", "/api/updates/prepare", startsPrograms((call) => call.ctx.updates.prepare(wishOf(call), optBoolean(call.body, "withoutBackup") === true))),
+  route("POST", "/api/updates/go", startsPrograms((call) => call.ctx.updates.go(wishOf(call)))),
+  route("POST", "/api/updates/waits", ({ ctx, body }) => ({ waits: ctx.updates.waits(optBoolean(body, "microphone") === true) })),
+  route("POST", "/api/updates/seen", startsPrograms(({ ctx }) => ctx.updates.seen())),
   route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
   route("POST", "/api/local-models/downloads", startsPrograms(askForDownload)),
   route("POST", "/api/local-models/downloads/:id/go-on", startsPrograms(goOnWithDownload)),

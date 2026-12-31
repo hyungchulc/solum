@@ -137,7 +137,6 @@ it("gives each AI on Windows its maker's page, a sign-in where it has one, and t
   expect(installFrom("claude", "c:\\users\\Ana\\.local\\bin\\claude.EXE", windows)).not.toHaveProperty("elsewhere");
   expect(installFrom("grok", "C:\\Users\\ana\\.local\\bin\\grok.exe", windows)).toMatchObject({ elsewhere: true });
   expect(installFrom("claude", "C:\\Tools\\claude.exe", windows)).toMatchObject({ elsewhere: true, signIn: true });
-  // One from npm cannot be started yet, so its button would only fail.
-  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", windows)).toMatchObject({ script: true, from: "releases.openai.com" });
-  expect(installFrom("codex", "/usr/bin/codex.cmd", linux)).not.toHaveProperty("script");
+  // Also one that npm has put there as a script.
+  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", windows)).toMatchObject({ elsewhere: true, signIn: true });
 });

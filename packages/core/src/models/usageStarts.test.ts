@@ -11,7 +11,7 @@ import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-starts-")); vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ""); });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const file = (name: string) => join(dir, name), text = (name: string) => existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
 /** A stand-in that notes with which words it was started. */
@@ -82,16 +82,17 @@ it("lets a program end by itself after its answer", async () => {
   expect(text("codex.log")).toBe("input closed\ntidied up\n");
 });
 
-// Windows cannot ask a program to end, so there is no good order there (#758).
-it.skipIf(process.platform === "win32")("ends one that goes on, first in good order and then with all that it has started", async () => {
+it("ends one that goes on, first in good order and then with all that it has started", async () => {
   codex("setInterval(() => {}, 1000);", `
     process.on("SIGTERM", () => note("told to end"));
     const child = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
     fs.writeFileSync(${JSON.stringify(file("pids"))}, process.pid + " " + child.pid);`);
   const began = Date.now();
   expect((await look()).readings).toHaveLength(1);
-  expect(Date.now() - began).toBeGreaterThanOrEqual(QUIET_MS + TERM_MS);
-  expect(text("codex.log")).toBe("input closed\ntold to end\n");
+  // Windows cannot ask a program to end, so there all of it goes as soon as its input has been closed for long enough.
+  const asks = process.platform !== "win32";
+  expect(Date.now() - began).toBeGreaterThanOrEqual(QUIET_MS + (asks ? TERM_MS : 0));
+  expect(text("codex.log")).toBe(asks ? "input closed\ntold to end\n" : "input closed\n");
   await vi.waitFor(() => expect(text("pids").split(" ").map(Number).filter(alive)).toEqual([]));
 });
 
