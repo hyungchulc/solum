@@ -394,6 +394,31 @@ describe("an AI that is not on this Windows computer", () => {
     }
   });
 
+  // Nothing here can be started, so an installation ends at the signature. It says that the right file had the right checksum.
+  const sum512 = (body: string | Buffer, as: "hex" | "base64" = "hex") => createHash("sha512").update(body).digest(as);
+  it.each([["x64", "windows_amd64.json", "windows-x64/cli_windows_x64.exe"], ["arm64", "windows_arm64.json", "windows-arm/cli_windows_arm64.exe"]] as const)("is Antigravity for %s, which its maker packs into nothing", async (arch, name, file) => {
+    const { url, files } = INSTALLERS.agy.release, body = "no program", own = `${files}/1.6.6-5246849309868032/${file}`;
+    const goes = (more: object, organisation: string) => {
+      const fetched = pages({ [`${url}/${name}`]: JSON.stringify({ version: "1.6.6", url: own, sha512: sum512(body), ...more }), [own]: body });
+      return end(installer({ arch, fetch: fetched, signature: signedBy(organisation) }), "start", "agy");
+    };
+    expect(await goes({}, "Google")).toMatchObject({ step: "failed", problem: { key: other, params: { maker: "Google" } } });
+    expect(await goes({ sha512: sum512("other") }, "Google LLC")).toMatchObject({ step: "failed", problem: { params: { reason: "checksum" } } });
+    expect(await goes({ url: `https://example.com/1.6.6-1/${file}` }, "Google LLC")).toMatchObject({ step: "failed", problem: { params: { reason: "list" } } });
+    // The right name brings it one step further, to the start, which a text does not survive.
+    const right = await goes({}, "Google LLC"); expect(right.step).toBe("failed"); expect(right.problem!.key).not.toBe(other);
+  });
+  it.each(["x64", "arm64"] as const)("is OpenCode for %s, out of its package", async (arch) => {
+    const { url } = INSTALLERS.opencode.release, name = `cli-windows-${arch}`;
+    const goes = (archive: Buffer, organisation: string) => {
+      const fetched = pages({ [`${url}/${name}/latest`]: JSON.stringify({ version: "2.7.0", dist: { integrity: `sha512-${sum512(archive, "base64")}` } }), [`${url}/${name}/-/${name}-2.7.0.tgz`]: archive });
+      return end(installer({ arch, fetch: fetched, signature: signedBy(organisation) }), "start", "opencode");
+    };
+    expect(await goes(tar("package/bin/opencode.exe", "no program"), "Anomaly Innovations, Inc")).toMatchObject({ step: "failed", problem: { key: other, params: { maker: "Anomaly" } } });
+    expect(await goes(tar("package/bin/opencode", "no program"), "Anomaly Innovations, Inc")).toMatchObject({ step: "failed", problem: { params: { reason: "archive" } } });
+    const right = await goes(tar("package/bin/opencode.exe", "no program"), INSTALLERS.opencode.release.windows.organisation); expect(right.step).toBe("failed"); expect(right.problem!.key).not.toBe(other);
+  });
+
   it("never takes the place of a program that is there, wherever that is", async () => {
     const folder = join(home, "elsewhere"); await mkdir(folder); vi.stubEnv("PATH", folder);
     const there = runnable(join(folder, "codex"), `#!${process.execPath}\n`), before = await readFile(there), fetched = codex("no program"), savedPath = vi.fn(async () => "");
@@ -486,9 +511,9 @@ it("is offered only where the system can tell whose program it is", () => {
   // An older Mac has some of them.
   expect(["claude", "agy", "opencode", "grok"].filter((id) => canInstall(id, { ...mac, release: "21.6.0" }))).toEqual(["agy", "grok"]);
   for (const id of ["cursor-agent", "toString"]) expect(canInstall(id, mac)).toBe(false);
-  // Windows 11 calls itself 10 too, and its build says which one it is. For the others it is not known for sure who signs them there.
+  // Windows 11 calls itself 10 too, and its build says which one it is. The others need their maker's own installer there.
   const windows = { platform: "win32", release: "10.0.17763", arch: "x64" } as const;
-  for (const one of [windows, { ...windows, arch: "arm64" }, { ...windows, release: "10.0.26200" }]) expect(Object.keys(INSTALLERS).filter((id) => canInstall(id, one))).toEqual(["claude", "codex"]);
+  for (const one of [windows, { ...windows, arch: "arm64" }, { ...windows, release: "10.0.26200" }]) expect(Object.keys(INSTALLERS).filter((id) => canInstall(id, one))).toEqual(["claude", "codex", "agy", "opencode"]);
   for (const other of [{ ...windows, release: "10.0.17134" }, { ...windows, release: "6.3.9600" }, { ...windows, release: "" }, { ...windows, arch: "ia32" }]) expect(canInstall("claude", other)).toBe(false);
 });
 
@@ -501,7 +526,7 @@ it.skipIf(NO_SHELL)("gives a number or a name as the reason, and nothing that a 
 
 /** For the workflow that looks at what the makers really send, on a Mac and on Windows, there for both processors. Nothing of it is started. */
 describe.runIf(process.env.SOLUM_CHECK_AI_DOWNLOADS === "1")("the makers", () => {
-  const all = process.platform === "win32" ? (["claude", "codex"] as const).flatMap((id) => (["x64", "arm64"] as const).map((arch) => [id, arch] as const)) : (["claude", "codex", "agy", "opencode", "grok"] as const).map((id) => [id, process.arch] as const);
+  const all = process.platform === "win32" ? (["claude", "codex", "agy", "opencode"] as const).flatMap((id) => (["x64", "arm64"] as const).map((arch) => [id, arch] as const)) : (["claude", "codex", "agy", "opencode", "grok"] as const).map((id) => [id, process.arch] as const);
   it.each(all)("send %s for %s with the list and the signature that Solum expects", async (id, arch) => {
     // What Windows has said goes into the log, because a maker can change its name, and then somebody has to look at the new one.
     await new AiInstaller({ arch, signature: async (...asked) => { const said = await windowsSignature(...asked); console.log(id, arch, said); return said; } }).inspect(id);

@@ -44,7 +44,7 @@ export interface Release {
   identifier?: string;
   /** The first version of Darwin that it runs on. 22 is macOS 13. */
   darwin: number;
-  /** The same for Windows. Without it Solum shows only the page there, because something that it would have to know is not known for sure. */
+  /** The same for Windows. Without it Solum shows only the page there, because only the maker's own installer can set the program up. */
   windows?: {
     /** The organisation in the certificate, exactly as it is written there. */
     organisation: string;
@@ -67,18 +67,19 @@ export const INSTALLERS = {
     release: { url: "https://releases.openai.com/codex", layout: "openai", team: "2DC432GLL2", darwin: 22, windows: { organisation: "OpenAI OpCo, LLC", build: 17763 } },
   },
   // Both addresses: https://antigravity.google/cli/install.sh. The next three makers name their team nowhere. It is the one that has
-  // signed the program on the maker's own site, which Apple gives only to that company.
+  // signed the program on the maker's own site, which Apple gives only to that company. Who signs these two for Windows is what Windows itself said of
+  // the files with the makers' checksums (31 December 2026), and neither maker says from which build on they run. So it is that of the others.
   agy: {
     product: "Antigravity CLI", maker: "Google", page: "https://antigravity.google/docs/cli/install", signIn: ["login"],
     release: {
       url: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests", files: "https://storage.googleapis.com/antigravity-public/antigravity-cli",
-      layout: "google", team: "EQHXZ8M8AV", darwin: 21,
+      layout: "google", team: "EQHXZ8M8AV", darwin: 21, windows: { organisation: "Google LLC", build: 17763 },
     },
   },
   // OpenCode's own installer takes it from npm too: https://opencode.ai/v2/install. Its free models need no account.
   opencode: {
     product: "OpenCode", maker: "Anomaly", page: "https://opencode.ai/docs",
-    release: { url: "https://registry.npmjs.org/@opencode", layout: "npm", team: "5NZ4Q7NXJ4", identifier: "opencode", darwin: 22 },
+    release: { url: "https://registry.npmjs.org/@opencode", layout: "npm", team: "5NZ4Q7NXJ4", identifier: "opencode", darwin: 22, windows: { organisation: "Anomaly Innovations, Inc https://anoma.ly/", build: 17763 } },
   },
   // https://x.ai/cli/install.sh
   grok: {
@@ -534,18 +535,19 @@ export class AiInstaller {
     }
     const packed = `${to}.packed`, { arch } = this.tools;
     if (layout === "google") {
-      const newest = await list(`darwin_${arch === "arm64" ? "arm64" : "amd64"}.json`), version = named(newest?.version);
-      // The number of the build is only in this address. It has to be one of the same version, for this Mac, in the folder that is known here.
+      const newest = await list(`${windows ? "windows" : "darwin"}_${arch === "arm64" ? "arm64" : "amd64"}.json`), version = named(newest?.version);
+      // The number of the build is only in this address. It has to be one of the same version, for this computer, in the folder that is known here.
       const [, build] = String(newest?.url ?? "").startsWith(`${files}/${version}-`) ? /^(\d{1,20})\/[^/]+\/[^/]+$/.exec(String(newest!.url).slice(files.length + version.length + 2)) ?? [] : [];
       if (!build) throw no("list");
+      if (windows) return fetched(`${version}-${build}/windows-${arch === "arm64" ? "arm/cli_windows_arm64" : "x64/cli_windows_x64"}.exe`, newest?.sha512, to, "sha512");
       await fetched(`${version}-${build}/darwin-${arch === "arm64" ? "arm/cli_mac_arm64" : "x64/cli_mac_x64"}.tar.gz`, newest?.sha512, packed, "sha512");
       return opened(unpack(packed, "antigravity", to, PROGRAM_BYTES, signal));
     }
     if (layout === "npm") {
-      const name = `cli-darwin-${arch}`, newest = await list(`${name}/latest`), version = named(newest?.version);
+      const name = `cli-${windows ? "windows" : "darwin"}-${arch}`, newest = await list(`${name}/latest`), version = named(newest?.version);
       const sum = /^sha512-([A-Za-z0-9+/]{86}==)$/.exec(String(newest?.dist?.integrity ?? ""))?.[1];
       await fetched(`${name}/-/${name}-${version}.tgz`, sum && Buffer.from(sum, "base64").toString("hex"), packed, "sha512");
-      return opened(unpack(packed, "package/bin/opencode", to, PROGRAM_BYTES, signal, false));
+      return opened(unpack(packed, `package/bin/opencode${windows ? ".exe" : ""}`, to, PROGRAM_BYTES, signal, false));
     }
     if (layout === "xai") {
       const version = named((await text("stable", 64)).trim());

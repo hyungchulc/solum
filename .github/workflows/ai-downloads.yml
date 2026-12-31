@@ -1,6 +1,6 @@
 name: AI downloads
 
-# Setup fetches Claude Code, Codex, Antigravity, OpenCode and Grok from their makers on a Mac, and the first two on Windows. This looks whether they still send what Solum expects:
+# Setup fetches Claude Code, Codex, Antigravity, OpenCode and Grok from their makers on a Mac, and the first four on Windows. This looks whether they still send what Solum expects:
 # the addresses, the lists with the checksums, and the signatures. Nothing that is fetched is started.
 on:
   pull_request:

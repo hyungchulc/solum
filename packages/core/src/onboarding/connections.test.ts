@@ -126,7 +126,8 @@ it("gives each AI on Windows its maker's page, a sign-in where it has one, and t
   const windows = { platform: "win32", release: "10.0.26100", arch: "x64", home: "C:\\Users\\ana" } as const, linux = { ...windows, platform: "linux" } as const;
   expect(installFrom("claude", undefined, windows)).toEqual({ product: "Claude Code", maker: "Anthropic", page: "https://code.claude.com/docs/en/setup", signIn: true, from: "downloads.claude.ai" });
   expect(installFrom("codex", undefined, windows)).toMatchObject({ from: "releases.openai.com" });
-  for (const id of ["agy", "opencode", "grok", "cursor-agent"] as const) {
+  expect(installFrom("agy", undefined, windows)).toMatchObject({ from: expect.stringMatching(/^antigravity-/) }); expect(installFrom("opencode", undefined, windows)).toMatchObject({ from: "registry.npmjs.org" });
+  for (const id of ["grok", "cursor-agent"] as const) {
     const said = installFrom(id, undefined, windows);
     expect(said.maker).toBeTruthy(); expect(said.page).toMatch(/^https:/); expect(said).not.toHaveProperty("from");
     expect(said).toEqual(installFrom(id, undefined, linux));
@@ -134,7 +135,7 @@ it("gives each AI on Windows its maker's page, a sign-in where it has one, and t
   expect(installFrom("claude", undefined, linux)).not.toHaveProperty("from"); expect(installFrom("claude", undefined, { ...windows, release: "10.0.17134" })).not.toHaveProperty("from");
   // In Solum's own folder the signature is looked at before every sign-in, however Windows writes the folder. Not that of a maker who is not known.
   expect(installFrom("claude", "c:\\users\\Ana\\.local\\bin\\claude.EXE", windows)).not.toHaveProperty("elsewhere");
-  expect(installFrom("agy", "C:\\Users\\ana\\.local\\bin\\agy.exe", windows)).toMatchObject({ elsewhere: true, signIn: true });
+  expect(installFrom("grok", "C:\\Users\\ana\\.local\\bin\\grok.exe", windows)).toMatchObject({ elsewhere: true });
   expect(installFrom("claude", "C:\\Tools\\claude.exe", windows)).toMatchObject({ elsewhere: true, signIn: true });
   // One from npm cannot be started yet, so its button would only fail.
   expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", windows)).toMatchObject({ script: true, from: "releases.openai.com" });
