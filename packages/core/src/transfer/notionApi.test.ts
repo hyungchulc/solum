@@ -17,6 +17,8 @@ import { TRANSFER_LIMITS, writeZip } from "./zip.js";
 type Item = Record<string, unknown>;
 const uuidOf = (hex: string) => hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
 const run = (text: string, more: Item = {}, href: string | null = null): Item => ({ type: "text", text: { content: text }, plain_text: text, href, annotations: { color: "default", ...more } });
+/** The one source of a usual database. */
+const sourceOf = (hex: string) => "5" + hex.slice(1);
 const mention = (hex: string, text: string): Item => ({ type: "mention", mention: { type: "page", page: { id: uuidOf(hex) } }, plain_text: text, href: `https://www.notion.so/${hex}`, annotations: { color: "default" } });
 
 class FakeNotion {
@@ -103,7 +105,7 @@ class FakeNotion {
       if (what === "search" && req.method === "POST") {
         const wanted = (body.filter as Item | undefined)?.value;
         // Each database has a source of its own. The older version says nothing of one with several, nor of sources.
-        if (wanted === "data_source") return list([...this.objects].filter(([hex, { object }]) => isNewer && !this.hidden.has(hex) && object === "data_source").map(([, object]) => object));
+        if (wanted === "data_source") return list(isNewer ? [...this.objects].flatMap(([hex, one]) => (this.hidden.has(hex) ? [] : one.object === "data_source" ? [one] : one.object === "database" && !this.sources.has(hex) ? [{ object: "data_source", id: uuidOf(sourceOf(hex)), parent: rowOf(hex) }] : [])) : []);
         return list([...this.objects].filter(([hex]) => !this.hidden.has(hex) && !this.sources.has(hex) && !inSources.has(hex)).map(([, object]) => object));
       }
       if (what === "comments" && isNewer) return list(this.comments.get(url.searchParams.get("block_id")!) ?? []);
@@ -286,7 +288,7 @@ describe("views", () => {
     Object.assign(notion.objects.get(TASKS)!, { properties });
     notion.view(TASKS, { name: "By status", type: "board", configuration: { type: "board", group_by: { type: "status", property_id: "s%3A1", group_by: "option" }, properties: [{ property_id: "w", visible: false }, { property_id: "d", visible: true }] },
       filter: { and: [{ property: "o", checkbox: { equals: true } }, { property: "Kind", select: { equals: "Web" } }, { property: "Status", status: { does_not_equal: "Done" } }] }, sorts: [{ property: "Due", direction: "descending" }, { property: "title", direction: "ascending" }] });
-    notion.view(TASKS, { name: "When", type: "calendar", configuration: { type: "calendar", date_property_id: "d" }, quick_filters: { "s%3A1": { status: { equals: "In progress" } } } });
+    notion.view(TASKS, { name: "When", type: "calendar", data_source_id: uuidOf(sourceOf(TASKS)), configuration: { type: "calendar", date_property_id: "d" }, quick_filters: { "s%3A1": { status: { equals: "In progress" } } } });
     notion.view(TASKS, { name: "", type: "table", filter: { or: [{ property: "Kind", select: { equals: "Web" } }, { property: "Owner", people: { contains: "u1" } }] }, sorts: [{ timestamp: "last_edited_time", direction: "descending" }] });
     notion.view(TASKS, { name: "By kind", type: "board", configuration: { type: "board", group_by: { type: "select", property_id: "k" } } });
     notion.view(TASKS, { name: "Costs", type: "chart", configuration: { type: "chart", chart_type: "bar" } });
@@ -382,6 +384,14 @@ describe("a database with several sources", () => {
     notion.rows.get(OPEN)!.pop();
     const again = await bring();
     expect([again.seen.counts, told(again.seen, "Work")]).toMatchObject([{ create: 0, conflict: 0 }, { sources: ["Open: 1", "Closed: 1"] }]);
+  });
+
+  it("names the database of a view that shows rows which the token cannot see", async () => {
+    set();
+    notion.view(BOTH, { name: "Elsewhere", type: "table", data_source_id: uuidOf(id(77)) });
+    notion.table(id(60), "Alone", top, {}, []);
+    const { seen } = await bring();
+    expect([seen.views.map(({ name }) => name), told(seen, "Open")]).toEqual([[], { view: [] }]);
   });
 
   it("leaves a source alone that does not come, with its rows", async () => {

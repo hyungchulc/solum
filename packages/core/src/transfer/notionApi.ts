@@ -378,7 +378,11 @@ class Reader {
       try {
         const data = await this.ask(`/views/${id}`, undefined, NEWER), table = plainId(data.data_source_id);
         // It can show the rows of another database.
-        this.views.push({ id, table: this.known.get(table)?.isSource ? table : this.homes.get(table) ?? tables[0]!, data });
+        // A dashboard is of no source. One of rows that this token cannot see is named with the database that it stands in.
+        const isOwn = !table || (!database.sources && ![...this.homes.values()].includes(database.id));
+        const of = isOwn ? tables[0]! : this.known.get(table)?.isSource ? table : this.homes.get(table) ?? "";
+        if (this.known.get(of)?.isTable) this.views.push({ id, table: of, data });
+        else this.viewless.add(tables[0]!);
       } catch (error) {
         orLess(error);
       }
