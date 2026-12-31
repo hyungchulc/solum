@@ -16,18 +16,20 @@ private struct Reply: Encodable {
     var sample:NativeWireSample? = nil
     var unchanged:Bool? = nil
 }
-private final class Channel: @unchecked Sendable {
+/// JSON lines over the pipes that this process was started with. Lines of the sound of a call are written from another thread.
+final class OwnedChannel: @unchecked Sendable {
     private var buffered=Data()
+    private let writing=NSLock()
     private let queue=DispatchQueue(label:"solum.owned-capture.input")
     private let limit=1024*1024
-    func next() async -> Request? {
+    func line() async -> Data? {
         await withCheckedContinuation { continuation in
             queue.async {
                 while true {
                     if let newline=self.buffered.firstIndex(of:10) {
-                        let line=self.buffered.prefix(upTo:newline)
+                        let line=Data(self.buffered.prefix(upTo:newline))
                         self.buffered.removeSubrange(...newline)
-                        continuation.resume(returning:try? JSONDecoder().decode(Request.self,from:line));return
+                        continuation.resume(returning:line);return
                     }
                     // POSIX read returns the available pipe bytes; Foundation read(upToCount:) may wait
                     // for the full requested size while the parent is waiting for our first reply.
@@ -40,9 +42,17 @@ private final class Channel: @unchecked Sendable {
             }
         }
     }
-    func send(_ reply:Reply) -> Bool {
+    func send<Line:Encodable>(_ reply:Line) -> Bool {
         guard let bytes=try? JSONEncoder().encode(reply),bytes.count<=12*1024*1024 else{return false}
+        writing.lock();defer { writing.unlock() }
         do { try FileHandle.standardOutput.write(contentsOf:bytes+Data([10]));return true }catch{return false}
+    }
+}
+
+private extension OwnedChannel {
+    func next() async -> Request? {
+        guard let line=await line() else{return nil}
+        return try? JSONDecoder().decode(Request.self,from:line)
     }
 }
 
@@ -59,7 +69,7 @@ public protocol NativeCaptureProtocolOwner:AnyObject {
 /// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands or paths. It ends with the pipe.
 @MainActor
 public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) async {
-    let channel=Channel()
+    let channel=OwnedChannel()
     var lastID=0
     while let request=await channel.next() {
         guard request.id>lastID else{return};lastID=request.id

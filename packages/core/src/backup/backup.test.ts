@@ -10,6 +10,7 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
 import { APPLE_CONTACTS_KEY, AppleContacts } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
+import { chooseMeetings, MEETING_WATCH_KEY, meetingChoice } from "../meetings/meetingWatch.js";
 import { CAPTURE_CONSENT_KEY, captureChoice, chooseCapture } from "../capture/captureConsent.js";
 import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.js";
 import { homeLooks, setHomeLook } from "../connectors/homeLooks.js";
@@ -702,7 +703,7 @@ describe("a restore", () => {
     db.setSetting(APPLE_CONTACTS_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
     db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
-    chooseCapture(db, true);
+    chooseCapture(db, true); chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); chooseMeetings(db, { others: true });
     chooseSpeechProgram(db, { path: "/made/up/whisper-cli", digest: "0".repeat(64), quiet: true, noGpu: true }); expect(speechProgramChoice(db)).toBeDefined();
     setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
@@ -723,6 +724,8 @@ describe("a restore", () => {
     expect([getSettings(db).connections.repriseCaptureEnabled, captureChoice(db).on, db.getSetting(CAPTURE_CONSENT_KEY)]).toEqual([true, false, null]);
     // And no whisper.cpp is started that was allowed in the backup and before the restore.
     expect([speechProgramChoice(db), db.getSetting(SPEECH_PROGRAM_KEY)]).toEqual([undefined, null]);
+    // And no call is noticed, recorded or heard.
+    expect([meetingChoice(db), db.getSetting(MEETING_WATCH_KEY)]).toEqual([{ notice: false, own: [], others: false }, null]);
     expect(new AppleContacts(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, running: false });
     expect(new AppleMail(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, chosen: [], running: false });
     expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });

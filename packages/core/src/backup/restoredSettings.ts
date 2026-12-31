@@ -214,6 +214,8 @@ export const RESTORED: {
     "capture.consent": "narrower",
     // And for the program that turns recordings into text here: another computer can have another one at the same place.
     "speech.program": "narrower",
+    // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.
+    "meetings.watch": "narrower",
     // And for where Home may look among what is connected here.
     "homeLooks.allowed": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.

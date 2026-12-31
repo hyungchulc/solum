@@ -531,6 +531,7 @@ describe("what this list goes by", () => {
       "packages/daemon/src/localSpeech.ts",
       // Only tests use this stand-in for the helper that records the screen. It writes into the folder of the test.
       "packages/daemon/src/nativeCapture.testPrograms.ts",
+      "packages/daemon/src/nativeMeeting.testPrograms.ts",
       // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
@@ -593,6 +594,9 @@ describe("what this list goes by", () => {
       "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
+      "packages/daemon/src/nativeMeeting.testPrograms.ts",
+      // Starts the same helper in its other role, which sees who uses the microphone and hears a call app. It writes no file.
+      "packages/daemon/src/nativeMeetingOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // afconvert of macOS, which writes the sound of a spoken note for that helper into the folder incoming of the workspace, from where it goes at once (#771).
