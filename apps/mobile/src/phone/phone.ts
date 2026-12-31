@@ -191,7 +191,7 @@ export class Phone {
   // What is written
 
   /** It is on the disk after this, whatever happens next. Null when there is nothing to save. */
-  write(written: string, files: readonly Pick<WaitingFile, "name" | "place" | "size">[] = []): string | null {
+  write(written: string, files: readonly Pick<WaitingFile, "name" | "place" | "size" | "spoken">[] = []): string | null {
     const text = plain(written);
     if (files.length ? text.length > NOTE_LIMIT : !canSave(text)) return null;
     const key = this.world.key();
@@ -304,10 +304,10 @@ export class Phone {
   private async sendFiles(note: WaitingNote, computer: Computer): Promise<PhoneState["fileTrouble"]> {
     const { keep, files } = this.world, sent = note.sentAs === computer.id;
     let there = sent;
-    for (const { key, name, place, size, keepPlace, why } of keep.files().filter((file) => file.note === note.key)) {
+    for (const { key, name, place, size, keepPlace, why, spoken } of keep.files().filter((file) => file.note === note.key)) {
       if (why) continue;
       keep.sentAs(note.key, computer.id);
-      const start = { key, name, size, note: note.key, ...(note.text.trim() && { text: note.text }), ...(keepPlace && { keepPlace }) };
+      const start = { key, name, size, note: note.key, ...(note.text.trim() && { text: note.text }), ...(keepPlace && { keepPlace }), ...(spoken && { spoken }) };
       // Once more from the beginning, when the computer has lost it or it came through damaged.
       for (let tries = 0; ; tries++) {
         const got = await this.sendFile(start, place, computer);

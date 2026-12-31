@@ -287,6 +287,15 @@ describe("the app on the phone with the real solumd", () => {
     expect([state().notes, handset.stored.size]).toEqual([[], 0]);
   });
 
+  it("says of what was spoken that it was, so that the computer writes down the words", async () => {
+    await pair();
+    const said = new Uint8Array(44); said.set(Buffer.from("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\0\0\0", "latin1"));
+    handset.stored.set("said", said);
+    handset.phone.write("", [{ name: "Spoken note.wav", place: "said", size: said.length, spoken: true }]); await quiet();
+    expect([state().notes, notes().length]).toEqual([[], 1]);
+    expect(notes()[0]!.body).toContain("There is no text of “Spoken note.wav” yet.");
+  });
+
   it("goes on with the notes while photos are not allowed", async () => {
     await pair();
     await app("PATCH", `devices/${state().computer!.id}`, { right: "files", allowed: false });

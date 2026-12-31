@@ -17,7 +17,7 @@ export interface WaitingNote {
 export interface WaitingCheck { key: string; id: string; done: boolean; at: number; sentAs?: string }
 
 /** A photo or a file of a note that waits. It lies in the storage of the app at `place`. */
-export interface WaitingFile { key: string; note: string; name: string; place: string; size: number; /** The person wants to send it with the place where it was taken. */ keepPlace?: boolean; /** Why the computer does not take it as it is. The person decides. */ why?: string }
+export interface WaitingFile { key: string; note: string; name: string; place: string; size: number; /** The person wants to send it with the place where it was taken. */ keepPlace?: boolean; /** Why the computer does not take it as it is. The person decides. */ why?: string; /** It was spoken here, so the computer writes down what is said. */ spoken?: boolean }
 
 /** A question for the chat that is not on the computer yet, as far as this phone knows. `to` is who was shown as the one who answers. */
 export interface Unasked { key: string; text: string; at: number; to?: string; sentAs?: string }
@@ -31,7 +31,7 @@ export class Keep {
     sql.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, text TEXT NOT NULL, written_at INTEGER NOT NULL, sent_as TEXT, refused INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS checks (key TEXT PRIMARY KEY, id TEXT NOT NULL, done INTEGER NOT NULL, at INTEGER NOT NULL, sent_as TEXT);
-CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, note TEXT NOT NULL, name TEXT NOT NULL, place TEXT NOT NULL, size INTEGER NOT NULL, keep_place INTEGER NOT NULL DEFAULT 0, why TEXT);
+CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, note TEXT NOT NULL, name TEXT NOT NULL, place TEXT NOT NULL, size INTEGER NOT NULL, keep_place INTEGER NOT NULL DEFAULT 0, why TEXT, spoken INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS questions (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, whom TEXT, sent_as TEXT);
 CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   }
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`
     this.sql.exec("BEGIN");
     try {
       this.addNote(note);
-      for (const { key, name, place, size } of files) this.sql.run("INSERT INTO files (key, note, name, place, size) VALUES (?, ?, ?, ?, ?)", key, note.key, name, place, size);
+      for (const { key, name, place, size, spoken } of files) this.sql.run("INSERT INTO files (key, note, name, place, size, spoken) VALUES (?, ?, ?, ?, ?, ?)", key, note.key, name, place, size, spoken ? 1 : 0);
       this.sql.exec("COMMIT");
     } catch (error) { this.sql.exec("ROLLBACK"); throw error; }
   }
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`
   drop(key: string) { this.sql.run("DELETE FROM notes WHERE key = ?", key); }
 
   files(): WaitingFile[] {
-    return this.sql.all("SELECT * FROM files ORDER BY rowid").map(({ key, note, name, place, size, keep_place, why }) => ({ key: key as string, note: note as string, name: name as string, place: place as string, size: size as number, ...(keep_place ? { keepPlace: true } : {}), ...(why != null && { why: why as string }) }));
+    return this.sql.all("SELECT * FROM files ORDER BY rowid").map(({ key, note, name, place, size, keep_place, why, spoken }) => ({ key: key as string, note: note as string, name: name as string, place: place as string, size: size as number, ...(keep_place ? { keepPlace: true } : {}), ...(why != null && { why: why as string }), ...(spoken ? { spoken: true } : {}) }));
   }
   fileWhy(key: string, why: string | null) { this.sql.run("UPDATE files SET why = ? WHERE key = ?", why, key); }
   fileWithPlace(key: string) { this.sql.run("UPDATE files SET why = NULL, keep_place = 1 WHERE key = ?", key); }

@@ -9,7 +9,7 @@ import { phone } from "../system/world";
 import { Box, Button, Row, Words } from "../ui";
 import { Missing } from "./Notes";
 
-const WHAT: Record<Right, MessageKey> = { note: "Write notes", today: "See what is due", done: "Check tasks off", ahead: "See the next two weeks", chat: "Chat with your AI", files: "Send photos" };
+const WHAT: Record<Right, MessageKey> = { note: "Write notes", today: "See what is due", done: "Check tasks off", ahead: "See the next two weeks", chat: "Chat with your AI", files: "Send photos and spoken notes" };
 
 export function Settings({ computer, remind, onClose, texts }: { computer: Computer; remind: boolean; onClose(): void; texts: Texts }) {
   const { t } = texts;
