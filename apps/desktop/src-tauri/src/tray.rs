@@ -56,7 +56,7 @@ pub enum LiveState {
     Agents,
 }
 
-/// What the mole in the menu bar does. Its eyes are closed while capture is paused or the service does not answer.
+/// What the mole in the menu bar does. While agents work it is under the ground and looks for something. Its eyes are closed while capture is paused or the service does not answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
     Idle,
@@ -1106,9 +1106,11 @@ mod tests {
             assert_eq!((icon.width(), icon.height()), (size, size));
             // The eyes of a template are holes: something in the middle of the head is see-through.
             if cfg!(target_os = "macos") {
-                let row = icon.rgba().chunks(4).skip(19 * 44 + 9).take(26);
-                assert!(row.clone().any(|pixel| pixel[3] == 0));
-                assert!(row.clone().any(|pixel| pixel[3] == 255));
+                let head: Vec<u8> = (16..28)
+                    .flat_map(|y| (14..31).map(move |x| (y * 44 + x) * 4 + 3))
+                    .map(|at| icon.rgba()[at])
+                    .collect();
+                assert!(head.contains(&0) && head.contains(&255));
             }
             for other in &faces[index + 1..] {
                 assert_ne!(icon_bytes(*face), icon_bytes(*other));
