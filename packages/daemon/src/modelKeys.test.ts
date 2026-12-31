@@ -63,6 +63,7 @@ describe("a key for a model company", () => {
     expect(companies.asks()).toHaveLength(0);
     const { data } = await chat();
     expect(data).toMatchObject({ reply: "Hello there", modelUsed: ID });
+    expect((await call("GET", "/api/sent")).data.entries[0].allowed).toEqual([{ yes: "model" }, { yes: "billing", version: API_BILLING_TERMS, at: expect.any(String) }]);
     companies.onAsk = refusing(401, { error: { message: `Incorrect API key provided: ${KEY}` } });
     expect(await chat()).toMatchObject({ status: 502, data: { error: expect.stringContaining("does not accept your key") } });
     await call("GET", "/api/usage"); await call("GET", "/api/sent"); await call("GET", "/api/privacy/summary"); await call("GET", "/api/security"); await call("GET", "/api/permissions");

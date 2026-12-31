@@ -5923,5 +5923,17 @@ export const en = {
   "Try {model} in this chat": "Try {model} in this chat",
   "Did not answer now: {providers}. What they listed last is shown.": "Did not answer now: {providers}. What they listed last is shown.",
   "This Home chat stays on this computer, so it cannot use {model}.": "This Home chat stays on this computer, so it cannot use {model}.",
+  "Allowed by: {yes}": "Allowed by: {yes}",
+  "your choice of this model": "your choice of this model",
+  "your list for Auto": "your list for Auto",
+  "your yes to its terms, by which it may learn from what you send (version {version})": "your yes to its terms, by which it may learn from what you send (version {version})",
+  "your yes to its terms for this one time, by which it may learn from what you send": "your yes to its terms for this one time, by which it may learn from what you send",
+  "your yes to the bill of your own API key (version {version}, {date})": "your yes to the bill of your own API key (version {version}, {date})",
+  "your choice of “Auto (approve for me)” for version {version}": "your choice of “Auto (approve for me)” for version {version}",
+  "your yes to “Bypass permissions” for version {version}": "your yes to “Bypass permissions” for version {version}",
+  "your yes to exactly this call": "your yes to exactly this call",
+  "your standing yes to this tool": "your standing yes to this tool",
+  "your choice of this chat": "your choice of this chat",
+  "your connection with this agent": "your connection with this agent",
 } as const
 export type MessageKey = keyof typeof en
