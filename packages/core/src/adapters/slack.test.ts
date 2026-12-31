@@ -192,6 +192,24 @@ describe("Slack", () => {
     expect([asked.slice(1), seen.slice(1), slack.sent.length]).toEqual([[""], [["file", "video"]], 2]);
   });
 
+  it("reads a message that somebody else wrote and the person has sent on, live and later, and no preview of an address", async () => {
+    await connect();
+    // As Slack sends them: the text of the message itself is empty when nothing was written beside it.
+    const shared = { is_share: true, is_msg_unfurl: true, author_name: "Mina Seo", text: "Can we move the review to *Thursday*?\nRoom 5 &amp; 6", fallback: "[August 29th] Mina Seo: Can we", files: [{ name: "plan.pdf", mimetype: "application/pdf" }] };
+    slack.write("", { attachments: [shared] });
+    await arrived();
+    await check();
+    expect(asked).toEqual(["> Mina Seo:\n> Can we move the review to *Thursday*?\n> Room 5 & 6"]);
+    expect(seen).toEqual([["file plan.pdf"]]);
+    expect(slack.sent).toHaveLength(1);
+    channels.close();
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    slack.write("What do I say to that?", { attachments: [{ ...shared, files: undefined }, { is_msg_unfurl: true, from_url: "https://example.com", text: "A preview" }] });
+    channels = runtime();
+    await check();
+    expect(asked[1]).toBe("What do I say to that?\n\n> Mina Seo:\n> Can we move the review to *Thursday*?\n> Room 5 & 6");
+  });
+
   it("acknowledges while a model is still answering", async () => {
     await connect();
     let go = () => {};
