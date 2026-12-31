@@ -32,10 +32,10 @@ async function freePort() {
   return port;
 }
 
-async function withDaemon(resource, workspace, isolatedHome, action) {
+async function withDaemon(resource, workspace, isolatedHome, action, PATH = '') {
   const port = await freePort();
   const child = spawn(process.execPath, [join(resource, 'daemon', 'dist', 'server.js')],
-    { cwd: isolatedHome, env: { PATH: '', HOME: isolatedHome, USERPROFILE: isolatedHome,
+    { cwd: isolatedHome, env: { PATH, HOME: isolatedHome, USERPROFILE: isolatedHome,
         SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' }, stdio: ['ignore','pipe','pipe'] });
   let log = '';
   child.stdout.on('data', chunk => { log += chunk; });
@@ -91,6 +91,43 @@ test('staged daemon relocates, runs without pnpm or developer dependencies, and 
       assert.equal(records.find(r=>r.id===id)?.body,'Only disposable content');
     });
     assert.deepEqual(await readdir(home), []);
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test('an agent that was added goes on working after the app has moved, and nobody gets in without a key', {timeout:60_000, skip:process.platform==='win32'}, async () => {
+  const root = await mkdtemp(join(tmpdir(),'solum-stage-agent-'));
+  try {
+    const first = join(root,'Old place'), second = join(root,"New place, it's here");
+    assert.equal(stage(first, root).status, 0);
+    const workspace = join(root,'workspace'), home = join(root,'home'), bin = join(root,'bin'), settings = join(home,'.claude.json');
+    await mkdir(home); await mkdir(bin);
+    await writeFile(settings, '{}');
+    // A stand-in that does with its file what `claude mcp add --scope user` is documented to do.
+    await writeFile(join(bin,'claude'), `#!${process.execPath}
+      const fs = require('node:fs'), args = process.argv.slice(2), at = args.indexOf('--');
+      fs.writeFileSync(${JSON.stringify(settings)}, JSON.stringify({ mcpServers: { [args[4]]: { type: 'stdio', command: args[at + 1], args: args.slice(at + 2), env: {} } } }));`, { mode: 0o755 });
+    await withDaemon(first, workspace, home, async url => {
+      const post = async (path, body) => (await fetch(url+'/api/local-agents/entries/'+path, { method:'POST', headers:{'Content-Type':'application/json','X-Solum-Request':'1'}, body:JSON.stringify(body) })).json();
+      const { preview } = await post('preview', { action:'add', cli:'claude' });
+      const { result } = await post('apply', preview);
+      assert.equal(result.ok, true, JSON.stringify(result));
+    }, bin);
+    const { command, args } = JSON.parse(await readFile(settings,'utf8')).mcpServers.solum;
+    const hello = JSON.stringify({ jsonrpc:'2.0', id:1, method:'initialize', params:{ protocolVersion:'2025-06-18', capabilities:{}, clientInfo:{ name:'claude-code', version:'1' } } })+'\n';
+    const ask = (program, words, env = {}) => spawnSync(program, words, { input:hello, encoding:'utf8', timeout:15_000, env:{ PATH:'', HOME:home, ...env } });
+    // While Solum is closed.
+    assert.equal(JSON.parse(ask(command, args).stdout).result.serverInfo.name, 'solum');
+    // The same program without a key, or with a name of an agent that there is not.
+    for (const words of [[], ['--agent'], ['--agent','00000000-0000-4000-8000-000000000000']]) {
+      const { error } = JSON.parse(ask(process.execPath, [join(first,'daemon','dist','mcpStdio.js'), ...words], { SOLUM_WORKSPACE_DIR:workspace }).stdout);
+      assert.equal(error.code, -32001); assert.match(error.message, /Agents on this computer/);
+    }
+    // An update, or the user, has put the app somewhere else.
+    await rename(first, second);
+    const lost = ask(command, args);
+    assert.equal(lost.status, 1); assert.match(lost.stderr, /Open Solum once/); assert.equal(lost.stdout, '');
+    await withDaemon(second, workspace, home, async () => {});
+    assert.equal(JSON.parse(ask(command, args).stdout).result.serverInfo.name, 'solum');
   } finally { await rm(root,{recursive:true,force:true}); }
 });
 
