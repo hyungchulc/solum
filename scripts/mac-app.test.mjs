@@ -66,6 +66,12 @@ test('every command of the pages is there, is registered, and gets what it takes
   assert.ok(used.size > commands.size - 5, String([...commands.keys()].filter(name => !used.has(name))));
 });
 
+test('files can be dropped into the main window', () => {
+  const main = JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json')).app.windows.find(({ label }) => label === 'main');
+  // Otherwise Tauri takes every drop for itself, and the page never hears of it.
+  assert.equal(main.dragDropEnabled, false);
+});
+
 const keys = plist => [...plist.matchAll(/<key>([^<]+)<\/key>/g)].map(([, key]) => key);
 /** What macOS asks for each kind of data: a text for its question, and with the hardened runtime of a signed app an entitlement. Without either it says no and asks nobody. */
 const NEEDS = [
