@@ -1,27 +1,30 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb, workspaceKey, type TaskAdmissionRequest } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 60_000 });
 
 let dir: string, bin: string, workspace: string, port: number, token: string, key: string, log: string, daemon: ChildProcess | undefined;
 const cwd = join(import.meta.dirname, "..");
-const env = () => ({ PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TZ: "Asia/Seoul", SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" });
+const env = () => ({ ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TZ: "Asia/Seoul", SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" });
 
 /** The real solumd, begun as the app begins it. The file `asleep` says how long its computer has slept, which it reads each time that it looks at a clock. */
 async function start() {
   log = "";
   const challenge = randomBytes(32).toString("hex");
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
-  daemon = spawn(process.execPath, ["--no-warnings", "--import", join(dir, "clock.mjs"), "--import", "tsx", "src/server.ts"], { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...env(), SOLUM_MANAGED_LAUNCH: "1" } });
+  daemon = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", pathToFileURL(join(dir, "clock.mjs")).href, "--import", "tsx", "src/server.ts"], { cwd, stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio], env: { ...env(), SOLUM_MANAGED_LAUNCH: "1" } });
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
   daemon.stdin!.end(challenge + "\n");
   await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 20_000, interval: 50 });
@@ -29,7 +32,7 @@ async function start() {
 async function end(signal: NodeJS.Signals) {
   if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) return;
   const gone = once(daemon, "exit");
-  daemon.kill(signal);
+  send(daemon, signal);
   await gone;
 }
 /** With the proof of the app, which counts for one connection. */
@@ -96,7 +99,7 @@ const look = setInterval(() => {
   } else if (fs.existsSync(dir + "/go-" + name)) { clearInterval(look); console.log(JSON.stringify({ type: "result", is_error: false, result: "Done: " + said, usage: { input_tokens: 2, output_tokens: 1 }, total_cost_usd: 0.000002 })); }
 }, 20);
 setTimeout(() => process.exit(9), 60_000).unref();`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
   const free = createServer().listen(0, "127.0.0.1");
   await once(free, "listening");
   port = (free.address() as AddressInfo).port;
@@ -110,7 +113,7 @@ afterEach(async () => {
   await end("SIGKILL");
   // Only programs that this test has started.
   for (const pid of pids()) if (lives(pid)) process.kill(pid, "SIGKILL");
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("settles a Task that was cut off by a crash: told once, reviewed when its time is over, nothing sent twice, and others start", async () => {
@@ -129,7 +132,8 @@ it("settles a Task that was cut off by a crash: told once, reviewed when its tim
   expect(stop).toMatchObject({ kind: "stopped", seen: false, work: [{ kind: "task", title: "Synthetic task old" }] });
   expect(more).toEqual([]);
   // Another Task does not wait, although the program of the old one still goes on.
-  expect(lives(pids()[0]!)).toBe(true);
+  // On Windows Node ends what it has started itself when it is ended.
+  expect(lives(pids()[0]!)).toBe(process.platform !== "win32");
   writeFileSync(join(bin, "go-new"), "");
   const next = await admit("new");
   expect((await look(next)).startBlocker).toBeUndefined();
@@ -177,7 +181,7 @@ it("goes on after an hour of sleep, and a program without the lock changes nothi
   await vi.waitFor(() => expect(asked()).toEqual(["night one"]), { timeout: 10_000 });
   writeFileSync(join(dir, "asleep"), String(3_600_000));
   // `solum-mcp` opens the same workspace, for another program of the user.
-  const mcp = spawn(process.execPath, ["--no-warnings", "--import", join(dir, "clock.mjs"), "--import", "tsx", "src/mcpStdio.ts"], { cwd, stdio: ["pipe", "pipe", "inherit"], env: env() });
+  const mcp = spawn(process.execPath, ["--no-warnings", "--import", pathToFileURL(join(dir, "clock.mjs")).href, "--import", "tsx", "src/mcpStdio.ts"], { cwd, stdio: ["pipe", "pipe", "inherit"], env: env() });
   try {
     let said = "";
     mcp.stdout.on("data", (part) => { said += part; });

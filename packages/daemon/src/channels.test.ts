@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { fromEarlierDay, messengerSituation } from "./channelPlace.js";
 
@@ -106,7 +107,7 @@ const check = (signal = new AbortController().signal) => ctx.channels.run(signal
 async function fakeModel(search: Record<string, object>, answers: Record<string, string> = {}) {
   const bin = path.join(workspaceDir, "fake-bin"), log = path.join(workspaceDir, "fake-prompts");
   await mkdir(bin);
-  await writeFile(path.join(bin, "claude"), `#!${process.execPath}
+  runnable(path.join(bin, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), prompt = fs.readFileSync(0, "utf8"), log = ${JSON.stringify(log)};
 fs.appendFileSync(log, JSON.stringify(prompt + "\\n" + process.argv.join(" ")) + "\\n");
 const question = /"question":"((?:[^"\\\\]|\\\\.)*)"/.exec(prompt)?.[1] ?? prompt.split("The message to answer:").at(-1), search = ${JSON.stringify(search)}, answers = ${JSON.stringify(answers)};
@@ -114,7 +115,7 @@ const word = Object.keys(search).find((one) => question.includes(one)), said = O
 const looked = prompt.includes('"observations":');
 const titles = [...prompt.matchAll(/\\[[RM]\\d\\] (.*?) \\((?:task|event|note|capture|project|memory)/g)].map((one) => one[1]);
 const result = word && !looked && prompt.includes('"question":') ? JSON.stringify(search[word]) : prompt.includes('"question":') ? JSON.stringify({ answer: said ? answers[said] : titles.length ? titles.join(", ") + " [R1]" : "Nothing found." }) : said ? answers[said] : "Plain answer";
-console.log(JSON.stringify({ type: "result", result }));`, { mode: 0o755 });
+console.log(JSON.stringify({ type: "result", result }));`);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
   return async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);
@@ -298,8 +299,10 @@ describe("iMessage", () => {
     expect((await connect({ chat: "iMessage;+;chat1" })).data.error).toContain("have changed");
     expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER], names: [] } } } });
     const [name] = await passwords();
-    expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
-    expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
+      expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    }
     expect(await readFile(path.join(workspaceDir, "credentials", name!), "utf8")).toBe(PASSWORD);
     for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) expect(JSON.stringify((await call("GET", route)).data)).not.toContain(PASSWORD);
     expect(ctx.db.sqlite.prepare("SELECT value FROM settings").all().some(({ value }) => String(value).includes(PASSWORD))).toBe(false);
@@ -351,7 +354,7 @@ describe("iMessage", () => {
   const withModel = async () => {
     const bin = path.join(workspaceDir, "bin"), asked = path.join(workspaceDir, "asked");
     await mkdir(bin);
-    await writeFile(path.join(bin, "claude"), `#!${process.execPath}\nconst fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); console.log(JSON.stringify({ type: "result", is_error: false, result: "An answer" }));`, { mode: 0o755 });
+    runnable(path.join(bin, "claude"), `#!${process.execPath}\nconst fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n"); console.log(JSON.stringify({ type: "result", is_error: false, result: "An answer" }));`);
     vi.stubEnv("PATH", bin);
     updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
     return async () => (await readFile(asked, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);
@@ -830,6 +833,29 @@ describe("iMessage", () => {
       expect(await passwords()).toEqual([first]);
       for (const [method, body] of [["PATCH", { enabled: true }], ["DELETE"]] as const) expect((await call(method, `/api/channels/imessage/chats/${second}`, body)).status).toBe(404);
       expect((await call("POST", "/api/channels/imessage/chats", { like: second })).status).toBe(404);
+    });
+
+    it("puts them together as one person only with a yes to both, and takes them apart again", async () => {
+      await addSecond();
+      const chats = await ids(), join = (body: object) => call("POST", "/api/channels/together", body), states = async () => (await channel()).chats.map(({ records, joined }: { records: boolean; joined?: true }) => [records, joined]);
+      for (const [body, status] of [[{ chats }, 400], [{ records: true }, 400], [{ chats: [chats[0]], records: false }, 400], [{ chats: [...chats, "gone"], records: false }, 400]] as const) expect((await join(body)).status).toBe(status);
+      expect(await states()).toEqual([[false, undefined], [false, undefined]]);
+      const joined = await join({ chats, records: false });
+      expect(joined.data.channels.find(({ id }: { id: string }) => id === "imessage").chats).toMatchObject([{ joined: true }, { joined: true }]);
+      const read = (body: object) => call("PATCH", `/api/channels/imessage/chats/${chats[0]}`, { records: true, ...body });
+      expect((await read({})).data).toMatchObject({ error: expect.stringContaining("put together with others"), text: { key: expect.stringContaining("put together with others") } });
+      expect((await call("PATCH", "/api/channels/imessage", { records: true })).status).toBe(400);
+      expect(await states()).toEqual([[false, true], [false, true]]);
+      expect((await read({ with: chats })).status).toBe(200);
+      expect(await states()).toEqual([[true, true], [true, true]]);
+      expect((await call("DELETE", `/api/channels/together/${chats[1]}`)).status).toBe(200);
+      expect((await call("DELETE", `/api/channels/together/${chats[1]}`)).status).toBe(404);
+      expect(await states()).toEqual([[true, undefined], [true, undefined]]);
+      expect(ctx.db.listAudit().filter(({ action }) => action === "settings_change").map(({ target }) => target)).toEqual(expect.arrayContaining(["put 2 chats together as one person", "take a chat out of those that are together"]));
+      // The chat with somebody else in it can be connected, but not be put together.
+      mac.chats.push({ guid: "iMessage;+;group", displayName: "", participants: [{ address: OWNER }, { address: MAIL }] });
+      expect((await call("POST", "/api/channels/imessage", { like: chats[0], chat: "iMessage;+;group", people: [OWNER, MAIL] })).status).toBe(200);
+      expect((await join({ chats: await ids(), records: false })).data.error).toContain("one address");
     });
 
     it("names who else writes, once, without a word of it, and sends nothing there", async () => {

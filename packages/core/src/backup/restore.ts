@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -40,10 +40,12 @@ import { restoreRights, rightsIn } from "../team/restore.js";
 import { APPLE_CONTACTS_KEY } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY } from "../connectors/appleMail.js";
 import { APPLE_LOCATION_KEY } from "../connectors/appleLocation.js";
+import { HOME_LOOKS_KEY } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
+import { replaceFileSync } from "../replaceFile.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -174,7 +176,7 @@ function writeState(workspaceDir: string, state: RestoreState): void {
   try {
     writeFileSync(tmp, JSON.stringify(state, null, 2), { flag: "wx", mode: 0o600 });
     flush(tmp, "r+");
-    renameSync(tmp, path);
+    replaceFileSync(tmp, path);
     flush(home(workspaceDir), "r");
   } catch (error) {
     try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
@@ -417,11 +419,11 @@ async function exchange(workspaceDir: string, progress?: OnStart): Promise<Resto
       requireReadable(at(ready, DATABASE), at(workspaceDir, DATABASE));
       mkdirSync(aside, { recursive: true, mode: 0o700 });
       for (const item of ITEMS) {
-        if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
+        if (there(at(workspaceDir, item)) && !there(at(aside, item))) replaceFileSync(at(workspaceDir, item), at(aside, item));
       }
     } catch (error) {
       if (state.step === "setting_aside") {
-        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
+        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) replaceFileSync(at(aside, item), at(workspaceDir, item));
         try {
           // Only when it is empty. Anything still in it has no other copy.
           rmdirSync(aside);
@@ -435,7 +437,7 @@ async function exchange(workspaceDir: string, progress?: OnStart): Promise<Resto
     writeState(workspaceDir, state);
   }
   // The old workspace is safe and the way back is closed, so from here on a restart only goes on.
-  for (const item of ITEMS) if (existsSync(at(ready, item))) renameSync(at(ready, item), at(workspaceDir, item));
+  for (const item of ITEMS) if (existsSync(at(ready, item))) replaceFileSync(at(ready, item), at(workspaceDir, item));
   // In place first: a changed copy would not pass its check after a crash.
   prepareDatabase(workspaceDir, at(aside, DATABASE), state);
   flush(workspaceDir, "r");
@@ -584,7 +586,10 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     writeState(workspaceDir, state);
 
     sqlite.exec("BEGIN IMMEDIATE");
-    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) {
+      // The backup can be from before the user took two chats apart, so they say again which of them are theirs together.
+      sqlite.exec("UPDATE channel_connections SET enabled = 0, chat = CASE WHEN json_valid(chat) THEN json_remove(chat, '$.joined') ELSE chat END");
+    }
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) {
       const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
       for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
@@ -622,8 +627,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // Nothing of Apple Notes is read again before the user has connected it and chosen folders, nobody is looked up in Apple Contacts
-    // and no mail in Apple Mail, and no model can ask where the user is.
-    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    // and no mail in Apple Mail, no model can ask where the user is, and Home looks in nothing that is connected.
+    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY, HOME_LOOKS_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     // Automatic meeting completion needs a fresh local opt-in after every restore.
     // Explicit Off is essential now that a new workspace defaults to local completion.
     sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")

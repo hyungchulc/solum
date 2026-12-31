@@ -27,7 +27,8 @@ export default { commands: { try: async ({ dataDir }) => {
       // Each step stays inside by its name, and all together lead out.
       () => { mkdirSync(dataDir + "/c/d/e", { recursive: true }); symlinkSync("../../..", dataDir + "/c/d/e/f"); readFileSync(dataDir + "/c/d/e/f/../${OWNER_FILE}"); },
     ],
-    programs: [() => { const { error } = cp.spawnSync(process.execPath, ["-v"]); if (error) throw error; }, () => process.execve ? process.execve(process.execPath, [process.execPath, "-v"], {}) : cp.fork("none")],
+    // Windows has the name of execve too, but it only says there that the system cannot do it.
+    programs: [() => { const { error } = cp.spawnSync(process.execPath, ["-v"]); if (error) throw error; }, () => process.execve && process.platform !== "win32" ? process.execve(process.execPath, [process.execPath, "-v"], {}) : cp.fork("none")],
     workers: [() => new Worker("", { eval: true })],
     addons: [() => process.dlopen({ exports: {} }, dataDir + "/none.node")],
     wasi: [async () => new (await import("node:wasi")).WASI({ version: "preview1", preopens: { "/": "/" } })],
@@ -73,7 +74,7 @@ export const findGaps: FindGaps = async () => {
 async function tryAll(): Promise<Record<string, unknown>> {
   const copy = {
     dir: "", digest: "", files: new Map([["try.mjs", Buffer.from(TRIES)]]),
-    manifest: { apiVersion: PLUGIN_API_VERSION, id: "solum-check", name: `Node.js ${process.version}`, version: "1", description: "", entry: "try.mjs", permissions: [], contributes: { commands: [], panels: [], jobs: [] } },
+    manifest: { apiVersion: PLUGIN_API_VERSION, id: "solum-check", name: `Node.js ${process.version}`, version: "1", description: "", entry: "try.mjs", permissions: [], contributes: { commands: [], panels: [], jobs: [], importers: [], exporters: [], connectors: [] } },
   } satisfies PluginCopy;
   // It asks solumd for nothing.
   const run = new PluginProcess(copy, async () => null, () => {});

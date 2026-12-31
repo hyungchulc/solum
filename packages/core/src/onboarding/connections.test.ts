@@ -1,10 +1,11 @@
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { detectOnboardingConnections, installFrom } from "./connections.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 
@@ -16,12 +17,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 function install(command: string, script: string) {
   writeFileSync(join(dir, command), `#!${process.execPath}\n${script}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 
 describe("detectOnboardingConnections", () => {
@@ -121,16 +122,22 @@ describe("detectOnboardingConnections", () => {
   });
 });
 
-it("gives each AI on Windows its maker's page, a sign-in where it has one, and nothing to fetch", () => {
-  expect(installFrom("claude", undefined, "win32")).toEqual({ product: "Claude Code", maker: "Anthropic", page: "https://code.claude.com/docs/en/setup", signIn: true });
-  for (const id of ["codex", "agy", "opencode", "grok", "cursor-agent"] as const) {
-    const said = installFrom(id, undefined, "win32");
+it("gives each AI on Windows its maker's page, a sign-in where it has one, and the site of the ones that Solum fetches", () => {
+  const windows = { platform: "win32", release: "10.0.26100", arch: "x64", home: "C:\\Users\\ana" } as const, linux = { ...windows, platform: "linux" } as const;
+  expect(installFrom("claude", undefined, windows)).toEqual({ product: "Claude Code", maker: "Anthropic", page: "https://code.claude.com/docs/en/setup", signIn: true, from: "downloads.claude.ai" });
+  expect(installFrom("codex", undefined, windows)).toMatchObject({ from: "releases.openai.com" });
+  expect(installFrom("agy", undefined, windows)).toMatchObject({ from: expect.stringMatching(/^antigravity-/) }); expect(installFrom("opencode", undefined, windows)).toMatchObject({ from: "registry.npmjs.org" });
+  for (const id of ["grok", "cursor-agent"] as const) {
+    const said = installFrom(id, undefined, windows);
     expect(said.maker).toBeTruthy(); expect(said.page).toMatch(/^https:/); expect(said).not.toHaveProperty("from");
-    expect(said).toEqual(installFrom(id, undefined, "linux"));
+    expect(said).toEqual(installFrom(id, undefined, linux));
   }
-  // Nobody has looked at its signature, wherever it is.
-  expect(installFrom("claude", "C:\\Users\\ana\\.local\\bin\\claude.exe", "win32")).toMatchObject({ elsewhere: true, signIn: true });
+  expect(installFrom("claude", undefined, linux)).not.toHaveProperty("from"); expect(installFrom("claude", undefined, { ...windows, release: "10.0.17134" })).not.toHaveProperty("from");
+  // In Solum's own folder the signature is looked at before every sign-in, however Windows writes the folder. Not that of a maker who is not known.
+  expect(installFrom("claude", "c:\\users\\Ana\\.local\\bin\\claude.EXE", windows)).not.toHaveProperty("elsewhere");
+  expect(installFrom("grok", "C:\\Users\\ana\\.local\\bin\\grok.exe", windows)).toMatchObject({ elsewhere: true });
+  expect(installFrom("claude", "C:\\Tools\\claude.exe", windows)).toMatchObject({ elsewhere: true, signIn: true });
   // One from npm cannot be started yet, so its button would only fail.
-  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", "win32")).toMatchObject({ script: true });
-  expect(installFrom("codex", "/usr/bin/codex.cmd", "linux")).not.toHaveProperty("script");
+  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", windows)).toMatchObject({ script: true, from: "releases.openai.com" });
+  expect(installFrom("codex", "/usr/bin/codex.cmd", linux)).not.toHaveProperty("script");
 });

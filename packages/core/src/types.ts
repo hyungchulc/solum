@@ -534,6 +534,8 @@ export interface ConnectedChat {
   names: string[];
   /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
   records: boolean;
+  /** The user has said that they are the one person in this chat and in every other one with this. These share the last turns and `records`. */
+  joined?: true;
   enabled: boolean;
   /** Why the last check or answer failed. */
   problem?: string;
@@ -695,6 +697,8 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** The icon of the app shows how many of them nobody has seen yet, or a dot where the system takes no number. */
+    noticeBadge: boolean;
     /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
     awakeForTasks: boolean;
     /** Tell when a task is due and before an event begins. */

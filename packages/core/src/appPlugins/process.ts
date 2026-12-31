@@ -41,7 +41,7 @@ export const pluginArguments = (code: string, data: string, entry: string, apiVe
   "--input-type=module", "--eval", RUNNER, "--", pathToFileURL(join(code, entry)).href, data, String(apiVersion),
 ];
 
-interface Waiting { resolve(value: unknown): void; reject(error: Error): void }
+interface Waiting { resolve(value: unknown): void; reject(error: Error): void; /** Of its answer, in bytes. */ most: number }
 
 /**
  * One run of a plugin. It ends when nobody has used it for a while, when it breaks a rule, or when `stop` is called, and then for
@@ -64,6 +64,8 @@ export class PluginProcess {
   private idle?: NodeJS.Timeout;
   /** Records made for what it is at work on now. */
   created = 0;
+  /** What it had fetched for that. */
+  fetched = 0;
   private readonly killNow = () => { this.child?.kill("SIGKILL"); this.tidy(); };
 
   constructor(private readonly plugin: PluginCopy, private readonly answer: (method: string, params: unknown) => Promise<unknown>, private readonly onEnd: (fault?: AppPluginError) => void) {
@@ -85,7 +87,8 @@ export class PluginProcess {
       mkdirSync(dirname(join(code, path)), { recursive: true, mode: 0o700 });
       writeFileSync(join(code, path), content, { mode: 0o400, flag: "wx" });
     }
-    const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT };
+    // Node adds those of the user when they are not given here, with their name and the folders of their programs.
+    const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT, HOMEDRIVE: data.slice(0, 2), HOMEPATH: data.slice(2), LOGONSERVER: "", PATH: "", USERDOMAIN: "", USERNAME: "" };
     // Nothing of what solumd was started with, such as keys of other services or NODE_OPTIONS.
     this.child = spawn(process.execPath, pluginArguments(code, data, this.plugin.manifest.entry, this.plugin.manifest.apiVersion), {
       cwd: data, env: { ...windows, HOME: data, USERPROFILE: data, TMPDIR: data, TEMP: data, TMP: data }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
@@ -106,16 +109,16 @@ export class PluginProcess {
   }
 
   /** Asks the plugin for something that the user wants from it, or has allowed it to do by itself. */
-  async call(method: string, params: unknown): Promise<unknown> {
+  async call(method: string, params: unknown, most: number = PLUGIN_LIMITS.messageBytes): Promise<unknown> {
     if (this.ended) throw this.ended;
     if (this.waiting.size >= PLUGIN_LIMITS.calls) throw told(AppPluginError, "{name} is still busy. Try again when it has answered.", { name: this.name });
-    if (!this.waiting.size) this.created = 0;
+    if (!this.waiting.size) this.created = this.fetched = 0;
     clearTimeout(this.idle);
     const id = this.next++;
     let timer: NodeJS.Timeout | undefined;
     try {
       return await new Promise((resolve, reject) => {
-        this.waiting.set(id, { resolve, reject });
+        this.waiting.set(id, { resolve, reject, most });
         timer = setTimeout(() => this.end(told(AppPluginError, "{name} did not answer within {seconds} seconds, so it was stopped.", { name: this.name, seconds: PLUGIN_LIMITS.answerMs / 1000 }), true), PLUGIN_LIMITS.answerMs);
         this.say({ id, method, params });
       });
@@ -146,7 +149,8 @@ export class PluginProcess {
     for (let from = 0; from < chunk.length && !this.ended;) {
       const at = chunk.indexOf(10, from), part = chunk.subarray(from, at < 0 ? chunk.length : at);
       this.buffered += part.length;
-      if (this.buffered > PLUGIN_LIMITS.messageBytes) return this.tooMuch();
+      // Only an answer with a file or its records can be larger, and only while it is waited for.
+      if (this.buffered > PLUGIN_LIMITS.messageBytes && this.buffered > Math.max(...[...this.waiting.values()].map(({ most }) => most))) return this.tooMuch();
       this.buffer.push(part);
       if (at < 0) return;
       const line = Buffer.concat(this.buffer).toString("utf8");
@@ -231,18 +235,19 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
  * Ends what a solumd has left that was killed: a plugin that keeps the processor busy does not see that nobody is there any more. Only
  * a process that was started just when its note was written, and whose parent is not the solumd of the note, is one of these: a number
  * is given out again. What a solumd that runs has started stays. On Windows nothing says when a process has begun, so none is ended there.
+ * Node ends them there together with solumd, and only the folder is left.
  */
 export async function endLeftPlugins(): Promise<void> {
   const uid = process.getuid?.(), place = realpathSync(tmpdir());
-  if (uid === undefined) return;
   for (const name of readdirSync(place)) {
     const home = join(place, name);
     try {
       // Another user can put something with this name into a folder that all share.
-      if (!name.startsWith("solum-plugin-") || lstatSync(home).uid !== uid || !lstatSync(home).isDirectory()) continue;
+      if (!name.startsWith("solum-plugin-") || (uid !== undefined && lstatSync(home).uid !== uid) || !lstatSync(home).isDirectory()) continue;
       const owner = join(home, OWNER_FILE), { solumd, plugin } = JSON.parse(readFileSync(owner, "utf8")) as { solumd: number; plugin: number };
       if (!Number.isSafeInteger(solumd) || !Number.isSafeInteger(plugin) || plugin <= 1) continue;
       if (alive(plugin)) {
+        if (uid === undefined) continue;
         const { stdout } = await run("ps", ["-o", "ppid=,lstart=", "-p", String(plugin)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C", ...(process.env.TZ && { TZ: process.env.TZ }) } });
         const [, parent, began] = /^\s*(\d+)\s+(.+?)\s*$/.exec(stdout) ?? [];
         if (Number(parent) === solumd || !began) continue;

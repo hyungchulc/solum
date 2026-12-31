@@ -1,5 +1,5 @@
 import { createHash,randomBytes } from "node:crypto";
-import { chmodSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from "node:fs";
+import { existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { afterEach,beforeEach,expect,it,vi } from "vitest";
 import { updateSettings,Conversations,Harness } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir:string,bin:string,ctx:SolumContext,server:http.Server,port:number,token:string;
 const logs=()=>existsSync(join(dir,"prompts.jsonl"))?readFileSync(join(dir,"prompts.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line)):[];
@@ -34,8 +35,8 @@ else if(data.question==="Untrusted embedded plan")say('{"tool":"plan_task","titl
 else if(data.question)say('{"answer":"Fixture answer"}');
 else say("Fixture answer");
 `);
-  chmodSync(join(bin,"claude"),0o755);
-  writeFileSync(join(bin,"codex"),`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir,"codex-called"))},"unexpected");process.exitCode=9;`);chmodSync(join(bin,"codex"),0o755);
+  runnable(join(bin,"claude"));
+  writeFileSync(join(bin,"codex"),`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir,"codex-called"))},"unexpected");process.exitCode=9;`);runnable(join(bin,"codex"));
 };
 async function call(method:string,path:string,body?:unknown,signal?:AbortSignal) {
   const agent=new http.Agent({keepAlive:true,maxSockets:1});
@@ -71,7 +72,7 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{
   server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
-  await ctx.taskLifecycle?.close();await ctx.mcpServers.close();ctx.db.close();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});
+  await ctx.taskLifecycle?.close();await ctx.mcpServers.close();ctx.db.close();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true, maxRetries: 10});
 });
 it("explicit direct work becomes one inert Task in canonical chat; ordinary question does not; no worker/data send",async()=>{
   // A historical private string exists in this same canonical conversation, but never reaches the plan_task request.
@@ -156,12 +157,12 @@ function installNamedWorkers(mode:"success"|"uncertain"|"cancel"){
     const other=provider==="claude"?"codex":"claude",marker=join(dir,provider+"-worker"),otherMarker=join(dir,other+"-worker");
     const response=provider==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,result:"Claude synthetic worker result",usage:{input_tokens:12,output_tokens:3},total_cost_usd:0.000025}));':
       mode==="uncertain"?'console.log(JSON.stringify({type:"turn.failed",error:{message:"Synthetic uncertain failure"}}));process.exitCode=1;':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));';
-    writeFileSync(join(bin,provider),`#!${process.execPath}
+    runnable(join(bin,provider),`#!${process.execPath}
 if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'\\n--effort <level>  low medium high xhigh max");process.exit(0);}
 const fs=require("node:fs");const raw=fs.readFileSync(0,"utf8"),system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
 fs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({raw,system,args:process.argv.slice(2),at:Date.now()}));
 const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(otherMarker)})&&fs.existsSync(${JSON.stringify(join(dir,"workers-release"))})){clearInterval(timer);${response}}},10);
-`,{mode:0o755});
+`);
   }
 }
 async function makeNamedTask(){

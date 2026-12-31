@@ -97,6 +97,13 @@ it("writes to a task list only after the user has said so, deletes one task afte
     expect(written).toEqual([]);
     expect(await set({ writes: true })).toBe(200);
     expect([written, files.get("/t/a.ics")]).toEqual([['PUT /t/a.ics "1"'], "Buy oat milk"]);
+    // An agent changes a task on the same way: it says to which list that goes, and the next pass takes it there.
+    const rpc = async (args: object) => (await (await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "db_change_task", arguments: args } }) })).json()).result;
+    expect((await rpc({ id: task("Buy oat milk").id, dueAt: "2030-03-01" })).structuredContent.status).toBe("waiting");
+    const asked = async (method: string, route: string, body?: object) => (await fetch(`http://127.0.0.1:${ctx.port}/api/agent-asks${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body && JSON.stringify(body) })).json(), [question] = (await asked("GET", "")).asks;
+    expect(question.change).toMatchObject({ kind: "task", task: { title: "Buy oat milk", list: "Errands" }, sends: true });
+    expect((await asked("POST", `/${question.id}`, { answer: "once", digest: question.digest })).done).toBe(true);
+    await ctx.calendars.sync(account.id); expect(written).toEqual(['PUT /t/a.ics "1"', 'PUT /t/a.ics "1"']); written.pop();
     const { id } = task("Call Bo");
     new RecordTrash(ctx.db).put(id, "desktop_ui");
     expect([await set({ task: "x", there: "delete" }), await set({ task: id }), await set({ task: id, there: "all" }), written.length, list().asks]).toEqual([404, 400, 400, 1, [{ id, title: "Call Bo" }]]);

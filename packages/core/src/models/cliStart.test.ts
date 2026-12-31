@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import { cliPresetOffers, type CliTurn } from "./cliStart.js";
 import { NO_TOOLS_RULE } from "./harness.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb, store: CliPermissionStore;
 
@@ -26,7 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   db.close();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const HELP: Partial<Record<string, string>> = {
@@ -52,7 +53,7 @@ if (args.join(" ") === ${JSON.stringify(cli === "codex" ? "exec --help" : "--hel
 const input = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(runsFile())}, JSON.stringify({ args, input, system: fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "", ours: Object.keys(process.env).filter((name) => name.startsWith("SOLUM_")) }) + "\\n");
 ${then}`);
-  chmodSync(join(dir, cli), 0o755);
+  runnable(join(dir, cli));
 }
 const runs = () => existsSync(runsFile()) ? readFileSync(runsFile(), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; input: string; system: string; ours: string[] }) : [];
 
@@ -146,9 +147,10 @@ describe("how a program is started by the choice of the user (#525)", () => {
     await bypass("claude");
     expect(await reason("claude", { picked: false, outside: false })).toContain("only when you choose the program yourself");
     expect(await reason("claude", { picked: true, outside: true })).toContain("uses the web or a tool");
+    expect(await reason("claude", { picked: true, outside: "connected" })).toContain("uses a connected service or app");
     updateSettings(db, { privacy: { privateMode: true } });
     expect(await reason("claude")).toContain("private mode is on");
-    expect(runs().map(({ args }) => args)).toEqual([LOCKED.claude, LOCKED.claude, LOCKED.claude]);
+    expect(runs().map(({ args }) => args)).toEqual([LOCKED.claude, LOCKED.claude, LOCKED.claude, LOCKED.claude]);
     updateSettings(db, { privacy: { privateMode: false } });
     await auto("claude");
     expect(await reason("claude", { picked: false, outside: false })).toContain("Auto (approve for me)");

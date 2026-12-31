@@ -297,6 +297,15 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
     expect(values()).toEqual([undefined,undefined,undefined])
   })
+  it('switches the number on the app icon, only in the app',async()=>{
+    const {unmount}=modal(), name={name:'New notices on the app icon'}
+    expect(screen.queryByRole('switch',name)).toBeNull();unmount()
+    Object.assign(window,{__TAURI_INTERNALS__:{}})
+    try{
+      modal();const badge=screen.getByRole('switch',name);expect(badge.getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(badge);await saved();expect(stored.general.noticeBadge).toBe(false)
+    }finally{Reflect.deleteProperty(window,'__TAURI_INTERNALS__')}
+  })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));expect(document.documentElement.dataset.theme).toBe('dark');await saved()
@@ -375,7 +384,7 @@ describe('Settings window integration',()=>{
       render(<App/>);await screen.findByRole('heading',{name:'Home'})
       fireEvent.keyDown(window,{key:',',ctrlKey:true})
       const names=[...(screen.getByRole('combobox',{name:'Language'}) as HTMLSelectElement).options].map(option=>option.textContent)
-      expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch'])
+      expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch','Svenska'])
       select('Language','de');await saved()
       expect(stored.general.language).toBe('de')
       expect(await screen.findByRole('tab',{name:'Allgemein'})).toBeTruthy()

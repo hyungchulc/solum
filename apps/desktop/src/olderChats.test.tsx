@@ -2,7 +2,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,8 @@ import App from './App'
 import { OlderChats } from './components/OlderChats'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
+import { runnable } from '../../../scripts/testing/stand-in.mjs'
+import { surroundings } from '../../../scripts/testing/stoppable.mjs';
 
 // The app against the real solumd, with a program that stands in for a model.
 configure({ asyncUtilTimeout: 5000 })
@@ -29,7 +31,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'solum-older-chats-')); const bin = join(dir, 'bin')
   mkdirSync(bin)
   writeFileSync(join(bin, 'claude'), `#!${process.execPath}\nrequire("node:fs").readFileSync(0, "utf8"); console.log(JSON.stringify({ type: "result", is_error: false, result: "Heard you." }));`)
-  chmodSync(join(bin, 'claude'), 0o755)
+  runnable(join(bin, 'claude'))
   const message = (sender: string, text: string) => ({ sender, text })
   writeFileSync(join(dir, 'conversations.json'), JSON.stringify([{ uuid: 'a', name: 'Bird walk', created_at: '2024-01-02T03:04:05Z', updated_at: '2024-01-02T03:04:05Z',
     chat_messages: Array.from({ length: 60 }, (_, index) => [message('human', index ? `Question ${index}` : 'Where does the heron live?'), message('assistant', index ? `Answer ${index}` : 'By the **river**.')]).flat() }]))
@@ -40,7 +42,7 @@ beforeEach(async () => {
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })
@@ -54,7 +56,8 @@ afterEach(async () => {
   const gone = once(daemon, 'exit')
   daemon.kill('SIGKILL'); await gone
   vi.unstubAllGlobals(); vi.restoreAllMocks()
-  rmSync(dir, { recursive: true, force: true })
+  // Windows keeps a folder for a moment after the last program in it has ended.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
 })
 
 const press = async (name: string | RegExp, inside: HTMLElement = document.body) => { const button = await within(inside).findByRole('button', { name }); await act(async () => { fireEvent.click(button) }) }

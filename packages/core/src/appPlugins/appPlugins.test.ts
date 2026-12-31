@@ -23,7 +23,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "solum-app-plugins-")));
   dir = join(root, "plugin");
   mkdirSync(dir);
-  vi.stubEnv("TMPDIR", join(root, "tmp"));
+  vi.stubEnv("TMPDIR", join(root, "tmp")); vi.stubEnv("TEMP", join(root, "tmp"));
   mkdirSync(join(root, "tmp"));
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   plugins = new AppPlugins(db);
@@ -90,10 +90,18 @@ describe("the folder of a plugin", () => {
   });
 
   it.each([
-    [{ apiVersion: 4, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
-    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 3.'],
+    [{ apiVersion: 5, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
+    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 4.'],
     [{ jobs: [] }, 'it has "jobs"'],
     [{ contributes: { views: [] } }, '"contributes" has "views"'],
+    [{ contributes: { captures: [] } }, '"contributes" has "captures"'],
+    [{ apiVersion: 3, permissions: ["files.import"], contributes: { importers: [{ id: "a", title: "A", files: [".csv"] }] } }, 'importers need "apiVersion": 4'],
+    [{ apiVersion: 4, permissions: [], contributes: { exporters: [{ id: "a", title: "A", file: ".csv" }] } }, '"exporters" and the permission "records.export" go together'],
+    [{ apiVersion: 4, permissions: ["connectors.search"] }, '"connectors" and the permission "connectors.search" go together'],
+    ...[[], ["csv"], [".tar.gz"], "all"].map((files) => [{ apiVersion: 4, permissions: ["files.import"], contributes: { importers: [{ id: "a", title: "A", files }] } }, '"files" must'] as const),
+    [{ apiVersion: 4, permissions: ["records.export"], contributes: { exporters: [{ id: "a", title: "A", file: "csv" }] } }, 'an exporter has "file"'],
+    ...[[], ["*.example.org"], ["localhost"], ["127.0.0.1"], ["[::1]"], ["https://example.org"], ["example.org:8080"], ["Example.org"], ["example.org."]].map((hosts) =>
+      [{ apiVersion: 4, permissions: ["connectors.search"], contributes: { connectors: [{ id: "a", title: "A", hosts }] } }, '"hosts" must have from 1 to 5'] as const),
     [{ id: "../x" }, '"id" must be'],
     [{ name: "a\nb" }, '"name" must be one line'],
     [{ name: "a\u202eb" }, '"name" must be one line'],
@@ -167,7 +175,9 @@ it("keeps the files, the database, programs and the environment of solumd from i
       sqlite: async () => new (await import("node:sqlite")).DatabaseSync(${JSON.stringify(db.dbPath)}),
       program: async () => (await import("node:child_process")).spawnSync("ls").pid,
       worker: async () => new (await import("node:worker_threads")).Worker("1", { eval: true }),
-      env: () => Object.entries(process.env).filter(([name, value]) => !name.startsWith("__CF") && value !== solum.dataDir).length,
+      // Windows does not start a program without the first three, and Solum leaves the names of the user empty.
+      env: () => Object.entries(process.env).filter(([name, value]) => !name.startsWith("__CF") && value !== solum.dataDir
+        && !(process.platform === "win32" && (/^(SYSTEMROOT|SYSTEMDRIVE|WINDIR)$/i.test(name) || !value || solum.dataDir === process.env.HOMEDRIVE + process.env.HOMEPATH && name.startsWith("HOME")))).length,
     };
     for (const [name, attempt] of Object.entries(tries)) out[name] = await (async () => attempt())().then(String, (error) => error.code);
     return { message: JSON.stringify(out) };`);

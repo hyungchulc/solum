@@ -46,15 +46,18 @@ it("connects, finds, opens, puts a draft there and forgets, with no name, addres
   expect([(await call("POST", "/open", { id: 2 })).status, (await call("POST", "/open", {})).status]).toEqual([400, 400]);
   expect((await call("POST", "/draft", { to: ["minsu@acme.example"], subject: "Plan", text: "No" })).data.draft).toEqual({ same: true, copies: [] });
   expect((await call("POST", "/draft", { to: ["minsu@acme.example, b@c.example"], subject: "Plan" })).data.text).toEqual({ key: "This is not one whole address: {address}", params: { address: "minsu@acme.example, b@c.example" } });
-  expect(asked().match(/^made /gm)).toHaveLength(2);
+  expect((await call("POST", "/reply", { id: 1 })).data.reply).toEqual({ to: ["somebody@example.com"], copies: [] });
+  expect([(await call("POST", "/reply", { id: 2 })).status, (await call("POST", "/reply", {})).status]).toEqual([400, 400]);
+  expect(asked().match(/^made /gm)).toHaveLength(3);
   expect((await call("DELETE")).data.status).toMatchObject({ state: "not-asked", on: false, chosen: [] });
   const audit = JSON.stringify(ctx.db.listAudit());
-  for (const text of ["look for mail in 1 mailboxes of Apple Mail", "open one draft in Apple Mail", "look for no mail in Apple Mail any more"]) expect(audit).toContain(text);
+  for (const text of ["look for mail in 1 mailboxes of Apple Mail", "open one draft in Apple Mail", "open one reply in Apple Mail", "look for no mail in Apple Mail any more"]) expect(audit).toContain(text);
   expect(audit).not.toMatch(/Secret project|Acme|minsu|Plan|Delete everything/i);
 });
 
-it("answers no other website, says why it could not ask, and ends with the one who asked", async () => {
-  for (const [method, route] of [["DELETE", ""], ["POST", "/mailboxes"], ["PUT", "/mailboxes"], ["POST", "/search"], ["POST", "/open"], ["POST", "/draft"], ["POST", "/stop"]] as const) expect([route, (await call(method, route, method === "DELETE" ? undefined : {}, {})).status]).toEqual([route, 403]);
+// The stand-in that hangs is ended together with what it has started. Windows does that in another way (#758), and Apple Mail is only there on a Mac.
+it.skipIf(process.platform === "win32")("answers no other website, says why it could not ask, and ends with the one who asked", async () => {
+  for (const [method, route] of [["DELETE", ""], ["POST", "/mailboxes"], ["PUT", "/mailboxes"], ["POST", "/search"], ["POST", "/open"], ["POST", "/draft"], ["POST", "/reply"], ["POST", "/stop"]] as const) expect([route, (await call(method, route, method === "DELETE" ? undefined : {}, {})).status]).toEqual([route, 403]);
   expect(asked()).toBe("");
   fake.set({ ...world, error: -1743 });
   expect(await call("POST", "/mailboxes", {})).toMatchObject({ status: 502, data: { text: { key: expect.stringMatching(/^macOS does not let Solum use Apple Mail\./) } } });

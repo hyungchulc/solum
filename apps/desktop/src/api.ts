@@ -81,18 +81,20 @@ import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
 import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '../../../packages/core/src/connectors/appleContacts'
-import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
+import type { AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
+import type { AppleHomeLook, GoogleHomeService } from '../../../packages/core/src/connectors/homeLooks'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
+import type { CalendarTaskFacts } from '../../../packages/core/src/calendar/taskLists'
 import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
 import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
-import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
@@ -101,6 +103,7 @@ import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRe
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
+import type { DeviceReads } from '../../../packages/core/src/adapters/deviceRecords'
 import type { Device, DeviceDoor, DeviceRight, DeviceWish, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
@@ -189,10 +192,11 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, RetrievalQuestion, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
-export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
+export interface PluginExportFile { name: string; contentBase64: string; records: number; keptBack: number }
+export type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -212,7 +216,7 @@ export interface InboxState {
 }
 /** The user's own phones and other devices. */
 export interface DevicesState {
-  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Questions in the last 24 hours. */ asked:number; /** Whether it is kept awake now. Missing where that cannot be done. */ keepsAwake?:boolean}
   /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
   codeUntil?:string
   waiting:WaitingDevice[]
@@ -239,7 +243,7 @@ export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:E
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { TaskPlace }
-export type { CalendarChangeInfo, CalendarEventFacts, RowScope }
+export type { CalendarChangeInfo, CalendarEventFacts, CalendarTaskFacts, RowScope }
 export interface CalendarGuests {guests:Guest[];digest:string}
 export type { MadeWidget, WidgetAddition, WidgetSpec, WidgetValues }
 export type SavedWidget = MadeWidget & { values?: WidgetValues }
@@ -587,6 +591,8 @@ type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 export interface GoogleAccountServiceDto {
   serviceId:string; name:string; state:string; available:string[]; scopes:string[];
   enabled:{read:boolean;write:boolean;send:boolean}; capabilityScopes:{read?:Array<{scope:string;advanced?:boolean}>};
+  /** Whether Home may look there. Only for a service where it can. */
+  home?:boolean;
 }
 export interface GoogleAccountDto {
   accountId:string; identityVerified:boolean; account?:{account?:string;state:string};
@@ -711,6 +717,10 @@ export const api = {
   saveGoogleAccountClient:(accountId:string,clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/client','PUT',{clientId,...(clientSecret&&{clientSecret})},signal),
   connectGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['read']},signal),
   disableGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},signal),
+  letHomeLookInGoogle:(accountId:string,service:GoogleHomeService,on:boolean,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(service)+'/home','POST',{on},signal),
+  googleDriveFiles:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<unknown>(googleAccountPath(accountId)+'/drive/picked','GET',undefined,signal),
+  pickInGoogleDrive:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{accountId:string;address:string;until:string}>(googleAccountPath(accountId)+'/drive/pick','POST',{},signal),
+  forgetGoogleDriveFile:(accountId:string,fileId:string,signal?:AbortSignal)=>googleAccountRequest<unknown>(googleAccountPath(accountId)+'/drive/picked/'+id(fileId),'DELETE',undefined,signal),
   /** That Solum itself may change events or tasks there. Google asks for it by itself, and no agent gets it. */
   askGoogleForChanges:(accountId:string,serviceId:'calendar'|'tasks',signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['write']},signal),
   endGoogleChanges:(accountId:string,serviceId:'calendar'|'tasks',signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'write',enabled:false},signal),
@@ -929,7 +939,7 @@ export const api = {
   takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   /** Of an event in a calendar: what there is to know before it is changed. Null for every other record. */
-  calendarEvent: (key:string) => request<{event:CalendarEventFacts|null}>('records/'+id(key)+'/calendar'),
+  calendarEvent: (key:string) => request<{event:CalendarEventFacts|null;task?:CalendarTaskFacts|null}>('records/'+id(key)+'/calendar'),
   /** Who may get a message about a change. The calendar is asked at this moment, and a yes sends back `digest`. */
   calendarEventGuests: (key:string) => request<CalendarGuests>('records/'+id(key)+'/calendar/guests','POST',{},undefined,ASKED),
   /** Changes or deletes it here and in its calendar. It answers once the calendar has, or after a while without that. */
@@ -944,6 +954,9 @@ export const api = {
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
   syncCalendar: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/sync','POST',{},undefined,ASKED),
+  /** Where Home may look among the three below. Each has a yes of its own. */
+  appleHomeLooks: () => request<{looks:AppleHomeLook[]}>('apple-home'),
+  changeAppleHomeLook: (look:AppleHomeLook,on:boolean) => request<{looks:AppleHomeLook[]}>('apple-home','PUT',{look,on},undefined,ASKED),
   /** What Solum knows of the connection to Apple Notes. Notes is asked only by the ones below, each after a press. */
   appleNotes: () => request<{status:AppleNotesStatus}>('apple-notes'),
   appleNotesFolders: (signal?:AbortSignal) => request<{folders:AppleNotesFolder[];status:AppleNotesStatus}>('apple-notes/folders','POST',{},signal,ASKED),
@@ -966,6 +979,7 @@ export const api = {
   searchAppleMail: (query:string,signal?:AbortSignal) => request<{hits:AppleMailHits}>('apple-mail/search','POST',{query},signal,ASKED),
   openAppleMail: (mail:number,signal?:AbortSignal) => request<{mail:OpenAppleMail}>('apple-mail/open','POST',{id:mail},signal,ASKED),
   draftInAppleMail: (draft:AppleMailDraft,signal?:AbortSignal) => request<{draft:PutAppleMailDraft}>('apple-mail/draft','POST',draft,signal,ASKED),
+  replyInAppleMail: (mail:number,signal?:AbortSignal) => request<{reply:AppleMailReply}>('apple-mail/reply','POST',{id:mail},signal,ASKED),
   stopAppleMail: () => request<{status:AppleMailStatus}>('apple-mail/stop','POST',{},undefined,ASKED),
   disconnectAppleMail: () => request<{status:AppleMailStatus}>('apple-mail','DELETE',undefined,undefined,ASKED),
   /** Whether a model may ask where the user is. Only the window can find that out, see appleLocation.ts. */
@@ -985,6 +999,13 @@ export const api = {
   switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
   allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
   removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
+  /** The content and the name of the file. The app does not know where it is, and nobody else does. */
+  previewPluginImport: (key:string,importer:string,name:string,contentBase64:string) => request<{preview:PluginImportPreview}>('app-plugins/'+id(key)+'/importers/'+id(importer),'POST',{name,contentBase64},undefined,ASKED),
+  writePluginImport: (key:string,receipt:string) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key)+'/import','POST',{receipt},undefined,ASKED),
+  undoPluginImport: (key:string) => request<{undone:number;kept:number;plugin:AppPluginInfo}>('app-plugins/'+id(key)+'/import/undo','POST',{},undefined,ASKED),
+  exportWithPlugin: (key:string,exporter:string,ids:string[]) => request<{file:PluginExportFile}>('app-plugins/'+id(key)+'/exporters/'+id(exporter),'POST',{ids},undefined,ASKED),
+  searchPluginConnector: (key:string,connector:string,query:string) => request<{hits:PluginConnectorHits}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/search','POST',{query},undefined,ASKED),
+  readPluginConnector: (key:string,connector:string,item:string) => request<{read:{text:string;more:boolean}}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/read','POST',{item},undefined,ASKED),
   runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
   /** With an action, what was pressed or sent in it. */
   openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
@@ -1004,6 +1025,8 @@ export const api = {
   allowDeviceWish: (wish:string,may:DeviceRight[]) => post<DevicesState>('devices/wishes/'+id(wish),{may}),
   refuseDeviceWish: (wish:string) => request<DevicesState>('devices/wishes/'+id(wish),'DELETE'),
   setDeviceRight: (device:string,right:DeviceRight,allowed:boolean) => request<DevicesState>('devices/'+id(device),'PATCH',{right,allowed}),
+  /** Which records it may see, once it has that right. */
+  setDeviceReads: (device:string,reads:DeviceReads) => request<DevicesState>('devices/'+id(device),'PATCH',{reads}),
   endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
   /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
@@ -1202,7 +1225,11 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names,records:true}),
   /** `chat` is the ID of a connected chat, not the one that the messenger has for it. */
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{enabled}),
-  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean,chat:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{records}),
+  /** `together` are all chats that were named on the screen, when this one shares its switch with them. */
+  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean,chat:string,together?:string[]) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/chats/'+id(chat),'PATCH',{records,...(together&&{with:together})}),
+  /** The user is the one person in all of these, also of different messengers. `chats` are all that were shown to them. */
+  joinChats:(chats:string[],records:boolean) => post<{channels:ChannelAdapterInfo[]}>('channels/together',{chats,records}),
+  partChat:(chat:string) => request<{channels:ChannelAdapterInfo[]}>('channels/together/'+id(chat),'DELETE'),
   disconnectChannel:(channel:ChannelAdapterInfo['id'],chat:string) => request<{disconnected:string}>('channels/'+channel+'/chats/'+id(chat),'DELETE'),
   /** A no to somebody who has written in a chat where Solum does not answer. */
   leaveOtherChat:(channel:ChannelAdapterInfo['id'],other:string) => request<{channel:ChannelAdapterInfo}>('channels/'+channel+'/others/'+id(other),'DELETE'),

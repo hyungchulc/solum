@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createBackup, prepareRestore, type Notice, type NoticeList } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import type { ForestGrantStatus } from "./forestGrants.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
@@ -59,7 +60,7 @@ const folder = { scope: { kind: "folders", folders: ["02-ltm"] }, mode: "read-on
 
 /** The real program, as an agent on this computer starts it. */
 async function stdio(name: string) {
-  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { PATH: dir, HOME: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace() } });
+  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { ...surroundings, PATH: dir, HOME: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: workspace() } });
   programs.push(program);
   const lines = createInterface({ input: program.stdout! })[Symbol.asyncIterator]();
   const say = async (message: object) => { program.stdin!.write(JSON.stringify(message) + "\n"); return JSON.parse((await lines.next()).value as string); };

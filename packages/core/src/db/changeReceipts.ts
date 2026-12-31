@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
+import type { RepeatScope } from "../calendar/repeat.js";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
 
-/** Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, a paired device of the user, the user's own click in a widget, or the user in the app where one change goes to several records. */
-export type ChangeSource = { by: "user" } | { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string } | { by: "device"; name: string } | { by: "widget" };
+/**
+ * Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, a paired
+ * device of the user, an import with a plugin, the user's own click in a widget, or the user in the app where one change goes to several records.
+ */
+export type ChangeSource = { by: "user" } | { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string } | { by: "device"; name: string } | { by: "plugin"; name: string } | { by: "widget" };
 
 /** In `record_changes.receipt`, next to what the changed columns were before. */
 interface Stored {
@@ -56,11 +60,11 @@ export class ChangeReceipts {
     return this.write(recordId, id, from, NAMES);
   }
 
-  /** Changes a record. Undefined when it is so already, and then nothing is written. */
-  edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource): string | undefined {
+  /** Changes a record. Undefined when it is so already, and then nothing is written. `scope` is whom a change of a task that repeats is for, as in `OneDb.updateRecord`. */
+  edit(recordId: string, patch: UpdateRecordInput, actor: string, from: ChangeSource, scope?: RepeatScope): string | undefined {
     return this.db.transaction(() => {
       const last = this.last(recordId)?.id ?? 0;
-      this.db.editRecord(recordId, patch, actor);
+      this.db.editRecord(recordId, patch, actor, scope);
       const row = this.last(recordId);
       return row && Number(row.id) > Number(last) ? this.write(recordId, randomUUID(), from, Object.keys(JSON.parse(row.before as string) as Row)) : undefined;
     });

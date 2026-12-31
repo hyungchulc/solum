@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,13 +6,14 @@ import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { answerChatFromWeb } from "./chatSources.js";
 import { Harness } from "./harness.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-chat-web-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
   vi.stubEnv("PATH", dir);
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** A stand-in for Claude that searches when it may, and otherwise answers with `reply`. */
 function install(reply: string, found: { answer: string; pages: object[] }, words = ["heron flight"]) {
@@ -21,7 +22,7 @@ function install(reply: string, found: { answer: string; pages: object[] }, word
     fs.writeFileSync(${JSON.stringify(dir)} + (web ? "/looked" : "/asked"), JSON.stringify({ input, args: process.argv.slice(2) }));
     if (web) for (const query of ${JSON.stringify(words)}) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query } }] } }));
     console.log(JSON.stringify({ type: "result", is_error: false, result: web ? ${JSON.stringify(JSON.stringify(found))} : ${JSON.stringify(reply)} }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 const read = (name: "looked" | "asked") => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : undefined);
 const page = { title: "Birds", url: "https://birds.example/heron" }, other = { title: "Rivers", url: "https://rivers.example/" };

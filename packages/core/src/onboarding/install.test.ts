@@ -1,14 +1,22 @@
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { windowsSignature } from "../security/windowsSignature.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { AiInstaller, canInstall, INSTALLERS, failureCode, programEnvironment, programFolder, type InstallTools } from "./install.js";
 
-let home: string;
-beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "solum-ai-")); vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home); });
-afterEach(async () => { vi.unstubAllEnvs(); await rm(home, { recursive: true, force: true }); });
+let home: string, own: string;
+beforeEach(async () => {
+  own = await mkdtemp(join(tmpdir(), "solum-ai-")); home = join(own, "home");
+  // Other tests that run at the same time make folders with the same names. So what is only there for a while has a place of its own, too.
+  const temporary = join(own, "tmp"); await mkdir(home); await mkdir(temporary);
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temporary);
+  vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home);
+});
+afterEach(async () => { vi.unstubAllEnvs(); await rm(own, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** A program that puts itself into the user's folder, and is signed in once `login` has run. It writes down how it was started. */
 const program = (install = "") => `#!/bin/sh
@@ -45,7 +53,20 @@ const seen = (installer: AiInstaller) => { const { run, ...state } = installer.s
 async function end(installer: AiInstaller, what: "start" | "signIn" = "start", id: Parameters<AiInstaller["start"]>[0] = "claude") { installer[what](id); await installer.settled(); return seen(installer); }
 const put = async (id: string, body = program()) => { await mkdir(programFolder(home), { recursive: true }); await writeFile(join(programFolder(home), id), body); await chmod(join(programFolder(home), id), 0o755); };
 
-describe("an AI that is not on this computer", () => {
+/** An archive as `tar` makes it. */
+const tar = (name: string, body: string | Buffer, { type = "0", size = body.length, more = "" } = {}) => {
+  const head = Buffer.alloc(512);
+  head.write(name, 0); head.write("0000755\0", 100); head.write(size.toString(8).padStart(11, "0") + "\0", 124); head.write("        ", 148); head.write(type, 156); head.write("ustar\x0000", 257);
+  head.write(head.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0") + "\0 ", 148);
+  return gzipSync(Buffer.concat([head, Buffer.from(body as string), Buffer.alloc((512 - body.length % 512) % 512), Buffer.from(more), Buffer.alloc(1024)]));
+};
+
+/** The pages of a maker by their whole address. */
+const pages = (all: Record<string, string | Buffer>) => vi.fn(async (address: string | URL | Request) => all[String(address)] === undefined ? new Response("", { status: 404 }) : new Response(all[String(address)] as BodyInit)) as unknown as typeof fetch;
+
+/** The stand-ins here are scripts for `sh` that start and end others in a group. The way of Windows is further down, in a part that runs on every system. */
+const NO_SHELL = process.platform === "win32";
+describe.skipIf(NO_SHELL)("an AI that is not on this computer", () => {
   it("comes from its maker, is checked by the system before it is started, and signs in only when asked", async () => {
     vi.stubEnv("SOLUM_SECRET", "hidden"); vi.stubEnv("ANTHROPIC_API_KEY", "hidden");
     const fetched = site(), installer = await make({ fetch: fetched });
@@ -70,13 +91,6 @@ describe("an AI that is not on this computer", () => {
     expect((await readdir(tmpdir())).filter((name) => name.startsWith("solum-install-"))).toEqual([]);
   });
 
-  /** An archive as `tar` makes it. */
-  const tar = (name: string, body: string, { type = "0", size = body.length, more = "" } = {}) => {
-    const head = Buffer.alloc(512);
-    head.write(name, 0); head.write("0000755\0", 100); head.write(size.toString(8).padStart(11, "0") + "\0", 124); head.write("        ", 148); head.write(type, 156); head.write("ustar\x0000", 257);
-    head.write(head.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0") + "\0 ", 148);
-    return gzipSync(Buffer.concat([head, Buffer.from(body), Buffer.alloc((512 - body.length % 512) % 512), Buffer.from(more), Buffer.alloc(1024)]));
-  };
   const NAME = "codex-aarch64-apple-darwin", OPENAI = INSTALLERS.codex.release.url;
   const openai = (archive: Buffer, { digest = createHash("sha256").update(archive).digest("hex"), tag = "rust-v0.180.0" } = {}) => vi.fn(async (address: string | URL | Request) => {
     const page = { "channels/latest": JSON.stringify({ tag_name: tag, assets: [null, { name: `${NAME}.zst`, digest: "sha256:0" }, { name: `${NAME}.tar.gz`, digest: `sha256:${digest}`, url: "https://example.com/other" }] }), [`releases/0.180.0/${NAME}.tar.gz`]: archive }[String(address).slice(OPENAI.length + 1)];
@@ -111,8 +125,6 @@ describe("an AI that is not on this computer", () => {
     expect(await lines("calls")).toEqual([]);
   });
 
-  /** The pages of a maker by their whole address. */
-  const pages = (all: Record<string, string | Buffer>) => vi.fn(async (address: string | URL | Request) => all[String(address)] === undefined ? new Response("", { status: 404 }) : new Response(all[String(address)] as BodyInit)) as unknown as typeof fetch;
   const asked = (fetched: typeof fetch) => vi.mocked(fetched).mock.calls.map(([address, how]) => { expect(how?.redirect).toBe("error"); return address; });
   const sha512 = (body: Buffer, as: "hex" | "base64" = "hex") => createHash("sha512").update(body).digest(as);
   const failed = (reason: string) => ({ step: "failed", problem: { params: { reason } } });
@@ -191,7 +203,7 @@ describe("an AI that is not on this computer", () => {
   });
 });
 
-describe("a sign-in", () => {
+describe.skipIf(NO_SHELL)("a sign-in", () => {
   it("is not done when it was not finished, or when the program does not say that somebody is signed in", async () => {
     await put("claude"); await writeFile(join(home, "no-login"), "");
     const installer = await make({}), problem = { key: expect.stringContaining("nobody is signed in yet"), params: { product: "Claude Code" } };
@@ -293,20 +305,20 @@ describe("a sign-in", () => {
 });
 
 /** There is no Windows here: these run its way of doing things with programs of this system. */
-describe("a sign-in on Windows", () => {
+describe.skipIf(NO_SHELL)("a sign-in on Windows", () => {
   const taskkill = async () => { const path = join(home, "taskkill"); await writeFile(path, `#!/bin/sh\necho "$@" >> "${home}/killed"\npkill -9 -P "$2"; kill -9 "$2"`); await chmod(path, 0o755); return path; };
 
-  it("starts the program that was put into the user's folder by hand, and fetches none", async () => {
-    await put("claude.exe"); const fetched = site(), installer = await make({ platform: "win32", fetch: fetched });
-    expect(() => installer.start("claude")).toThrow("Solum cannot install this here");
+  it("starts the program that was put into the user's folder by hand once Windows has said who signed it, and fetches none", async () => {
+    await put("claude.exe"); const fetched = site(), signature = vi.fn(signedBy("Anthropic, PBC")), installer = await make({ platform: "win32", fetch: fetched, signature });
     expect(await end(installer, "signIn")).toEqual({ id: "claude", step: "done", installed: true });
     expect(await lines("calls")).toEqual(["auth status", "auth login", "auth status"]);
+    expect(signature.mock.calls.map(([file]) => file)).toEqual([await realpath(join(programFolder(home), "claude.exe"))]);
     expect(await lines("checked")).toEqual([]); expect(fetched).not.toHaveBeenCalled();
   });
 
   it("ends with what it has started, through the tool of Windows", async () => {
     await put("codex.exe", `#!/bin/sh\necho "$@" >> "${home}/calls"\ncase "$*" in "login status") exit 1 ;; login) (sleep 1; touch "${home}/late") & sleep 30 ;; esac`);
-    const installer = await make({ platform: "win32", taskkill: await taskkill() });
+    const installer = await make({ platform: "win32", taskkill: await taskkill(), signature: signedBy("OpenAI OpCo, LLC") });
     installer.signIn("codex");
     await vi.waitFor(async () => expect(await lines("calls")).toEqual(["login status", "login"]), { timeout: 5000 });
     installer.stop(); await installer.settled();
@@ -323,7 +335,112 @@ describe("a sign-in on Windows", () => {
   });
 });
 
-describe("nothing is started", () => {
+/** Windows' answer about every file. */
+const signedBy = (organisation?: string, status = "Valid"): InstallTools["signature"] => async () => ({ status, ...(organisation && { organisation }) });
+
+/** What Windows says is made up here, so that this runs on every system. */
+describe("an AI that is not on this Windows computer", () => {
+  const windows = { platform: "win32", release: "10.0.26100", arch: "x64" } as const, from = "releases/0.180.0/codex-x86_64-pc-windows-msvc.exe.tar.gz", { url } = INSTALLERS.codex.release;
+  const codex = (body: string | Buffer, { digest, address = from }: { digest?: string; address?: string } = {}) => {
+    const name = address.split("/").at(-1)!, archive = tar(name.replace(/\.tar\.gz$/, ""), body);
+    return pages({ [`${url}/channels/latest`]: JSON.stringify({ tag_name: "rust-v0.180.0", assets: [{ name, digest: `sha256:${digest ?? createHash("sha256").update(archive).digest("hex")}` }] }), [`${url}/${address}`]: archive });
+  };
+  const left = async () => (await readdir(tmpdir())).filter((name) => name.startsWith("solum-install-"));
+  const installer = (tools: Partial<InstallTools>) => new AiInstaller({ home, ...windows, codesign: join(home, "no-codesign"), savedPath: async () => "", ...tools });
+
+  it("comes from its maker, is started only after Windows has said who signed it, and goes into the user's folder", async () => {
+    // On Windows a stand-in starts the script beside it, so that one lies there already, under a name that Windows does not start.
+    const script = join(programFolder(home), "codex"), calls = join(home, "calls");
+    await mkdir(programFolder(home), { recursive: true });
+    const program = runnable(script, `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(" ") + "\\n"); console.log("codex-cli 0.180.0");\n`);
+    const body = await readFile(program); if (NO_SHELL) await rm(program, { maxRetries: 10 });
+    const asked: string[] = [], fetched = codex(body);
+    const signature: InstallTools["signature"] = async (file) => { asked.push(file); expect(await lines("calls")).toEqual([]); expect((await readFile(file)).equals(body)).toBe(true); return { status: "Valid", organisation: "OpenAI OpCo, LLC" }; };
+    const one = installer({ fetch: fetched, signature }), before = await left();
+    expect(await end(one, "start", "codex")).toEqual({ id: "codex", step: "installed", installed: true });
+    expect(vi.mocked(fetched).mock.calls.map(([address, how]) => [address, how?.redirect])).toEqual([[`${url}/channels/latest`, "error"], [`${url}/${from}`, "error"]]);
+    // As it came, and as it was put into the folder.
+    const own = join(programFolder(home), "codex.exe");
+    expect(asked).toEqual([expect.stringMatching(/solum-install-.*codex\.exe$/), await realpath(own)]);
+    expect(await lines("calls")).toEqual(["--version"]); expect((await readFile(own)).equals(body)).toBe(true);
+    expect((await readdir(programFolder(home))).sort()).toEqual(["codex", "codex.exe"]); expect(await left()).toEqual(before);
+  }, 60_000);
+
+  const no = "{product} does not have the signature of {maker}, so Solum does not start it.", other = "{product} has the signature of somebody else and not of {maker}, so Solum does not start it.", silent = "Windows did not say who has signed {product}, so Solum does not start it. Try again, or use the page of {maker}.";
+  const names = { product: "Codex", maker: "OpenAI" };
+  it.each<[string, InstallTools["signature"], string]>([
+    ["no signature", signedBy(undefined, "NotSigned"), no], ["a signature of another file", signedBy("OpenAI OpCo, LLC", "HashMismatch"), no], ["one that Windows does not trust", signedBy("OpenAI OpCo, LLC", "NotTrusted"), no],
+    ["the signature of somebody else", signedBy("Somebody, LLC"), other], ["one whose name only begins the same", signedBy("OpenAI OpCo, LLC and others"), other], ["one without an organisation", signedBy(), other],
+    ["nothing said by Windows", async () => undefined, silent],
+  ])("is deleted and never started with %s", async (_, signature, key) => {
+    const before = await left(), one = installer({ fetch: codex("no program"), signature });
+    expect(await end(one, "start", "codex")).toEqual({ id: "codex", step: "failed", problem: { key, params: names } });
+    expect([await left(), await readdir(home)]).toEqual([before, []]);
+  });
+
+  it("is deleted with another checksum, and then Windows is not even asked", async () => {
+    const signature = vi.fn(signedBy("OpenAI OpCo, LLC")), before = await left();
+    expect(await end(installer({ fetch: codex("no program", { digest: "0".repeat(64) }), signature }), "start", "codex")).toMatchObject({ step: "failed", problem: { params: { maker: "OpenAI", reason: "checksum" } } });
+    expect(signature).not.toHaveBeenCalled(); expect([await left(), await readdir(home)]).toEqual([before, []]);
+  });
+
+  it("is the one for its processor", async () => {
+    const arm = codex("no program", { address: "releases/0.180.0/codex-aarch64-pc-windows-msvc.exe.tar.gz" });
+    expect(await end(installer({ arch: "arm64", fetch: arm, signature: signedBy() }), "start", "codex")).toMatchObject({ step: "failed", problem: { key: other } });
+    for (const arch of ["x64", "arm64"]) {
+      const repo = INSTALLERS.claude.release.url, body = "no program", platform = `win32-${arch}`;
+      const fetched = pages({ [`${repo}/latest`]: "2.1.400", [`${repo}/2.1.400/manifest.json`]: JSON.stringify({ platforms: { [platform]: { checksum: sum(body) } } }), [`${repo}/2.1.400/${platform}/claude.exe`]: body });
+      expect(await end(installer({ arch, fetch: fetched, signature: signedBy("Anthropic PBC") }))).toMatchObject({ step: "failed", problem: { key: other, params: { maker: "Anthropic" } } });
+    }
+  });
+
+  // Nothing here can be started, so an installation ends at the signature. It says that the right file had the right checksum.
+  const sum512 = (body: string | Buffer, as: "hex" | "base64" = "hex") => createHash("sha512").update(body).digest(as);
+  it.each([["x64", "windows_amd64.json", "windows-x64/cli_windows_x64.exe"], ["arm64", "windows_arm64.json", "windows-arm/cli_windows_arm64.exe"]] as const)("is Antigravity for %s, which its maker packs into nothing", async (arch, name, file) => {
+    const { url, files } = INSTALLERS.agy.release, body = "no program", own = `${files}/1.6.6-5246849309868032/${file}`;
+    const goes = (more: object, organisation: string) => {
+      const fetched = pages({ [`${url}/${name}`]: JSON.stringify({ version: "1.6.6", url: own, sha512: sum512(body), ...more }), [own]: body });
+      return end(installer({ arch, fetch: fetched, signature: signedBy(organisation) }), "start", "agy");
+    };
+    expect(await goes({}, "Google")).toMatchObject({ step: "failed", problem: { key: other, params: { maker: "Google" } } });
+    expect(await goes({ sha512: sum512("other") }, "Google LLC")).toMatchObject({ step: "failed", problem: { params: { reason: "checksum" } } });
+    expect(await goes({ url: `https://example.com/1.6.6-1/${file}` }, "Google LLC")).toMatchObject({ step: "failed", problem: { params: { reason: "list" } } });
+    // The right name brings it one step further, to the start, which a text does not survive.
+    const right = await goes({}, "Google LLC"); expect(right.step).toBe("failed"); expect(right.problem!.key).not.toBe(other);
+  });
+  it.each(["x64", "arm64"] as const)("is OpenCode for %s, out of its package", async (arch) => {
+    const { url } = INSTALLERS.opencode.release, name = `cli-windows-${arch}`;
+    const goes = (archive: Buffer, organisation: string) => {
+      const fetched = pages({ [`${url}/${name}/latest`]: JSON.stringify({ version: "2.7.0", dist: { integrity: `sha512-${sum512(archive, "base64")}` } }), [`${url}/${name}/-/${name}-2.7.0.tgz`]: archive });
+      return end(installer({ arch, fetch: fetched, signature: signedBy(organisation) }), "start", "opencode");
+    };
+    expect(await goes(tar("package/bin/opencode.exe", "no program"), "Anomaly Innovations, Inc")).toMatchObject({ step: "failed", problem: { key: other, params: { maker: "Anomaly" } } });
+    expect(await goes(tar("package/bin/opencode", "no program"), "Anomaly Innovations, Inc")).toMatchObject({ step: "failed", problem: { params: { reason: "archive" } } });
+    const right = await goes(tar("package/bin/opencode.exe", "no program"), INSTALLERS.opencode.release.windows.organisation); expect(right.step).toBe("failed"); expect(right.problem!.key).not.toBe(other);
+  });
+
+  it("never takes the place of a program that is there, wherever that is", async () => {
+    const folder = join(home, "elsewhere"); await mkdir(folder); vi.stubEnv("PATH", folder);
+    const there = runnable(join(folder, "codex"), `#!${process.execPath}\n`), before = await readFile(there), fetched = codex("no program"), savedPath = vi.fn(async () => "");
+    expect(await end(installer({ fetch: fetched, savedPath, signature: signedBy("OpenAI OpCo, LLC") }), "start", "codex")).toMatchObject({ step: "failed", problem: { key: "{product} is on this computer already. Sign in to it." } });
+    // Windows was asked for its PATH once more, because it could have come since Setup has looked.
+    expect(savedPath).toHaveBeenCalledTimes(1);
+    expect(fetched).not.toHaveBeenCalled(); expect((await readFile(there)).equals(before)).toBe(true);
+    // One in Solum's own folder stays too, also when somebody else has signed it.
+    await rm(folder, { recursive: true, maxRetries: 10 }); await put("codex.exe", "not from OpenAI");
+    expect(await end(installer({ fetch: fetched, signature: signedBy("Somebody, LLC") }), "start", "codex")).toMatchObject({ step: "failed", problem: { key: other } });
+    expect(fetched).not.toHaveBeenCalled(); expect(await readFile(join(programFolder(home), "codex.exe"), "utf8")).toBe("not from OpenAI");
+  });
+
+  it.runIf(process.platform === "win32")("is fetched although npm has put a script there, which stays", async () => {
+    const folder = join(home, "npm"); await mkdir(folder); await writeFile(join(folder, "codex.cmd"), "@echo off\r\n"); vi.stubEnv("PATH", folder);
+    const fetched = codex("no program");
+    expect(await end(installer({ fetch: fetched, signature: signedBy("Somebody, LLC") }), "start", "codex")).toMatchObject({ step: "failed", problem: { key: other } });
+    expect(fetched).toHaveBeenCalledTimes(2); expect(await readdir(folder)).toEqual(["codex.cmd"]);
+  });
+});
+
+describe.skipIf(NO_SHELL)("nothing is started", () => {
   const big = (size: number) => () => new Response(new ReadableStream({ pull(control) { control.enqueue(new Uint8Array(64 * 1024)); size -= 64 * 1024; if (size <= 0) control.close(); } }));
   it.each<[string, Record<string, Page>, string]>([
     ["a page instead of a version", { latest: "<!DOCTYPE html>" }, "version"],
@@ -364,7 +481,7 @@ describe("nothing is started", () => {
   });
 });
 
-describe("an installation that goes wrong", () => {
+describe.skipIf(NO_SHELL)("an installation that goes wrong", () => {
   it.each([
     ["echo; printf '\\033[31mNot supported here\\033[0m\\n' >&2; exit 3", { key: "The installer of {product} stopped: {reason}", params: { product: "Claude Code", reason: "3" } }],
     ["echo 'write error: No space left on device'; exit 1", { key: "There is not enough space on the disk for {product}.", params: { product: "Claude Code" } }],
@@ -388,27 +505,35 @@ describe("an installation that goes wrong", () => {
 it("is offered only where the system can tell whose program it is", () => {
   const mac = { platform: "darwin", release: "24.1.0", arch: "arm64" } as const;
   expect(canInstall("claude", mac)).toBe(true);
-  for (const other of [{ ...mac, release: "21.6.0" }, { ...mac, platform: "linux" as const }, { ...mac, platform: "win32" as const }, { ...mac, arch: "ia32" }]) expect(canInstall("claude", other)).toBe(false);
+  for (const other of [{ ...mac, release: "21.6.0" }, { ...mac, platform: "linux" as const }, { ...mac, arch: "ia32" }]) expect(canInstall("claude", other)).toBe(false);
   expect(canInstall("codex", mac)).toBe(true);
   for (const id of ["agy", "opencode", "grok"]) expect(canInstall(id, mac)).toBe(true);
   // An older Mac has some of them.
   expect(["claude", "agy", "opencode", "grok"].filter((id) => canInstall(id, { ...mac, release: "21.6.0" }))).toEqual(["agy", "grok"]);
   for (const id of ["cursor-agent", "toString"]) expect(canInstall(id, mac)).toBe(false);
+  // Windows 11 calls itself 10 too, and its build says which one it is. The others need their maker's own installer there.
+  const windows = { platform: "win32", release: "10.0.17763", arch: "x64" } as const;
+  for (const one of [windows, { ...windows, arch: "arm64" }, { ...windows, release: "10.0.26200" }]) expect(Object.keys(INSTALLERS).filter((id) => canInstall(id, one))).toEqual(["claude", "codex", "agy", "opencode"]);
+  for (const other of [{ ...windows, release: "10.0.17134" }, { ...windows, release: "6.3.9600" }, { ...windows, release: "" }, { ...windows, arch: "ia32" }]) expect(canInstall("claude", other)).toBe(false);
 });
 
-it("gives a number or a name as the reason, and nothing that a program or the system has said", async () => {
+it.skipIf(NO_SHELL)("gives a number or a name as the reason, and nothing that a program or the system has said", async () => {
   expect([{ code: 3 }, { code: "EACCES" }, { code: null }, { code: "http://ana:s3cret@proxy.example.com" }, new Error("/Users/ana"), undefined].map(failureCode)).toEqual(["3", "EACCES", "?", "?", "?", "?"]);
   const loud = `echo 'Cannot connect to proxy.example.com as ana:s3cret, /Users/ana' | tee /dev/stderr; exit 7`;
   const state = await end(await make({ fetch: site(program(loud)) }));
   expect(state).toMatchObject({ step: "failed", problem: { params: { reason: "7" } } }); expect(JSON.stringify(state)).not.toMatch(/ana|example/);
 });
 
-/** For the workflow that looks at what the makers really send, on a Mac. Nothing of it is started. */
+/** For the workflow that looks at what the makers really send, on a Mac and on Windows, there for both processors. Nothing of it is started. */
 describe.runIf(process.env.SOLUM_CHECK_AI_DOWNLOADS === "1")("the makers", () => {
-  it.each(["claude", "codex", "agy", "opencode", "grok"] as const)("send %s with the list and the signature that Solum expects", async (id) => { await new AiInstaller().inspect(id); }, 15 * 60_000);
+  const all = process.platform === "win32" ? (["claude", "codex", "agy", "opencode"] as const).flatMap((id) => (["x64", "arm64"] as const).map((arch) => [id, arch] as const)) : (["claude", "codex", "agy", "opencode", "grok"] as const).map((id) => [id, process.arch] as const);
+  it.each(all)("send %s for %s with the list and the signature that Solum expects", async (id, arch) => {
+    // What Windows has said goes into the log, because a maker can change its name, and then somebody has to look at the new one.
+    await new AiInstaller({ arch, signature: async (...asked) => { const said = await windowsSignature(...asked); console.log(id, arch, said); return said; } }).inspect(id);
+  }, 15 * 60_000);
 });
 
-it("terminal shutdown drains both a discarded generation and its replacement, and refuses new work", async () => {
+it.skipIf(NO_SHELL)("terminal shutdown drains both a discarded generation and its replacement, and refuses new work", async () => {
   const holds: Array<{signal:AbortSignal | null | undefined; release:()=>void}> = [];
   const fetched = vi.fn(async (_address: string | URL | Request, init?: RequestInit) => {
     let release!:()=>void;

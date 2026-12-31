@@ -4,7 +4,7 @@ export { SCRUB_WAITS } from "./scrub.js";
 export * from "./recordSearch.js";
 export { startIndexing } from "./indexing.js";
 export * from "./recordTrash.js";
-export { repeatFor, skipRepeat } from "./repeats.js";
+export { nextDue, repeatFor, repeatPatch, skipRepeat } from "./repeats.js";
 export { ChangeReceipts, type ChangeSource, type ChangeState } from "./changeReceipts.js";
 export * from "./diskSpace.js";
 export * from "./storage.js";

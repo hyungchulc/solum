@@ -8,7 +8,8 @@ import {
   CRASH_LOG_LIMIT, RECOVERY_FOLDER, SAFE_MODE_ENV, beginRun, clearCrashLog, endRun, isSafeMode, readCrashLog, recoveryStatus, safeModeStatus, setSafeMode,
 } from "./recovery.js";
 
-const source = fileURLToPath(new URL("./recovery.ts", import.meta.url));
+// The built one, because Node by itself finds no file of ours from a file that is not.
+const source = fileURLToPath(new URL("../../dist/recovery/recovery.js", import.meta.url));
 let dir: string;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
@@ -242,7 +243,7 @@ describe("the marker and the process exit", () => {
     endRun(ws);
   });
 
-  it.skipIf(process.platform === "win32")("leaves the marker when the process is killed", async () => {
+  it("leaves the marker when the process is killed", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-recovery-"));
     const ws = join(dir, "workspace");
     mkdirSync(ws, { recursive: true });

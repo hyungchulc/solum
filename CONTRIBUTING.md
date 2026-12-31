@@ -31,6 +31,30 @@ The macOS-only Swift package under `native/macos-capture` is **not part of `main
 swift test --package-path native/macos-capture
 ```
 
+### Tests on Windows
+
+In PowerShell, with Node.js 24, pnpm and Git for Windows:
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+node --test "scripts/*.test.mjs"
+node scripts/check-windows-credentials.mjs
+```
+
+CI runs the same on `windows-latest` for every pull request, in two jobs side by side, and a pull request that fails there cannot be merged.
+
+- **Links.** Some tests make symbolic links, and Windows lets only an administrator do that until *Settings → System → For developers → Developer Mode* is on. Without it they fail with `EPERM: operation not permitted, symlink`.
+- **Credentials.** `check-windows-credentials.mjs` puts a made-up password into the real Credential Manager, reads, changes and deletes it, and says how long each step takes. It removes what it has made, also when a step fails. The tests themselves never touch the real one.
+- **Rust.** `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` and `cargo test --manifest-path native/managed-launch/Cargo.toml` need the C++ build tools of Visual Studio.
+- **Stand-ins for programs.** Windows starts no script by its first line. A test that needs a made-up `claude` writes it as a Node.js script with `runnable(path, script)` of `scripts/testing/stand-in.mjs`, never as a shell script. `stoppable` and `signal` of `scripts/testing/stoppable.mjs` ask a real `solumd` to stop on every system, and `surroundings` keeps its passwords out of the real Credential Manager.
+- **Files.** A new file takes the place of an old one with `replaceFile` or `replaceFileSync` of `packages/core/src/replaceFile.ts`, because Windows refuses a plain rename while another program has the old one open. A file that must be no link is opened with `openPlain` or `openPlainSync` of `packages/core/src/openPlain.ts`, because Windows has no `O_NOFOLLOW`.
+- **The time zone.** `scripts/windows-time-zone.test.mjs` sets the computer to another one and back. It does that only in CI.
+- **What Windows does not have.** A test of file modes, of the keychain of a Mac or of a shell is skipped there with `skipIf(process.platform === "win32")` and a comment that says why. On macOS and Linux nothing is skipped for the sake of Windows.
+
+The `windows` job in CI runs the same. It does not hold a merge yet (#755).
+
 ## Before you change code
 
 Read the short architecture and decision records first:
@@ -73,7 +97,7 @@ node packages/core/dist/memory/checkPlugin.js /path/to/your/plugin
 
 ## Adding an app plugin
 
-See [`docs/plugins.md`](docs/plugins.md) and `examples/app-plugin`. The contract is `packages/core/src/appPlugins/sdk.ts`, and `appPlugins.test.ts` runs the sample. A change that breaks a plugin of the version before raises `PLUGIN_API_VERSION`.
+See [`docs/plugins.md`](docs/plugins.md) and `examples/app-plugin`, `examples/app-plugin-importer`, `examples/app-plugin-exporter` and `examples/app-plugin-connector`. Check one with `node packages/core/dist/appPlugins/checkPlugin.js /path/to/your/plugin`. The contract is `packages/core/src/appPlugins/sdk.ts`, and `appPlugins.test.ts` and `points.test.ts` run the samples. A change that breaks a plugin of the version before raises `PLUGIN_API_VERSION`.
 
 ## Reporting security issues
 

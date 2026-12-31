@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyRestore, createBackup, prepareRestore, updateSettings } from "@solum/core";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 // Each run starts a program, and a busy computer takes its time for that.
@@ -191,7 +192,7 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
   /** The real solumd. */
   const solumd = async () => {
     const child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
-      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: { PATH: tmp, HOME: root, USERPROFILE: root, TMPDIR: tmp, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
+      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: { ...surroundings, PATH: tmp, HOME: root, USERPROFILE: root, TMPDIR: tmp, TEMP: tmp, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
     });
     let log = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => { log += part; });
@@ -214,7 +215,8 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
     db.close();
     await running.kill();
     await lost;
-    expect(alive(pid)).toBe(true);
+    // On Windows Node ends what it has started itself when it is ended, and only the folder is left.
+    expect(alive(pid)).toBe(process.platform !== "win32");
     expect(readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))).toHaveLength(1);
     running = await solumd();
     await vi.waitFor(() => expect([alive(pid), readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))]).toEqual([false, []]), 10_000);
@@ -226,3 +228,44 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
     await start();
   }
 }, 80_000);
+
+it("imports a file, exports records and asks a connector only for the app that shows this workspace", async () => {
+  const example = async (name: string) => { rmSync(dir, { recursive: true, force: true }); cpSync(join(import.meta.dirname, "../../../examples", name), dir, { recursive: true }); expect((await add()).status).toBe(200); };
+  const encoded = (text: string) => Buffer.from(text).toString("base64"), post = (route: string, body: object = {}, headers?: Record<string, string>) => call("POST", `app-plugins/${route}`, body, headers);
+  await example("app-plugin-importer");
+  const file = { name: "Tasks.csv", contentBase64: encoded("title,due\nCall Ana,2026-12-31\nTea,\n") };
+  for (const route of ["csv-tasks/importers/tasks", "csv-tasks/import", "csv-tasks/import/undo", "csv-tasks/exporters/x", "csv-tasks/connectors/x/search", "csv-tasks/connectors/x/read"]) {
+    expect((await post(route, {}, {})).status, route).toBe(403);
+    expect((await post(route, { ...file, receipt: "x", ids: ["x"], item: "x" }, { "X-Solum-Request": "1", "X-Solum-Workspace": "another" })).status, route).toBe(409);
+  }
+  expect(await post("csv-tasks/importers/tasks", { ...file, name: "Tasks.pdf" })).toMatchObject({ status: 400, data: { text: { key: "{name} reads only files that end in {endings}." } } });
+  expect((await post("csv-tasks/importers/tasks", { ...file, contentBase64: "!" })).status).toBe(400);
+  expect((await post("csv-tasks/importers/other", file)).status).toBe(404);
+  const { preview } = (await post("csv-tasks/importers/tasks", file)).data;
+  expect(preview).toMatchObject({ counts: { new: 2, known: 0, trash: 0 }, records: [{ title: "Call Ana" }, { title: "Tea" }] });
+  const mine = () => ctx.db.listRecords({ type: "task" }).filter(({ properties }) => properties.plugin === "csv-tasks");
+  expect(mine()).toEqual([]);
+  expect((await post("csv-tasks/import", { receipt: "made-up" })).status).toBe(409);
+  expect(await post("csv-tasks/import", { receipt: preview.receipt })).toMatchObject({ status: 200, data: { plugin: { imported: { file: "Tasks.csv", count: 2 } } } });
+  const tasks = mine();
+  expect((await call("GET", `records/${tasks[0]!.id}/history`)).data.changes).toMatchObject([{ action: "create", receipt: { from: { by: "plugin", name: "Tasks from a table" }, state: "current" } }]);
+
+  await example("app-plugin-exporter");
+  expect((await post("csv-table/exporters/table", {})).status).toBe(400);
+  const made = await post("csv-table/exporters/table", { ids: tasks.map(({ id }) => id) });
+  expect(made).toMatchObject({ status: 200, data: { file: { name: expect.stringMatching(/\.csv$/), records: 2, keptBack: 0 } } });
+  expect(Buffer.from(made.data.file.contentBase64, "base64").toString()).toContain('"Call Ana"');
+
+  await example("app-plugin-connector");
+  // Without words, this one asks nobody. No test uses the network.
+  expect((await post("wikipedia/connectors/articles/search", { query: " " })).data).toEqual({ hits: { items: [], more: false, keptBack: 0 } });
+  expect((await post("wikipedia/connectors/other/search", { query: "x" })).status).toBe(404);
+  await call("PATCH", "app-plugins/wikipedia", { permission: "connectors.search", allowed: false });
+  expect(await post("wikipedia/connectors/articles/search", { query: "" })).toMatchObject({ status: 502, data: { text: { key: "You do not let this plugin do that. You can change it on its card in Connections." } } });
+
+  // The plugin that has read them is not needed for this.
+  await call("PATCH", "app-plugins/csv-tasks", { enabled: false });
+  expect((await post("csv-tasks/import/undo")).data).toMatchObject({ undone: 2, kept: 0, plugin: { enabled: false } });
+  expect((await post("csv-tasks/import/undo")).status).toBe(404);
+  expect(mine()).toEqual([]);
+});

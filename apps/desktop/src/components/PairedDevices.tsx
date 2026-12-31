@@ -9,18 +9,39 @@ import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './
 
 type Right = DevicesState['devices'][number]['may'][number]
 export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue', done:'Check off tasks that are due today or overdue',
-  ahead:'See the titles and times of the tasks and events of the next two weeks', files:'Send photos and files with a note' } as const satisfies Record<Right,MessageKey>
+  ahead:'See the titles and times of the tasks and events of the next two weeks', files:'Send photos, spoken notes and files',
+  chat:'Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.',
+  records:'Read the records that you choose for it', change:'Change what is written in the records that it may read' } as const satisfies Record<Right,MessageKey>
 const ORDER = Object.keys(RIGHTS) as Right[]
+type Reads = DevicesState['devices'][number]['reads']
+const KINDS = { task:'Tasks', event:'Events', note:'Notes', project:'Projects', artifact:'Artifacts', meeting:'Meetings', mail:'Also what came from mail and messages', capture:'Screen captures' } as const satisfies Record<Reads['kinds'][number],MessageKey>
+const KIND_ORDER = Object.keys(KINDS) as Reads['kinds']
 const LOOK_MS = 3_000
 /** Funnel, the public way of Tailscale, cannot use this port. */
 const OUTSIDE = 9443
 const serve = (port:number) => `tailscale serve --bg --https=${OUTSIDE} http://127.0.0.1:${port}`
 
+/** Which records a device may read: each kind by itself, and only certain tags when the user wants that. */
+function DeviceReads({name,reads,busy,save}:{name:string;reads:Reads;busy:boolean;save:(reads:Reads)=>Promise<boolean>}) {
+  const {t} = useI18n(), {kinds,tags} = reads, [text,setText] = useState<string>(), given = text ?? tags?.join(', ') ?? ''
+  const row = (what:MessageKey,on:boolean,change:(on:boolean)=>void) => <li key={what} className="flex items-center gap-3"><Toggle label={t('{name} may read: {what}',{name,what:t(what)})} checked={on} disabled={busy} onChange={change}/><span>{t(what)}</span></li>
+  return <div role="group" aria-label={t('What {name} may read',{name})} className="space-y-2">
+    <h4>{t('What {name} may read',{name})}</h4>
+    <ul className="space-y-2">{KIND_ORDER.map(kind=>row(KINDS[kind],kinds.includes(kind),on=>void save({kinds:KIND_ORDER.filter(one=>one===kind?on:kinds.includes(one)),tags})))}
+      {row('Only with certain tags',tags!==null,on=>void save({kinds,tags:on?[]:null}))}</ul>
+    {tags && <form className="space-y-2" onSubmit={e=>{ e.preventDefault();void save({kinds,tags:given.split(',').map(tag=>tag.trim()).filter(Boolean)}).then(done=>{ if (done) setText(undefined) }) }}>
+      <label className="block space-y-1"><span>{t('Tags')}</span>
+        <span className="flex gap-2"><input className="field" placeholder={t('Separate with commas')} value={given} disabled={busy} onChange={e=>setText(e.target.value)}/>
+          <button className="btn" aria-label={`${t('Save')}: ${t('Tags')}`} disabled={busy||given===tags.join(', ')}>{t('Save')}</button></span></label></form>}
+    {(!kinds.some(kind=>kind!=='mail')||tags?.length===0) && <p className="muted">{t('It can read nothing yet.')}</p>}
+  </div>
+}
+
 /** The way in for the user's own devices: the door, a code for pairing, who waits for a yes, and who has one. */
 export function PairedDevices() {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [state,setState] = useState<DevicesState>(), [lost,setLost] = useState('')
-  const [asking,setAsking] = useState(false), [port,setPort] = useState(''), [address,setAddress] = useState<string>()
+  const [asking,setAsking] = useState(false), [port,setPort] = useState(''), [address,setAddress] = useState<string>(), [most,setMost] = useState<string>()
   /** Only here, and only while it is good. */
   const [code,setCode] = useState<{text:string;until?:string}>()
   /** Once it is used, over or replaced, it is not kept either. */
@@ -52,7 +73,7 @@ export function PairedDevices() {
   },[api])
   const act = (work:()=>Promise<DevicesState>) => run('devices',async()=>shown(await work()))
   if (!state) return lost ? <p role="alert">{lost}</p> : null
-  const {door,waiting,wishes,devices} = state, given = address ?? door.address, may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
+  const {door,waiting,wishes,devices} = state, given = address ?? door.address, daily = most ?? String(door.questions), may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
   const chosen = (question:string,rights:Right[]) => rights.filter(right=>!off.has(question+' '+right))
   const question = (id:string,name:string,rights:Right[]) => <ul className="space-y-2">{rights.map(right=>{ const key = id+' '+right;return <li key={right} className="flex items-center gap-3">
     <Toggle label={t('{name} may: {what}',{name,what:t(RIGHTS[right])})} checked={!off.has(key)} disabled={!!busy} onChange={on=>setOff(now=>{ const next = new Set(now);if (on) next.delete(key); else next.add(key);return next })}/><span>{t(RIGHTS[right])}</span></li> })}</ul>
@@ -79,6 +100,15 @@ export function PairedDevices() {
             <span className="flex gap-2"><input className="field" type="url" spellCheck={false} placeholder={`https://my-mac.tail1234.ts.net:${OUTSIDE}`} value={given} disabled={!!busy} onChange={e=>setAddress(e.target.value)}/>
               <button className="btn" disabled={!!busy||given.trim()===door.address}>{t('Save')}</button></span></label>
         </form>
+        <form className="space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({questions:Number(daily)})).then(done=>{ if (done) setMost(undefined) }) }}>
+          <label className="block space-y-1"><span>{t('Questions a day from your devices')}</span>
+            <span className="flex gap-2"><input className="field" type="number" min={1} max={1000} required value={daily} disabled={!!busy} onChange={e=>setMost(e.target.value)}/>
+              <button className="btn" aria-label={`${t('Save')}: ${t('Questions a day from your devices')}`} disabled={!!busy||!daily||Number(daily)===door.questions}>{t('Save')}</button></span></label>
+          <p className="muted">{t('In the last 24 hours: {count}. Each one uses up your plans.',{count:door.asked})}</p>
+        </form>
+        {door.keepsAwake!==undefined && <div className="space-y-1">
+          <div className="flex items-center gap-3"><Toggle label={t('Keep this computer awake while devices are let in')} checked={door.awake} disabled={!!busy} onChange={awake=>void act(()=>api.changeDevices({awake}))}/><span>{t('Keep this computer awake while devices are let in')}</span></div>
+          <p className="muted" role="status">{t(door.keepsAwake?'Solum keeps this computer awake now, as long as it is on power.':'Only while it is on power. With the lid closed, and when you choose Sleep, it still falls asleep.')}</p></div>}
         <div><button className="btn primary" disabled={!!busy||!door.open||!door.address} onClick={()=>void run('devices',async()=>{ const next = await api.newDeviceCode();shown(next);setCode({text:next.code,until:next.codeUntil}) })}>{t('Pair a device')}</button></div>
         {code && good && <div role="group" aria-label={t('Code for pairing')} className="warning rounded-lg p-3 space-y-2">
           <p>{t('Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.',{time:stamp(code.until!,locale)})}</p>
@@ -100,11 +130,12 @@ export function PairedDevices() {
           {question(id,name,more)}
           <div className="actions"><button className="btn" disabled={!!busy} aria-label={t('No, nothing more for {name}',{name})} onClick={()=>void act(()=>api.refuseDeviceWish(id))}>{t('No')}</button>
             <button className="btn primary" disabled={!!busy||!chosen(id,more).length} aria-label={t('Yes, allow it for {name}',{name})} onClick={()=>void act(()=>api.allowDeviceWish(id,chosen(id,more)))}>{t('Yes, allow it')}</button></div></div>)}</div>
-      {devices.length ? <ul className="divide-y" aria-label={t('Paired devices')}>{devices.map(({id,name,may:rights,mayNot,since,pairedAt,lastSeenAt})=><li key={id} className="py-3 flex flex-wrap items-start gap-3">
+      {devices.length ? <ul className="divide-y" aria-label={t('Paired devices')}>{devices.map(({id,name,may:rights,mayNot,since,reads,pairedAt,lastSeenAt})=><li key={id} className="py-3 flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 basis-64 space-y-1"><strong className="break-words">{name}</strong>
           <ul className="space-y-2">{ORDER.filter(right=>rights.includes(right)||mayNot.includes(right)).map(right=><li key={right} className="flex items-center gap-3">
             <Toggle label={t('{name} may: {what}',{name,what:t(RIGHTS[right])})} checked={rights.includes(right)} disabled={!!busy} onChange={on=>void act(()=>api.setDeviceRight(id,right,on))}/>
             <span>{t(RIGHTS[right])}{since[right] && <span className="muted"> · {t('Since {time}',{time:stamp(since[right],locale)})}</span>}</span></li>)}</ul>
+          {rights.includes('records') && <DeviceReads name={name} reads={reads} busy={!!busy} save={next=>act(()=>api.setDeviceReads(id,next))}/>}
           <p className="muted">{t('Paired: {time}',{time:stamp(pairedAt,locale)})} · {lastSeenAt?t('Last used: {time}',{time:stamp(lastSeenAt,locale)}):t('Not used yet')}</p></div>
         <button className="btn" disabled={!!busy} aria-label={t('End {name}',{name})} title={t('It is cut off at once. To come in again, it has to be paired anew.')} onClick={()=>void act(()=>api.endDevice(id))}>{t('End')}</button></li>)}</ul>
         : <p className="muted">{t('No device is paired.')}</p>}

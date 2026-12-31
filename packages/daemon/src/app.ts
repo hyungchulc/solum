@@ -14,10 +14,10 @@ import {
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -38,6 +38,7 @@ import { homeWidgetOffer, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
 import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
+import { appleHomeLooks, changeAppleHomeLook, HomeConnected } from "./homeConnected.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
@@ -61,6 +62,9 @@ import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { afterWaiting, answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, waitsFor, writtenFor, type WrittenFor } from "./offline.js";
 import { DeviceServer } from "./deviceServer.js";
+import { DeviceChat, type HomeHands } from "./deviceChat.js";
+import { SpokenNotes } from "./spokenNotes.js";
+import { DevicesAwake } from "./devicesAwake.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
@@ -71,7 +75,7 @@ import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDelet
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, trySuggestion, useSuggestion } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
-import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
+import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, replyInAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
 import { appleLocationStatus, locationOf, setAppleLocation, WhereQuestion, type AskWhere, type WaitingRun } from "./homeLocation.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
@@ -107,6 +111,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
+import { WaitingNotices } from "./waitingNotices.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate, type HomeAttempt } from "./homeConversation.js";
 import { addsToWhich, choicesOf, NEXT_HELD, NextMessages, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
@@ -128,6 +133,8 @@ export interface SolumContext {
   nativeCaptureRuntime?: NativeCaptureRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
+  /** Writes the text of what was spoken into a paired phone. */
+  spokenNotes?: SpokenNotes;
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
@@ -190,6 +197,8 @@ export interface SolumContext {
   funnel: InboxFunnel;
   /** The chats that are kept nowhere else. */
   incognito: IncognitoChats;
+  /** What the bell counts, for the icon of the app. */
+  waiting: WaitingNotices;
   /** The user's own phones and other devices. */
   devices: Devices;
   deviceServer: DeviceServer;
@@ -452,7 +461,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -460,6 +469,8 @@ export async function createSolumContext(
     bindGoogleWorkspaceLifetime(ctx);
     scheduler.reachFor(ownJobReach(ctx));
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
+    ctx.deviceServer.chat = new DeviceChat(ctx, homeHands(ctx));
+    ctx.spokenNotes = new SpokenNotes(ctx, devices.files);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
       let activated=false;
@@ -592,7 +603,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
-    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(),
+    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(), waiting: unavailable("waiting") as WaitingNotices,
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
@@ -818,12 +829,16 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
   return next;
 }
+/** The names of those that are there and that Auto may ask. */
+function autoMayAsk(db: OneDb, models: ModelProviderInfo[]): string {
+  const { providerPriority, taskOverrides, roles } = getSettings(db).models;
+  const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
+  return models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+}
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
   const models = [...withAccounts(detected), ...new ApiKeys(db).models()];
-  const { providerPriority, taskOverrides, roles } = getSettings(db).models;
-  const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
-  const names = models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+  const names = autoMayAsk(db, models);
   const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
     ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
   return [...models,
@@ -836,13 +851,17 @@ function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[]
 async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   return modelChoices(ctx.db,await observeModels(ctx));
 }
+/** For what is read again and again. */
+async function recentModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
+  const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
+  const setup=getSettings(ctx.db).general.onboardingCompleted===true;
+  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx);
+}
 async function homeModelChoices(call:RouteCall){
   const {ctx}=call;
   if(call.workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
   if(Object.keys(call.query).length)throw new HttpError(400,"Model choices take no query parameters.");
-  const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
-  const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  const models=observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
+  const models=await recentModels(ctx);
   const {models:settings}=getSettings(ctx.db);
   // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
   // because this window has no way to give one.
@@ -1005,16 +1024,21 @@ async function cancelWaitingRestore({ ctx, params, body }: RouteCall) {
 async function seeNotices({ ctx, body }: RouteCall) {
   const ids = optStrings(body, "ids");
   if (!ids) throw new InputError("ids must be a list.");
-  const notices = new Notices(ctx.db, ctx.memoryHub);
-  await notices.markSeen(ids);
-  return notices.list();
+  await new Notices(ctx.db, ctx.memoryHub).markSeen(ids);
+  return ctx.waiting.list();
 }
 
 /** A press of the user after the keychain did not answer. What has waited for it goes on at once. `answered` is false when it still says nothing. */
 async function askKeychainAgain({ ctx }: RouteCall) {
   const answered = await passwordGate(ctx.db.workspaceDir).tryAgain();
   if (answered) { ctx.channels.hint(); void ctx.calendars.unlocked(); }
-  return { answered, ...await new Notices(ctx.db, ctx.memoryHub).list() };
+  return { answered, ...await ctx.waiting.list() };
+}
+
+/** Only the number, and left out while it is not known. In Setup there is no bell, so nothing waits on the icon either. */
+function waitingOnIcon({ db, waiting }: SolumContext): { waiting?: number } {
+  const { noticeBadge, onboardingCompleted } = getSettings(db).general, count = noticeBadge && onboardingCompleted ? waiting.current() : 0;
+  return count === undefined ? {} : { waiting: count };
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -1218,8 +1242,8 @@ const undoRecordChange: Handler = async (call) => {
   return now;
 };
 
-/** Of an event in a calendar: what the app has to know before it is changed. Null for every other record. */
-const calendarEvent: Handler = ({ ctx, params }) => { found(ctx.db.getRecord(params[0]!), "Record"); return { event: ctx.calendars.eventFacts(params[0]!) }; };
+/** Of an event in a calendar or a task in a list: what the app has to know before it is changed. Null for every other record. */
+const calendarEvent: Handler = ({ ctx, params }) => { found(ctx.db.getRecord(params[0]!), "Record"); return { event: ctx.calendars.eventFacts(params[0]!), task: ctx.calendars.taskFacts(params[0]!) }; };
 /** Changes or deletes an event that repeats or has guests, in its calendar too, for as much of the row as the user has said. It answers once the calendar has heard of it, or when that takes too long. */
 async function changeCalendarEvent({ ctx, params, body }: RouteCall) {
   const id = params[0]!, op = reqEnum(body, "op", ["edit", "delete"] as const), scope = reqEnum(body, "scope", ["one", "following", "all"] as const), guests = optString(body, "guests");
@@ -1520,6 +1544,8 @@ export interface Question {
   taskAuthorized?:boolean;
   /** The request came from the app (X-Solum-Request), not an outside caller. */
   asked?:boolean;
+  /** It came from a paired phone, so no program may do more than Manual for it. */
+  fromDevice?:boolean;
   /** This is the answer to the message as the user has just sent it from the app. One that waits, is tried again or comes another way has not got this. Nor does one that has waited for the yes to where the user is. */
   direct?:boolean;
   /** A model on this computer answers in place of a service that was not reached. The turn is not one that has to stay here, so nothing of those that do goes into it. */
@@ -1550,9 +1576,15 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; /** Told by the form of the message, so no AI was needed and it may be a turn that stays here. */ noteHere?:boolean; change?:HomeChange; project?:ProjectDecision;
 };
 /** The labels of sources in an answer, without those of sources that nobody has given it. */
-function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record:number)=>void):string{
+function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(record:number)=>void):string{
   const memorySources=memories.reduce((sum,{citations})=>sum+citations.length,0);
-  return text.replace(/\[([RM])(\d+)\]/g,(label,kind:string,n:string)=>{
+  return text.replace(/\[([RMC])(\d+)\]/g,(label,kind:string,n:string)=>{
+    if(kind==="C"){
+      const sources=steps.flatMap(({sources=[]})=>sources),source=sources.find(source=>source.label===label);
+      if(source&&cited)source.cited=true;
+      // Without any, it is no label of Solum but something that the answer says.
+      return source||!sources.length?label:"[?]";
+    }
     const index=Number(n)-1;
     if(!Number.isSafeInteger(index)||index<0||index>=(kind==="R"?records.length:memorySources))return "[?]";
     if(kind==="R")cited?.(index);
@@ -1560,7 +1592,7 @@ function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1599,7 +1631,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // tool-choice call. Never take this shortcut around attachments/MCP results.
   const directReply=canonicalHome&&!attached.length&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
-  const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
+  const turn=direct&&!fromDevice&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
@@ -1608,7 +1640,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||chosen.startsWith("ollama/")?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval"),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
@@ -1647,11 +1679,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
       {kind:"files",names:files.map(({name})=>name)},
       {kind:"memory",names:run?run.memories.flatMap(x=>x.citations.map(c=>c.title)):hits.filter(({excerpt})=>excerpt).map(({title})=>title)},
       ...(run?.records.length?[{kind:"records" as const,names:run.records.map(x=>x.source.title)}]:[]),
+      ...(run?.connected.length?[{kind:"connected" as const,names:run.connected}]:[]),
       ...(findings?[{kind:"tool_answers" as const,names:answered}]:[]),
       ...(run?.where?.about?[run.where.about]:[]),
     ],
     modelId:actualModel,
-  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home||readOnly)&&{check:(to)=>{
+  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested||(run?.connected.length?"connected" as const:false)}}), ...((check||home||readOnly)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if((home||readOnly)&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
@@ -1675,7 +1708,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   }
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
-  return {...answer,contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+  // What a connected service or app had is not kept with the conversation, only what it is called and where it is.
+  return {...answer,contextSnippets:run?[...attached,...run.kept]:contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
 }
 
 /** One saved case, through the same function as a message on Home, so that a change there is one here. */
@@ -1766,7 +1800,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
@@ -2089,6 +2123,30 @@ function homeReset(call:RouteCall) {
   owner.reset(confirm);return {cleared:true,state:owner.state()};
 }
 
+/** What a paired phone can do in Home, by the same ways as the app. See `DeviceChat`. */
+function homeHands(ctx: SolumContext): HomeHands {
+  const call = (body: Input = {}, params: string[] = []): RouteCall => ({ ctx, params, query: {}, body, signal: new AbortController().signal, asked: true, taskAuthorized: !!ctx.taskLifecycle, workspaceSeen: ctx.workspaceKey, waiting: ctx.chatQueue.consent(), home: homePolicy(ctx.db) });
+  return {
+    owner: () => canonicalOwner(call()),
+    models: async () => {
+      const models = modelChoices(ctx.db, await recentModels(ctx)), name = (id: string) => (models.find((model) => model.id === id) ?? models.find((model) => model.id === withoutAccount(id)))?.name ?? withoutAccount(id);
+      return { name, who: (modelId) => {
+        const chosen = chosenNow(ctx.db, modelId), id = atAccount(chosen), may = isChoosing(chosen) ? autoMayAsk(ctx.db, models) : "";
+        return { id, name: name(id), ...(may && { may }), available: chosen !== LOCAL_MODEL && !!models.find((model) => model.id === chosen)?.available };
+      } };
+    },
+    help: (modelId) => {
+      const chosen = chosenNow(ctx.db, modelId), { mcpServers } = ctx;
+      const tools = chosen !== LOCAL_MODEL && !isChoosing(chosen) && mcpServers.list().some(({ enabled, check, account, tools }) => enabled && check.ok && (!account || account.state === "in") && tools.some(({ mode }) => mode !== "off"));
+      return { ...(homePolicy(ctx.db).web && canSearchWeb(chosen) && { web: chosen }), ...(tools && { tools: chosen, toolsGrant: mcpServers.grants().chat }) };
+    },
+    chosen: (modelId) => whoNow(ctx, modelId),
+    sent: (id) => { judge(ctx, id); sendNext(ctx); },
+    decide: (id, approved) => homeDecide(call({ approved }, [id])),
+    cancel: (id) => homeCancel(call({ id })),
+  };
+}
+
 /** What sending later and asking another model need of this file. */
 const chatPartsOf = (ctx: SolumContext) => ({
   ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
@@ -2276,6 +2334,7 @@ const TASK_PROPOSED: Record<Language, string> = {
   "pt-BR": "Criei uma proposta de tarefa em Tasks. Nenhum executor começou ainda. Antes de executar, revise e aprove o conteúdo exato e os destinatários.",
   fr: "Une proposition de tâche a été créée dans Tasks. Aucun exécutant n’a encore commencé. Avant de l’exécuter, vérifiez et approuvez le contenu exact et les destinataires.",
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
+  sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
 };
 
 /** A model has put the message into a private project, so from now on it is private like the others in there. */
@@ -2581,7 +2640,8 @@ async function switchChannel(call: RouteCall) {
   if (records !== undefined) {
     if (on !== undefined) throw new InputError("Change one thing at a time: enabled or records.");
     authorizeUserAction(ctx, "settings_change", `${records ? "let" : "stop"} the chat of ${id} read records`);
-    ctx.channels.setRecords(id, records, chat);
+    // `with` are the chats that the user saw beside this switch, because those that they have put together have one.
+    ctx.channels.setRecords(id, records, chat, optStrings(body, "with"));
     return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
   }
   if (on === undefined) throw new InputError("enabled must be true or false.");
@@ -2596,6 +2656,21 @@ async function disconnectChannel(call: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
   await ctx.channels.disconnect(id, chat);
   return { disconnected: id };
+}
+
+/** The user says that they are the one person in these chats, also of different messengers. `chats` are all that they saw, and `records` is the one switch. */
+function joinChats({ ctx, body }: RouteCall) {
+  const chats = optStrings(body, "chats") ?? [], records = optBoolean(body, "records");
+  if (records === undefined) throw new InputError("records must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `put ${chats.length} chats together as one person${records ? " that may read records" : ""}`);
+  ctx.channels.join(chats, records);
+  return { channels: channelStatus(ctx) };
+}
+
+function partChats({ ctx, params }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "take a chat out of those that are together");
+  if (!ctx.channels.part(params[0]!)) throw new HttpError(404, "Connected chat not found.");
+  return { channels: channelStatus(ctx) };
 }
 
 /** A no to somebody who has written. Nothing goes out, and Solum does not ask about them again. */
@@ -3337,8 +3412,9 @@ function deviceStatus({ devices, deviceServer }: SolumContext) {
 }
 
 async function changeDeviceDoor({ ctx, body }: RouteCall) {
-  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "address");
-  const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }), ...(given !== undefined && { address: deviceAddress(given) }) };
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "address"), questions = optCount(body, "questions"), awake = optBoolean(body, "awake");
+  if (questions !== undefined && (questions < 1 || questions > DEVICE_LIMITS.mostQuestions)) throw new InputError(`questions must be from 1 to ${DEVICE_LIMITS.mostQuestions}.`);
+  const change = { ...(enabled !== undefined && { enabled }), ...(questions !== undefined && { questions }), ...(awake !== undefined && { awake }), ...(port !== undefined && { port }), ...(given !== undefined && { address: deviceAddress(given) }) };
   authorizeUserAction(ctx, "settings_change", `the door for the user's own devices: ${JSON.stringify(change)}`);
   await ctx.deviceServer.change(change);
   return deviceStatus(ctx);
@@ -3376,9 +3452,16 @@ function allowDeviceWish({ ctx, params, body }: RouteCall) {
   return deviceStatus(ctx);
 }
 
-/** One right of a device that is let in, on or off. What is off counts at once, also for a request that is on its way. */
+/** One right of a device that is let in, on or off, or which records it may see. What is off counts at once, also for a request that is on its way. */
 function changeDevice({ ctx, params, body }: RouteCall) {
-  const { id, name } = found(ctx.devices.get(params[0]!), "Device"), right = reqEnum(body, "right", DEVICE_RIGHTS), allowed = optBoolean(body, "allowed");
+  const { id, name } = found(ctx.devices.get(params[0]!), "Device");
+  if (body.reads !== undefined) {
+    const given = asObject(body.reads, "reads"), reads = readsOf({ kinds: optStrings(given, "kinds") ?? [], tags: given.tags === null ? null : optStrings(given, "tags") ?? [] });
+    authorizeUserAction(ctx, "settings_change", `let the device ${name} see these records: ${JSON.stringify(reads)}`);
+    ctx.devices.setReads(id, reads);
+    return deviceStatus(ctx);
+  }
+  const right = reqEnum(body, "right", DEVICE_RIGHTS), allowed = optBoolean(body, "allowed");
   if (allowed === undefined) throw new InputError("allowed is required.");
   authorizeUserAction(ctx, "settings_change", `${allowed ? "allow" : "take from"} the device ${name}: ${right}`);
   ctx.devices.setRight(id, right, allowed);
@@ -3430,6 +3513,48 @@ function removeAppPlugin({ ctx, params }: RouteCall) {
   return { removed: ctx.appPlugins.remove(id) };
 }
 
+/** What a file would add. Only the content goes to the plugin, and nothing is written. */
+async function previewPluginImport(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { preview: found(await ctx.appPlugins.previewImport(params[0]!, params[1]!, { name: reqString(body, "name"), bytes: decodeBase64(body.contentBase64) }), "Importer") };
+}
+
+function writePluginImport(call: RouteCall) {
+  const { ctx, params, body } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin"), receipt = reqString(body, "receipt");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "create_record", `the records of a file, read by the app plugin ${id}`);
+  return { plugin: ctx.appPlugins.writeImport(id, receipt) };
+}
+
+function undoPluginImport(call: RouteCall) {
+  const { ctx, params } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "delete_record", `what the last import with the app plugin ${id} has made`);
+  return { ...found(ctx.appPlugins.undoImport(id), "Import"), plugin: found(ctx.appPlugins.get(id), "Plugin") };
+}
+
+/** The file goes to the app, and only the user saves it. */
+async function exportWithPlugin(call: RouteCall) {
+  const { ctx, params, body } = call, ids = optStrings(body, "ids");
+  requirePluginWorkspace(call);
+  if (!ids?.length) throw new InputError("ids must be a list of record ids.");
+  const { bytes, ...file } = found(await ctx.appPlugins.exportRecords(params[0]!, params[1]!, ids), "Exporter");
+  return { file: { ...file, contentBase64: bytes.toString("base64") } };
+}
+
+async function searchPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { hits: found(await ctx.appPlugins.searchConnector(params[0]!, params[1]!, { query: (optString(body, "query") ?? "").trim() }), "Connector") };
+}
+
+async function readPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { read: found(await ctx.appPlugins.readConnector(params[0]!, params[1]!, reqString(body, "item")), "Connector") };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind), paused: () => isPausedForSpace(ctx.db) },
@@ -3460,6 +3585,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/calendar-changes/:id/guests", startsPrograms(({ ctx, params, signal }) => ctx.calendars.changeGuests(params[0]!, signal))),
   route("POST", "/api/calendar-changes/:id/undo", startsPrograms(undoCalendarChange)),
   route("POST", "/api/calendars/:id/sync", startsPrograms((call) => ({ account: syncCalendar(call) }))),
+  // Whether Home may look in one of the three below, each with its own yes (#489, #490, #491).
+  route("GET", "/api/apple-home", appleHomeLooks),
+  route("PUT", "/api/apple-home", startsPrograms(changeAppleHomeLook)),
   route("GET", "/api/apple-notes", appleNotesStatus),
   route("DELETE", "/api/apple-notes", startsPrograms(disconnectAppleNotes)),
   route("POST", "/api/apple-notes/folders", startsPrograms(appleNotesFolders)),
@@ -3482,6 +3610,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/apple-mail/search", startsPrograms(searchAppleMail)),
   route("POST", "/api/apple-mail/open", startsPrograms(openAppleMail)),
   route("POST", "/api/apple-mail/draft", startsPrograms(draftInAppleMail)),
+  route("POST", "/api/apple-mail/reply", startsPrograms(replyInAppleMail)),
   route("POST", "/api/apple-mail/stop", startsPrograms(stopAppleMail)),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
@@ -3510,6 +3639,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
   // A native tray poll receives only state indicators, not recordings, tasks or settings.
   route("GET", "/api/tray-status", ({ ctx }) => ({
+    incognito: isIncognito(ctx.db), ...waitingOnIcon(ctx),
     workspace: ctx.workspaceKey,
     recording: new Recordings(ctx.db).state()?.alive === true,
     agents: ctx.taskLifecycle?.hasRunningWorkers()===true||ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
@@ -3571,6 +3701,12 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/app-plugins/:id", startsPrograms(changeAppPlugin)),
   route("DELETE", "/api/app-plugins/:id", removeAppPlugin),
   route("POST", "/api/app-plugins/:id/commands/:command", startsPrograms(async ({ ctx, params }) => found(await ctx.appPlugins.runCommand(params[0]!, params[1]!), "Command"))),
+  route("POST", "/api/app-plugins/:id/importers/:importer", startsPrograms(previewPluginImport)),
+  route("POST", "/api/app-plugins/:id/import", startsPrograms(writePluginImport)),
+  route("POST", "/api/app-plugins/:id/import/undo", startsPrograms(undoPluginImport)),
+  route("POST", "/api/app-plugins/:id/exporters/:exporter", startsPrograms(exportWithPlugin)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/search", startsPrograms(searchPluginConnector)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/read", startsPrograms(readPluginConnector)),
   route("POST", "/api/app-plugins/:id/panels/:panel", startsPrograms(async ({ ctx, params, body }) => ({
     view: found(await ctx.appPlugins.openPanel(params[0]!, params[1]!, body.action === undefined ? undefined : { id: body.action, values: body.values }), "Panel"),
   }))),
@@ -3890,6 +4026,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/versions/forget", forgetPageVersions),
   route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
   route("POST", "/api/memory/pages/delete", deleteMemoryPage),
+  route("POST", "/api/channels/together", joinChats),
+  route("DELETE", "/api/channels/together/:chat", partChats),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
@@ -3989,7 +4127,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/brief", async ({ ctx }) => ({ brief: await briefNow(ctx.db, ctx.memoryHub) ?? null })),
   route("POST", "/api/brief/drop", ({ ctx, body }) => { if (!dropFromBrief(ctx.db, reqString(body, "item"))) throw new InputError("The brief has no such item."); return { dropped: true }; }),
-  route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
+  route("GET", "/api/notices", ({ ctx }) => ctx.waiting.list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("POST", "/api/passwords/try-again", startsPrograms(askKeychainAgain)),
   // A window asks before it shows a message about what is due, so that no other window and no later start shows it again.

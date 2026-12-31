@@ -17,8 +17,9 @@ const statusOf=(problem:unknown)=>(problem as {status?:number}|undefined)?.statu
 export type Why={key:MessageKey;quiet?:boolean}
 /** Counts the tries to send what cannot be sent, so that each one is answered, also for a screen reader. */
 export function useTries(why:Why|undefined) {
-  const [tried,setTried]=useState(0)
-  useEffect(()=>setTried(0),[why?.key])
+  const [tried,setTried]=useState(0),[of,setOf]=useState(why?.key)
+  // Not in an effect: that runs after the new reason is on the screen, and would take back a try that came right then.
+  if(of!==why?.key){setOf(why?.key);setTried(0)}
   return {tried,tell:useCallback(()=>setTried(count=>count+1),[])}
 }
 
@@ -177,7 +178,8 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
   const [editing,setEditing]=useState<Editing>(),[kept,setKept]=useState<KeptWords[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState('')
   const acting=useRef(false)
   const workspace=snapshot?.workspaceKey
-  useEffect(()=>()=>{setEditing(undefined);setKept([]);setError('')},[workspace])
+  // Only what belongs to another workspace is dropped. Before the first one is known there is nothing, and a quick click on Edit must not be lost to it.
+  useEffect(()=>workspace?()=>{setEditing(undefined);setKept([]);setError('')}:undefined,[workspace])
   const keep=(words:KeptWords)=>setKept(list=>[...list,words])
   useEffect(()=>{
     // It went out, or another window took it back, while its words were changed here. What was written stays.

@@ -245,5 +245,30 @@ Diese Gedächtnisordner liegen woanders und wurden nicht kopiert:
 
 ${elsewhere.join("\n")}` : ""}
 `,
+  },  sv: {
+    you: "Du", files: "Filer", sources: "Källor", tools: "Verktyg", unfinished: "Svaret är inte fullständigt.",
+    readme: ({ date, elsewhere }) => `# Allt från Solum, ${date}
+
+Mappen är inte krypterad. Alla som kan öppna den kan läsa allt i den.
+
+Du kan läsa den utan Solum: texter är Markdown, allt annat är JSON och dina filer är som de var.
+
+- \`notes/records\`: alla anteckningar, uppgifter, händelser, projekt och möten, var och en med sina fält överst. Ett mötes sammanfattning och transkription finns i dess text. Filer och inspelningar finns i \`notes/attachments\`.
+- \`chats\`: alla chattar.
+- \`memory\`: sidorna i dina minnen.
+- \`files\`: filer från skärmbilder, från chattar och från allt som ligger i papperskorgen.
+- \`data\`: allt som JSON. I en lista är varje rad en post. ID:n leder från en fil till en annan.
+- \`manifest.json\`: alla filer med storlek och SHA-256, och vad som saknas här och varför.
+
+I \`data\` finns bland annat: \`records\` (även skärmbilder), \`record-links\`, \`record-history\`, \`trash\`, \`attachments\` (vilken fil som hör till vad), \`chats\`, \`chat-messages\`, \`meetings\`, \`settings\`, \`rules\`, \`saved-views\`, \`jobs\`, \`job-runs\`, \`usage\`, \`audit-log\` och \`what-left-this-computer\`.
+
+För att få tillbaka dina anteckningar till Solum importerar du mappen \`notes\` till One DB. För en hel arbetsyta använder du en säkerhetskopia.
+
+Lösenord, token och nycklar till meddelandetjänster och verktygsservrar finns inte med, och inte heller verktygsservrarnas adresser och kommandon, som kan innehålla sådant. Anslut dem igen. Den låsta nyckeln till krypterade säkerhetskopior saknas också: varje säkerhetskopia har sin egen. Det du har tillåtit verktyg, färdigheter, kopplingar och agenter finns inte heller med: ett tillstånd gäller bara i arbetsytan där du gav det.${elsewhere.length ? `
+
+De här minnesmapparna ligger någon annanstans och kopierades inte:
+
+${elsewhere.join("\n")}` : ""}
+`,
   },
 };

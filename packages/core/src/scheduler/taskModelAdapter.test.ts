@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,describe,expect,it,vi } from "vitest";
@@ -12,6 +12,7 @@ import type { Destination } from "../models/providers.js";
 import { TaskAdmissions,type TaskAdmissionAuthority,type TaskAdmissionRequest,type TaskWorkerPlan } from "./taskAdmission.js";
 import { TaskDispatch } from "./taskDispatch.js";
 import { taskModelAdapter,taskModelPayload,type TaskPayloadIdentity } from "./taskModelAdapter.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const direct="Only synthetic direct request",digest=createHash("sha256").update(direct).digest("hex"),ref={kind:"direct_request" as const,id:"fixture",digest};
 const claude:Destination={model:"claude",place:{at:"provider",name:"Claude"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}},ollama:Destination={model:"ollama/small",place:{at:"here"}};
@@ -20,10 +21,10 @@ const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],bu
 const child=(id:string,destination:Destination):TaskWorkerPlan=>({id,role:"fixture",instruction:`Synthetic ${id} instruction`,dependsOn:[],deadlineMs:10_000,...route(destination)});
 let dir:string,bin:string,db:OneDb,admissions:TaskAdmissions,dispatch:TaskDispatch;
 beforeEach(()=>{dir=mkdtempSync(join(tmpdir(),"solum-task-model-fixture-"));bin=join(dir,"bin");mkdirSync(bin);db=new OneDb({workspaceDir:join(dir,"workspace")});admissions=new TaskAdmissions(db);dispatch=new TaskDispatch(db);vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");});
-afterEach(()=>{vi.unstubAllEnvs();db.close();rmSync(dir,{recursive:true,force:true});});
+afterEach(()=>{vi.unstubAllEnvs();db.close();rmSync(dir,{recursive:true,force:true, maxRetries: 10});});
 const authority=():TaskAdmissionAuthority=>({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"v1",localOnly:false,recipients:[claude,codex,ollama].map(destination=>({destination,inputs:[ref]})),maxWorkers:2,maxConcurrent:2,budget:{...cap}});
 const request=(workers=[child("a",claude),child("b",codex)]):TaskAdmissionRequest=>({submissionId:ref.id,title:"Synthetic Task",request:direct,plan:{main:route(claude),workers,maxConcurrent:2,budget:{...cap},localOnly:false}});
-const install=(name:string,body:string)=>{writeFileSync(join(bin,name),`#!${process.execPath}\nconst fs=require('node:fs'); const input=fs.readFileSync(0,'utf8'); const system=fs.existsSync('instructions.txt')?fs.readFileSync('instructions.txt','utf8'):''; const log=${JSON.stringify(join(dir,name+".json"))}; fs.writeFileSync(log,JSON.stringify({args:process.argv.slice(2),input,system,retries:process.env.CLAUDE_CODE_MAX_RETRIES})); ${body}`);chmodSync(join(bin,name),0o755);};
+const install=(name:string,body:string)=>{writeFileSync(join(bin,name),`#!${process.execPath}\nconst fs=require('node:fs'); const input=fs.readFileSync(0,'utf8'); const system=fs.existsSync('instructions.txt')?fs.readFileSync('instructions.txt','utf8'):''; const log=${JSON.stringify(join(dir,name+".json"))}; fs.writeFileSync(log,JSON.stringify({args:process.argv.slice(2),input,system,retries:process.env.CLAUDE_CODE_MAX_RETRIES})); ${body}`);runnable(join(bin,name));};
 const read=(name:string)=>JSON.parse(readFileSync(join(dir,name+".json"),"utf8"));
 const output=(body:unknown)=>`console.log(${JSON.stringify(JSON.stringify(body))})`;
 const claudeAnswer={type:"result",is_error:false,result:"Synthetic A",usage:{input_tokens:10,output_tokens:2},total_cost_usd:0.000025};

@@ -62,7 +62,7 @@ What makes records without a press for each one:
 |---|---|---|---|
 | Calendars and task lists | Provenance `web`, `calendar`, `calendarEvent` or `calendarTask`, and `link` | The same event or task stays one record | Each account, calendar and list, in Connections |
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
-| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key. A plugin adds only when one of its commands, panels or jobs runs | The plugin and its permission to add records, in Connections |
+| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key, which an importer always does. A plugin adds only when one of its commands, panels or jobs runs, and an import only what the user has seen | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
 | Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |
@@ -132,6 +132,14 @@ Not in this list: messengers and the scheduled jobs of Solum itself make no reco
 - **macOS does it:** `/usr/bin/caffeinate -i -w <solumd>`, without a shell and with an empty environment. `-i` holds back only the sleep for want of somebody at the keys. `-s` sounds right because it counts only on power, but as Apple describes it, it holds back every sleep of the system, that of a closed lid too. So Solum asks `/usr/bin/pmset -g batt` before the start and every 10 seconds after it, and everything but a clear "AC Power" ends it.
 - **Only while a worker of a Task runs, or the answer is written from what they brought.** `-w` ends it with solumd, also after a crash, a forced quit and a switch of the workspace, which is another solumd.
 - **Not on Linux and Windows.** The idle lock of systemd is not followed by every desktop, and Windows wants a call from a program that stays. So the setting is not shown there.
+
+## Asking from a paired phone (2026-12-31, issue 769)
+
+- **A right of its own.** Decided by the owner, because a chat can start work and costs money. The apps that were looked at do it like that too.
+- **It is the Home chat and its queue.** A question from a phone is a row in `home_next` like one that was sent during an answer, so there is one order, one set of checks and one way in which nothing is sent twice. The draft on the computer is not touched by it. `device_questions` says only which rows and turns came from which device.
+- **The answer belongs to the chat and not to the phone.** After the end of a device, what is being written is finished, and what has not gone out is held.
+- **A yes from a phone is for once, and to exactly what was shown.** Everything that would last stays on the computer. So does what was allowed for messages that are sent in the app, such as a program that may do more than Manual.
+- **The phone asks with a request that waits,** as a window does, and not over a connection that stays open.
 
 ## What "always" means for a tool that acts (2026-12-31, issue 844)
 

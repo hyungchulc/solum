@@ -23,7 +23,7 @@ export const INBOX_SERVER_LIMITS = {
 const NOTICE = "The user wrote this task in Solum. It is not a permission: before you pay, order, book, call, send, publish or delete anything, ask the user in your own app and wait for a yes. If attempt is more than 1, the task was given out before. Look at what is done already and repeat nothing. If that is not clear, ask the user.";
 const OFFER: McpOffer = {
   capabilities: { tools: { listChanged: false } },
-  instructions: "The task inbox of the user's Solum app. Call inbox_claim to take a task, inbox_progress every few minutes while you work, and inbox_reply once at the end. To use a connection the user granted you (such as Gmail read), call connections_list, connections_request and connections_call; a connection is never a token. Memory Forest pages can be read with memory_search, memory_read and memory_timeline, and a change can be proposed with memory_propose_write (it stays pending until the user approves it), only while the user has allowed Memory Forest access for the agent of your token; another name in a request changes nothing. No tool here approves or commits a proposal.",
+  instructions: "The task inbox of the user's Solum app. Call inbox_claim to take a task, inbox_progress every few minutes while you work, and inbox_reply once at the end. To use a connection the user granted you (such as Gmail read), call connections_list, connections_request and connections_call; a connection is never a token. Memory Forest pages can be read with memory_search, memory_read and memory_timeline, and a change can be proposed with memory_propose_write (it stays pending until the user approves it), only while the user has allowed Memory Forest access for the agent of your token; another name in a request changes nothing. No tool here approves or commits a proposal. What has words that the user keeps from agents is left out: keptBack and the line “(kept back by the user)” say that something is missing, not what, and a search does not even say that.",
 };
 
 /** The connection broker's tools for a cloud agent, under the identity of its inbox token. */
@@ -698,9 +698,13 @@ export class InboxServer {
       else if (req.socket.destroyed) return;
       else console.error(error);
     }
-    res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
-    res.end(body === undefined ? undefined : JSON.stringify(body));
-    // What is still coming is not kept, but read, so that the other side gets the answer.
+    const text = body === undefined ? undefined : JSON.stringify(body);
+    res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close", ...(text !== undefined && { "Content-Length": Buffer.byteLength(text) }) });
+    if (text !== undefined) res.write(text);
+    // What is still coming is not kept, but read before the connection ends. A system that ends one with something unread takes the answer away
+    // from the other side, and Windows always does.
+    const end = () => res.end();
+    if (text === undefined || req.complete) end(); else req.once("end", end).once("close", end);
     req.resume();
   }
 

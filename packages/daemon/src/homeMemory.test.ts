@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http, { type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { updateSettings } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MEMORY_WAIT } from "./homeSources.js";
 
@@ -22,7 +23,7 @@ const {wait,...reply}=replies[n]??{answer:"UNEXPECTED"};
 const say=()=>console.log(JSON.stringify({type:"result",is_error:false,result:reply.plain??JSON.stringify(reply)}));
 if(!wait)say();else{const look=()=>fs.existsSync(${JSON.stringify(join(dir, "go"))}+n)?say():setTimeout(look,10);look()}
 `);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 const go = () => writeFileSync(join(dir, `go${waited - 1}`), "");
 const sentUntil = async (count: number) => { await vi.waitFor(() => { expect(sent()).toHaveLength(count); }, { timeout: 8000 }); waited = count; };
@@ -74,7 +75,7 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => { ollama.listen(0, "127.0.0.1", resolve); });
   for (const [key, value] of [["HOME", dir], ["PATH", dir], ["OLLAMA_HOST", `127.0.0.1:${(ollama.address() as { port: number }).port}`], ["SOLUM_CREDENTIALS", "file"]] as const) vi.stubEnv(key, value);
   script();
-  writeFileSync(join(dir, "ollama"), `#!${process.execPath}\n`, { mode: 0o755 });
+  runnable(join(dir, "ollama"), `#!${process.execPath}\n`);
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, finishRestore: true });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
