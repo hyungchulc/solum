@@ -12,6 +12,7 @@ import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
 import { replaceFileSync } from "../replaceFile.js";
 import { openPlain } from "../openPlain.js";
+import { placeOfSource } from "../pluginSource.js";
 import { AgeError, collect, decrypt, encrypt, HEADER_LIMIT, lockTo, recipientOf, sizeInside, unlockWithIdentity, type Unlock } from "./age.js";
 import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
 import { CheckedFiles } from "./checked.js";
@@ -495,7 +496,7 @@ export const CONNECTED_DIRS_KEY = "memory.connectedDirs";
 export const PLUGIN_DIRS_KEY = "memory.plugins";
 
 function outside(db: OneDb): BackupManifest["outside"] {
-  const dirs = (key: string) => Object.entries(db.getSetting<Record<string, string>>(key) ?? {});
+  const dirs = (key: string) => Object.entries(db.getSetting<Record<string, string>>(key) ?? {}).map(([id, source]) => [id, placeOfSource(source)] as const);
   return [
     ...dirs(CONNECTED_DIRS_KEY).map(([system, dir]) => ({ system: system as MemorySystemKind, dir })),
     ...dirs(PLUGIN_DIRS_KEY).map(([id, dir]) => ({ system: `custom:${id}` as const, dir })),

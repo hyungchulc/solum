@@ -28,7 +28,7 @@ const steps = ['Models and agents','Workspace & Memory'] as const satisfies read
 
 const FOLDERS = {
   'agent-forest': 'This is an Agent Memory Forest with {count} pages. Solum only reads it.', 'memory-forest': 'This is a Memory Forest of Solum with {count} pages.', 'llm-wiki': 'This is an LLM Wiki with {count} pages.',
-  empty: 'This folder is empty. Solum begins the memory that you picked above in it.', other: 'This folder holds other things and {count} Markdown files, so it cannot be connected as it is. A memory plugin can use such a folder in place: the example “Markdown folder” comes with the source of Solum.',
+  empty: 'This folder is empty. Solum begins the memory that you picked above in it.', other: 'This folder holds other things and {count} Markdown files, so it cannot be connected as it is. “A folder of Markdown notes” further down can use it where it is.',
 } as const satisfies Record<MemoryFolderLook['is'],MessageKey>
 
 const sameRules = (left: ExclusionRules, right: ExclusionRules) => JSON.stringify(left) === JSON.stringify(right)
@@ -309,7 +309,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         {!!looked.adds.length&&<p className="muted">{t('Connecting it adds what is missing, and changes no page: {names}',{names:looked.adds.join(', ')})}</p>}
         {looked.kind&&<MemoryAbout about={looked.about} label={t('What is in this folder')}/>}
       </div>}
-      <Disclosure title={t('Use a memory plugin, such as Mem0')}>
+      <Disclosure title={t('Use a folder of Markdown notes, or a memory plugin such as Mem0')}>
+        <div className="space-y-3">
         <AddPlugin busy={!!busy} add={(dirPath,digest)=>run('plugin',async()=>{
           const {kind:added}=await api.addMemoryPlugin(dirPath,undefined,digest),fresh=await api.bootstrap()
           if(!alive.current||fresh.workspaceKey!==opened.current.workspace)return
@@ -317,6 +318,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
           opened.current.memoryIdentities.set(added,memoryIdentity(fresh,added))
           setKind(added);setFolder('');setLooked(undefined)
         })}/>
+        </div>
       </Disclosure>
       {firstRun&&<label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-accent" checked={histories} disabled={!!busy} onChange={e=>setHistories(e.target.checked)}/>
         <span>{t('Then show me how earlier conversations can come into the memory')}<span className="block muted">{t('Those with Claude Code and Codex on this computer. Nothing is read before you choose it there, and you find it later in Settings, Memory.')}</span></span></label>}
