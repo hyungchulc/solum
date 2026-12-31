@@ -1581,7 +1581,6 @@ export const ko = {
   "A worker can still be at work until {time}. After that you can review this Task.": "{time}까지는 작업자가 아직 일하고 있을 수 있습니다. 그 뒤에 이 작업을 검토할 수 있습니다.",
   "Other Tasks do not wait for this one. What it reserved still counts against your budgets.": "다른 작업은 이 작업을 기다리지 않습니다. 이 작업이 예약한 만큼은 예산에서 계속 차감됩니다.",
   "Review unclear Tasks": "결과가 불확실한 작업 검토",
-  "Another Task is running. This one can start when it is over.": "다른 작업이 실행 중입니다. 그 작업이 끝나면 시작할 수 있습니다.",
   "Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.": "실행하는 동안 Solum이 꺼졌습니다. 일부를 이미 처리했을 수 있습니다. 열면 알려진 내용을 볼 수 있습니다.",
   "Workers, results and review": "작업자, 결과 및 검토",
   "This computer was asleep from {from} to {to}, and no answer came after that. The worker may have received its part, so Solum does not ask it again by itself.": "{from}부터 {to}까지 이 컴퓨터가 잠자기 상태였고, 그 뒤로 답이 오지 않았습니다. 작업자가 요청을 받았을 수 있으므로 Solum이 스스로 다시 요청하지는 않습니다.",
@@ -6618,4 +6617,7 @@ export const ko = {
   "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
+  "Another job works on the same things now. Try again when it is over.": "같은 것을 다루는 다른 작업이 실행 중입니다. 끝난 뒤에 다시 시도하십시오.",
+  "A job is taking very long": "작업 하나가 너무 오래 걸리고 있습니다",
+  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "“{job}” 작업이 같은 일에 한 시간 넘게 걸리고 있어 멈춰 있을 수 있습니다. 다른 작업은 계속 진행됩니다. 실시간 활동에서 중지할 수 있습니다.",
 } satisfies Record<MessageKey, string>

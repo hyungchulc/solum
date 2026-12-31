@@ -1580,7 +1580,6 @@ export const en = {
   "A worker can still be at work until {time}. After that you can review this Task.": "A worker can still be at work until {time}. After that you can review this Task.",
   "Other Tasks do not wait for this one. What it reserved still counts against your budgets.": "Other Tasks do not wait for this one. What it reserved still counts against your budgets.",
   "Review unclear Tasks": "Review unclear Tasks",
-  "Another Task is running. This one can start when it is over.": "Another Task is running. This one can start when it is over.",
   "Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.": "Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.",
   "Workers, results and review": "Workers, results and review",
   "This computer was asleep from {from} to {to}, and no answer came after that. The worker may have received its part, so Solum does not ask it again by itself.": "This computer was asleep from {from} to {to}, and no answer came after that. The worker may have received its part, so Solum does not ask it again by itself.",
@@ -6616,5 +6615,8 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
+  "Another job works on the same things now. Try again when it is over.": "Another job works on the same things now. Try again when it is over.",
+  "A job is taking very long": "A job is taking very long",
+  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.",
 } as const
 export type MessageKey = keyof typeof en

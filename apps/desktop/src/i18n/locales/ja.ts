@@ -1546,7 +1546,6 @@ export const ja = {
   "A worker can still be at work until {time}. After that you can review this Task.": "{time} まではワーカーがまだ作業している可能性があります。その後、このタスクを確認できます。",
   "Other Tasks do not wait for this one. What it reserved still counts against your budgets.": "ほかのタスクはこのタスクを待ちません。このタスクが確保した分は、引き続き予算に数えられます。",
   "Review unclear Tasks": "結果が不明なタスクを確認",
-  "Another Task is running. This one can start when it is over.": "別のタスクが実行中です。終わると、このタスクを開始できます。",
   "Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.": "実行中に Solum が終了しました。一部はすでに処理された可能性があります。開くと、分かっていることを確認できます。",
   "Workers, results and review": "ワーカー、結果、確認",
   "This computer was asleep from {from} to {to}, and no answer came after that. The worker may have received its part, so Solum does not ask it again by itself.": "{from} から {to} までこのコンピューターはスリープしており、その後、回答は届きませんでした。ワーカーが依頼を受け取った可能性があるため、Solum が自動でもう一度依頼することはありません。",
@@ -6618,4 +6617,7 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
+  "Another job works on the same things now. Try again when it is over.": "同じものを扱う別のジョブが実行中です。終わってからもう一度お試しください。",
+  "A job is taking very long": "時間がかかりすぎているジョブがあります",
+  "{job} has been at work on the same thing for over an hour, so it may hang. Other jobs go on. You can stop it in Live activity.": "「{job}」は同じ作業に 1 時間以上かかっているため、止まっている可能性があります。ほかのジョブは続きます。「ライブアクティビティ」で停止できます。",
 } satisfies Record<MessageKey, string>

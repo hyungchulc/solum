@@ -6,7 +6,7 @@ import { OneDb } from "../db/oneDb.js";
 import { beginIncognito } from "../incognito/session.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { updateSettings } from "../settings/settings.js";
-import { planSteps, programsAtOnce, taskRoom, waitsFor, type PlannedStep } from "./lanes.js";
+import { planSteps, programsAtOnce, taskPlaces, waitsFor, type PlannedStep } from "./lanes.js";
 import { SchedulerEngine } from "./scheduler.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind, type StepResult } from "./steps.js";
 
@@ -68,7 +68,7 @@ describe("how many models are at work at one time", () => {
     expect(planSteps(db, many, { programs: 2 }).waits.get(5)).toEqual({ why: "room", most: 2 });
     // One on this computer counts, because it needs the most memory.
     expect(planSteps(db, planned([words("a"), words("b"), words("c", "ollama/x"), words("d", "auto", true)]), { programs: 2 }).ready).toEqual([0, 2]);
-    db.sqlite.exec(`CREATE TABLE task_dispatch_workers (state TEXT, lease_until INTEGER); INSERT INTO task_dispatch_workers VALUES ('sending', 5000), ('sending', 5000), ('sending', 5000), ('sending', 10), ('succeeded', 5000)`);
+    db.sqlite.exec(`CREATE TABLE task_admissions (id TEXT, plan TEXT); CREATE TABLE task_dispatch_workers (state TEXT, lease_until INTEGER, run_id TEXT DEFAULT 'r', worker_id TEXT); INSERT INTO task_dispatch_workers (state, lease_until) VALUES ('sending', 5000), ('sending', 5000), ('sending', 5000), ('sending', 10), ('succeeded', 5000)`);
     expect(planSteps(db, many, { programs: 4, now: 1000 }).ready).toEqual([0]);
     // Its lease is over, so nobody has these at work any more.
     expect(planSteps(db, many, { programs: 4, now: 6000 }).ready).toEqual([0, 1]);
@@ -78,9 +78,10 @@ describe("how many models are at work at one time", () => {
     store([step("retrieval_eval"), step("old_sound")]);
     const running = run();
     await vi.waitFor(() => expect(eval1.calls).toHaveBeenCalled());
-    expect([taskRoom(db, 4, 4), taskRoom(db, 4, 2), taskRoom(db, 2, 4), taskRoom(db, 4, 1)]).toEqual([3, 1, 2, 1]);
+    const room = (most: number, programs: number) => taskPlaces(db, "", [], most, { programs }).concurrent;
+    expect([room(4, 4), room(4, 2), room(2, 4), room(4, 1)]).toEqual([3, 1, 2, 1]);
     eval1.go(); await running;
-    expect(taskRoom(db, 4, 4)).toBe(4);
+    expect(room(4, 4)).toBe(4);
   });
 });
 

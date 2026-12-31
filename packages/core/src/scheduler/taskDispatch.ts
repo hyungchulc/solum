@@ -1,11 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isIncognito } from "../incognito/session.js";
 import type { Destination } from "../models/providers.js";
 import { TaskAdmissions, type TaskAdmissionAuthority, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
 import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
-import { taskRoom } from "./lanes.js";
+import { placesOf, programsAtOnce, roomFreed, taskLane, taskPlaces, untilRoom } from "./lanes.js";
+import type { LiveWait } from "../activity/liveActivity.js";
 import { afterWorking, sinceStart, type Sleep, type WorkTime } from "./workTime.js";
 
 /** One attempt per worker. Claimed-before-launch survives a crash. Only what certainly went to nobody because the computer was
@@ -63,8 +64,10 @@ export interface DispatchTimes {
   driven?: (runId: string) => boolean;
   /** The network needs a moment after the computer has woken up. */
   restMs?: number;
-  /** How many programs of models this computer may have at work, for Tasks and the nightly run together. */
+  /** How many programs of models this computer may have at work, for Tasks and jobs together. */
   programs?: number;
+  /** The models that answer the user in a chat now. They wait for nobody, and count. */
+  chats?: () => readonly string[];
   /** Stopping a program takes up to five seconds, and it can have answered by then. */
   graceMs?: number;
 }
@@ -81,7 +84,6 @@ export interface TaskWorkerActivity {
 }
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
-const lane = (worker: TaskWorkerPlan) => createHash("sha256").update(JSON.stringify(worker.destination)).digest("hex");
 const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at===b.place.at && ("name" in a.place ? a.place.name : undefined)===("name" in b.place ? b.place.name : undefined);
 const live = (state: unknown) => state === "claimed" || state === "sending";
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
@@ -103,8 +105,8 @@ function receipt(row: Record<string, unknown>,destination?:Destination): WorkerR
 const pause=(ms:number)=>new Promise<void>(resolve=>{setTimeout(resolve,ms);});
 
 /** A bounded, adapter-injected coordinator. All claims/reservations are committed before any launch, with no replay
- * after crash, lease expiry, unknown outcome or revocation. It uses one run's approved concurrency and budgets;
- * a future shared scheduler must additionally enforce workspace-global/per-provider capacity policy. */
+ * after crash, lease expiry, unknown outcome or revocation. Each run has its approved concurrency and budgets, and all
+ * of them share the places of `taskPlaces`. */
 export class TaskDispatch {
   private readonly admissions: TaskAdmissions;
   private readonly active = new Map<string,{runId:string;controller:AbortController;time:WorkTime}>();
@@ -143,11 +145,30 @@ export class TaskDispatch {
   private expire(runId:string,workerId:string,now:number) {
     this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='lease_expired',uncertain=1,lease_until=NULL,finished_at=? WHERE run_id=? AND worker_id=? AND state IN ('claimed','sending')").run(now,runId,workerId);
   }
-  private queue(runId:string,workers:TaskWorkerPlan[],maxConcurrent:number) {
+  private get programs() {return this.times.programs??programsAtOnce();}
+  private queue(runId:string,{workers,maxConcurrent}:TaskPlan) {
     const rows=new Map(this.rows(runId).map(row=>[row.worker_id as string,row]));
-    return planQueue(workers.map(worker=>({id:worker.id,lane:lane(worker),dependsOn:worker.dependsOn,state:queueState(rows.get(worker.id)!.state as WorkerState)})),{
-      concurrent:maxConcurrent,lanes:Object.fromEntries(workers.map(worker=>[lane(worker),maxConcurrent])),
+    return planQueue(workers.map(({id,destination,dependsOn})=>({id,lane:taskLane(destination.model),dependsOn,state:queueState(rows.get(id)!.state as WorkerState)})),
+      taskPlaces(this.db,runId,workers.map(({destination})=>destination.model),maxConcurrent,{programs:this.programs,now:this.now(),chats:this.times.chats?.()}));
+  }
+  /** Why a queued worker of a run that goes on has not begun. */
+  waitOf(runId:string,workerId:string):LiveWait|undefined {
+    return this.db.transaction(()=>{
+      const run=this.db.sqlite.prepare("SELECT plan FROM task_admissions WHERE id=?").get(runId),rows=this.rows(runId);
+      if(typeof run?.plan!=="string"||!rows.length)return;
+      const plan=JSON.parse(run.plan) as TaskPlan,wait=this.queue(runId,plan).waiting.find(({id})=>id===workerId),model=plan.workers.find(({id})=>id===workerId)?.destination.model;
+      if(!wait||!model)return;
+      if("waitingFor" in wait)return {why:"after",names:wait.waitingFor.map(other=>plan.workers.find(({id})=>id===other)?.role??other)};
+      const running=rows.filter(({state})=>live(state)).length;
+      return {why:"room",most:wait.reason==="lane_capacity"?placesOf(taskLane(model)):running>=plan.maxConcurrent?plan.maxConcurrent:this.programs};
     });
+  }
+  /** Whether nothing but a place is missing for one of its workers. */
+  private waitsForPlace(runId:string):boolean {
+    if(isIncognito(this.db))return false;
+    const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId),rows=this.rows(runId);
+    if(run?.state!=="admitted"||typeof run.plan!=="string"||!rows.length||rows.some(row=>row.over_budget===1))return false;
+    return this.queue(runId,JSON.parse(run.plan) as TaskPlan).waiting.some(({reason})=>reason==="lane_capacity"||reason==="global_capacity");
   }
   /** Atomic durable claim and reservation. Multiple independent processes cannot claim the same worker or overbook the run. */
   claim(runId:string, authority:CurrentTaskAuthority): Claim[] {
@@ -158,7 +179,7 @@ export class TaskDispatch {
       this.initialize(runId,run.plan.workers);this.settle(runId);
       const rows=this.rows(runId);
       if(rows.some(row=>row.over_budget===1)) return [];
-      const queue=this.queue(runId,run.plan.workers,taskRoom(this.db,run.plan.maxConcurrent,this.times.programs)), found:Claim[]=[];
+      const queue=this.queue(runId,run.plan), found:Claim[]=[];
       // Keep the main model's budget aside even though this coordinator does not execute it.
       let tokens=run.plan.main.budget.maxTokens+rows.reduce((n,row)=>n+Math.max(row.reserved_tokens as number,(row.usage_tokens as number|null)??0),0);
       let cost=run.plan.main.budget.maxCostMicros+rows.reduce((n,row)=>n+Math.max(row.reserved_cost_micros as number,(row.usage_cost_micros as number|null)??0),0);
@@ -253,7 +274,7 @@ export class TaskDispatch {
         if(unsent&&slept)await Promise.race([pause(Math.min(rest,Math.max(0,slept.to+rest-this.now()))),stopped]);
         this.complete(claim,violated?undefined:first.answer,checked&&!violated,rejected&&!violated,unsent,!!slept);
       }
-    }finally{time.clear();controller.signal.removeEventListener("abort",stop);this.active.delete(claim.claimId);}
+    }finally{time.clear();controller.signal.removeEventListener("abort",stop);this.active.delete(claim.claimId);roomFreed();}
   }
   /** Its lease goes on by the time that the computer was asleep, for whoever comes after this process. */
   private woke(claim:Claim,{from,to}:Sleep,left:number) {
@@ -291,11 +312,12 @@ export class TaskDispatch {
         if(!fatal)for(const claim of this.claim(runId,authority)){
           const work=this.runClaim(claim,authority,adapter).catch(error=>{fatal??=error;}).finally(()=>pending.delete(work));pending.add(work);
         }
-        if(!pending.size){
+        const waits=!fatal&&this.waitsForPlace(runId);
+        if(!pending.size&&!waits){
           if(fatal||!await this.answeredLate(runId))break;
           continue;
         }
-        await Promise.race(pending);
+        await Promise.race([...pending,...(waits?[untilRoom()]:[])]);
       }
       if(fatal)throw fatal;
       this.giveUpBlocked(runId);
@@ -309,6 +331,7 @@ export class TaskDispatch {
   cancel(runId:string):DispatchSnapshot {
     this.admissions.cancel(runId);this.db.transaction(()=>this.settle(runId));
     for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
+    roomFreed();
     return this.snapshot(runId);
   }
   /** Read-only activity observation; expiry and owner identity are interpreted by the lifecycle owner.
@@ -326,7 +349,7 @@ export class TaskDispatch {
       // recognised by whoever reads it, so nothing looks live that is not.
       if(!isIncognito(this.db)) this.settle(runId);const rows=this.rows(runId),run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId);
       const plan=typeof run?.plan==="string"?JSON.parse(run.plan) as TaskPlan:undefined;
-      const waiting=run?.state==="admitted"&&plan&&rows.length?this.queue(runId,plan.workers,plan.maxConcurrent).waiting:[];
+      const waiting=run?.state==="admitted"&&plan&&rows.length?this.queue(runId,plan).waiting:[];
       const destinations=new Map(plan?.workers.map(worker=>[worker.id,worker.destination]));
       return {workers:rows.map(row=>receipt(row,destinations.get(row.worker_id as string))),waiting};
     });
