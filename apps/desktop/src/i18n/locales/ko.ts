@@ -2118,6 +2118,7 @@ export const ko = {
   "Run now: {job}": "지금 실행: {job}",
   "Switch memory to {name}": "{name}(으)로 메모리 전환",
   "Nothing matches “{query}”.": "“{query}”에 맞는 결과가 없습니다.",
+  "All results for “{query}”": "“{query}” 검색 결과 모두 보기",
   "Nothing to show yet.": "아직 표시할 항목이 없습니다.",
   "Try another word, or the first consonants of a Korean word.": "다른 단어를 입력하거나 한국어 단어의 초성으로 찾아보세요.",
   "Move": "이동",

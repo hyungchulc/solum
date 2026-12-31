@@ -67,6 +67,23 @@ const open=async(props:Partial<Parameters<typeof SearchView>[0]>={})=>{
 }
 
 describe('Search',()=>{
+  it('opens from the command palette with the words that are there, and leads on to a memory page',async()=>{
+    vi.mocked(api.search).mockResolvedValue([memoryHit()])
+    vi.spyOn(api,'bootstrap').mockResolvedValue(withMemory());mockHome()
+    render(<App/>);await screen.findByRole('heading',{name:'Home',level:1})
+    fireEvent.keyDown(window,{key:'k',ctrlKey:true});const palette=await screen.findByRole('dialog',{name:'Command palette'})
+    fireEvent.change(within(palette).getByRole('combobox'),{target:{value:'budget'}})
+    // It comes after what was found, and Enter goes on to choose the first of those.
+    await waitFor(()=>{const all=within(palette).getAllByRole('option');expect([all.length>1,all.at(-1)!.textContent,all[0]!.getAttribute('aria-selected')]).toEqual([true,'All results for “budget”','true'])})
+    await act(async()=>{fireEvent.click(within(palette).getByRole('option',{name:'All results for “budget”'}))})
+    const found=await screen.findByRole('dialog',{name:'Search'});expect(screen.queryByRole('dialog',{name:'Command palette'})).toBeNull()
+    expect(await within(found).findByText('…about Budget')).toBeTruthy();expect(within(found).getByText('Score details')).toBeTruthy()
+    // Only a search that is started here is kept, as for the palette.
+    expect((within(found).getByRole('searchbox') as HTMLInputElement).value).toBe('budget');expect(api.rememberLocalSearch).not.toHaveBeenCalled()
+    fireEvent.click(within(found).getByRole('button',{name:'Close results'}));expect(within(found).getByText('old words')).toBeTruthy()
+    fireEvent.click(within(found).getByRole('button',{name:'Search'}));fireEvent.click(await within(found).findByRole('button',{name:'Memory A'}))
+    expect(await screen.findByRole('heading',{name:'Memory',level:1})).toBeTruthy();expect(screen.queryByRole('dialog',{name:'Search'})).toBeNull()
+  })
   it('searches with the chosen filters and leaves the models alone',async()=>{
     const ask=vi.spyOn(api,'ask');await open();type(' budget ')
     fireEvent.click(screen.getByText('Record filters'));fireEvent.change(screen.getByRole('combobox',{name:'Type'}),{target:{value:'note'}})

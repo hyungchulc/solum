@@ -2117,6 +2117,7 @@ export const en = {
   "Run now: {job}": "Run now: {job}",
   "Switch memory to {name}": "Switch memory to {name}",
   "Nothing matches “{query}”.": "Nothing matches “{query}”.",
+  "All results for “{query}”": "All results for “{query}”",
   "Nothing to show yet.": "Nothing to show yet.",
   "Try another word, or the first consonants of a Korean word.": "Try another word, or the first consonants of a Korean word.",
   "Move": "Move",

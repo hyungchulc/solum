@@ -2117,6 +2117,7 @@ export const ja = {
   "Run now: {job}": "今すぐ実行:{job}",
   "Switch memory to {name}": "メモリを {name} に切り替え",
   "Nothing matches “{query}”.": "「{query}」に一致するものはありません。",
+  "All results for “{query}”": "「{query}」の検索結果をすべて表示",
   "Nothing to show yet.": "表示するものはまだありません。",
   "Try another word, or the first consonants of a Korean word.": "別の言葉か、韓国語の単語の初声で試してください。",
   "Move": "移動",

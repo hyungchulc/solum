@@ -34,6 +34,7 @@ import { AssistantAvatar } from './components/AssistantIdentity'
 import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import { triedModel } from './triedModel'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { SearchWindow } from './components/SearchView'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { ariaKeys, isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
@@ -128,6 +129,8 @@ export default function App() {
   const inFlight = useRef<ReadonlySet<string>>(new Set())
   const [running,setRunning] = useState(inFlight.current)
   const [palette,setPalette] = useState<PaletteMode>()
+  /** The words whose results fill a window of their own. */
+  const [results,setResults] = useState<string>()
   const [help,setHelp] = useState<HelpPlace>()
   const helpNow = useRef(false)
   const helpReturn = useRef<HTMLElement|null>(null)
@@ -270,7 +273,7 @@ export default function App() {
         showWorkspace(undefined)
         if(e.waiting.workspaceKey)showWorkspace(e.waiting.workspaceKey)
         setData(undefined);setWaiting(e.waiting);setActivity(emptyLiveActivity())
-        setFirstRun(false);setSetup(false);setSettingsTab(undefined);setPalette(undefined);setHelp(undefined)
+        setFirstRun(false);setSetup(false);setSettingsTab(undefined);setPalette(undefined);setHelp(undefined);setResults(undefined)
         setTimeline(false);setCapture(0);setCaptions(false);setMeeting(undefined);setMemoryPage(undefined)
         setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined)
         setCommandError('')
@@ -704,6 +707,7 @@ export default function App() {
     /** Begins it for all of Solum, or asks before it ends. */
     incognito: () => once('incognito',()=>switchIncognito(!data.incognito?.session)),
     openSearch: focusComposer,
+    openResults: setResults,
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
     switchLanguage: language => once('language',async()=>applySettings((await here.updateSettings({general:{language}})).settings)),
     refresh: () => once('refresh',refresh),
@@ -880,6 +884,7 @@ export default function App() {
     {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} tryModel={data.incognito?.session?undefined:id=>{ setSettingsTab(undefined);focusComposer();void Promise.resolve(refresh()).finally(()=>triedModel.set(id)) }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
+    {results!==undefined && <SearchWindow key={'results '+data.workspaceKey} {...props} words={results} close={()=>setResults(undefined)} openMemory={(hit,instance)=>{setResults(undefined);showView('Memory',true);setMemoryPage({path:hit.path,instance,line:hit.line})}}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{
