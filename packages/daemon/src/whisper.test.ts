@@ -44,7 +44,7 @@ describe("where whisper.cpp is", () => {
   });
   it("is found, and again without a second start as long as it is the same file", async () => {
     const { program } = fakeWhisper(join(dir, "with space 도구")), first = await findWhisper(here(), dir, [join(dir, "nowhere"), program]);
-    expect(first).toEqual({ program: { path: realpathSync(program), key: expect.any(String), quiet: true, noGpu: true }, some: false });
+    expect(first).toEqual({ program: { path: realpathSync.native(program), key: expect.any(String), quiet: true, noGpu: true }, some: false });
     expect((await findWhisper(here(), dir, [program], first.program)).program).toBe(first.program);
   });
   it("is not started under its old name until the file itself reads like it", async () => {

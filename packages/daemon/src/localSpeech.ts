@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, rm, type FileHandle } from "node:fs/promises";
+import { constants, realpathSync } from "node:fs";
+import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -150,9 +150,10 @@ export class LocalSpeech implements SpeechProgram {
   }
   /** The folder itself, and nothing that a link leads to. */
   private async ownFolder(make = false): Promise<string> {
-    const root = await realpath(this.db.workspaceDir), folder = join(root, SPEECH_MODELS_FOLDER);
+    // In the same way as the owner of the copy, which Windows could otherwise give another name for the same folder.
+    const root = realpathSync(this.db.workspaceDir), folder = join(root, SPEECH_MODELS_FOLDER);
     if (make) await mkdir(folder, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
-    if (!(await lstat(folder)).isDirectory() || await realpath(folder) !== folder || relative(root, folder) !== SPEECH_MODELS_FOLDER) throw new Error("Not a folder of Solum.");
+    if (!(await lstat(folder)).isDirectory() || realpathSync(folder) !== folder || relative(root, folder) !== SPEECH_MODELS_FOLDER) throw new Error("Not a folder of Solum.");
     return folder;
   }
 
