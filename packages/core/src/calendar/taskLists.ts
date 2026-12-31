@@ -88,6 +88,13 @@ export interface TaskListInfo {
 }
 /** The list of a task. `writes`: a change of the task goes there. */
 export interface CalendarTaskFacts { list: string; writes: boolean; google?: true }
+/** The same from the database alone, because an agent can ask through a program of its own. */
+export function taskPlaceOf({ sqlite }: OneDb, record: string): CalendarTaskFacts | null {
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_tasks'").get()) return null;
+  const row = sqlite.prepare(`SELECT l.name, a.kind, a.enabled AND l.chosen AND l.writes AND NOT l.readonly AND t.held IN (0, 3) AS writes FROM calendar_tasks t JOIN calendar_task_lists l ON l.id = t.list_id
+    JOIN calendar_accounts a ON a.id = l.account_id WHERE t.record_id = ? AND t.gone = 0`).get(record) as Row | undefined;
+  return row ? { list: row.name as string, writes: !!row.writes, ...(row.kind === "google" && { google: true as const }) } : null;
+}
 /** `project:` with the id of its record, or `view:` with the id of a saved view. */
 export interface TaskPlace { place: string; kind: "project" | "view"; name: string }
 export type TaskListChange = { place: string; on: boolean } | { chosen: boolean } | { writes: boolean } | { takesNew: boolean } | { missing: "trash" | "keep" } | { task: string; there: "delete" | "keep" };
@@ -156,11 +163,7 @@ export class TaskLists {
   }
 
   /** Where a task is, for the app to know what can be changed of it there. Null for one that is in no list. */
-  facts(record: string): CalendarTaskFacts | null {
-    const row = this.db.sqlite.prepare(`SELECT l.name, a.kind, a.enabled AND l.chosen AND l.writes AND NOT l.readonly AND t.held IN (0, 3) AS writes FROM calendar_tasks t JOIN calendar_task_lists l ON l.id = t.list_id
-      JOIN calendar_accounts a ON a.id = l.account_id WHERE t.record_id = ? AND t.gone = 0`).get(record) as Row | undefined;
-    return row ? { list: row.name as string, writes: !!row.writes, ...(row.kind === "google" && { google: true as const }) } : null;
-  }
+  facts(record: string): CalendarTaskFacts | null { return taskPlaceOf(this.db, record); }
 
   chosen(account: string): string[] { return (this.db.sqlite.prepare("SELECT id FROM calendar_task_lists WHERE account_id = ? AND chosen = 1 ORDER BY id").all(account) as Row[]).map(({ id }) => id as string); }
 

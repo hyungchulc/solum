@@ -43,7 +43,11 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
   knows that only when the name at the server is the mail address of the guest, and never for a subscription. See blueprint.md, 3.5.1.1.
 - **Alarms** (`VALARM`) of an event or a task are shown in its record, as the property `alarms`: minutes before the date, the last one first. Counted are those that ring or show something
   between four weeks before and a day after. A mail, an alarm of a place and one that was switched off are not. Where Solum tells of that calendar or list, the alarm goes before the lead of the
-  settings, and it is told once: of several alarms, at the last one. Solum never sets or takes away an alarm. One at a fixed moment goes along when Solum moves the date.
+  settings, and it is told once: of several alarms, at the last one. One at a fixed moment goes along when Solum moves the date.
+- **Setting an alarm.** The form of a task or an event has a choice: none, at the time, 10 minutes, 1 hour or 1 day before, and for a whole day nine in the morning of that day or of the day before. An alarm that is there already and is none of these stays, and is
+  shown as such, until another one is chosen. The choice takes the place of the alarms that Solum shows. An alarm by mail, one of a place and one that is switched off stay at the server as they are, and so does one for the same time, with its sound. It goes to the calendar
+  or list by the same rules as every other field, so only where the user lets Solum write there, and for an event that repeats or has guests only after the question. An alarm that nobody has touched here is never written. For what is only in Solum, the choice goes before
+  the lead of the settings, and without one the settings count.
 - **Not understood**: another rule, `THISANDFUTURE`, an unknown zone, a damaged event. Nothing is guessed. Of such a row only the
   first date comes in, what was here stays, and the panel says how many there are and names up to five of them, by title and day. A title that the exclusion
   rules keep out is not shown.
@@ -73,7 +77,7 @@ Each calendar of a CalDAV account has two more choices, once it is read. Both ar
 1. **Write my changes to this calendar.** What was changed here before goes there too, where the calendar has nothing newer. For that, all of its
    events are read once more.
 2. **Put new events into this calendar.** For one calendar at most, over all accounts, and only for events that are made from then on and have a date. What was read or imported
-   from elsewhere and recorded meetings do not go there. A new event has no guests and no alarm, and its times are in UTC.
+   from elsewhere and recorded meetings do not go there. A new event has no guests, and an alarm only when one was chosen for it. Its times are in UTC.
 
 `packages/core/src/calendar/calendars.ts` reads and settles what both sides have changed, `eventWriting.ts` knows what the user has allowed and carries it out, and `events.ts`
 makes the text. What it shares with the tasks is in `icsText.ts`.
@@ -82,6 +86,7 @@ makes the text. What it shares with the tasks is in `icsText.ts`.
 | --- | --- |
 | title, notes, the property `location` | `SUMMARY`, `DESCRIPTION`, `LOCATION` |
 | start and end, with a time or as whole days | `DTSTART` with `DTEND` or `DURATION`, each in the zone and form that it has there already |
+| the property `alarms` | `VALARM` with `ACTION:DISPLAY` or `AUDIO` |
 
 - **What is not in this table stays at the server**, as for tasks. The status, the priority and the tags of a record stay here.
 - **Never by itself**: an event that repeats or did, one with guests or an organizer, also in an alarm that sends a mail, one with another status than confirmed or tentative, one in a zone
@@ -130,7 +135,7 @@ and sends these, and `rows.ts` makes the text):
   For this the text of the file is in the database for that day.
 
 **Agents** over MCP can ask to move or change an event with `db_change_event`. It is done only after a yes of the user, who sees each field as it is and as it would be, and for how much of the row. It takes the same
-way as a change in the app, with the same Undo. One with guests is refused before anybody is asked, and once more at the yes.
+way as a change in the app, with the same Undo. One with guests is refused before anybody is asked, and once more at the yes. For tasks there is `db_change_task`, see [permissions](permissions.md#changes-of-agents-over-mcp).
 
 ## Task lists
 
@@ -156,8 +161,9 @@ keeps which task is which record and carries the plan out.
 | due date, with a time or as a whole day | `DUE`, in the zone and form that it has there already |
 | priority high, medium, low | `PRIORITY` 1–4, 5 or none, 6–9. The number stays while the level stays |
 | status done, and archived for a cancelled one | `STATUS`, with `COMPLETED` and `PERCENT-COMPLETE` |
+| the property `alarms` | `VALARM`, counted from `DUE` |
 
-- **What is not in this table stays at the server.** Solum changes only these lines in the text that it has just read, so alarms, tags, subtasks
+- **What is not in this table stays at the server.** Solum changes only these lines in the text that it has just read, so tags, subtasks, an alarm that nobody has changed in Solum
   and what only another app knows are as they were. `DTSTART` moves along when it would not come before
   `DUE` any more, or when it is the same time, as Reminders of Apple writes it.
 - **Both sides have changed.** This is decided for each field. One that has changed on one side is taken from there. One that has changed on both is the
@@ -205,6 +211,7 @@ Undo are the ones described above, and not a second set.
 - **Events.** `events.list` with a sync token. When Google has forgotten it (410), everything is read once more. A change is a `PATCH`
   with only the fields that differ, and with `If-Match`, right after a look at the version. A new event has the id of its record
   without its hyphens, so a lost answer does not make two. Pop-up reminders come in as alarms, and those by mail do not.
+  An alarm that is chosen in Solum becomes a pop-up reminder of the event itself. The ones by mail stay, and those of the calendar are not used for this event from then on. Google takes none after the beginning, and five at most.
 - **Only read:** birthdays, focus time and the like, events of somebody else that guests may not change, and one time of a row to which only that time was shown.
 - **Events that repeat** are changed and deleted with the question described [above](#events-that-repeat-or-have-guests). At Google, a row and each time of it that is another one are events of their own, so one change can
   take several requests (`googleRows.ts` works out which):
@@ -217,7 +224,7 @@ Undo are the ones described above, and not a second set.
 - **Guests.** A change after the yes of the user goes out with `sendUpdates=all`. All others have `none`.
 - **Undo of a deletion** sets the cancelled event to `confirmed` again. When Google does not have it any more and it had guests, it is not made anew.
 - **Tasks.** Each pass reads the whole list, because Google Tasks has no sync token. It keeps only the day of a due date and no priority.
-  Solum keeps the time and the priority itself (`calendar_google_tasks`), until the day changes there. Google gives a new task
+  Solum keeps the time, the priority and an alarm itself (`calendar_google_tasks`), until the day changes there. Google Tasks has no alarms, so such a one rings only in Solum, and only when Solum tells of that list. Google gives a new task
   its id. When that answer is lost, Solum looks for a new task with the same words before it sends one again. Google's documents do not say
   that Tasks looks at `If-Match`, so Solum reads the task right before a change. Between these two there is a short gap.
 - **Not there:** repeating tasks (the API does not say that they repeat), tasks from Docs and Chat, subtasks as subtasks.
@@ -307,7 +314,7 @@ account. It is strict, because such a file may be written back:
 
 ## What is not here yet
 
-- Alarms cannot be set or changed in Solum. Which view of One DB goes with which calendar cannot be chosen.
+- Which view of One DB goes with which calendar cannot be chosen.
 - Apple's EventKit. iCloud can be read and written by CalDAV.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they

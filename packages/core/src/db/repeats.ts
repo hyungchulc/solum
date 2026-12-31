@@ -75,6 +75,12 @@ function makeNext(db: OneDb, record: OneDbRecord, repeat: TaskRepeat, now: Date,
   return id;
 }
 
+/** When the next one will be due, once this one is done. Undefined for one after which none is made. */
+export function nextDue({ repeat }: Pick<OneDbRecord, "repeat">, now = new Date()): string | undefined {
+  const next = repeat && !repeat.elsewhere && !repeat.closed ? nextOf(repeat, now.getTime(), localZone()) : undefined;
+  return next && dueOfAt(next.at, localZone());
+}
+
 /** Nobody has done anything with it since it was made. */
 const isUntouched = ({ createdAt, updatedAt, status, bookmarkedAt, attachments }: OneDbRecord) => createdAt === updatedAt && status === "todo" && !bookmarkedAt && !attachments.length;
 
