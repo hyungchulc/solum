@@ -345,6 +345,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}.",
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
+  "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
@@ -379,11 +380,13 @@ export const ERROR_TEXTS = [
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
   "Its limit is used up.",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.",
   // the windows of a limit, as models/limits.ts puts them in
   "5-hour",
   "weekly",
   "weekly Opus",
   "weekly Sonnet",
+  "billing period",
   "This message may only go to a model on this computer. Choose one of those.",
   "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.",
   "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.",
@@ -809,6 +812,7 @@ export const ERROR_TEXTS = [
   "It is still allowed, or was allowed again at the same moment. Look at it again.",
   "It has changed since you saw it, so it was not taken back. Look at it again.",
   "This does not wait any more, so nothing was done.",
+  "This was not answered in time, so nothing was done. It is under “Not answered in time”, where you can let the agent ask again.",
   "It has changed since you saw it, so nothing was done. Look at it again.",
   "Job is not started any more, because Solum is closing.",
   "Only for the exact call that was shown can a tool that acts be allowed without a question.",
@@ -1233,8 +1237,8 @@ export interface SolumText {
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
-/** A param with this name is a moment, as ISO. Whoever shows it says it in the time of this computer. */
-export const MOMENT = "resetsAt";
+/** A param with one of these names is a moment, as ISO. Whoever shows it says it in the time of this computer. */
+export const MOMENTS: readonly string[] = ["resetsAt", "readAt"];
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** Params with these names are numbers of bytes. Whoever shows them says them as a size. */
@@ -1248,7 +1252,7 @@ export function sizeText(bytes: number, locale = "en-US"): string {
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : MOMENTS.includes(name) ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();
