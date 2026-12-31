@@ -21,7 +21,7 @@ const fixture = (): Bootstrap => ({
   savedViews: [], captures: { total: 0, listed: 0 }, records: [record('a', 'Launch note'), meeting], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [memory], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: '' } } }, exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: '', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 const cited = { at, updatedAt: at, cited: true }
 const turn = homeTurnFixture('When is the launch?', {

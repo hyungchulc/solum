@@ -1,13 +1,13 @@
-import { readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
-import { getSettings, resetSettings, settingsToExclusionRules, updateSettings } from "../settings/settings.js";
-import { NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext } from "./nativeCaptureWriter.js";
-import { RepriseCaptureController } from "./repriseCapture.js";
+import { resetSettings, updateSettings } from "../settings/settings.js";
+import { captureWindow } from "../timeline/captureWindow.js";
+import { MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext, type NativeCaptureSample } from "./nativeCaptureWriter.js";
 
 /** Every answer about password fields that the owner could give. Only `false` is a no. */
 const ANSWERS: unknown[] = [undefined, null, "false", 0, true, false];
@@ -124,17 +124,42 @@ describe("native OCR write boundary", () => {
     expect(db.getSetting(SECURE_SKIPS_KEY)).toBe(6);
   });
 
-  it("gives the same answer about password fields as the preflight", () => {
+  it("keeps the picture beside the text, and not a byte of one that it refuses", () => {
     arm();
-    const preflight = new RepriseCaptureController({ getRules: () => settingsToExclusionRules(getSettings(db)),
-      skipSecureFields: () => getSettings(db).privacy.skipSecureFields, config: { enabled: true } });
+    const picture = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(3000, 7)]), at = () => new Date().toISOString();
+    const take = (sample: Partial<NativeCaptureSample>) => writer.commit(writer.begin(context)!, { context, text: "syntheticheron", capturedAt: at(), picture, ...sample });
+    const files = () => (existsSync(join(dir, "uploads")) ? readdirSync(join(dir, "uploads")) : []);
+    const record = take({})!;
+    expect(record.attachments).toMatchObject([{ kind: "image", mimeType: "image/jpeg", sizeBytes: picture.length }]);
+    expect(readFileSync(join(dir, record.attachments[0]!.relativePath))).toEqual(picture);
+    expect(captureWindow(db).frames).toMatchObject([{ id: record.id, picture: record.attachments[0]!.id }]);
+    // A window without text, such as a photo.
+    expect(take({ text: "" })).toMatchObject({ body: "", attachments: [{}] });
+    expect(files()).toHaveLength(2);
+
+    updateSettings(other, { privacy: { excludeNotificationKeywords: ["invented code"] } });
+    for (const sample of [{ text: "Your invented code" }, { context: { ...context, secureFieldActive: true } }, { picture: Buffer.from("<svg/>") }, { picture: Buffer.alloc(0) },
+      { text: "", picture: undefined }, { picture: Buffer.concat([picture, Buffer.alloc(MAX_CAPTURE_PICTURE_BYTES)]) }]) expect(take(sample)).toBeNull();
+    // Changed right after the file was written, before it is listed.
+    const store = vi.spyOn(db, "storeFile").mockImplementationOnce((input) => {
+      store.mockRestore();
+      const file = db.storeFile(input);
+      updateSettings(other, { privacy: { excludeApps: ["Notes"] } });
+      return file;
+    });
+    expect(take({})).toBeNull();
+    expect([files().length, db.countRecords(), db.sqlite.prepare("SELECT count(*) AS n FROM deleted_files").get()!.n]).toEqual([2, 2, 0]);
+  });
+
+  it("takes only a clear no about password fields, unless the user switched that off", () => {
+    arm();
     for (const skipSecureFields of [true, false]) {
       updateSettings(other, { privacy: { skipSecureFields } });
       for (const answer of ANSWERS) {
         const secureFieldActive = answer as boolean, expected = !skipSecureFields || answer === false;
         const ticket = writer.begin({ ...context, secureFieldActive });
         if (ticket) writer.cancel(ticket);
-        expect([preflight.shouldCapture({ appName: "Notes", secureFieldActive }).allowed, ticket !== null]).toEqual([expected, expected]);
+        expect(ticket !== null).toBe(expected);
       }
     }
   });

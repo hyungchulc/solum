@@ -1,13 +1,13 @@
 import { hasExcludedWords } from "../captions/withheld.js";
 import { toMillis, type OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
-import { LANGUAGES, type Language } from "../languages.js";
+import type { Language } from "../languages.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { homePolicy } from "../models/homePolicy.js";
 import { ModelError } from "../models/providers.js";
 import { Notices, type Notice } from "../notices.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
-import { getSettings } from "../settings/settings.js";
+import { appLanguage, getSettings } from "../settings/settings.js";
 import { told, type RUN_TEXTS } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 import { dayIn, previousSlot } from "./cron.js";
@@ -99,7 +99,8 @@ async function findAll(db: OneDb, hub: MemoryHub, { now, timeZone }: BriefWhen, 
   const { notices } = await new Notices(db, hub).list(now), after = new Date(Math.min(since.getTime(), start)).toISOString();
   const noticed = (kinds: Notice["kind"][], part: BriefPart) => notices.filter(({ kind, at }) => kinds.includes(kind) && (part === "waits" || at >= after)).map((notice): Found => ({ item: `notice:${notice.id}`, part, notice, said: "" }));
   // What a calendar, an agent or an import has brought. What the user has written is no news to them, and what a job made has its notice.
-  const brought = of("type IN ('event', 'task', 'note', 'project', 'artifact') AND status NOT IN ('done', 'archived') AND provenance <> 'user_direct' AND created_at > ? ORDER BY created_at DESC LIMIT 50", since.toISOString())
+  // The next one of a task that repeats is there because the one before it is done.
+  const brought = of("type IN ('event', 'task', 'note', 'project', 'artifact') AND status NOT IN ('done', 'archived') AND provenance <> 'user_direct' AND created_at > ? AND NOT (repeats IS NOT NULL AND EXISTS (SELECT 1 FROM records before WHERE before.repeats IS NOT NULL AND json_extract(before.repeats, '$.next') = records.id)) ORDER BY created_at DESC LIMIT 50", since.toISOString())
     .filter((record) => record.properties.job === undefined && !(record.type === "event" && (dayOf(record.endAt ?? record.startAt ?? "") ?? today) < today)).map((record) => recordItem(record, "news", "new"));
   const all = [...events, ...tasks, ...noticed(WAITS, "waits"), ...noticed(NEWS, "news"), ...brought];
   // One thing stands in one place, the first of these.
@@ -197,11 +198,9 @@ export async function runBrief(db: OneDb, hub: MemoryHub, when: BriefWhen, slot?
   // Another one on the same day looks back as far as the first.
   const since = new Date(Math.max(now.getTime() - NEWS_MS, Date.parse(last ? (last.metrics.day === day ? last.metrics.since : last.at) : new Date(now.getTime() - DAY).toISOString())));
   const isHeld = heldBack(db, day), found = (await findAll(db, hub, when, since)).filter((one) => !isHeld(one) && !(one.part === "news" && one.notice?.seen)), { items } = shown(found);
-  const { language: chosen } = getSettings(db).general, locale = Intl.DateTimeFormat().resolvedOptions().locale;
-  const language = LANGUAGES.find((one) => one === chosen) ?? LANGUAGES.find((one) => locale.startsWith(one.slice(0, 2))) ?? "en";
   let written: Awaited<ReturnType<typeof writeOverview>>, silent = false;
   try {
-    written = await writeOverview(db, items, when, language, signal);
+    written = await writeOverview(db, items, when, appLanguage(db), signal);
   } catch (error) {
     if (signal?.aborted) throw error;
     // The list says everything, so the brief is there without it.

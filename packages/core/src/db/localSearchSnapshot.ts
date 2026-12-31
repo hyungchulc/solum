@@ -10,5 +10,7 @@ export interface LocalSearchSnapshot {
   records:RecordSearchHit[];
   memory:{system?:MemorySystemKind;instance?:string;hits:MemorySearchHit[];skipped:boolean;problem?:boolean};
   recordProblem?:boolean;
+  /** Records that were not indexed yet, such as after a large import, so they are missing here. */
+  indexing?:number;
   createdAt:string;
 }

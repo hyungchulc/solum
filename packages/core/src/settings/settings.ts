@@ -1,7 +1,7 @@
 import { CAPTION_LANGUAGES } from "../captions/captions.js";
 import type { OneDb } from "../db/oneDb.js";
 import { VIEW_MODES } from "../db/recordViews.js";
-import { LANGUAGES } from "../languages.js";
+import { languageFor, LANGUAGES, type Language } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { Effort, ExclusionRules, ModelRole, RoleSettings, SettingsPatch, SettingsSection, SolumSettings, Tier } from "../types.js";
@@ -509,4 +509,13 @@ export function moveOldSettings(db: OneDb): void {
     if (Array.isArray(list)) db.setSetting("models.providerPriority", list.filter((name) => !NEVER_ASKED.includes(name)));
     db.setSetting(LIST_CLEARED, true);
   });
+}
+
+/** The language of the computer, or English when Solum does not have it. macOS gives a program no locale, so the app names it when it starts solumd. */
+export const computerLanguage = (): Language => languageFor(process.env.SOLUM_LANGUAGE || new Intl.DateTimeFormat().resolvedOptions().locale) ?? "en";
+
+/** The one that the user chose for the app, or that of the computer. */
+export function appLanguage(db: OneDb): Language {
+  const { language } = getSettings(db).general;
+  return language === "system" ? computerLanguage() : language;
 }
