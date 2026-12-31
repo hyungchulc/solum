@@ -67,6 +67,8 @@ export interface Room {
   window?: HitLimit["window"];
   left?: number;
   resetsAt?: string;
+  /** When the program said what is left. */
+  at?: string;
 }
 
 const EVEN_RATE = 100 / 7;
@@ -91,7 +93,7 @@ export function roomOf(id: string, { limits, reserve, now }: Pick<QuotaState, "l
     const left = 100 - usedPct, usable = left - (timeLeft !== undefined && timeLeft <= DAY_MS ? 0 : reserve(id));
     // What is left can only have become less since, so an old report is enough to know this.
     if (usable <= 0) return [{ state: "reserve", rate: 0, left, ...known }];
-    return timeLeft !== undefined && isFresh(age, length) ? [{ state: "room", rate: usable / (timeLeft / DAY_MS), left, ...known }] : [];
+    return timeLeft !== undefined && isFresh(age, length) ? [{ state: "room", rate: usable / (timeLeft / DAY_MS), left, at: limit.at, ...known }] : [];
   });
   // All of its limits hold at once, so the tightest one counts.
   const [tightest] = rooms.sort((a, b) => RANK[b.state] - RANK[a.state] || a.rate - b.rate), unknown = { state: "unknown", rate: EVEN_RATE } as const;
