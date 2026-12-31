@@ -8,7 +8,7 @@ import { setPartOf } from "./recordLinks.js";
 import { RecordTrash } from "./recordTrash.js";
 
 /** What a model gets to know of a project that is there, and nothing else of it. */
-export interface ProjectChoice { id: string; title: string; goal: string }
+export interface ProjectChoice { id: string; title: string; goal: string; /** The only programs that may work on its Tasks, when the user has set that. */ onlyWorkers?: string[] }
 export interface ProjectChoices {
   projects: ProjectChoice[];
   /** There are others that are not in the list, so a model that misses one must not take its place for free. */
@@ -137,6 +137,11 @@ export class Projects {
       remove(before.id);
       return { project, removed: new RecordTrash(this.db).put(before.id, actor) };
     });
+  }
+  /** The project is private from now on, so what was said in it until now is covered in later requests like what comes next. */
+  cover(id: string): void {
+    this.db.sqlite.prepare(`UPDATE conversation_turns SET private_mode = 1 WHERE private_mode = 0 AND (id IN (SELECT t.id ${TURNS} AND json_extract(step.value, '$.project.id') = ?1)
+      OR id IN (SELECT t.id FROM conversation_turns t, json_each(t.tools) step WHERE t.tools LIKE '%"taskAnswer"%' AND json_extract(step.value, '$.taskAnswer.recordId') IN (SELECT part_id FROM record_links WHERE whole_id = ?1)))`).run(id);
   }
   private untouched(id: string): boolean {
     const record = this.db.getRecord(id);

@@ -69,6 +69,7 @@ export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRec
       {step.prompt&&<><h4>{t('Instructions')}</h4><pre>{step.prompt.prompt}</pre></>}
       {step.summary&&<p>{step.summary}</p>}{step.log&&<><h4>{t('Log')}</h4><pre>{step.log}</pre></>}
     </section>)}</>}
+    {detail?.kind==='inbox'&&detail.task.recordId&&onOpenRecord&&<button type="button" className="btn" onClick={()=>void onOpenRecord(detail.task.recordId!)}>{t('Open task in One DB')}</button>}
     {canStop&&<button type="button" className="btn" disabled={busy} onClick={()=>void stop()}>{t('Stop')}</button>}
     {busy&&<p role="status">{t('Stopping…')}</p>}
     {problem&&<button className="btn" type="button" onClick={()=>void read()}>{t('Check task status')}</button>}
