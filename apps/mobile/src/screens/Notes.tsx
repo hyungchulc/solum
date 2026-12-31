@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { Alert, Keyboard, StyleSheet, View } from "react-native";
 import type { MessageKey } from "../../../desktop/src/i18n";
 import { canSave, NOTE_LIMIT, titleOf, type Note, type PhoneState, type Right, type Trouble } from "../phone/phone";
 import type { Texts } from "../system/texts";
@@ -18,7 +18,7 @@ export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focu
     <Field testID="note" multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
     {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
     <Row>
-      <Button main label={t("Save")} disabled={!canSave(text)} onPress={() => { onSave(text); setText(""); }} />
+      <Button main label={t("Save")} disabled={!canSave(text)} onPress={() => { Keyboard.dismiss(); onSave(text); setText(""); }} />
       {onCancel && <Button label={t("Cancel")} onPress={onCancel} />}
     </Row>
   </>;

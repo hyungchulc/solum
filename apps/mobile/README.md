@@ -55,5 +55,5 @@ Choose your team under **Signing & Capabilities** for both targets, `Solum` and 
 - `src/system` is what the phone gives: storage, keychain, language, background. `src/screens` is what one sees.
 - The packages have their own lockfile, so that the desktop app and `solumd` install nothing of this. `ios` and `android` are made from `app.json` and are not in the repository.
 - **Shared, not copied:** the rules of the quick note (`packages/core/src/capture/quickCapture.ts`) and the texts of the desktop app (`apps/desktop/src/i18n`). `metro.texts.js` leaves out the texts that the app does not show.
-- `patches/expo-sharing.patch` adds the title of a shared page, which that package leaves out on both systems. Look at it with each new version.
+- `patches/expo-sharing.patch` adds the title of a shared page, which that package leaves out on both systems. Look at it with each new version. For Android that package comes built already, so `package.json` has it built from its source, or the patch would do nothing.
 - **CI** checks the types, runs the tests and makes the code for both phones on every change. The workflow **Phone apps** builds the apps on request.

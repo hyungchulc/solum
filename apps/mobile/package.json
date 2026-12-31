@@ -5,6 +5,13 @@
   "description": "Solum on the phone: quick note, what is due, a queue and sharing into Solum",
   "license": "SEE LICENSE IN ../../LICENSE",
   "main": "index.ts",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-sharing"]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "ios": "expo run:ios",

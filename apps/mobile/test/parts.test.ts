@@ -83,3 +83,9 @@ describe("the texts of the desktop app", () => {
     expect(left).toContain("export const");
   });
 });
+
+it("builds the packages that this app changes from their source for Android, where they come built already", () => {
+  const patched = [...readFileSync(new URL("../pnpm-workspace.yaml", import.meta.url), "utf8").matchAll(/^  (\S+): patches\//gm)].map(([, name]) => name);
+  expect(patched).toEqual(["expo-sharing"]);
+  expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).expo.autolinking.android.buildFromSource).toEqual(patched);
+});
