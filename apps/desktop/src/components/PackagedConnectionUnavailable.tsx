@@ -13,7 +13,7 @@ const detail:Record<ManagedReason,MessageKey>={
   'launch-rejected':'The service startup receipt could not be verified.',
   'already-running':'Another Solum service still uses this workspace.',
   'child-exited':'The local service exited during startup.',
-  'child-state-unknown':'The service state is unknown. Close and reopen Solum to recover safely.',
+  'child-state-unknown':'The service state is unknown. Quit Solum and open it again to recover safely.',
   'health-unavailable':'The local service did not pass its authenticated readiness check.',
   'health-proof-rejected':'The local service returned an invalid identity proof.',
   'health-response-invalid':'The verified service returned an invalid readiness response.',

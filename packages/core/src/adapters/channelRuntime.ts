@@ -865,7 +865,7 @@ export class ChannelRuntime {
     new PermissionStore(this.db).noteFeature("used", { id: channelPermission(id, connection.id), name: getDefaultChannelAdapters().find((known) => known.id === id)!.name }, "solum");
     const parts = connector.parts?.(reply) ?? [reply];
     const { name } = getDefaultChannelAdapters().find((adapter) => adapter.id === id)!;
-    const entry = this.sent.begin({ usedFor: "channel", name, place: { at: "host", name }, parts: [{ kind: "answer", count: parts.length }], text: { answer: reply } });
+    const entry = this.sent.begin({ usedFor: "channel", name, place: { at: "host", name }, allowed: [{ yes: "chat" }], parts: [{ kind: "answer", count: parts.length }], text: { answer: reply } });
     const partly = () => told(ChannelError, "Only the first part of an answer was sent. Solum does not send it again.");
     for (let index = 0, waits = 0; index < parts.length;) {
       const part = parts[index]!;

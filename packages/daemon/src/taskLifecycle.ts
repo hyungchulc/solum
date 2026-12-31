@@ -3,7 +3,7 @@ import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerHere,taskWorkerProvider,workspaceKey,isAccountProgram,ledgerOf,withoutAccount,
   budgetStatus, getSettings, taskAnswerPayload, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
-  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,type LiveWork,type LiveProject,type OwnWork,
+  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,
 } from "@solum/core";
 import { HttpError,refuse } from "./refuse.js";
 import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
@@ -18,7 +18,7 @@ const UNREVIEWED="(state='running' OR (state='uncertain' AND (reconciled_at IS N
 const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
 const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
-export type TaskStartBlocker="budget_configuration_invalid"|"monthly_budget_insufficient"|"token_budget_insufficient"|"other_running_or_uncertain"|"policy_changed";
+export type TaskStartBlocker="budget_configuration_invalid"|"monthly_budget_insufficient"|"token_budget_insufficient"|"other_running_or_uncertain"|"policy_changed"|"project_limits";
 export type TaskReconciliationReason="ready"|"acknowledged"|"running"|"owner_unverified"|"worker_still_claimed"|"evidence_unavailable";
 export interface TaskReconciliationPreview {
   runId:string; recordId?:string; admissionState?:string; startedAt?:string;finishedAt?:string;
@@ -94,7 +94,7 @@ export class TaskLifecycle {
     this.dispatch = new TaskDispatch(db,Date.now,{driven:runId=>db.sqlite.prepare("SELECT 1 FROM task_api_starts WHERE run_id=? AND state='running'").get(runId)!==undefined});
     installTaskLifecycleSchema(db);
     this.answers = new TaskAnswers(db,this.admissions,this.dispatch,{closing:()=>this.closing,running:runId=>this.active.has(runId),
-      current:run=>{const {workspace,policyRevision,localOnly}=this.policy();return !localOnly&&run.workspace===workspace&&run.policyRevision===policyRevision;}});
+      current:run=>{const {workspace,policyRevision,localOnly}=this.policy();return !localOnly&&run.workspace===workspace&&run.policyRevision===policyRevision&&!!run.plan&&this.withinProjects(run.recordId,run.plan);}});
     this.settleAnswers();
   }
   /** Says in the chat what a run that nobody drives any more has brought, also after an incognito session. It asks no model. */
@@ -333,6 +333,11 @@ export class TaskLifecycle {
     }
     return undefined;
   }
+  /** Whether a project of this Task lets all of it work. The model that puts the results together works on it too. */
+  private withinProjects(recordId:string,plan:TaskPlan):boolean {
+    const rules=rulesForTask(this.db,recordId);
+    return [...plan.workers,...(plan.answer?[plan.main]:[])].every(({destination})=>mayWork(rules,destination));
+  }
   inspect(runId:string) {
     const run=this.admissions.read(runId);
     if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
@@ -346,13 +351,14 @@ export class TaskLifecycle {
       worker.state==="claimed"||worker.state==="sending"?{...worker,state:"held" as const,reason:"owner_unverified",uncertain:true,leaseUntil:undefined}:
       worker.state==="queued"?{...worker,state:"held" as const,reason:"not_started"}:worker),waiting:[]}:snapshot;
     const reconciliation=state==="running"||state==="uncertain"?this.db.transaction(()=>this.reconciliationEvidence(runId)):null;
-    const startBlocker:TaskStartBlocker|undefined=start!=="not_started"?undefined:!current?"policy_changed":
+    const startBlocker:TaskStartBlocker|undefined=start!=="not_started"?undefined:!current?"policy_changed":!this.withinProjects(run.recordId,run.plan!)?"project_limits":
       this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get()?"other_running_or_uncertain":this.budgetBlocker(run.plan!,this.reservedTokens(run.plan!,true));
     const workerSummary={planned:run.plan?.workers.length??dispatch.workers.length,notStarted:Math.max(0,(run.plan?.workers.length??0)-dispatch.workers.length),
       queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0,uncertain:0};
     for(const worker of dispatch.workers){workerSummary[worker.state]++;if(worker.uncertain)workerSummary.uncertain++;}
     const answer=this.answerView(run,!!current&&!state);
-    return {run,dispatch,start,payloads,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
+    const {projects,programs}=rulesForTask(this.db,run.recordId),limits={privateMode:isPrivateTask(this.db,run),projects,...(programs&&{programs})};
+    return {run,dispatch,start,payloads,limits,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
   }
   /** The last step: before the start what would be asked for and approved, and after it what became of it. A Task that no chat
    * began has nobody to tell. */
@@ -387,6 +393,7 @@ export class TaskLifecycle {
       if(this.barred(plan)||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
         throw new HttpError(409,"A Task is running, or the policy changed.");
+      if(!this.withinProjects(inspected.run.recordId,plan))throw new HttpError(409,"A project of this Task does not let these programs work on it. Nothing started.");
       const tokens=this.reservedTokens(plan,!!answerDigest),blocker=this.budgetBlocker(plan,tokens,now,budget);
       if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
       if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
