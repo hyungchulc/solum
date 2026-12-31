@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HomeConversationState, HomeLive } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
@@ -67,7 +68,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   /** Which messages a program has got to answer. */
   asked() { return this.runs().map(({ asked }) => asked); }
   log(text: string) { appendFileSync(path.join(this.dir, "log.txt"), text); }
-  get env() { return { PATH: path.join(this.dir, "bin"), HOME: this.dir, USERPROFILE: this.dir, TMPDIR: this.dir, OLLAMA_HOST: "127.0.0.1:9" }; }
+  get env() { return { ...surroundings, PATH: path.join(this.dir, "bin"), HOME: this.dir, USERPROFILE: this.dir, TMPDIR: this.dir, TEMP: this.dir, OLLAMA_HOST: "127.0.0.1:9" }; }
 
   /** In this process. PATH has to be stubbed. */
   async open() {

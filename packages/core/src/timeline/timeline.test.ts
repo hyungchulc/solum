@@ -21,6 +21,16 @@ describe("the strip", () => {
     expect(frameOfDay(some, start + 900_000, start + 990_000)).toEqual({ index: 3, found: false });
   });
 
+  it("shows a pause for a full disk as a gap, however short, and moves by it the same way", () => {
+    const some = frames(0, 10, 20), pause = { from: start + 12_000, until: start + 15_000 }, paused = { ...sizes, pauses: [pause] };
+    expect(stripAround(some, 1, 0, 150, paused).sort((a, b) => a.x - b.x)).toEqual([
+      { kind: "frame", index: 0, x: -100 }, { kind: "frame", index: 1, x: 0 }, { kind: "gap", after: 1, x: 90, ms: 10_000, pause }, { kind: "frame", index: 2, x: 180 },
+    ]);
+    expect(moveStrip(some, 1, 180, paused)).toEqual({ index: 2, shift: 0 });
+    // One that goes on is after the last frame, where there is no gap yet.
+    expect(stripAround(some, 1, 0, 150, { ...sizes, pauses: [{ from: start + 25_000 }] }).some(({ kind }) => kind === "gap")).toBe(false);
+  });
+
   it("draws only what is on the screen, with a sign where nothing was captured", () => {
     const some = frames(0, 10, 20, 500, 510);
     expect(stripAround(some, 2, 0, 150, sizes).sort((a, b) => a.x - b.x)).toEqual([
