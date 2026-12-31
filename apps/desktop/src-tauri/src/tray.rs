@@ -593,6 +593,10 @@ fn decode_chunked(body: &str) -> Option<String> {
 }
 
 fn system_locale() -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(language) = crate::mac_language::preferred() {
+        return locale_for(language).into();
+    }
     let raw = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LC_MESSAGES"))
         .or_else(|_| std::env::var("LANG"))
