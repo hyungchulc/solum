@@ -79,10 +79,10 @@ it("is listed with its state, also for the windows of Home, and as something tha
   expect(await listed()).toMatchObject({ kind: "local", available: true, name: "Apple Intelligence" });
   expect((await call("GET", "/api/home/models")).data.models).toContainEqual(expect.objectContaining({ id: APPLE_MODEL, kind: "local", available: true }));
   const overview = async () => JSON.stringify((await call("GET", "/api/privacy-overview")).data);
-  expect(await overview()).toContain("Apple Intelligence answers on this Mac. Requests to it stay here.");
+  expect(await overview()).toContain("\"leaves.apple\"");
   apple.state({ state: "switchedOff" });
   expect(await listed()).toMatchObject({ available: false, note: expect.stringMatching(/^Apple Intelligence is off/) });
-  expect(await overview()).not.toContain("Apple Intelligence answers");
+  expect(await overview()).not.toContain("leaves.apple");
   apple.end();
   expect(await listed()).toBeUndefined();
 });
