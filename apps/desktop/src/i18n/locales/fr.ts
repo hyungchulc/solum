@@ -6955,4 +6955,13 @@ export const fr: LoadedTexts = {
   "What the agent says about it": "Ce que dit l’agent",
   "Allow": "Autoriser",
   "Allow: {what}": "Autoriser : {what}",
+  "Copy link": "Copier le lien",
+  "Move to trash": "Déplacer dans la corbeille",
+  "Reply": "Répondre",
+  "Make a task of it": "En faire une tâche",
+  "Hide": "Masquer",
+  "Smaller": "Plus petit",
+  "Larger": "Plus grand",
+  "Copy text": "Copier le texte",
+  "Ask about this": "Demander à ce sujet",
 }

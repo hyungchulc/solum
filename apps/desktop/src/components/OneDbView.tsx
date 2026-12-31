@@ -19,6 +19,9 @@ import { useUploads } from './uploads'
 import { sourceText } from '../recordSources'
 import { DashboardPicker } from './Dashboard'
 import { ChosenTarget } from './TaskRoutingControl'
+import { ContextMenuArea, type ContextMenuItem, type ContextMenuItems } from '../contextMenu'
+import { copyText, recordLink } from '../contextMenus'
+import { RenameDialog } from './RenameDialog'
 
 const modes={Table:Table2,Board:Columns3,Gallery:Images,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
@@ -33,7 +36,7 @@ const HOLD=5
 /** Thousands of rows at once make the window slow. More come with a press. */
 const PAGE=200
 
-function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
+function Calendar({records,edit,drop,menu}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps'];menu:(record:OneDbRecord)=>()=>ContextMenuItems}) {
   const {t,locale}=useI18n()
   const [cursor,setCursor]=useState(()=>new Date())
   const [weekly,setWeekly]=useState(false)
@@ -73,8 +76,8 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
         const key=dayKey(day)
         return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-canvas text-tertiary':'')}>
           <span className={'grid place-content-center rounded-full size-6 text-xs '+(key===dayKey(new Date())?'bg-accent text-accent-contrast':'')}>{day.getDate()}</span>
-          {byDate.get(key)?.map(r=><button key={r.id} {...drop(r.id)} onClick={()=>edit(r)} title={r.title}
-            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-(--accent-hover)">{r.title}</button>)}
+          {byDate.get(key)?.map(r=><ContextMenuArea as="button" key={r.id} {...drop(r.id)} onClick={()=>edit(r)} title={r.title} items={menu(r)}
+            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-(--accent-hover)">{r.title}</ContextMenuArea>)}
         </div>
       })}
     </div>
@@ -115,6 +118,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [shown,setShown]=useState(PAGE)
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
+  const [renaming,setRenaming]=useState<OneDbRecord>()
   const [trash,setTrash]=useState(false)
   const [transfer,setTransfer]=useState(false)
   const [over,setOver]=useState('')
@@ -128,6 +132,14 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
   const uploads=useUploads(undefined,refresh)
   const {sort}=view
   const records=applyView(data.records,view),rows=records.slice(0,shown)
+  /** The menu of a record on a right click: Open, Copy link, Rename, Move to trash. */
+  const recordMenu=(record:OneDbRecord)=>()=>[
+    {id:'open',label:t('Open'),run:()=>setEditing(record)},
+    {id:'copy-link',label:t('Copy link'),run:()=>{void copyText(recordLink(record))}},
+    {id:'rename',label:t('Rename'),run:()=>setRenaming(record)},
+    {id:'trash',label:t('Move to trash'),run:()=>{void run(record.id,()=>api.remove(record.id))}},
+  ] satisfies ContextMenuItem[]
+  const renameRecord=async(name:string)=>{ const record=renaming; if(!record) return; if(await run(record.id,()=>api.update(record.id,{title:name},{title:record.title}))) setRenaming(undefined) }
   const more=()=>setShown(shown+PAGE)
   const filtering=!!view.text.trim()||!!view.type||view.bookmarked||!!hiddenFilters(view)
   /** Like a property, it has a column while it is asked for. */
@@ -263,7 +275,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
         {(Object.keys(fields) as (keyof typeof fields)[]).filter(field=>field!=='source'||bySource).map(field=>heading(field,t(fields[field])))}
         {properties.map(name=>heading(`property:${name}`,name))}
         {!!parts.size&&<th>{t('Includes')}</th>}
-      </tr></thead><tbody>{rows.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
+      </tr></thead><tbody>{rows.map(r=><ContextMenuArea as="tr" key={r.id} {...uploads.dropProps(r.id)} items={recordMenu(r)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
         <td><span className="chip">{t(recordTypes[r.type])}</span><ChosenTarget record={r}/></td>
         <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
@@ -275,16 +287,16 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
         {bySource&&<td className="break-words">{sourceText(r,t)}</td>}
         {properties.map(name=><td key={name} className="break-words">{propertyText(r.properties[name])||'—'}</td>)}
         {!!parts.size&&<td className="muted whitespace-nowrap">{parts.has(r.id)?<RollupText value={rollup(parts.get(r.id)!)}/>:'—'}</td>}
-      </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')} action={<button className="btn primary" onClick={()=>setEditing('new')}>{t('New Record')}</button>}/>}</div>}
+      </ContextMenuArea>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')} action={<button className="btn primary" onClick={()=>setEditing('new')}>{t('New Record')}</button>}/>}</div>}
       {mode==='Table'&&records.length>shown&&<button className="btn" onClick={more}>{t('Show more')}</button>}
-      {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps}/>}
-      {mode==='Gallery'&&(records.length?<RecordGallery records={records} edit={setEditing} drop={uploads.dropProps}/>:<EmptyState icon={<Images/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')}/>)}
+      {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps} menu={recordMenu}/>}
+      {mode==='Gallery'&&(records.length?<RecordGallery records={records} edit={setEditing} drop={uploads.dropProps} menu={recordMenu}/>:<EmptyState icon={<Images/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')}/>)}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{values.map((value,i)=>{
         const items=records.filter(r=>r[view.group]===value)
         return <section key={value} aria-label={nameOf(value)} data-board-column={value} data-dragging={over===value} className="bg-subtle rounded-xl p-3 space-y-3">
           <h3 className="flex gap-2 items-center !text-sm">{view.group==='status'&&<span className="size-2 rounded-full" style={{background:colors[value as RecordStatus]}}/>}{nameOf(value)}<span className="muted">{items.length}</span></h3>
           {!items.length&&<p className="muted py-4 text-center">{t('No records')}</p>}
-          {items.slice(0,shown).map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)}
+          {items.slice(0,shown).map(r=><ContextMenuArea as="article" className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)} items={recordMenu(r)}
             onPointerDown={e=>holdCard(e,r)}
             onClickCapture={e=>{if(!skipOpen.current) return; skipOpen.current=false; if(e.detail===0) return; e.preventDefault(); e.stopPropagation()}}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
@@ -293,13 +305,14 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
               {movable&&i>0&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i-1])})} onClick={()=>moveTo(r,values[i-1])}><ChevronLeft/></button>}
               {movable&&i<values.length-1&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i+1])})} onClick={()=>moveTo(r,values[i+1])}><ChevronRight/></button>}
             </div>
-          </article>)}
+          </ContextMenuArea>)}
           {items.length>shown&&<button className="btn" aria-label={t('Show more')+': '+nameOf(value)} onClick={more}>{t('Show more')}</button>}
         </section>
       })}</div>}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
     {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {renaming&&<RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={()=>setRenaming(undefined)} save={name=>void renameRecord(name)}/>}
     {transfer&&<NoteTransfer workspace={data.workspaceDir} incognito={!!data.incognito?.session} captures={data.captures.total} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
   </>

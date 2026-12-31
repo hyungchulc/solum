@@ -6956,4 +6956,13 @@ export const zhHans: LoadedTexts = {
   "What the agent says about it": "智能体给出的理由",
   "Allow": "允许",
   "Allow: {what}": "允许：{what}",
+  "Copy link": "复制链接",
+  "Move to trash": "移到废纸篓",
+  "Reply": "回复",
+  "Make a task of it": "将其变为任务",
+  "Hide": "隐藏",
+  "Smaller": "缩小",
+  "Larger": "放大",
+  "Copy text": "复制文本",
+  "Ask about this": "就此提问",
 }

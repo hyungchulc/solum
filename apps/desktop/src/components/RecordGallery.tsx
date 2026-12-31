@@ -7,6 +7,7 @@ import { useApi } from '../workspace'
 import { DueText } from './Repeats'
 import { colors, recordTypes, statuses } from './ui'
 import type { useUploads } from './uploads'
+import { ContextMenuArea, type ContextMenuItems } from '../contextMenu'
 
 const icons={task:CheckSquare,event:CalendarDays,project:Folder,note:FileText,artifact:Package,capture:Image,dashboard:LayoutDashboard} satisfies Record<RecordType,unknown>
 const PAGE=48
@@ -43,20 +44,20 @@ function Cover({record,thumbnail}:{record:OneDbRecord;thumbnail:ReturnType<typeo
   </div>
 }
 
-export function RecordGallery({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
+export function RecordGallery({records,edit,drop,menu}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps'];menu:(record:OneDbRecord)=>()=>ContextMenuItems}) {
   const {t}=useI18n()
   const [shown,setShown]=useState(PAGE)
   const api=useApi()
   const [thumbnail]=useState(()=>createThumbnails(api))
   return <>
-    <ul className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]" aria-label={t('Gallery')}>{records.slice(0,shown).map(r=><li key={r.id} className="card !p-0 overflow-hidden" {...drop(r.id)}>
+    <ul className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]" aria-label={t('Gallery')}>{records.slice(0,shown).map(r=><ContextMenuArea as="li" key={r.id} className="card !p-0 overflow-hidden" {...drop(r.id)} items={menu(r)}>
       <button className="block w-full text-left hover:text-accent" onClick={()=>edit(r)}><Cover record={r} thumbnail={thumbnail}/><span className="block font-medium break-words px-3 pt-3">{r.title}</span></button>
       <div className="flex flex-wrap gap-1.5 items-center p-3 pt-2">
         <span className="chip"><span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</span>
         <span className="muted">{t(recordTypes[r.type])}{(r.dueAt||r.startAt)&&<> · <DueText record={r}/></>}</span>
         {r.tags.map(tag=><span key={tag} className="chip">{tag}</span>)}
       </div>
-    </li>)}</ul>
+    </ContextMenuArea>)}</ul>
     {records.length>shown&&<button className="btn" onClick={()=>setShown(shown+PAGE)}>{t('Show more')}</button>}
   </>
 }

@@ -7201,4 +7201,13 @@ export const ja = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "ダウンロードしたアップデートが案内されたものと違うため、削除しました。もう一度お試しください。",
   "This update is not there any more. Check for updates again.": "このアップデートはもうありません。もう一度アップデートを確認してください。",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "このワークスペースは、より新しいバージョンの Solum で最後に使われました。開くには、そのバージョンをもう一度インストールしてください。",
+  "Copy link": "リンクをコピー",
+  "Move to trash": "ゴミ箱に移動",
+  "Reply": "返信",
+  "Make a task of it": "タスクにする",
+  "Hide": "非表示",
+  "Smaller": "小さく",
+  "Larger": "大きく",
+  "Copy text": "テキストをコピー",
+  "Ask about this": "これについて聞く",
 } satisfies Record<MessageKey, string>

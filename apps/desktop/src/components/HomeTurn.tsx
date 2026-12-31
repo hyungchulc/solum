@@ -12,6 +12,7 @@ import {PartialAnswer} from './ChatAnswer'
 import {AllowCall,ToolsUsed,type Decision} from './ChatTools'
 import {CopyButton} from './Markdown'
 import {TaskReceiptList} from './TaskReceipt'
+import {ContextMenuArea,type ContextMenuItem} from '../contextMenu'
 
 const short=(text:string)=>{const line=text.trim().replace(/\s+/g,' ');return line.length>40?line.slice(0,39).trimEnd()+'…':line}
 
@@ -22,7 +23,7 @@ export function AskedOn({device}:{device?:string}) {
 }
 
 /** The message that is answered now, with all that is known of its answer. The same in Home, Timeline and Quick Ask. */
-export function HomeTurn({active,live,several,identity,nameOf,model,steps=active.tools,deciding,decide,stopping=false,cancel,stop,visible,onOpenRecord,onOpenModelSettings,onReviewHome}:{
+export function HomeTurn({active,live,several,identity,nameOf,model,steps=active.tools,deciding,decide,stopping=false,cancel,stop,visible,onOpenRecord,onOpenModelSettings,onReviewHome,messageMenu}:{
   active:HomeActive;live:{partial?:string;doing?:HomeLive['doing']}
   /** Others wait, so that the button says which message it stops. */
   several:boolean
@@ -30,6 +31,8 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
   /** Who asks to use a tool. */
   model:string;steps?:HomeActive['tools'];deciding:boolean;decide:(decision:Decision)=>void;stopping?:boolean;cancel:()=>void;stop:string
   visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onOpenModelSettings?:()=>void;onReviewHome?:()=>void|Promise<void>
+  /** The right-click menu of the message that is answered. */
+  messageMenu?:(text:string)=>readonly ContextMenuItem[]
 }) {
   const {t}=useI18n(),{phase,waiting:call}=active,{partial,doing}=live
   const running=phase==='running'||phase==='cancelling'
@@ -39,8 +42,8 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
     :t(partial?'Answering…':'Thinking…')
   return <>
-    <div className="message-user">{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></div>
-    {active.additions?.map(item=><div key={item.id} className="message-user">{item.message}<AskedOn device={item.device}/></div>)}
+    <ContextMenuArea className="message-user" items={()=>messageMenu?.(active.message)??[]}>{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></ContextMenuArea>
+    {active.additions?.map(item=><ContextMenuArea key={item.id} className="message-user" items={()=>messageMenu?.(item.message)??[]}>{item.message}<AskedOn device={item.device}/></ContextMenuArea>)}
     {!!active.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={active.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}
     {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):model} busy={deciding} decide={decide}/>}

@@ -7201,4 +7201,13 @@ export const ko = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "다운로드한 업데이트가 안내된 것과 달라 삭제했습니다. 다시 시도하세요.",
   "This update is not there any more. Check for updates again.": "이 업데이트는 더 이상 없습니다. 업데이트를 다시 확인하세요.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "이 작업 공간은 더 새로운 버전의 Solum에서 마지막으로 사용했습니다. 열려면 그 버전을 다시 설치하세요.",
+  "Copy link": "링크 복사",
+  "Move to trash": "휴지통으로 이동",
+  "Reply": "답장",
+  "Make a task of it": "작업으로 만들기",
+  "Hide": "숨기기",
+  "Smaller": "작게",
+  "Larger": "크게",
+  "Copy text": "텍스트 복사",
+  "Ask about this": "이것에 대해 묻기",
 } satisfies Record<MessageKey, string>

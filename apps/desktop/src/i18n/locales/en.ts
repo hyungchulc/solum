@@ -7199,5 +7199,14 @@ export const en = {
   "The downloaded update is not the one that was announced, so Solum deleted it. Try again.": "The downloaded update is not the one that was announced, so Solum deleted it. Try again.",
   "This update is not there any more. Check for updates again.": "This update is not there any more. Check for updates again.",
   "This workspace was last used with a newer version of Solum. Install that version again to open it.": "This workspace was last used with a newer version of Solum. Install that version again to open it.",
+  "Copy link": "Copy link",
+  "Move to trash": "Move to trash",
+  "Reply": "Reply",
+  "Make a task of it": "Make a task of it",
+  "Hide": "Hide",
+  "Smaller": "Smaller",
+  "Larger": "Larger",
+  "Copy text": "Copy text",
+  "Ask about this": "Ask about this",
 } as const
 export type MessageKey = keyof typeof en
