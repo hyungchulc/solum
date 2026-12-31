@@ -115,6 +115,7 @@ fn generic_notice_body(locale: &str) -> &'static str {
         "pt-BR" => "Há avisos novos. Abra o Solum para vê-los.",
         "fr" => "Il y a de nouvelles notifications. Ouvrez Solum pour les consulter.",
         "de" => "Es gibt neue Mitteilungen. Öffne Solum, um sie anzusehen.",
+        "sv" => "Det finns nya notiser. Öppna Solum för att se dem.",
         _ => "New notices are available. Open Solum to review them.",
     }
 }
@@ -161,7 +162,7 @@ mod tests {
         );
         let mut seen = std::collections::HashSet::new();
         for locale in [
-            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de", "sv",
         ] {
             let body = generic_notice_body(locale);
             assert!(body.contains("Solum") && seen.insert(body), "{locale}");
