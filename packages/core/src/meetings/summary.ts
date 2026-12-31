@@ -64,7 +64,12 @@ export function partsOfTranscript<Line extends SpokenLine>(lines: readonly Line[
 const DECIDED = /\b(?:decided?|decision|agreed?|approved?|settled|we(?:'ll| will) go with|concluded)\b|결정|합의|승인|결론|하기로 (?:했|하)|決定|決め|合意|承認/i;
 const TO_DO = /\b(?:action items?|to-?dos?|follow(?:ing)? up|(?:i|we|you|he|she|they)(?:'ll| will)|needs? to|has to|have to|due|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|by tomorrow)\b|해야|하겠|할게|까지|담당|부탁|맡|までに|します|お願い|担当/i;
 const NOTABLE = /\b(?:important|problem|issue|risk|goal|result|deadline|budget|launch|\d+ ?%)\b|중요|문제|위험|목표|결과|마감|예산|출시|重要|問題|目標|結果|締め切り|予算/i;
-const OPEN = /\b(?:open question|not (?:yet )?(?:sure|clear|decided|settled)|(?:haven't|have not|hasn't|has not) (?:yet )?(?:decided|agreed|settled)|unclear|undecided|to be (?:decided|confirmed)|tb[dc]|need to (?:find out|clarify)|remains? open)\b|미정|아직 (?:안|못) (?:정|결정)|(?:정해|결정되)지 않|확인이 필요|모르겠|未定|決まっていな|確認が必要|分から(?:ない|ず)|わから(?:ない|ず)/i;
+const OPEN = new RegExp([
+  String.raw`\b(?:open question|not (?:yet )?(?:sure|clear|decided|settled|agreed|approved)|(?:have|has|had|was|were|did|do|does|could|can|would)(?:n['’]t| ?not) (?:(?:yet|been|quite|really) ){0,2}(?:decided?|agreed?|settled?|approved?)|can['’]t (?:decide|agree|settle)|no (?:decision|agreement)|unclear|undecided|to be (?:decided|confirmed)|tb[dc]|need to (?:find out|clarify)|remains? open)\b`,
+  // "결정 못 했어요" has the word for a decision in it, and says that there is none.
+  String.raw`미정|아직 (?:안|못) (?:정|결정)|정해지지 않|(?:결정|합의|승인|결론)(?:[을를이가은는도]?\s*(?:아직\s*)?(?:못\s*|(?<=\s)안\s*)(?=[하했해되된됐돼나났내냈낸])|[을를이가은는도]?\s*(?:하지|되지|나지|내리지)\s*(?:않|못))|결론[이은]?\s*(?:아직\s*)?없|확인이 필요|모르겠`,
+  "未定|(?:決まって|決めて|決められ|決定でき|決定して|決定されて|合意でき|合意して|承認され|承認されて)い?(?:な|ませ)|確認が必要|分から(?:ない|ず)|わから(?:ない|ず)|分かりません|わかりません",
+].join("|"), "i");
 /** The one who speaks takes it on. */
 const MYSELF = /\b(?:I(?:'|’)ll|I will|I am going to|I(?:'|’)m going to|let me)\b|제가|내가|할게|하겠습니다|私が|僕が|俺が|わたしが/i;
 /** What a program calls somebody whom it does not know, and words that name nobody. */
