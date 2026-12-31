@@ -675,13 +675,13 @@ export class ChannelRuntime {
       talk.freed(this.now());
     }
     while (waiting.length && this.haltedAt(connection) === undefined) {
-      const [{ thread }] = waiting as [ChannelMessage];
-      // Whatever is written in one thread is one turn, and what comes in meanwhile joins it.
+      const [{ thread, sender }] = waiting as [ChannelMessage], same = (message: ChannelMessage) => message.thread === thread && normal(message.sender) === normal(sender);
+      // Whatever one person writes in one thread is one turn, and what comes in meanwhile joins it. In a group, everybody gets an answer of their own.
       const turn: ChannelMessage[] = [];
       const take = () => {
         let room = MOST_TURN_CHARS - turn.reduce((sum, { text }) => sum + text.length, 0), took = 0;
         waiting = waiting.filter((message) => {
-          if (message.thread !== thread || turn.length >= MOST_LINES || turn.length && message.text.length > room) return true;
+          if (!same(message) || turn.length >= MOST_LINES || turn.length && message.text.length > room) return true;
           turn.push(message);
           took++;
           room -= message.text.length;
@@ -693,7 +693,7 @@ export class ChannelRuntime {
       try {
         const more = async () => {
           try {
-            if (!await look() || !waiting.some((message) => message.thread === thread)) return false;
+            if (!await look() || !waiting.some(same)) return false;
             await settle();
           } catch (error) {
             signal.throwIfAborted();

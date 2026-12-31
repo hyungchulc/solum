@@ -246,6 +246,24 @@ it("takes lines that come one after the other as one turn, which counts once", a
   expect(new Set(chat.texts().join("\n").split("\n")).size).toBe(43);
 });
 
+it("answers two people of a group each by themselves, also when they write at the same moment", async () => {
+  const chat = talk({ id: "imessage", model: 5000 }), other = "sister@example.com", { receive } = chat.connector;
+  chat.connector.chats = async () => [{ id: "chat", name: "Family", people: [PERSON, other] }];
+  chat.connector.people = async () => [PERSON, other];
+  // Whoever writes in a line of their own begins it with their name here.
+  chat.connector.receive = async (...args) => { const page = await receive(...args); return { ...page, messages: page.messages.map((message) => ({ ...message, sender: message.text.startsWith("Sis") ? other : PERSON })) }; };
+  await chat.runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON, other]);
+  now++;
+  chat.write("When is the dentist?");
+  chat.write("Sis: what is for dinner?", 1000);
+  chat.write("The one of Mina", 2000);
+  // While the model answers.
+  chat.write("Sis: not fish", 8000);
+  await chat.live(120_000);
+  expect(chat.texts()).toEqual(["When is the dentist?\nThe one of Mina", "Sis: what is for dinner?\nSis: not fish"]);
+  expect(chat.sent).toEqual(["Answer 1", "Answer 2"]);
+});
+
 it("makes the answer again when more is written meanwhile, a few times at most, and never sends the half one", async () => {
   const chat = talk({ model: 30_000 });
   await chat.connect();
