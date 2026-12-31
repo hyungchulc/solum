@@ -15,6 +15,7 @@ import { DEVICE_SYNC } from "./sync.js";
 import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
 import { NativeMeetingOwner, startMeetingHelper } from "./nativeMeetingOwner.js";
+import { movieFrameReader } from "./movieFrames.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
@@ -149,6 +150,7 @@ try {
     server.off("request", starting);
     if(managed&&!ctx.recoveryOnly){
       const owner=ctx;
+      if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
       owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
     }
     if(managed&&!ctx.recoveryOnly&&captureHelper){

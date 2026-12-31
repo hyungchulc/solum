@@ -153,7 +153,7 @@ it('shows on every page that it records, and why it does not any more', async ()
   fireEvent.click(button('Cancel')); expect(end).toHaveBeenCalledTimes(1)
   cleanup()
   get.mockReturnValue({ ...states, step: 'ending', keptMs: 5000, waiting: true }); render(<RecordingBar/>)
-  expect(screen.getByRole('status').textContent).toBe('Keeping the recording… · waiting for solumd, which does not have the last 01:00')
+  expect(screen.getByRole('status').textContent).toBe('Keeping the recording… · waiting to save the last 01:00')
   fireEvent.click(button('End without the rest')); expect(leave2).toHaveBeenCalledTimes(1)
   cleanup()
   const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.'), lostMs: 61_000 }
