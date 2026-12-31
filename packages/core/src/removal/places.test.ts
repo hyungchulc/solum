@@ -433,8 +433,6 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
       // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
-      // Writes the handover file of one agent-history batch under forest/ (mode 0600), removed right after `forest intake` took it (#622).
-      "packages/core/src/agentHistory/bootstrap.ts",
       // Opens the head of a history file O_RDONLY for its first timestamp; writes nothing (#622).
       "packages/core/src/agentHistory/sources.ts",
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
@@ -460,9 +458,12 @@ describe("what this list goes by", () => {
       "packages/core/src/extensions/skillFolders.ts",
       // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
       "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
-      "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
+      "packages/core/src/memory/checkPlugin.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
-      "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
+      "packages/core/src/memory/forestCopy.ts",
+      // The file with messages for a forest, under forest/ of the workspace (mode 0600) and gone right after `forest intake` has read it (#622).
+      "packages/core/src/memory/forestIntake.ts",
+      "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", 
       // Start the programs in a temporary folder of Solum (a catalog) or of the quota check (who is signed in). Accounts that were added have the folder ~/.solum-ai-accounts, which is a place of its own (#629). Only tests use the stand-ins.
       "packages/core/src/models/accountStatus.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Fetches Claude Code or Codex into a temporary folder of Solum, and puts it into the user's own ~/.local/bin, only after a press on the button that names it (#421).

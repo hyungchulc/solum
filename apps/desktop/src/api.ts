@@ -116,8 +116,8 @@ export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; s
 export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
 import type { AgentHistorySource } from '../../../packages/core/src/agentHistory/sources'
-import type { HistoryAsk, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
-export type { AgentHistorySource, HistoryPagesPreview, HistoryRun }
+import type { HistoryAsk, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
+export type { AgentHistorySource, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack }
 /** The last step of a Task: what would be asked for before the start, and what became of it. */
 export interface TaskAnswerView {payload?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerPayload;state?:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy;tokens?:number;costMicros?:number;overBudget?:true}
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
@@ -582,9 +582,11 @@ export const api = {
   historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
   lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
   previewHistories: async(ask:HistoryAsk&{language:string}) => (await request<{preview:HistoryPagesPreview}>('agent-history/preview','POST',ask,undefined,ASKED)).preview,
-  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
+  historyMessages: (ask:HistoryAsk&{receipt:string;folder:string;from:number}) => request<{messages:HistoryMessage[];total:number}>('agent-history/messages','POST',ask,undefined,ASKED),
+  /** Without a model for a connected Agent Memory Forest. */
+  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
   stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
-  goOnWithHistories: async(receipt:string,maker:{modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
+  goOnWithHistories: async(receipt:string,maker:{modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
   takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */

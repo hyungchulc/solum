@@ -57,7 +57,7 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
-import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
+import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, showHistoryMessages, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
@@ -3468,6 +3468,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/agent-history", startsPrograms(listHistoryRuns)),
   route("POST", "/api/agent-history/look", startsPrograms(lookForHistories)),
   route("POST", "/api/agent-history/preview", startsPrograms(previewHistories)),
+  route("POST", "/api/agent-history/messages", startsPrograms(showHistoryMessages)),
   route("POST", "/api/agent-history/start", startsPrograms(startHistories)),
   route("POST", "/api/agent-history/:id/stop", startsPrograms(stopHistories)),
   route("POST", "/api/agent-history/:id/go-on", startsPrograms(goOnWithHistories)),

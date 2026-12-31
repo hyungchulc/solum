@@ -24,7 +24,10 @@ export interface AgentForestOptions {
 }
 
 /** The forest refused something or could not be asked. The message is for the user. */
-export class ForestError extends Error {}
+export class ForestError extends Error {
+  /** The word of the forest for this refusal. `missing` when there is no such program, `unreadable` when it said nothing that Solum can read. */
+  code?: string;
+}
 
 /** Of anything that took its time to use a folder. */
 export const superseded = () => told(Error, "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.");
@@ -61,16 +64,17 @@ export function runForest(args: string[], signal?: AbortSignal, timeout = 60_000
   return new Promise((done, fail) => {
     execFile("forest", args, { timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-        fail(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
+        fail(Object.assign(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."), { code: "missing" }));
         return;
       }
       try {
         // A refusal exits with a non-zero code and still explains itself in JSON.
-        const answer = JSON.parse(stdout) as { error?: { message?: string } };
-        if (answer.error) fail(new ForestError("Memory Forest: " + (answer.error.message ?? "request refused")));
+        const answer = JSON.parse(stdout) as { error?: { message?: string; code?: string } };
+        if (answer.error) fail(Object.assign(new ForestError("Memory Forest: " + (answer.error.message ?? "request refused")), { code: answer.error.code }));
         else done(answer);
       } catch {
-        fail(new ForestError("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")));
+        // One that was ended, such as for taking too long, has said nothing about itself.
+        fail(Object.assign(new ForestError("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")), error?.killed || error?.signal ? {} : { code: "unreadable" }));
       }
     });
   });

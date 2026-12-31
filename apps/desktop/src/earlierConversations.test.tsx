@@ -112,6 +112,65 @@ it('proposes nothing where Solum only reads', async () => {
   expect(screen.queryByRole('button', { name: /Propose these pages/ })).toBeNull()
 })
 
+const intoForest = (keeper: object = { self: false }, more: Partial<HistoryPagesPreview> = {}) => preview({ forest: { dir: '/f', name: 'Solum', folder: '06 istm/solum', keeper: keeper as { self: boolean } }, counts: { ...preview().counts, inForest: 2 }, ...more })
+const forestRun = (more: Partial<HistoryRun> = {}) => run({ pages: [], steps: 5, done: 2, forest: { dir: '/f', name: 'Solum', folder: '06 istm/solum', key: 'k' }, ...more })
+
+it('shows a connected forest word for word before the yes, and where it goes', async () => {
+  answers['POST /api/agent-history/preview'] = () => ({ preview: intoForest({ self: false, name: 'Claude Code' }) })
+  const message = (id: string, role: string, text: string) => ({ id, at: '2026-10-01T09:00:00Z', session: 'claude-code:s1', role, text, source: { place: 'claude-code:-app/s1.jsonl:1 in ~/app' } })
+  answers['POST /api/agent-history/messages'] = ({ from }) => from ? { messages: [message('c', 'owner', 'Third')], total: 3 } : { messages: [message('a', 'owner', '<b>First</b>'), message('b', 'agent', 'Second')], total: 3 }
+  answers['POST /api/agent-history/start'] = () => { answers['GET /api/agent-history'] = () => ({ runs: [forestRun()] }); return { runs: [forestRun()] } }
+  await preview1()
+  const shown = screen.getByRole('group', { name: 'What would come in' })
+  expect(shown.textContent).toContain('in the folder of Solum and a file for each day: /f/06 istm/solum')
+  expect(shown.textContent).toContain('Claude Code keeps this forest and makes pages from them. The model that it runs on reads them then. Every agent')
+  expect(shown.textContent).toContain('A forest has no way to take a raw message out again')
+  expect(shown.textContent).toContain('In this forest already, also from its own agents: 2')
+  expect([screen.queryByRole('combobox', { name: 'Who writes the pages' }), screen.queryByRole('button', { name: /Propose these pages/ })]).toEqual([null, null])
+  expect(of('POST /api/agent-history/messages')).toEqual([])
+  await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Read these messages' })[0]!))
+  const list = screen.getByRole('list', { name: 'Messages for the forest' })
+  expect(within(list).getAllByRole('listitem')[0]!.textContent).toBe('You · Oct 1, 2026 · claude-code:s1 · claude-code:-app/s1.jsonl:1 in ~/app<b>First</b>')
+  await press('Show more: 1 left')
+  expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+  expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull()
+  const choice = of('POST /api/agent-history/preview')[0]!.body
+  expect(of('POST /api/agent-history/messages').map(({ body }) => body)).toEqual([0, 2].map(from => ({ sources: choice.sources, scope: choice.scope, receipt: 'r1', folder: '/home/a/app', from })))
+  await press('Bring these messages into the forest: 5')
+  expect(of('POST /api/agent-history/start').map(({ body }) => body)).toEqual([{ ...choice, receipt: 'r1' }])
+  expect(await screen.findByText('Bringing in the messages: 2 of 5')).toBeTruthy()
+})
+
+it('names who gets to read them in a forest, and offers nothing without a word of the user', async () => {
+  answers['POST /api/agent-history/preview'] = () => ({ preview: intoForest({ self: true, name: 'Solum' }) })
+  await preview1()
+  expect(screen.getByText(/Solum keeps this forest. Its next runs make pages/)).toBeTruthy()
+  answers['POST /api/agent-history/preview'] = () => ({ preview: intoForest({ self: false }, { counts: { ...preview().counts, owner: 0 } }) })
+  await press('Show what would come in')
+  expect(screen.getByText(/Nobody keeps this forest/)).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toMatch(/None of these messages is from you/)
+  expect(screen.queryByRole('button', { name: /Bring these messages/ })).toBeNull()
+})
+
+it('goes on with a forest without asking for a model, and says before and after what cannot be taken back', async () => {
+  answers['GET /api/agent-history'] = () => ({ runs: [forestRun({ state: 'failed', problem: { error: 'Busy' }, forest: { ...forestRun().forest!, unsure: true } })] })
+  const finished = { runs: [forestRun({ state: 'done', done: 5 })] }
+  answers['POST /api/agent-history/r1/go-on'] = () => { answers['GET /api/agent-history'] = () => finished; return finished }
+  answers['DELETE /api/agent-history/r1'] = () => ({ runs: [], result: { removed: 0, kept: [], forest: { dir: '/f', name: 'Solum', folder: '06 istm/solum', messages: 5 } } })
+  render(<WorkspaceApi value={apiOf('key')}><EarlierConversations data={data} refresh={refresh}/></WorkspaceApi>)
+  expect((await screen.findByRole('alert')).textContent).toBe('Stopped. In the forest: 2 of 5 messages. Busy')
+  await press('Take back what can be')
+  expect(screen.getByRole('group', { name: 'Take back what can be' }).textContent).toMatch(/What is there stays.*: 2\. .*The last step was cut off, so some more can be there\./)
+  await press('Cancel')
+  await press('Go on')
+  expect(of('POST /api/agent-history/r1/go-on')[0]!.body).toEqual({})
+  expect(screen.getByText('In the forest: 5 messages. They can be found there.')).toBeTruthy()
+  await press('Take back what can be')
+  expect(of('DELETE /api/agent-history/r1')).toEqual([])
+  await act(async () => fireEvent.click(within(screen.getByRole('group', { name: 'Take back what can be' })).getByRole('button', { name: 'Take back what can be' })))
+  expect(screen.getByText(/In the forest stay: 5 messages\. Only you can take them out/).textContent).toContain('/f/06 istm/solum')
+})
+
 it('goes on after a failure with the model that is named then, and takes everything back after a second question', async () => {
   answers['GET /api/agent-history'] = () => ({ runs: [run({ state: 'failed', problem: { error: 'Limit reached' } })] })
   const finished = { runs: [run({ state: 'done', done: 4, pages: [{ name: 'app', folder: '/home/a/app', path: '03-mtm/earlier-work/app.md', state: 'pending' }] })] }

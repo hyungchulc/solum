@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { Conversations } from "../db/conversations.js";
@@ -8,6 +8,7 @@ import { isIncognito } from "../incognito/session.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import { ForestError, runForest, superseded, type ForestRunner } from "./agentForest.js";
+import { HANDOVERS, handToForest } from "./forestIntake.js";
 
 /** Where Solum is an agent of a forest. A restore takes it out, so that chats go nowhere without a new yes. */
 export const FOREST_AGENT_KEY = "memory.forestAgent";
@@ -81,7 +82,6 @@ export interface ForestCheck {
 type SetupAnswer = { next: "ask_owner"; questions: { key: string; question: string }[] } | { next: "done"; agent: ForestPreview["agent"]; new: boolean; changed: string[] };
 /** What `forest setup` keeps in the forest about one agent. */
 interface SetupRecord { agent: string; name: string; answers: Record<string, string | null> }
-type IntakeAnswer = { files: { read_to_end: boolean }[] };
 
 /** Turns in one file for the forest. */
 const BATCH = 200;
@@ -92,7 +92,7 @@ const versionOf = () => new Promise<string | null>((done) => {
 
 /** Of a message that may come in and waits, while the ones from its time do not. */
 const due = (key: string) => "+" + key;
-const FOLDER = "forest", HAND_OVER = /^handover-[^/]+\.jsonl$/;
+const HAND_OVER = /^handover-[^/]+\.jsonl$/;
 
 /** Makes Solum an agent of a forest and brings its chats there, all of it through the `forest` command. */
 export class ForestAgent {
@@ -145,7 +145,7 @@ export class ForestAgent {
 
   /** Files with raw words that a stop has left behind. Only ones that Solum made, and never through a link. */
   private sweep(): void {
-    const folder = join(this.db.workspaceDir, FOLDER);
+    const folder = join(this.db.workspaceDir, HANDOVERS);
     if (!isFolder(folder)) return;
     for (const entry of readdirSync(folder, { withFileTypes: true })) if (entry.isFile() && HAND_OVER.test(entry.name)) rmSync(join(folder, entry.name), { force: true });
   }
@@ -331,28 +331,19 @@ export class ForestAgent {
         if (info && brought) await this.run(["index", "build", "--json", `--root=${this.sure(info).real}`]);
         return brought;
       }
-      const { real, id: agent } = this.sure(info), folder = join(this.db.workspaceDir, FOLDER), file = join(folder, `handover-${agent}.jsonl`);
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
-      if (!isFolder(folder)) throw told(ForestError, "This has to be a folder, not a link: {folder}", { folder });
-      try {
-        // The words as they were said. The forest masks secrets when it takes them, so this must not stay.
-        rmSync(file, { force: true });
-        writeFileSync(file, turns.flatMap(({ id, chat, message, reply, at }) => {
-          // The number alone comes back for another message after a restore. The forest keeps the chat with it.
-          const turn = `${id}@${at}`;
-          return [{ at, session: chat, role: "owner", text: message, id: `${turn}:u` }, { at, session: chat, role: "agent", text: reply, id: `${turn}:a` }];
-        // The results of a Task answer no message.
-        }).filter(({ text }) => text).map((line) => JSON.stringify(line) + "\n").join(""), { mode: 0o600, flag: "wx" });
-        chmodSync(file, 0o600);
-        const { files } = (await this.run(["intake", "--from=jsonl", `--as=${agent}`, `--transcript=${file}`, "--once", `--root=${real}`, "--json"])) as IntakeAnswer;
-        if (files.length !== 1 || !files[0]!.read_to_end) throw told(ForestError, "The forest has not taken every message yet. Solum tries it again with the next one.");
-        const mark = this.db.sqlite.prepare("UPDATE conversation_turns SET forest = ? WHERE id = ?");
-        this.db.transaction(() => { for (const { id } of turns) mark.run(info.key, id); });
-        new PermissionStore(this.db).noteFeature("used", { id: "forest", name: "Memory Forest" }, "solum");
-        brought += turns.length;
-      } finally {
-        rmSync(file, { force: true });
-      }
+      const { real, id: agent } = this.sure(info);
+      // The words as they were said. The forest masks secrets when it takes them.
+      const { whole } = await handToForest(this.db.workspaceDir, this.run, { root: real, agent, name: agent, lines: turns.flatMap(({ id, chat, message, reply, at }) => {
+        // The number alone comes back for another message after a restore. The forest keeps the chat with it.
+        const turn = `${id}@${at}`;
+        return [{ at, session: chat, role: "owner", text: message, id: `${turn}:u` }, { at, session: chat, role: "agent", text: reply, id: `${turn}:a` }];
+      // The results of a Task answer no message.
+      }).filter(({ text }) => text).map((line) => JSON.stringify(line) + "\n").join("") });
+      if (!whole) throw told(ForestError, "The forest has not taken every message yet. Solum tries it again with the next one.");
+      const mark = this.db.sqlite.prepare("UPDATE conversation_turns SET forest = ? WHERE id = ?");
+      this.db.transaction(() => { for (const { id } of turns) mark.run(info.key, id); });
+      new PermissionStore(this.db).noteFeature("used", { id: "forest", name: "Memory Forest" }, "solum");
+      brought += turns.length;
     }
   }
 }
