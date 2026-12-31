@@ -1,4 +1,3 @@
-import AppKit
 import ApplicationServices
 import Carbon
 
@@ -7,49 +6,57 @@ public enum NativeSecureFieldState: Equatable, Sendable {
     public var secureOrUnknown: Bool { self != .clear }
 }
 
-/// No permission request and never reads the value, selection, or contents of the focused control.
+/// Asks for no permission, and never reads the value, the selection or the name of the focused control.
 @MainActor
 public enum NativeSecureFieldProbe {
-    // Unknown/custom role names are not evidence that no private field is
-    // active. Keep the native authorization conservative until the real
-    // package's accessibility canary establishes additional safe roles.
-    private static let knownRoles:Set<String> = [
-        "AXTextField","AXTextArea","AXComboBox","AXButton","AXCheckBox","AXRadioButton",
-        "AXStaticText","AXWebArea","AXLink","AXMenuItem","AXTabGroup","AXTable","AXCell",
-        "AXRow","AXOutline","AXList","AXScrollArea","AXGroup","AXSlider","AXPopUpButton",
-        "AXMenuButton","AXToolbar","AXWindow","AXImage","AXSwitch","AXApplication"
-    ]
-    private static let knownSubroles:Set<String> = [
-        "AXSearchField","AXStandardWindow","AXDialog","AXSystemDialog","AXFloatingWindow",
-        "AXCloseButton","AXMinimizeButton","AXZoomButton","AXFullScreenButton","AXToolbarButton",
-        "AXTableRow","AXOutlineRow","AXFileTextField","AXIncrementArrow","AXDecrementArrow",
-        "AXIncrementPage","AXDecrementPage","AXSortButton","AXContentList","AXDefinitionList",
-        "AXDescriptionList","AXToggle","AXSwitch"
-    ]
-    static func classify(role:String?,subrole:String?,secureInput:Bool,sameApp:Bool)->NativeSecureFieldState {
-        if secureInput || role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole { return .secure }
-        guard sameApp,let role,let subrole,knownRoles.contains(role),knownSubroles.contains(subrole) else { return .unknown }
-        return .clear
+    /// How the question for the focused control ended.
+    enum Focus: Equatable { case control(role: String?, subrole: String?), nothing, noAnswer }
+
+    /// `focus` is nil without the Accessibility permission. Then only secure event input counts, which is what macOS itself, Safari
+    /// and the common browsers switch on for a password field.
+    static func classify(secureInput: Bool, focus: Focus?) -> NativeSecureFieldState {
+        if secureInput { return .secure }
+        guard let focus else { return .clear }
+        switch focus {
+        case .nothing: return .clear
+        case .noAnswer: return .unknown
+        case .control(let role, let subrole):
+            return role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole ? .secure : .clear
+        }
     }
+
     public static func read() -> NativeSecureFieldState {
         if IsSecureEventInputEnabled() { return .secure }
-        guard AXIsProcessTrusted(), let application = NSWorkspace.shared.frontmostApplication else { return .unknown }
-        let app = AXUIElementCreateApplication(application.processIdentifier)
-        guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { return .unknown }
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .unknown }
-        let element = unsafeBitCast(focused, to: AXUIElement.self)
-        guard AXUIElementSetMessagingTimeout(element, 0.15) == .success else { return .unknown }
+        let focus = AXIsProcessTrusted() ? focused() : nil
+        // Read again: it can have been switched on while the app was asked.
+        return classify(secureInput: IsSecureEventInputEnabled(), focus: focus)
+    }
+
+    private static func focused() -> Focus {
+        let everything = AXUIElementCreateSystemWide()
+        guard AXUIElementSetMessagingTimeout(everything, 0.15) == .success else { return .noAnswer }
+        var found: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(everything, kAXFocusedUIElementAttribute as CFString, &found) {
+        case .success: break
+        // The app in front has no focused control, or does not take part in Accessibility.
+        case .noValue, .attributeUnsupported, .notImplemented: return .nothing
+        default: return .noAnswer
+        }
+        guard let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return .noAnswer }
+        let element = unsafeBitCast(found, to: AXUIElement.self)
+        guard AXUIElementSetMessagingTimeout(element, 0.15) == .success else { return .noAnswer }
+        var answered = true
         func attribute(_ name: String) -> String? {
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
-                  let result = value as? String, !result.isEmpty else { return nil }
-            return result
+            switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+            case .success: return value as? String
+            // Most controls have no subrole.
+            case .noValue, .attributeUnsupported: return nil
+            default: answered = false; return nil
+            }
         }
         let role = attribute(kAXRoleAttribute), subrole = attribute(kAXSubroleAttribute)
-        // A clear secure role or subrole is enough to reject even if the other query failed.
-        return classify(role:role,subrole:subrole,secureInput:IsSecureEventInputEnabled(),
-                        sameApp:NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier)
+        if role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole { return .control(role: role, subrole: subrole) }
+        return answered ? .control(role: role, subrole: subrole) : .noAnswer
     }
 }

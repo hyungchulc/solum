@@ -28,7 +28,7 @@ const fixture=():Bootstrap=>({
   ],runs:[],overlaps:[],channels:[],agentServices:[],
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 const activeMemory=(instance='forest-one',kind:Bootstrap['activeMemorySystem']='memory-forest'):MemoryAdapterStatus=>({kind,instance,rootDir:'/fixture/'+instance,fileCount:1,pendingProposals:0,currentRevision:'r1'})
 const memoryHit=(more:Partial<MemorySearchHit>={}):MemorySearchHit=>({path:'02-ltm/a.md',title:'Memory A',layer:'ltm',line:4,excerpt:'About memory A',system:'memory-forest',score:.72,scores:{keyword:1,hierarchy:.25,rerank:.5},...more})
@@ -53,7 +53,6 @@ beforeEach(()=>{
       memory:{system:system as Bootstrap['activeMemorySystem'],instance,hits:memory.status==='fulfilled'?memory.value.filter(x=>x.system===system):[],skipped:!includeMemory,problem:memory.status==='rejected'}}
     sessions.set(session.sessionId,session);return session
   })
-  vi.spyOn(api,'localSearchSession').mockImplementation(async(_workspaceKey,id)=>sessions.get(id)!)
   vi.spyOn(api,'rememberLocalSearch').mockResolvedValue({search:saved})
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
@@ -67,6 +66,16 @@ const open=async(props:Partial<Parameters<typeof SearchView>[0]>={})=>{
 }
 
 describe('Search',()=>{
+  it('says when new records are still missing, and searches again on request',async()=>{
+    const answer=await api.createLocalSearch('key','budget',{});vi.mocked(api.createLocalSearch).mockResolvedValueOnce({...answer,indexing:41_000})
+    await open();type('budget');fireEvent.click(button('Search'))
+    const missing=await screen.findByText(/41000 left\), so some can be missing here/)
+    fireEvent.click(within(missing).getByRole('button',{name:'Search'}))
+    await waitFor(()=>expect(screen.queryByText(/missing here/)).toBeNull())
+    expect(vi.mocked(api.createLocalSearch).mock.calls.at(-1)!.slice(0,3)).toEqual(['key','budget',{}])
+    expect(screen.getByText('…about Budget')).toBeTruthy()
+  })
+
   it('searches with the chosen filters and leaves the models alone',async()=>{
     const ask=vi.spyOn(api,'ask');await open();type(' budget ')
     fireEvent.click(screen.getByText('Record filters'));fireEvent.change(screen.getByRole('combobox',{name:'Type'}),{target:{value:'note'}})
@@ -164,13 +173,41 @@ describe('Search',()=>{
     await waitFor(()=>expect(recordsOf).toHaveBeenLastCalledWith(['gone']))
     fireEvent.click(button('A page'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
   })
-  it('hands off local references and query without invoking a model',async()=>{
-    const data=withMemory(),onHandoff=vi.fn(),ask=vi.spyOn(api,'ask')
-    vi.mocked(api.search).mockResolvedValue([memoryHit()])
-    await open({data,onHandoff});type('budget');fireEvent.click(button('Search'));await screen.findByText('About memory A')
-    fireEvent.click(button('Continue in Home chat'))
-    expect(onHandoff.mock.lastCall?.[0]).toMatchObject({query:'budget',filters:{},sessionId:'fixture-1',recordIds:['a'],memorySources:[{system:'memory-forest',instance:'forest-one',path:'02-ltm/a.md',line:4}]})
-    expect(ask).not.toHaveBeenCalled()
+  it('shows a found capture at its moment in the timeline, and says when there may be more than it shows',async()=>{
+    const openCapture=vi.fn(),capture={...hit('old','A page'),type:'capture' as const,at:'2026-12-20T10:00:00Z'}
+    vi.spyOn(api,'recordsOf').mockResolvedValue({records:[record('old','A page',{type:'capture'})]})
+    vi.mocked(api.searchRecords).mockResolvedValue({hits:[capture,hit('a','Budget')]})
+    await open({openCapture});type('page');fireEvent.click(button('Search'))
+    fireEvent.click(await screen.findByRole('button',{name:'Open in Timeline'}))
+    expect(openCapture).toHaveBeenCalledExactlyOnceWith(capture)
+    expect(screen.queryByText(/^Only the best/)).toBeNull()
+    vi.mocked(api.searchRecords).mockResolvedValue({hits:Array.from({length:50},(_,i)=>hit('n'+i,'Found '+i))})
+    fireEvent.click(button('Search'));await screen.findByText(/^Only the best 50 records are shown/)
+  })
+  it('opens a search of a question about meetings again, with its filters in view, and can search with them',async()=>{
+    // A question can be saved with a filter that this page does not have.
+    const meetings={...saved,filters:{type:'event' as const,meeting:true as const}}
+    vi.mocked(api.searches).mockResolvedValue({searches:[meetings]});vi.spyOn(api,'reopenSearch').mockResolvedValue({search:meetings,hits:[hit('a','Budget')]})
+    await open();fireEvent.click(button(/^old words/));await screen.findByText(/Memory pages are not kept with a search/)
+    expect((screen.getByRole('combobox',{name:'Type'}) as HTMLSelectElement).value).toBe('event')
+    expect(screen.getByText('Record filters').closest('details')!.open).toBe(true)
+    fireEvent.click(button('Search'))
+    await waitFor(()=>expect(api.createLocalSearch).toHaveBeenCalledWith('key','old words',{type:'event'},expect.any(AbortSignal),undefined,false))
+  })
+  it('says so when the memory changes during a search, instead of showing nothing',async()=>{
+    vi.mocked(api.search).mockImplementation(()=>new Promise(()=>{}))
+    const view=await open({data:withMemory()});type('budget');fireEvent.click(button('Search'));await screen.findByText('Searching…')
+    view.rerender(<SearchView data={withMemory({...activeMemory(),currentRevision:'r2'})} refresh={refresh} visible/>)
+    expect((await screen.findByRole('alert')).textContent).toBe('The active memory changed. Search again for current pages.')
+    expect(screen.queryByText('Searching…')).toBeNull()
+  })
+  it('forgets what was looked for in incognito when that ends',async()=>{
+    const secret:Bootstrap={...fixture(),incognito:{...fixture().incognito,session:{id:'s',reads:true,since:'2026-12-22T10:00:00Z'}} as Bootstrap['incognito']}
+    const view=await open({data:secret});type('budget');fireEvent.click(button('Search'));await screen.findByText('…about Budget')
+    expect(screen.getByText(/so this search is not kept/)).toBeTruthy()
+    view.rerender(<SearchView data={fixture()} refresh={refresh} visible/>)
+    expect(screen.queryByText('…about Budget')).toBeNull()
+    expect((screen.getByRole('searchbox',{name:'Search records and memory'}) as HTMLInputElement).value).toBe('')
   })
   it('reopens and forgets searches',async()=>{
     vi.spyOn(api,'reopenSearch').mockResolvedValue({search:saved,hits:[hit('a','Budget')]})
@@ -203,23 +240,44 @@ describe('Search',()=>{
     await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
     expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'quarterly budget'})
   })
-  it('restores the exact shared session without another lookup and keeps result selection',async()=>{
-    const data=withMemory(),onHandoff=vi.fn()
+  it('opens with all results from the command palette, goes to a page and back to them, and back to where it began',async()=>{
+    HTMLElement.prototype.scrollIntoView=vi.fn()
+    vi.spyOn(api,'bootstrap').mockImplementation(async()=>withMemory())
+    vi.spyOn(api,'memoryPages').mockImplementation(async instance=>({instance,readOnly:false,listed:true,pages:[],dailyNotes:[],dailyFolder:'05-daily'}))
+    const page=vi.spyOn(api,'memoryPage').mockImplementation(async(instance,path)=>({instance,path,title:'Memory A',layer:'ltm',content:'# Memory A',seen:'',readOnly:false,listed:true,links:[],backlinks:[],backlinkCount:0}))
     vi.mocked(api.search).mockResolvedValue([memoryHit()])
-    const view=await open({data,onHandoff})
-    type('budget');fireEvent.click(button('Search'));await screen.findByText('About memory A')
-    fireEvent.focus(button('Budget'))
-    fireEvent.click(button('Continue in Home chat'))
-    const handoff=onHandoff.mock.lastCall![0]
-    expect(handoff.selected).toEqual({kind:'record',id:'a'})
-    expect(handoff.sessionId).toBe('fixture-1')
-    view.rerender(<SearchView data={data} refresh={refresh} visible={false}/>)
-    view.rerender(<SearchView data={data} refresh={refresh} visible intent={{...handoff,workspaceKey:data.workspaceKey,requestId:1,scrollTop:90}}/>)
-    await waitFor(()=>expect(api.localSearchSession).toHaveBeenCalledWith(data.workspaceKey,'fixture-1',expect.any(AbortSignal)))
-    expect(api.createLocalSearch).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText('About memory A')).toBeTruthy()
-    expect(button('Budget').getAttribute('data-selected')).toBe('true')
+    const daemon=mockHome();render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button',{name:'Rules'}))
+    const palette=async()=>{fireEvent.keyDown(window,{key:'k',ctrlKey:true});return within(await screen.findByRole('dialog',{name:'Command palette'}))}
+    let inside=await palette()
+    // Nothing to show all of yet.
+    expect(inside.queryByRole('option',{name:/^Show all results/})).toBeNull()
+    fireEvent.change(inside.getByRole('combobox'),{target:{value:' budget '}})
+    await inside.findByRole('option',{name:/Memory A/})
+    // The last one, and not the one that Enter takes by itself.
+    const all=inside.getAllByRole('option').at(-1)!
+    expect([all.textContent,all.getAttribute('aria-selected')]).toEqual([expect.stringMatching(/^Show all resultsbudgetCtrl\+Enter$/),'false'])
+    expect(api.rememberLocalSearch).not.toHaveBeenCalled()
+    fireEvent.keyDown(inside.getByRole('combobox'),{key:'Enter',ctrlKey:true})
+    await screen.findByRole('heading',{name:'Search',level:1})
+    expect((screen.getByRole('searchbox',{name:'Search records and memory'}) as HTMLInputElement).value).toBe('budget')
+    await screen.findByText('…about Budget')
+    expect(api.createLocalSearch).toHaveBeenCalledExactlyOnceWith('key','budget',{},expect.any(AbortSignal),'forest-one',true)
     expect(api.rememberLocalSearch).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Memory A'))
+    await screen.findByRole('heading',{name:'Memory',level:1});await waitFor(()=>expect(page).toHaveBeenCalledWith('forest-one','02-ltm/a.md'))
+    fireEvent.click(button('Back to the results'));await screen.findByRole('heading',{name:'Search',level:1})
+    expect(screen.getByText('…about Budget').closest('[hidden]')).toBeNull();expect(api.createLocalSearch).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Back'));await screen.findByRole('heading',{name:'Rules',level:1})
+    expect(screen.queryByRole('button',{name:'Back to the results'})).toBeNull()
+    // Without words: as it was left, with the field ready.
+    inside=await palette();fireEvent.change(inside.getByRole('combobox'),{target:{value:'recent searches'}})
+    fireEvent.click(await inside.findByRole('option',{name:'Search records and memory'}))
+    await screen.findByRole('heading',{name:'Search',level:1})
+    await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole('searchbox',{name:'Search records and memory'})))
+    expect(api.createLocalSearch).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Close results'));expect(screen.getByRole('button',{name:/^old words/})).toBeTruthy()
+    expect(daemon.ask).not.toHaveBeenCalled()
   })
 
   it('keeps canonical conversation history across views and filters One DB by bookmark',async()=>{

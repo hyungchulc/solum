@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { isIPv6 } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FORGETTING_CLIS } from "../incognito/clis.js";
@@ -253,6 +254,20 @@ const counted = (value: unknown): boolean => typeof value === "object" && value 
  * a lost route or a timeout, can also come from a connection that was there.
  */
 const CLAUDE_REFUSED = /^(API Error: )?(Unable to connect to API|Connection refused — [^()]*|Can['’]t reach the API server — [^()]*) ?\((ECONNREFUSED|ConnectionRefused|ENOTFOUND|EAI_AGAIN|FailedToOpenSocket)\)$/;
+/** A first try that got no answer is given up after 180 seconds or more, and may be repeated outside of the number of tries. A refusal takes no such time. */
+const CLAUDE_STALLED_MS = 100_000;
+/**
+ * What Claude writes before the result of a request that failed: that it has started, with its model and tools, and the error once
+ * more in the form of a message. Neither is of the service. Everything else is, or may be, also a line that nobody can read.
+ */
+function claudeOnlyFailed(before: (Json | null)[], result: string): boolean {
+  const left = [...before];
+  if (left[0]?.type === "system" && left[0].subtype === "init") left.shift();
+  const { type, error, message } = left[0] ?? {}, content = message?.content;
+  if (type === "assistant" && ["unknown", "server_error"].includes(error) && Array.isArray(content) && content.length === 1
+    && content[0]?.type === "text" && String(content[0].text).trim() === result.trim() && !counted(message.usage)) left.shift();
+  return !left.length;
+}
 
 // Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
 // the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
@@ -317,11 +332,12 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     lockEnv: { CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     once: {
       env: { CLAUDE_CODE_MAX_RETRIES: "0", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0", CLAUDE_CODE_RETRY_WATCHDOG: "" },
-      // The result has to be all that it wrote. Events before it, such as those of a search of the web, may belong to an answer.
+      // Any other event, such as a second try (`api_retry`) or a search of the web, means that something may have arrived before.
       refused(stdout) {
-        const { type, is_error, result, api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms } = parseJson(stdout) ?? {};
-        return type === "result" && is_error === true && typeof result === "string" && CLAUDE_REFUSED.test(result.trim())
-          && !counted([api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms]);
+        const whole = parseJson(stdout), events = whole ? [whole] : stdout.split("\n").filter((line) => line.trim()).map(parseJson);
+        const { type, is_error, result, api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms, ttft_ms, duration_ms } = events.pop() ?? {};
+        return type === "result" && is_error === true && typeof result === "string" && CLAUDE_REFUSED.test(result.trim()) && claudeOnlyFailed(events, result)
+          && !counted([api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms, ttft_ms]) && count(duration_ms) < CLAUDE_STALLED_MS;
       },
     },
     parse(stdout) {
@@ -766,12 +782,11 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
-  let executable=path,metadata:CatalogIdentity|undefined;
+  let metadata:CatalogIdentity|undefined;
   if(command==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
   if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||command==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
     if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
-    executable=metadata.executable;
     // A listed AGY slug already specifies any model-level effort; never
     // add an independent flag that could silently select another variant.
     if(command==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
@@ -782,7 +797,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const seen = await start.measure(path, signal);
     // What was measured is what starts, and not whatever is found under that name by then.
     if (seen && metadata && seen.key !== metadata.key) throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
-    if (seen) ({ executable } = metadata = seen);
+    if (seen) metadata = seen;
   }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
@@ -816,12 +831,13 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const chosen = model ?? request.model;
     const args = base.toSpliced(1, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
-    let seen = 0;
+    let seen = 0, wrote = 0;
     // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
     const pieces = shown && live && linesOf(shown, live);
-    const { code, stderr } = await runProgram(executable, args, {
+    const { code, stderr } = await runProgram(path, args, {
       cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
       read: (chunk) => {
+        wrote += chunk.length;
         if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
         // A tool of its own ends the run at once, and nothing that came before it counts.
@@ -839,8 +855,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     try {
       answer = provider.parse(stdout);
     } catch (error) {
+      // Pieces of an answer were taken out of the output, and they are no refusal.
       // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
-      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
+      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) && wrote === stdout.length ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if ((code === 0 || provider.isFinal(events)) && answer?.text.trim()) {
       const lists = tools && provider.tools?.lists;
@@ -900,11 +917,13 @@ function endOf(code: number | null, stderr: string): string {
 
 /** The one address of Ollama that Solum talks to. */
 export function ollamaUrl(path: string) {
-  const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
-  const url = new URL(host.includes("://") ? host : `http://${host}`);
-  if (!url.port && !host.includes("://")) url.port = "11434";
-  // Ollama uses this address to listen everywhere. It is not one to connect to.
-  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  const set = process.env.OLLAMA_HOST?.trim() || "127.0.0.1:11434";
+  const [, scheme, host] = /^(.*?:\/\/)?([^/]*)/.exec(set) as unknown as [string, string | undefined, string], bare = isIPv6(host);
+  // Ollama takes a port alone and an IPv6 address without brackets as well.
+  const url = new URL((scheme ?? "http://") + (bare ? `[${host}]` : host.replace(/^(?=:\d*$)/, "127.0.0.1")));
+  if (!scheme && (bare || !/:\d+$/.test(host))) url.port = "11434";
+  // Ollama uses these addresses to listen everywhere. They are none to connect to.
+  if (url.hostname === "0.0.0.0" || url.hostname === "[::]") url.hostname = "127.0.0.1";
   // The name of this computer is the address that only ever means this computer, whatever a resolver says.
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return new URL(path, url);

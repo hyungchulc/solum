@@ -2,7 +2,7 @@
 
 Research for [#158](https://github.com/hyungchulc/solum/issues/158), checked against the code at `7648feb8`. Every link was read on 2026-12-29, some from a copy that is a little older, see [Sources](#sources-and-their-age).
 
-A statement with a link or a file is a fact from there. **(I)** marks an inference. So are all cells of the [comparison](#comparison) without a link, and all estimates of effort. No app was built and nothing was tried on a phone.
+A statement with a link or a file is a fact from there. **(I)** marks an inference. So are all cells of the [comparison](#comparison) without a link, and all estimates of effort. When this was written, no app had been built. What came of the first one is under [What the first test said](#what-the-first-test-said).
 
 ## Recommendation
 
@@ -110,7 +110,7 @@ This is the hardest one, and no framework solves it.
 - solumd listens on `127.0.0.1` only. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve.md) leads an https address there that only the person's own network reaches.
 - [Funnel](https://tailscale.com/docs/features/tailscale-funnel.md), which is public, can use only the ports 443, 8443 and 10000. On another port, the address for the phone cannot become public through it by mistake (I).
 - **The price:** iOS and Android allow [one VPN at a time](https://tailscale.com/docs/reference/faq/other-vpns.md). Whoever has one from work must switch. That will be the first complaint (I).
-- In the home network without Tailscale, a phone trusts no certificate of solumd by itself. The code for pairing could carry the fingerprint of one, and the app would accept only that (I). It needs a listener on the network, so it is a step of its own, later and off by default.
+- In the home network without Tailscale, a phone trusts no certificate of solumd by itself. The code for pairing could carry the fingerprint of one, and the app would accept only that (I). It needs a listener on the network, so it is a step of its own, later and off by default. **Built in [#774](https://github.com/hyungchulc/solum/issues/774):** [devices.md](../devices.md#in-the-network-at-home).
 - No relay of Solum's, as decided. It would solve the VPN question and bring a server, costs and one more party to trust.
 
 ### Widgets that an agent makes
@@ -165,6 +165,27 @@ One week, one iPhone and one Android phone, thrown away afterwards. Each point e
 
 If 3 or 4 fails on iOS, the same week in Swift. If only Android fails, start with iOS and keep Expo.
 
+## What the first test said
+
+Tried on 2026-12-31 with [the first app](../../apps/mobile/README.md), Expo SDK 58, on an iOS 26.2 simulator and an Android 15 emulator, each with the real solumd on the same machine. Not on a phone in the hand, and not over Tailscale: the https address had a certificate of its own.
+
+| Point | iPhone | Android |
+| --- | --- | --- |
+| 1. The app in this repository, with `quickCapture.ts` and the texts | Yes | Yes |
+| 2. Pairing, a note, and a note without a connection | Yes | Yes |
+| 3. A widget from a description | Not tried yet, [#768](https://github.com/hyungchulc/solum/issues/768) | Not tried yet |
+| 4. A page shared into Solum | Not seen yet. The app shows up as built, and Safari of the simulator did not open its menu for the test | Yes, with its title |
+| 5. An encrypted notification | Not tried yet, [#772](https://github.com/hyungchulc/solum/issues/772) | Not tried yet |
+
+What it taught:
+
+- **`expo-sharing` leaves out the title** of a shared page on both systems. A small patch adds it. On Android the package comes built already, so a patch does nothing until it is built from its source.
+- **A page that can be pulled is another page** for React Native than one that cannot. So the page began anew at the moment of the pairing, and a half written note was gone. Now it can always be pulled, and what is half written is on the disk.
+- **The engine has no `Intl.Locale`,** so the app was in English on a Korean phone.
+- **The packages need their own lockfile** and the layout of npm (`nodeLinker: hoisted`), or the desktop app and solumd install all of React Native.
+- **On Android 15 the keyboard lies over the page.** The system does not make the window smaller any more.
+- **A free Apple Account** puts the app on one's own iPhone from a Mac with Xcode, [for 7 days at a time](https://developer.apple.com/support/compare-memberships/). Whether it also allows the storage that the share extension needs has not been tried.
+
 ## The order after that
 
 1. Pairing and devices in solumd, with two rights: write a note, see what is due. Off by default.
@@ -175,8 +196,8 @@ If 3 or 4 fails on iOS, the same week in Swift. If only Android fails, start wit
 
 ## Decisions for the owner
 
-1. **iPhone and Android at once, or the iPhone first?** The recommendation holds for both. For the iPhone alone and for good, Swift would be better.
-2. **Push through Expo's service** with encrypted content, or only notifications of the phone itself for now? The alternative is a small sender of Solum's, which is a server after all.
+1. **iPhone and Android at once, or the iPhone first?** The recommendation holds for both. For the iPhone alone and for good, Swift would be better. **Decided on 2026-12-31: both, with Expo.**
+2. **Push through Expo's service** with encrypted content, or only notifications of the phone itself for now? The alternative is a small sender of Solum's, which is a server after all. **Decided on 2026-12-31: yes, through Expo and encrypted, see [#772](https://github.com/hyungchulc/solum/issues/772).** Reminders of the phone itself come first.
 3. **Is Tailscale enough as the only way in at the start?** It takes the place of another VPN. The home network without it would be the next step.
 4. **Accounts** at Apple and Google, needed for push and the stores. In whose name?
 5. **May a paired phone chat with the models of the computer**, or does that need a yes of its own? Proposed: of its own, because it can start work and cost money. **Decided on 2026-12-31: yes, with a right of its own.** See [devices.md](../devices.md#the-chat).

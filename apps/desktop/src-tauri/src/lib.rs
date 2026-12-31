@@ -1,3 +1,7 @@
+// Its texts and entries are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod app_menu;
 #[cfg(target_os = "macos")]
 mod apple_connections;
 #[cfg(target_os = "macos")]
@@ -20,16 +24,13 @@ mod login_item;
 mod managed_daemon;
 #[cfg(desktop)]
 mod managed_transport;
+// Its decisions are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+mod mac_language;
 #[cfg(target_os = "macos")]
 mod media_permissions;
 #[cfg(target_os = "macos")]
 mod speech_permission;
-#[cfg(target_os = "macos")]
-mod native_capture_identity;
-#[cfg(target_os = "macos")]
-mod native_capture_transport;
-#[cfg(target_os = "macos")]
-mod native_capture_writer_bridge;
 #[cfg(desktop)]
 mod native_captions;
 #[cfg(desktop)]
@@ -195,6 +196,10 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(app_menu::build)
+        .on_menu_event(|app, event| app_menu::pressed(app, event.id().as_ref()));
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(linux_media::plugin());
     #[cfg(target_os = "macos")]
@@ -239,8 +244,6 @@ pub fn run() {
             managed_daemon::managed_daemon_cancel_restore,
             #[cfg(desktop)]
             managed_daemon::managed_daemon_last_error,
-            #[cfg(target_os = "macos")]
-            managed_daemon::native_capture_host_identity_status,
             #[cfg(desktop)]
             managed_daemon::managed_daemon_request,
             #[cfg(desktop)]
@@ -332,6 +335,8 @@ pub fn run() {
             native_timeline::finish_timeline_close,
             #[cfg(desktop)]
             tray::set_tray_labels,
+            #[cfg(target_os = "macos")]
+            app_menu::set_app_menu_language,
             #[cfg(target_os = "macos")]
             onboarding_window::setup_window_mode
         ])

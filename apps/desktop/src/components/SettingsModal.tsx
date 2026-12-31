@@ -59,6 +59,7 @@ import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields
 import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
+import { RECORDING, ScreenRecording } from './ScreenRecording'
 import { RecordSources } from './RecordSources'
 
 export const settingsTabs = [
@@ -469,11 +470,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'models': return <>
-        <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
+        <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs.')}</p></div></div>
         <Presets {...choice}/>
         <Group title={t('Execution')} hint={t('Auto picks by the kind of message and how hard it is. Quota picks by what is left of your subscriptions. With both, Auto picks how strong a model answers and Quota picks whose. Manual always asks the default provider. You can still pick another model in the chat, and that always counts.')}>
           <RoutingMode {...choice}/>
-          {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
@@ -588,9 +588,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
           <PrivateModeTry/>
         </Group>
+        {can.capture&&<Group title={t('Capture of the screen')} hint={t(RECORDING)}>
+          <ScreenRecording first={data.capture} refresh={onData}>{field('connections','captureIntervalSec','Capture interval (sec)',undefined,'A window that has not changed is not kept again.')}</ScreenRecording>
+        </Group>}
         <Group title={t('Captured text')} hint={t(can.capture?'For what Solum takes from the screen. Your own notes and chats and the transcripts of meetings are never changed.':'For the captures of an import. Your own notes and chats and the transcripts of meetings are never changed.')}>
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}
-          {can.capture&&field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
+          {can.capture&&field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.')}
         </Group>
         <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
@@ -636,9 +639,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Safe mode and crash log')}><RecoveryPanel changed={onData}/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Import from Reprise')}>
-          {can.capture&&field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
-          {can.capture&&field('connections','captureIntervalSec','Capture interval (sec)')}
-          <RepriseImport status={data.repriseStatus} refresh={onData}/>
+          <RepriseImport refresh={onData}/>
         </Group>
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>

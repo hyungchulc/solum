@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, saysNotReached } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, saysNotReached } from "./providers.js";
 import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
 import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
@@ -358,6 +358,7 @@ describe("detectAvailableModels", () => {
     try {
       for (const [host, kind] of [
         ["gpu.lan:11434", "api"], ["https://10.0.0.5", "api"], ["127.0.0.1.example.com", "api"], ["localhost", "local"], ["[::1]:11434", "local"], ["0.0.0.0", "local"],
+        [":11434", "local"], ["http://:11434", "local"], ["::", "local"], ["[::]", "local"], ["http://[::]:11434", "local"], ["::1", "local"], ["fd00::7", "api"],
       ] as const) {
         vi.stubEnv("OLLAMA_HOST", host);
         expect((await detectAvailableModels()).find(({ id }) => id === "ollama/small"), host).toMatchObject({ kind });
@@ -366,6 +367,17 @@ describe("detectAvailableModels", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("reaches an Ollama that listens everywhere on this computer, at the port that was set", () => {
+  for (const [host, url] of [
+    ["", "http://127.0.0.1:11434/x"], ["  ", "http://127.0.0.1:11434/x"], [":11434", "http://127.0.0.1:11434/x"], [":8080", "http://127.0.0.1:8080/x"], [":", "http://127.0.0.1:11434/x"], ["http://:11434", "http://127.0.0.1:11434/x"], ["http://:8080/", "http://127.0.0.1:8080/x"],
+    ["::", "http://127.0.0.1:11434/x"], ["[::]", "http://127.0.0.1:11434/x"], ["[::]:8080", "http://127.0.0.1:8080/x"], ["0.0.0.0:8080", "http://127.0.0.1:8080/x"], ["localhost", "http://127.0.0.1:11434/x"],
+    ["::1", "http://[::1]:11434/x"], ["::1/", "http://[::1]:11434/x"], ["gpu.lan:80", "http://gpu.lan/x"], ["gpu.lan:8080/v1?a=b", "http://gpu.lan:8080/x"], ["fd00::7", "http://[fd00::7]:11434/x"], ["gpu.lan", "http://gpu.lan:11434/x"], [" 192.0.2.4 ", "http://192.0.2.4:11434/x"], ["https://gpu.lan", "https://gpu.lan/x"],
+  ]) {
+    vi.stubEnv("OLLAMA_HOST", host);
+    expect(ollamaUrl("/x").href, host).toBe(url);
+  }
 });
 
 describe("generateAssistantReply", () => {
@@ -444,8 +456,28 @@ describe("a service that is not reached", () => {
       { result: "API Error: Connection error." }, { result: "Unable to connect to API. Check your internet connection" }, { result: "No internet route — check your connection or VPN (EHOSTUNREACH)" },
       { result: "Here is the first half. API Error: Unable to connect to API (ENOTFOUND)" },
     ]) expect(await proof("claude", print(ended(extra))), JSON.stringify(extra)).toBe(false);
-    // Something came before the result, or there is none.
-    expect(await proof("claude", print({ type: "system", subtype: "init" }, ended({})))).toBe(false);
+    // Its documentation says that the start line is the first one of every run, before anything is sent, that each further try has a line of
+    // its own, and that Claude Code writes the error as a message too. So these two alone are no sign of an answer.
+    const init = { type: "system", subtype: "init", model: "opus", tools: [] }, { result: words } = ended({});
+    const said = (more: object = {}, content: object[] = [{ type: "text", text: words }]) => ({ type: "assistant", error: "unknown", message: { content, usage: { input_tokens: 0 } }, ...more });
+    for (const before of [[init], [init, said()], [said()]]) expect(await proof("claude", print(...before, ended({}))), JSON.stringify(before)).toBe(true);
+    expect(await proof("claude", print(init, said(), ended({})), false)).toBe(false);
+    for (const before of [
+      // It tried again by itself, or something of an answer, a tool, the service or an earlier start is there.
+      [init, { type: "system", subtype: "api_retry", attempt: 1, error_status: null }], [init, { type: "system", subtype: "api_retry", attempt: 1, error_status: 503 }, said()],
+      [init, said({ error: undefined })], [init, said({ error: "rate_limit" })], [init, said({}, [{ type: "text", text: "Half an answer" }])], [init, said({}, [{ type: "thinking", thinking: "" }, { type: "text", text: words }])],
+      [init, said({ message: { content: [{ type: "text", text: words }], usage: { input_tokens: 9 } } })], [init, said(), said()], [init, init], [said(), init],
+      [init, { type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch" }] } }], [init, { type: "rate_limit_event" }], [{ type: "system", subtype: "status" }],
+    ]) expect(await proof("claude", print(...before, ended({}))), JSON.stringify(before)).toBe(false);
+    // The same start before a connection that broke, a timeout and an answer with an error.
+    for (const result of ["Connection dropped (ECONNRESET)", "Unable to connect to API (ETIMEDOUT)", "Request timed out. Check your internet connection and proxy settings", "API Error: 503 Service Unavailable", "No response from API (waited 3m)"]) {
+      install("claude", print(init, ended({ result })));
+      expect(nobodyGot(await askModel("claude", request, { once: true }).catch((reason: unknown) => reason)), result).toBe(false);
+    }
+    // A stream that stood still is given up after minutes, and may be asked for once more.
+    for (const extra of [{ duration_ms: 185_000 }, { ttft_ms: 900 }]) expect(await proof("claude", print(init, ended(extra))), JSON.stringify(extra)).toBe(false);
+    expect(await proof("claude", "console.log('Something else');" + print(init, ended({})))).toBe(false);
+    expect(await proof("claude", print(ended({}), init))).toBe(false);
     expect(await proof("claude", 'console.error("connect ECONNREFUSED 160.79.104.10:443"); process.exitCode = 1;')).toBe(false);
     // Codex says this too when the connection broke off after it had sent everything.
     expect(await proof("codex", print({ type: "thread.started" }, { type: "turn.started" }, { type: "turn.failed", error: { message: "getaddrinfo ENOTFOUND chatgpt.com" } }))).toBe(false);

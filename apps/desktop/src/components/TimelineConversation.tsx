@@ -9,7 +9,7 @@ import {HomeModelControls,availabilityOfChoice} from './HomeModelControls'
 import {PrivateModeButton,PrivateModeNote} from './PrivateModeChoice'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
-import {useCanonicalHome} from '../useCanonicalHome'
+import {turnCount,useCanonicalHome} from '../useCanonicalHome'
 import {newestAsked,useDecision,useHomeSend,useLiveAnswer,useNextMessages,useWentOutByItself,isRunning} from '../useHomeTurn'
 import {useChatScroll} from '../useChatScroll'
 import {useOverlayExchange} from '../useOverlayExchange'
@@ -76,7 +76,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     // Before the request, because the window can be gone when it is answered.
     before:()=>{
       const now=latest.current.snapshot
-      noteOverlayAsk(workspaceKey,now?.conversation?.id??null,now?.turns.length??0,(isRunning(now?.active)?1:0)+(now?.next?.length??0))
+      noteOverlayAsk(workspaceKey,now?.conversation?.id??null,turnCount(now),(isRunning(now?.active)?1:0)+(now?.next?.length??0))
     }})
   const [pending,setPending]=useState(false)
   const operating=useRef(false),alive=useRef(true)
@@ -153,9 +153,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // The answer that has just come is read from its start, so only one that is written here is followed.
   const asked=useRef<string|undefined>(undefined);asked.current=snapshot&&newestAsked(snapshot)||asked.current
   const scroll=useChatScroll(true,asked.current,live.partial?snapshot?.active?.id+' '+live.partial.length:'')
-  const exchange=<div {...scroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
+  const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
-      {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+snapshot?.turns.length} className="timeline-conversation-turn">
+      {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
         {!!(currentExchange.message||currentExchange.files.length)&&<div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></div>}
         <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
       </div>}

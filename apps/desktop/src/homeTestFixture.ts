@@ -12,7 +12,11 @@ export const homeSnapshot=(workspaceKey='key',extra:Partial<HomeSnapshot>={}):Ho
 export function mockHome(workspaceKey='key',initial:Partial<HomeSnapshot>={}) {
   let state=homeSnapshot(workspaceKey,initial)
   const attachments=new Map<string,AttachmentMeta>()
-  const get=vi.spyOn(api,'homeConversation').mockImplementation(async()=>structuredClone(state))
+  const get=vi.spyOn(api,'homeConversation').mockImplementation(async part=>{
+    // As solumd does it for turns with a number.
+    const at=part?.from===undefined?-1:state.turns.findIndex(turn=>turn.id===part.from),first=!part||!state.turns.every(turn=>turn.id)?0:Math.max(0,at<0?state.turns.length-part.last:at-(part.more??0)),before=state.turns.slice(0,first)
+    return structuredClone({...state,turns:state.turns.slice(first),...(first&&{earlier:{count:first,...(before.some(turn=>turn.onDevice)&&{here:true as const})}})})
+  })
   const save=vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision,selection,covered)=>{
     const privateMode=covered??!!state.draft.privateMode
     if(expectedRevision!==state.draft.revision) throw Object.assign(new Error('The draft changed in another window.'),{status:409})

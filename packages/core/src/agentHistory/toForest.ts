@@ -9,7 +9,7 @@ import type { MemoryHub } from "../memory/memoryHub.js";
 import { PermissionStore } from "../security/permissions.js";
 import { getSettings } from "../settings/settings.js";
 import { told } from "../texts.js";
-import { forestIntake, importAgentHistory, leftOut, type AgentHistoryForest } from "./bootstrap.js";
+import { plainWords, forestIntake, importAgentHistory, leftOut, type AgentHistoryForest } from "./bootstrap.js";
 import { AgentHistoryError } from "./errors.js";
 import { AgentHistoryStore } from "./store.js";
 
@@ -67,10 +67,10 @@ export function keeperOf(db: OneDb): HistoryForestKeeper {
 
 /** A word that the user keeps out by now stays out, also when the yes was before that. */
 function keepOut(db: OneDb, receipt: string, before = ""): string {
-  const words = getSettings(db).privacy.excludeNotificationKeywords.map((word) => word.trim().toLowerCase()).filter(Boolean), now = JSON.stringify(words);
+  const words = getSettings(db).privacy.excludeNotificationKeywords.map((word) => plainWords(word.trim())).filter(Boolean), now = JSON.stringify(words);
   if (words.length && now !== before) {
     const store = new AgentHistoryStore(db);
-    store.leaveOut(receipt, (text) => words.some((word) => text.toLowerCase().includes(word)));
+    store.leaveOut(receipt, (text) => words.some((word) => plainWords(text).includes(word)));
     // Without a message of the user, the forest would wait for one for ever.
     if (!store.said(receipt).length) store.leaveOut(receipt, () => true);
   }

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, captureSigningPlan, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand, verifySpeechMachO } from './build-mac-local.mjs';
+import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, captureSigningPlan, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand } from './build-mac-local.mjs';
+import { verifyMachO } from './capture-signed-stage.mjs';
 
 test('architecture and pinned archive', () => {
   assert.equal(macTargetForArch('arm64'), 'darwin-arm64'); assert.equal(macTargetForArch('x64'), 'darwin-x64');
@@ -15,7 +16,7 @@ test('architecture and pinned archive', () => {
   assert.throws(() => nodeArchiveUrl('linux-x64'));
 });
 test('overlay and headless hdiutil args do not overwrite', () => {
-  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon', '.unique/speech': 'speech' } } });
+  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon', '.unique/speech': 'speech', '.unique/capture': 'capture' } } });
   assert.deepEqual(buildHdiutilArgs({ stagingDir: '/tmp/stage', dmgPath: '/tmp/image.dmg' }), ['create', '-volname', 'Solum', '-srcfolder', '/tmp/stage', '-format', 'UDZO', '/tmp/image.dmg']);
   assert.throws(() => buildHdiutilArgs({ stagingDir: '', dmgPath: '/tmp/image.dmg' }));
 });
@@ -28,21 +29,21 @@ test('requires an installed Tauri CLI; no implicit dlx', () => {
   assert.throws(() => parseArgs(['--unknown'], {}));
 });
 
-function speechBytes(arch = 'arm64') {
+function helperBytes(arch = 'arm64') {
   const bytes = Buffer.alloc(32);
   bytes.writeUInt32LE(0xfeedfacf, 0);
   bytes.writeUInt32LE(arch === 'arm64' ? 0x0100000c : 0x01000007, 4);
   bytes.writeUInt32LE(2, 12);
   return bytes;
 }
-test('speech executable header must match the selected architecture and file type', () => {
-  verifySpeechMachO(speechBytes(), 'arm64');
-  verifySpeechMachO(speechBytes('x64'), 'x64');
-  assert.throws(() => verifySpeechMachO(speechBytes('x64'), 'arm64'), /selected architecture/);
-  assert.throws(() => verifySpeechMachO(Buffer.alloc(32), 'arm64'), /Mach-O/);
-  assert.throws(() => verifySpeechMachO(speechBytes().subarray(0, 20), 'arm64'), /Mach-O/);
-  const library = speechBytes(); library.writeUInt32LE(6, 12);
-  assert.throws(() => verifySpeechMachO(library, 'arm64'), /Mach-O/);
+test('the header of a helper must match the selected architecture and file type', () => {
+  verifyMachO(helperBytes(), 'arm64');
+  verifyMachO(helperBytes('x64'), 'x64');
+  assert.throws(() => verifyMachO(helperBytes('x64'), 'arm64'), /selected architecture/);
+  assert.throws(() => verifyMachO(Buffer.alloc(32), 'arm64'), /Mach-O/);
+  assert.throws(() => verifyMachO(helperBytes().subarray(0, 20), 'arm64'), /Mach-O/);
+  const library = helperBytes(); library.writeUInt32LE(6, 12);
+  assert.throws(() => verifyMachO(library, 'arm64'), /Mach-O/);
 });
 
 // The package is made on a Mac alone. What it is made of here has links and modes that Windows does not have.
@@ -64,33 +65,24 @@ function fixture(t, variant = '') {
     if (bin === process.execPath && args[0].endsWith('stage-node.mjs')) {
       if (variant === 'stage-error') throw Error('fake invalid archive');
       if (variant === 'stage-replaced') { const original = dirname(args[3]); renameSync(original, join(root, 'saved-owned-stage')); put(join(original, 'other-owner'), 'not ours'); throw Error('fake staging replacement'); }
-      const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); if(args.includes('--capture-headers')) for(const name of ['node_api.h','node_api_types.h','js_native_api.h','js_native_api_types.h']) put(join(staged,'capture-headers',name),'synthetic header'); return;
+      const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); return;
     }
     if (bin === process.execPath && args[0].endsWith('stage-daemon.mjs')) { put(join(args[1], 'daemon/dist/server.js'), 'synthetic daemon'); put(join(args[1], 'LICENSE'), 'license'); return; }
     if (bin === 'swift' && args[0] === 'build') {
-      const scratch = args[args.indexOf('--scratch-path') + 1], out = join(scratch, 'release');
+      const scratch = args[args.indexOf('--scratch-path') + 1], out = join(scratch, 'release'), product = args[args.indexOf('--product') + 1];
+      const name = { 'solum-local-speech-file': 'speech', 'solum-native-capture': 'capture' }[product];
+      assert.ok(args[args.indexOf('--package-path') + 1].endsWith(`native/macos-${name}`));
       assert.ok(args.includes('--disable-automatic-resolution'));
       assert.ok(args.includes('arm64-apple-macosx14.0'));
-      if (variant === 'speech-build') throw Error('fake Swift failure');
-      if (args.includes('--show-bin-path')) return (variant === 'speech-escape' ? root : out) + '\n';
-      if (variant === 'speech-missing') { mkdirSync(out); return; }
-      put(join(out, 'solum-local-speech-file'), speechBytes(variant === 'speech-arch' ? 'x64' : 'arm64'), 0o700);
+      if (variant === `${name}-build`) throw Error('fake Swift failure');
+      if (args.includes('--show-bin-path')) return (variant === `${name}-escape` ? root : out) + '\n';
+      if (variant === `${name}-missing`) { mkdirSync(out); return; }
+      put(join(out, product), helperBytes(variant === `${name}-arch` ? 'x64' : 'arm64'), 0o700);
       return;
     }
-    if (bin === '/usr/bin/swift') {
-      const scratch=args[args.indexOf('--scratch-path')+1], out=join(scratch,'release');
-      assert.ok(args.includes('solum-native-capture'));assert.ok(args.includes('--disable-automatic-resolution'));
-      if(args.includes('--show-bin-path'))return out+'\n';
-      put(join(out,'solum-native-capture'),speechBytes(),0o700);return;
-    }
     if (bin === '/usr/bin/clang') {
-      const output=args.at(-1), bytes=speechBytes();
-      if(output.endsWith('.node')) {
-        assert.ok(args.includes('-DSOLUM_CAPTURE_LOCAL_TEAM="ABCDE12345"'));
-        assert.ok(args.some(a=>a.startsWith('-I')&&a.endsWith('/headers')));
-        bytes.writeUInt32LE(variant==='capture-wrong-addon'?2:8,12);
-      }
-      put(output,bytes,0o700);return;
+      assert.ok(args.at(-1).endsWith('/verify-signature'));
+      put(args.at(-1),helperBytes(),0o700);return;
     }
     if (bin === '/usr/bin/codesign') {
       assert.ok(!args.includes('--deep')||args.includes('--verify'));
@@ -115,6 +107,7 @@ function fixture(t, variant = '') {
       mkdirSync(resources, { recursive: true });
       for (const [source, dest] of Object.entries(config.bundle.resources)) cpSync(join(tauri, source), join(resources, dest), { recursive: true });
       if (variant === 'speech-bundle') chmodSync(join(resources, 'speech/bin/solum-local-speech-file'), 0o600);
+      if (variant === 'capture-bundle') rmSync(join(resources, 'capture/bin/solum-native-capture'));
       if (variant === 'bad-bytes') put(join(resources, 'daemon/daemon/dist/server.js'), 'wrong');
       if (variant === 'bad-link') { rmSync(join(resources, 'runtime/bin/node')); symlinkSync(sentinel, join(resources, 'runtime/bin/node')); }
       if (variant === 'bad-mode') chmodSync(join(resources, 'runtime/bin/node'), 0o600);
@@ -150,18 +143,16 @@ test('capture signing plan is exact, local/production mutually exclusive and req
   assert.equal(captureSigningPlan(release).profile, 'developer-id');
   assert.deepEqual(captureSigningPlan(local).code, [
     { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
-    { path: 'Contents/Helpers/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
-    { path: 'Contents/Frameworks/solum-capture-attestation.node', identifier: 'dev.solum.app.capture-attestation' },
+    { path: 'Contents/Resources/capture/bin/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+    { path: 'Contents/Resources/speech/bin/solum-local-speech-file', identifier: 'dev.solum.app.local-speech' },
     { path: '.', identifier: 'dev.solum.app' },
   ]);
-  assert.equal(captureSigningPlan(local).helperProduct, 'solum-native-capture');
-  assert.equal(captureSigningPlan(local).state, 'package-only-capture-dormant');
   assert.equal(JSON.stringify(captureSigningPlan(local)).includes('ABCDE12345'), false);
   assert.throws(() => captureSigningPlan({ ...local, ...release }), /exactly one/);
   for (const value of ['', 'adhoc', 'AAAAA1234"', 'AAAAA1234\n', 'aaaaa12345'])
     assert.throws(() => captureSigningPlan({ SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: value }), /exactly one/);
 });
-test('capture signing profiles cannot accidentally ship the unauthenticated helper', onUnix, async t => {
+test('capture signing profiles are never used without the exact certificate', onUnix, async t => {
   const f = fixture(t);
   for (const env of [
     { SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: 'ABCDE12345' },
@@ -178,6 +169,8 @@ test('fake success: verifies staged resources, stages image privately, publishes
   const f = fixture(t), receipt = await f.build();
   assert.equal(readFileSync(f.output, 'utf8'), 'synthetic image'); assert.equal(receipt.dmgPath, f.output); assert.equal(receipt.sizeBytes, 15); assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
   assert.ok(f.commands.some(([bin, op]) => bin === 'hdiutil' && op === 'verify'));
+  // The helper that records the screen is in every build, also in one without a team signature.
+  assert.equal(statSync(join(f.tauri, 'target/release/bundle/macos/Solum.app/Contents/Resources/capture/bin/solum-native-capture')).mode & 0o777, 0o755);
   f.preserved();
 });
 test('initial local app build selects only bundled desktop/core/daemon projects', onUnix, async t => {
@@ -189,7 +182,7 @@ test('initial local app build selects only bundled desktop/core/daemon projects'
   assert.equal(f.commands.some(command => command.includes("@solum/website")), false);
   f.preserved();
 });
-for (const [variant, pattern] of [ ['speech-build', /fake Swift failure/], ['speech-escape', /escaped private staging/], ['speech-missing', /canonical executable/], ['speech-arch', /selected architecture/], ['speech-bundle', /speech helper is missing or invalid/], ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {
+for (const [variant, pattern] of [ ['speech-build', /fake Swift failure/], ['speech-escape', /escaped private staging/], ['speech-missing', /canonical executable/], ['speech-arch', /selected architecture/], ['speech-bundle', /speech helper is missing or invalid/], ['capture-build', /fake Swift failure/], ['capture-escape', /escaped private staging/], ['capture-missing', /canonical executable capture/], ['capture-arch', /selected architecture/], ['capture-bundle', /capture helper is missing or invalid/], ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {
   test(`fake failure: ${variant} preserves existing work and never publishes a partial image`, onUnix, async t => {
     const f = fixture(t, variant); await assert.rejects(f.build(), pattern);
     if (variant === 'output-race') assert.equal(readFileSync(f.output, 'utf8'), 'other writer'); else assert.equal(existsSync(f.output), false);
@@ -217,18 +210,22 @@ test('entry guard follows an invocation alias instead of silently succeeding', o
 
 const signedEnv={SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID:'ABCDE12345',APPLE_SIGNING_IDENTITY:'not selected'};
 const signedArgs=['--capture-identity','A'.repeat(40)];
-test('explicit signed package fake: exact nested roles, outer last, verified before image, no capture launch',onUnix, async t=>{
+test('explicit signed package fake: exact nested roles, outer last, verified before image',onUnix, async t=>{
   const f=fixture(t), receipt=await f.build(false,signedEnv,signedArgs);
-  assert.equal(receipt.capturePackage,'signed-dormant');
+  assert.equal(receipt.capturePackage,'team-signed');
   assert.equal(receipt.appPathIsUnsignedBuild,true);
   const signatures=f.commands.filter(c=>c[0]==='/usr/bin/codesign'&&c.includes('--sign'));
   assert.deepEqual(signatures.map(c=>c[c.indexOf('--identifier')+1]),[
-    'dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.capture-attestation','dev.solum.app.local-speech','dev.solum.app']);
+    'dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.local-speech','dev.solum.app']);
+  // Without them the signed app gets no microphone, no Notes and no Contacts, and macOS asks nobody. The helpers get none.
+  const entitlements=signatures.map(c=>c.includes('--entitlements')&&c[c.indexOf('--entitlements')+1]);
+  assert.deepEqual(entitlements.slice(1,-1),[false,false]);
+  assert.equal(entitlements.at(-1),fileURLToPath(new URL('../apps/desktop/src-tauri/Entitlements.plist',import.meta.url)));
   assert.ok(f.commands.indexOf(signatures.at(-1))<f.commands.findIndex(c=>c[0]==='hdiutil'));
-  assert.equal(f.commands.filter(c=>c[0].endsWith('/verify-signature')).length,9);
+  assert.equal(f.commands.filter(c=>c[0].endsWith('/verify-signature')).length,7);
   f.preserved();
 });
-for(const variant of ['capture-wrong-addon','capture-sign-failure','capture-static-refusal'])test('signed package refusal '+variant,onUnix, async t=>{
+for(const variant of ['capture-sign-failure','capture-static-refusal'])test('signed package refusal '+variant,onUnix, async t=>{
   const f=fixture(t,variant);await assert.rejects(f.build(false,signedEnv,signedArgs));
   assert.equal(existsSync(f.output),false);assert.ok(!f.commands.some(c=>c[0]==='hdiutil'));f.preserved();
 });

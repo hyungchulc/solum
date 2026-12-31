@@ -635,6 +635,18 @@ describe("runDue", () => {
     expect(runs.map((run) => [run.jobId, run.status])).toEqual([["nightly_maintenance", "ok"], ["extra", "error"]]);
   });
 
+  it("keeps why a run failed with the key of what Solum wrote, and as it came otherwise", async () => {
+    await engine.toggleJob("backup", true);
+    const failed = await engine.runJobNow("backup", hub);
+    expect(failed).toMatchObject({ status: "error", summary: "Choose a folder for backups first.", problems: [{ key: "Choose a folder for backups first." }] });
+    expect((await engine.getJob("backup"))!.lastProblems).toEqual(failed.problems);
+    // A restart reads the same.
+    expect((await new SchedulerEngine(db).listJobs()).find(({ id }) => id === "backup")!.lastProblems).toEqual(failed.problems);
+    vi.spyOn(MemoryHub.prototype, "requireReachable").mockImplementationOnce(() => { throw new Error("EIO: made up"); });
+    expect(await engine.runJobNow("nightly_maintenance", hub)).toMatchObject({ status: "error", problems: expect.arrayContaining(["EIO: made up"]) });
+    expect((await engine.runJobNow("retrieval_eval", hub)).problems).toBeUndefined();
+  });
+
   it("runs nothing on its own while safe mode is on, though a job the user runs now still runs, and catches up once after", async () => {
     setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z"));
     expect(await engine.nextRuns(at(11, 9))).toEqual({});
@@ -989,18 +1001,20 @@ describe("startScheduler", () => {
     let finish = () => {};
     const runDue = vi.spyOn(engine, "runDue")
       .mockRejectedValueOnce(new Error("disk full"))
-      .mockImplementation(() => new Promise((resolve) => { finish = () => resolve([]); }));
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve([]); }))
+      .mockResolvedValue([]);
     const onError = vi.fn();
     const getHub = vi.fn(() => hub);
     const stop = startScheduler(engine, getHub, { intervalMs: 5, onError });
     expect(getHub).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(runDue).toHaveBeenCalledTimes(2));
+    // It goes on looking while a run takes long.
+    await vi.waitFor(() => expect(runDue.mock.calls.length).toBeGreaterThan(3));
     expect(onError).toHaveBeenCalledTimes(1);
 
     let stopped = false;
-    const stopping = stop().then(() => { stopped = true; });
+    const stopping = stop().then(() => { stopped = true; }), looks = runDue.mock.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
+    expect([stopped, runDue.mock.calls.length]).toEqual([false, looks]);
     finish();
     await stopping;
   });
@@ -1143,10 +1157,11 @@ describe("jobs that wait for a change of the memory", () => {
   it("skips a memory out of reach without holding up the other jobs", async () => {
     await ran();
     await engine.registerJob(job({ id: "timed", type: "brief", schedule: "* * * * *" }));
-    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away"));
-    expect(await ran(later(2))).toEqual(["timed"]);
+    // The same moment twice: the job is due again with the next minute.
+    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away")), then = later(2);
+    expect(await ran(then)).toEqual(["timed"]);
     away.mockRestore();
-    expect(await ran(later(2))).toEqual([]);
+    expect(await ran(then)).toEqual([]);
   });
 
   it("does not propose highlights again after they were approved", async () => {

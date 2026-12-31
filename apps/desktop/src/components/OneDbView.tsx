@@ -11,6 +11,7 @@ import { RollupText } from './RecordLinks'
 import { RecordForm, types } from './RecordForm'
 import { DueText } from './Repeats'
 import { BookmarkButton } from './BookmarkButton'
+import { scrollAtEdges } from './edgeScroll'
 import { NoteTransfer } from './NoteTransfer'
 import { StoppedCalendars } from './StoppedCalendars'
 import { TrashView } from './TrashView'
@@ -41,6 +42,9 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   const offset=(first.getDay()+6)%7
   const days=weekly?7:Math.ceil((offset+new Date(year,month+1,0).getDate())/7)*7
   const dates=Array.from({length:days},(_,i)=>new Date(year,month,first.getDate()-offset+i))
+  // The week of New Year's Day is in two years. With one, it said that 3 January was a year ago.
+  const weekName=(from:Date,to:Date)=>from.getFullYear()===to.getFullYear()?shortDate(dayKey(from),locale)+' – '+shortDate(dayKey(to),locale)+', '+to.getFullYear()
+    :[from,to].map(day=>day.toLocaleDateString(intlLocale(locale),{year:'numeric',month:'short',day:'numeric'})).join(' – ')
   const move=(direction:number)=>setCursor(weekly?new Date(year,month,cursor.getDate()+direction*7):new Date(year,month+direction,1))
   const byDate=new Map<string,OneDbRecord[]>()
   for(const r of records){
@@ -57,7 +61,7 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   }
   return <div className="card overflow-x-auto">
     <div className="flex gap-2 items-center mb-4">
-      <h3 className="mr-auto">{weekly?shortDate(dayKey(dates[0]),locale)+' – '+shortDate(dayKey(dates[6]),locale)+', '+year:cursor.toLocaleDateString(intlLocale(locale),{month:'long',year:'numeric'})}</h3>
+      <h3 className="mr-auto">{weekly?weekName(dates[0],dates[6]):cursor.toLocaleDateString(intlLocale(locale),{month:'long',year:'numeric'})}</h3>
       <button className="icon" aria-label={t('Previous')} onClick={()=>move(-1)}><ChevronLeft/></button>
       <button className="btn" onClick={()=>setCursor(new Date())}>{t('Today')}</button>
       <button className="icon" aria-label={t('Next')} onClick={()=>move(1)}><ChevronRight/></button>
@@ -163,6 +167,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
       from.moved=true
       setHeldId(from.id)
     }
+    from.x=e.clientX; from.y=e.clientY
     e.preventDefault()
     markOver(columnUnder(e.clientX,e.clientY))
   }
@@ -195,7 +200,12 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
     const blur=()=>releaseHold()
     window.addEventListener('pointercancel',cancel)
     window.addEventListener('blur',blur)
+    const board=(e.currentTarget as HTMLElement).closest('[data-board-column]'),dragged=()=>held.current?.moved?held.current:undefined,edges=new AbortController()
+    scrollAtEdges(()=>board,dragged,edges.signal)
+    // The columns move below a pointer that stands still.
+    window.addEventListener('scroll',()=>{const from=dragged(); if(from) markOver(columnUnder(from.x,from.y))},{capture:true,signal:edges.signal})
     stopListen.current=()=>{
+      edges.abort()
       window.removeEventListener('pointermove',move)
       window.removeEventListener('pointerup',up)
       window.removeEventListener('pointercancel',cancel)

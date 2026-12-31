@@ -7,7 +7,7 @@ import { INCOGNITO_KEY } from "../incognito/session.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
-import { scrubSecrets } from "../security/scrubSecrets.js";
+import { scrubJson, scrubSecrets } from "../security/scrubSecrets.js";
 
 export type Row = Record<string, unknown>;
 
@@ -23,6 +23,8 @@ interface Kept {
   flags?: string;
   /** Written by Solum or a program, never by the user. What looks like a secret is masked. */
   scrubbed?: string;
+  /** The same in JSON, which stays the text that it is. */
+  scrubbedJson?: string;
   /** Columns that go out as something else, under the name that is given here. */
   as?: Record<string, readonly [name: string, value: (value: unknown, file: FileOf) => unknown]>;
   /** Columns that stay behind on purpose. */
@@ -41,6 +43,9 @@ function parsed(value: unknown): unknown {
     return value;
   }
 }
+
+/** JSON of Solum or a program, such as why a model was passed over in its own words. */
+const parsedClean = (value: unknown) => parsed(typeof value === "string" ? scrubJson(value) : value);
 
 /** Only where it is. A path or a query can hold a key, and Solum cannot tell. */
 function originOf(value: unknown): string | null {
@@ -98,9 +103,9 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported private_mode", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", as: { routing: ["routing", parsedClean] }, json: "context files rules web tools pages memory_context record_context", flags: "on_device imported private_mode", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
-  chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
+  chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state created_at", scrubbedJson: "reason", json: "files reach", flags: "web", not: "consent claim" },
   // Messages sent on Home during an answer that have not gone out yet. What the user let them do counts only here.
   home_next: { file: "home-next", plain: "number id message model effort chosen adds_to state reason revision created_at", json: "files", flags: "on_device", not: "help policy authorized waits" },
   // The other columns are for the window that records, and one of them lets it go on.
@@ -110,18 +115,18 @@ export const EXPORTED: Record<string, Kept> = {
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
   scheduler_jobs: { file: "jobs", plain: "id name type schedule time_zone owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
-  scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics late", scrubbed: "summary" },
+  scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics late", scrubbed: "summary", scrubbedJson: "problems" },
   // The jobs that the user made: what they ask, of whom, what they read and where the answer goes. Which proposal of a chat one came from means nothing elsewhere.
   scheduler_own_jobs: { file: "own-jobs", plain: "job_id version prompt model_id answers ended", json: "more", flags: "on_device reads_records reads_memory to_note to_notice", not: "proposal_id" },
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
   scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
   scheduler_run_steps: {
     // `pages` holds what a pass of a Memory Forest would change, with the lines as they are (kept-out words and secrets masked).
-    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics pages waits_for", scrubbed: "summary problem log",
+    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics pages waits_for", scrubbed: "summary log", scrubbedJson: "problem",
   },
   model_usage: {
     // `why` holds the reasons of Auto and Quota as texts with keys, in every language; `mode` says which of them picked the model.
-    file: "usage", plain: "id at model task reason mode status input_tokens cached_input_tokens output_tokens usage_source cost_usd duration_ms", json: "rules hit_limit why", scrubbed: "error",
+    file: "usage", plain: "id at model task mode status input_tokens cached_input_tokens output_tokens usage_source cost_usd duration_ms", json: "rules hit_limit", scrubbed: "reason error", as: { why: ["why", parsedClean] },
   },
   sent_requests: { file: "what-left-this-computer", plain: "id at used_for name task reason effort characters status usage_id", json: "place parts allowed searched text", flags: "web" },
   security_audit: { file: "audit-log", plain: "id reason provenance action actor checked_at", flags: "allowed", scrubbed: "summary", as: { target: ["target", auditTarget] } },
@@ -158,7 +163,7 @@ export const EXPORTED: Record<string, Kept> = {
   quick_writes: { file: "quick-writes", plain: "id at kind app request result" },
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
   answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device", not: "revision" },
-  answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },
+  answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model", scrubbed: "answer", as: { problem: ["problem", parsedClean] } },
   // What the search of the memory is asked, who wrote it, and where the right page came. The hash of the page is only for the comparison.
   retrieval_questions: { file: "search-questions", plain: "id created_at system path question made_by case_id asked_at rank left_out", flags: "other_language", not: "page_hash" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
@@ -170,7 +175,7 @@ export const EXPORTED: Record<string, Kept> = {
   },
   // App plugins, and what each has kept for itself. The yes to its files and to what it may do counts only here.
   app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note terms imported" },
-  app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
+  app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", parsedClean] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note icon token_ends_at token_days", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
@@ -209,7 +214,7 @@ export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, 
 export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
-  "extensions.choices", "agentInbox.door", "agentInbox.keptPorts", "devices.door",
+  "extensions.choices", "agentInbox.door", "agentInbox.keptPorts", "devices.door", "devices.home",
   // Which folders of Apple Notes Solum may read on this Mac: a yes that counts only here.
   "appleNotes.choice",
   // That Solum may look people up in Apple Contacts on this Mac: the same.
@@ -218,6 +223,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleMail.connection",
   // That a model may ask where the user is: the same.
   "appleLocation.connection",
+  // That Solum may record the screen: a yes for this workspace on this disk.
+  "capture.consent",
   // Where Home may look among what is connected on this computer: the same.
   "homeLooks.allowed",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
@@ -318,11 +325,11 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
 export const isInternal = (table: string) => /^(?:sqlite_|search_index_)/.test(table);
 
 /** Every column that somebody has decided about. */
-export const decided = ({ plain, json, flags, scrubbed, as = {}, not }: Kept) => new Set([plain, json, flags, scrubbed, not].flatMap(words).concat(Object.keys(as)));
+export const decided = ({ plain, json, flags, scrubbed, scrubbedJson, as = {}, not }: Kept) => new Set([plain, json, flags, scrubbed, scrubbedJson, not].flatMap(words).concat(Object.keys(as)));
 
 /** One row, or a part of one, as it goes out. */
 export function exported(table: string, row: Row, file: FileOf): Row {
-  const { plain, json, flags, scrubbed, as = {} } = EXPORTED[table]!;
+  const { plain, json, flags, scrubbed, scrubbedJson, as = {} } = EXPORTED[table]!;
   const out: Row = {};
   const put = (columns: string | undefined, value: (value: unknown) => unknown) => {
     for (const name of words(columns)) if (Object.hasOwn(row, name)) out[camel(name)] = value(row[name]);
@@ -331,6 +338,7 @@ export function exported(table: string, row: Row, file: FileOf): Row {
   put(flags, (value) => value === 1);
   put(json, parsed);
   put(scrubbed, (value) => (typeof value === "string" ? scrubSecrets(value) : value));
+  put(scrubbedJson, (value) => (typeof value === "string" ? scrubJson(value) : value));
   for (const [column, [name, value]] of Object.entries(as)) if (Object.hasOwn(row, column)) out[name] = value(row[column], file);
   return out;
 }

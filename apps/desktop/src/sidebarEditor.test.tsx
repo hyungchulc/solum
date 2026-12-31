@@ -24,7 +24,7 @@ beforeEach(() => {
     activeMemorySystem: 'memory-forest', memoryStatuses: [{ kind: 'memory-forest', name: 'Memory Forest', instance: 'one', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1' }], memoryProposals: [],
     jobs: [{ id: 'brief', name: 'Morning', type: 'custom', schedule: '0 9 * * *', owner: 'solum_daemon', enabled: true, description: '' }], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: {} },
     exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-    repriseStatus: { enabled: false, note: '', config: {} }, databaseIntegrity: { status: 'ok' }, audit: [],
+    capture: { supported: false, state: 'off', permission: 'unknown' }, databaseIntegrity: { status: 'ok' }, audit: [],
   } as unknown as Bootstrap
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: '' })) as unknown as typeof window.matchMedia
