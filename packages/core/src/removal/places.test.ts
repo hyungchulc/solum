@@ -557,11 +557,10 @@ describe("what this list goes by", () => {
       "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
-      "packages/daemon/src/nativeCapture.testPrograms.ts",
-      // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
       "packages/daemon/src/movieFrames.ts",
-      // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
+      "packages/daemon/src/nativeCapture.testPrograms.ts",
+      // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
       "packages/daemon/src/nativeMeeting.testPrograms.ts",
       // Starts the same helper in its other role, which sees who uses the microphone and hears a call app. It writes no file.

@@ -103,6 +103,8 @@ The [sound of the others](#the-sound-of-the-others) is no second microphone: the
 side: words while somebody still speaks, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
 the indicator of the system goes off.
 
+**A signed app.** Tauri switches the hardened runtime on for every build with a signing identity, also with the ad hoc one (`APPLE_SIGNING_IDENTITY=-`). There macOS gives the microphone only to an app with the entitlement `com.apple.security.device.audio-input`, and refuses it without asking otherwise, so `Entitlements.plist` has it. It allows nothing by itself: macOS still asks the user. A local build without an identity has no hardened runtime. The special signing for native capture has no entitlement at all, so the microphone does not work in it.
+
 ## The captions of the Mac app (#492)
 
 `macCaptions.ts` has the shape of the engine of a browser, so `speech.ts` uses it like one. It listens to the shared stream, and gives

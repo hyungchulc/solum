@@ -875,6 +875,7 @@ mod mac {
             "accessibility" => c"Privacy_Accessibility",
             "microphone" => c"Privacy_Microphone",
             "speech" => c"Privacy_SpeechRecognition",
+            "screen" => c"Privacy_ScreenCapture",
             _ => return Err("Quick write unavailable".into()),
         };
         if !may_look(&window) || !window.is_focused().unwrap_or(false) {
