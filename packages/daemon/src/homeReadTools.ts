@@ -379,6 +379,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     if(call.tool==="current_location"){
       if(!mayAskWhere||!actualDestination)break;
       where=await question.askWhere!(structuredClone(actualDestination),!!question.web&&!onDevice);assert();
+      if(connected)connected.placeKnown=true;
       steps.push(where.step);continue;
     }
     // What is searched for is kept with the answer, so the position has no place in it.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { AppPluginInfo } from '../api'
 import type { AppleHomeLook, GoogleHomeService } from '../../../../packages/core/src/connectors/homeLooks'
 import { useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
@@ -14,11 +15,14 @@ const MAY_GO: Record<AppleHomeLook | GoogleHomeService, MessageKey> = {
   drive: 'When you ask something in Home, the model that answers, which can be an online service, may then get the picked files of this account, with their texts, and Google gets the words that are searched for.',
 }
 
-export function HomeLookSwitch({ source, on, disabled, change }: { source: keyof typeof MAY_GO; on: boolean; disabled?: boolean; change: (on: boolean) => void }) {
-  const { t } = useI18n()
+export function HomeLookSwitch({ source, on, disabled, change }: { source: keyof typeof MAY_GO | AppPluginInfo['contributes']['connectors'][number]; on: boolean; disabled?: boolean; change: (on: boolean) => void }) {
+  const { t } = useI18n(), connector = typeof source === 'string' ? undefined : source
   return <div className="space-y-1">
-    <label className="flex items-center gap-2"><button type="button" role="switch" className="mac-switch" aria-label={t('Let Home look here')} aria-checked={on} disabled={disabled} onClick={() => change(!on)}><span/></button><span>{t('Let Home look here')}</span></label>
-    <p className="muted">{t(MAY_GO[source])}</p>
+    {/* A plugin can have more than one. */}
+    {connector && <strong className="break-words">{connector.title}</strong>}
+    <label className="flex items-center gap-2"><button type="button" role="switch" className="mac-switch" aria-label={connector ? t('Let Home look here: {name}', { name: connector.title }) : t('Let Home look here')} aria-checked={on} disabled={disabled} onClick={() => change(!on)}><span/></button><span>{t('Let Home look here')}</span></label>
+    <p className="muted break-words">{typeof source === 'string' ? t(MAY_GO[source])
+      : t('When you ask something in Home, the model that answers, which can be an online service, may then get what this plugin finds. The plugin and {hosts} get the words that are searched for.', { hosts: source.hosts.join(', ') })}</p>
   </div>
 }
 

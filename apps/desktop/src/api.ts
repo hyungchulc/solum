@@ -85,7 +85,7 @@ import type { AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, Foun
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleHomeLook, GoogleHomeService } from '../../../packages/core/src/connectors/homeLooks'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
-import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { CalendarAccountInfo, CalendarInfo, MacCalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { CalendarChangeInfo, CalendarEventFacts } from '../../../packages/core/src/calendar/eventChanges'
 import type { CalendarTaskFacts } from '../../../packages/core/src/calendar/taskLists'
 import type { Guest, RowScope } from '../../../packages/core/src/calendar/rows'
@@ -94,7 +94,7 @@ import type { TaskListChange, TaskListInfo, TaskPlace } from '../../../packages/
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, ExpiredAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
-import type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { AppPluginInfo, AppPluginOffer, AppPluginPreview, PluginConnectorHits, PluginImportPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
@@ -192,11 +192,11 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, RetrievalQuestion, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, AppleLocationStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailReply, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, MacCalendarInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export interface PluginExportFile { name: string; contentBase64: string; records: number; keptBack: number }
-export type { AppPluginInfo, AppPluginPreview, PluginConnectorHits, PluginImportPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
+export type { AppPluginInfo, AppPluginOffer, AppPluginPreview, PluginConnectorHits, PluginImportPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -952,8 +952,8 @@ export const api = {
   calendarChangeGuests: (key:string) => request<CalendarGuests>('calendar-changes/'+id(key)+'/guests','POST',{},undefined,ASKED),
   undoCalendarChange: (key:string,guests?:string) => request<{undone:boolean;change:CalendarChangeInfo|null}>('calendar-changes/'+id(key)+'/undo','POST',{...(guests&&{guests})},undefined,ASKED),
   /** `places` are the projects and saved views whose new tasks can have a list of their own. */
-  calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[]}>('calendars'),
-  addCalendar: (account:NewCalendarAccount|{kind:'google';accountId:string}) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
+  calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[];/** Whether Calendar and Reminders of this Mac can be asked. */ mac?:boolean}>('calendars'),
+  addCalendar: (account:NewCalendarAccount|{kind:'google';accountId:string}|{kind:'mac'}) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
   changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
@@ -996,7 +996,8 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
-  appPlugins: () => request<{plugins:AppPluginInfo[]; safeMode:boolean}>('app-plugins'),
+  /** `included` is what comes with Solum and is not added. */
+  appPlugins: () => request<{plugins:AppPluginInfo[]; included?:AppPluginOffer[]; safeMode:boolean}>('app-plugins'),
   /** Reads the folder and runs nothing. */
   previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
   /** Only as it was shown. solumd refuses when a file is another one by now. */
@@ -1011,6 +1012,7 @@ export const api = {
   exportWithPlugin: (key:string,exporter:string,ids:string[]) => request<{file:PluginExportFile}>('app-plugins/'+id(key)+'/exporters/'+id(exporter),'POST',{ids},undefined,ASKED),
   searchPluginConnector: (key:string,connector:string,query:string) => request<{hits:PluginConnectorHits}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/search','POST',{query},undefined,ASKED),
   readPluginConnector: (key:string,connector:string,item:string) => request<{read:{text:string;more:boolean}}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/read','POST',{item},undefined,ASKED),
+  letHomeLookInPlugin: (key:string,connector:string,on:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key)+'/connectors/'+id(connector)+'/home','PUT',{on},undefined,ASKED),
   runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
   /** With an action, what was pressed or sent in it. */
   openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
@@ -1288,6 +1290,8 @@ export const api = {
   revokeForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/revoke','POST',{},undefined,ASKED),
   declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
+  /** Those that come with Solum. Each needs the folder of the user behind its `source`, with a #. */
+  includedMemoryPlugins:async() => (await request<{included?:{source:string;id:string;name:string}[]}>('memory/plugins')).included??[],
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
   addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest},undefined,ASKED),
   /** What it says of itself. None of its code runs. */
