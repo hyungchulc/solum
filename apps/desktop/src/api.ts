@@ -35,6 +35,8 @@ import type {
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
+import type { RecordWork, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
+export type { RecordWork, StartPlan }
 import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { RepeatScope, TaskRepeat } from '../../../packages/core/src/calendar/repeat'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -65,7 +67,7 @@ import type { ErrorEntry } from '../../../packages/core/src/recovery/errorLog'
 import type { StopNotice, StoppedWork } from '../../../packages/core/src/recovery/stopped'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
-import type { OwnJob, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
+import type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
@@ -121,8 +123,8 @@ export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; s
 export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
 import type { AgentHistorySource } from '../../../packages/core/src/agentHistory/sources'
-import type { HistoryAsk, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
-export type { AgentHistorySource, HistoryPagesPreview, HistoryRun }
+import type { HistoryAsk, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
+export type { AgentHistorySource, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack }
 /** The last step of a Task: what would be asked for before the start, and what became of it. */
 export interface TaskAnswerView {payload?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerPayload;state?:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy;tokens?:number;costMicros?:number;overBudget?:true}
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
@@ -218,7 +220,7 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { Brief, BriefItem }
-export type { OwnJob, OwnJobPreview, OwnJobSettings }
+export type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
 /** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
@@ -605,9 +607,11 @@ export const api = {
   historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
   lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
   previewHistories: async(ask:HistoryAsk&{language:string}) => (await request<{preview:HistoryPagesPreview}>('agent-history/preview','POST',ask,undefined,ASKED)).preview,
-  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
+  historyMessages: (ask:HistoryAsk&{receipt:string;folder:string;from:number}) => request<{messages:HistoryMessage[];total:number}>('agent-history/messages','POST',ask,undefined,ASKED),
+  /** Without a model for a connected Agent Memory Forest. */
+  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
   stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
-  goOnWithHistories: async(receipt:string,maker:{modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
+  goOnWithHistories: async(receipt:string,maker:{modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
   takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
@@ -818,6 +822,12 @@ export const api = {
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
   taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed';workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
+  /** Starts nothing: a plan waits for its own yes. */
+  planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
+  /** Ends a plan that nobody has said yes to. One that has started goes on. */
+  dropRecordPlan: async (key:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/plan','DELETE',undefined,undefined,ASKED)).work,
+  giveRecordToAgent: async (key:string,agent:string,digest:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/agent','POST',{agent,digest},undefined,ASKED)).work,
   taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
   reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
@@ -1104,6 +1114,8 @@ export const api = {
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
   ownJobs: async () => (await request<{jobs:OwnJob[]}>('scheduler/own')).jobs,
+  /** The chats that an answer can go to, and whether this program has Tasks. */
+  ownJobPlaces: async () => (await request<{places:{chats:OwnJobChat[];pages:boolean;tasks:boolean}}>('scheduler/own')).places,
   /** Saves nothing. `yes` of it goes back with the job when the user agrees. */
   previewOwnJob: async (job:OwnJobSettings) => (await request<{preview:OwnJobPreview}>('scheduler/own/preview','POST',{job})).preview,
   saveOwnJob: ({job,yes}:OwnJobPreview,as:{of?:OwnJob;proposalId?:string}={}) => as.of

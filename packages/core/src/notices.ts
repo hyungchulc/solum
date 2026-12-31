@@ -53,7 +53,7 @@ export type Notice = {
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; run: string; job: JobName; noteId?: string }
+  | { kind: "job_done"; run: string; job: JobName; noteId?: string; /** It put down this Task, which waits for the user. */ taskId?: string; /** It still waits for a yes, so it has no notice of its own. */ waits?: true; /** The model has said that the condition of the user is true, so it was the last run. */ ended?: true }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
@@ -112,7 +112,9 @@ export class Notices {
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
     const { notices: jobs, held } = this.jobs(now, told);
-    const all: Fresh[] = [...stop, ...this.proposedTasks(), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const waiting = this.proposedTasks();
+    for (const job of jobs) if (job.kind === "job_done" && waiting.some(({ recordId }) => recordId === job.taskId)) job.waits = true;
+    const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
@@ -192,7 +194,7 @@ export class Notices {
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
-      if (wanted.has(job.id) && row.status === "ok") return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (wanted.has(job.id) && row.status === "ok" && !(wanted.get(job.id) === "task" && !metrics.taskId)) return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }), ...(metrics.taskId && { taskId: metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
       if (off) {
         held.add(`cases:${run}`);
         return [];
@@ -226,15 +228,15 @@ export class Notices {
   }
 
   /** Those that could begin with a yes. One that a change of the settings holds needs a new proposal, so nothing waits for the user there. */
-  private proposedTasks(): Fresh[] {
+  private proposedTasks(): Extract<Fresh, { kind: "task_waiting" }>[] {
     const { sqlite } = this.db;
     if (!["task_api_policy", "task_admissions"].every((name) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name))) return [];
-    // As the start of one asks: a Task goes to a service, so none can begin while only models on this computer may answer.
-    if (homePolicy(this.db).localOnly || isSafeMode(this.db.workspaceDir)) return [];
+    // As the start of one asks: nothing begins in safe mode, and only what stays on this computer while nothing may leave it.
+    if (isSafeMode(this.db.workspaceDir)) return [];
     return sqlite.prepare(
       `SELECT a.id, a.created_at, r.id AS record_id, r.title FROM task_admissions a JOIN records r ON r.id = a.record_id AND r.type = 'task'
-       WHERE a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND a.policy_revision = ? AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
-    ).all(workspaceKey(this.db), taskPolicyRevision(this.db)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
+       WHERE a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND a.policy_revision = ? AND (? = 0 OR json_extract(a.plan, '$.localOnly') = 1) AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
+    ).all(workspaceKey(this.db), taskPolicyRevision(this.db), Number(homePolicy(this.db).localOnly)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */

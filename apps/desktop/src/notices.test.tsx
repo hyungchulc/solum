@@ -479,6 +479,17 @@ it('says why jobs did not run on time, as far as Solum knows, and leads to the r
   fireEvent.click(button(/^Notices/));await settle()
 })
 
+it('leads to the Task that a job has put down, and says when a job has ended by itself',async()=>{
+  const done=(id:string,more:object):Notice=>({id,at,seen:false,kind:'job_done',run:id,job,...more} as Notice)
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[done('one',{taskId:'t1'}),done('two',{ended:true})],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 2 new'))
+  expect(screen.getAllByRole('listitem').map(item=>item.querySelector('strong')!.textContent)).toEqual(['Nightly: a Task waits for you','Nightly has ended'])
+  go.mockClear();fireEvent.click(button('Open the record')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('One DB','t1')
+})
+
 it('tells of new models by name, together when one check has found several, and leads to them',async()=>{
   const found=(id:string,...names:string[]):Notice=>({id,at,seen:false,kind:'new_models',models:names.map(name=>({provider:'codex',name}))})
   vi.spyOn(api,'notices').mockResolvedValue({notices:[found('new-models:2','GPT-6'),found('new-models:1','A','B')],unchecked:[]})

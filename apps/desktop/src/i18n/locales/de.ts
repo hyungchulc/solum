@@ -4622,7 +4622,6 @@ export const de: LoadedTexts = {
   "Assignee": "Zugewiesen an",
   "Manual choice required": "Eigene Auswahl nötig",
   "Current routing preview": "Aktuelle Vorschau der Zuweisung",
-  "This saves a preference and preview only. It does not start or send the task.": "Das speichert nur eine Einstellung und eine Vorschau. Die Aufgabe wird weder gestartet noch gesendet.",
   "Save the other changes before changing the execution target.": "Speichere die anderen Änderungen, bevor du den Ausführungsort änderst.",
   "Save execution target": "Ausführungsort speichern",
   "Assigned to the named assignee.": "Der genannten Person oder dem genannten Agenten zugewiesen.",

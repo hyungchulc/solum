@@ -4622,7 +4622,6 @@ export const es: LoadedTexts = {
   "Assignee": "Persona asignada",
   "Manual choice required": "Hay que elegir a mano",
   "Current routing preview": "Vista previa del enrutamiento actual",
-  "This saves a preference and preview only. It does not start or send the task.": "Esto solo guarda una preferencia y una vista previa. No inicia ni envía la tarea.",
   "Save the other changes before changing the execution target.": "Guarda los otros cambios antes de cambiar dónde se ejecuta.",
   "Save execution target": "Guardar dónde se ejecuta",
   "Assigned to the named assignee.": "Asignada a la persona indicada.",
