@@ -74,6 +74,7 @@ it("reads without a question, asks before a change, and makes exactly the call t
   expect(asked()[0]).toMatch(/I fly on Friday.*Tell Kim when I arrive/s);
   expect(asked().join()).not.toMatch(/PRIVATE|hidden|s3\.|WebSearch/);
   expect(asked()[1]).toContain("find says hello");
+  expect(new SentLog(db).list({ usedFor: "tool" }).entries.map(({ name, allowed }) => [name, allowed])).toEqual([["Mail: send", [{ yes: "call" }]], ["Mail: find", [{ yes: "tool" }]]]);
   chat.close();
   expect(closed).toEqual(["mail"]);
 });

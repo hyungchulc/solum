@@ -113,6 +113,8 @@ it("runs with Bypass only where the user has chosen the program, and writes each
   const { results: [{ version, offers }] } = await call("POST", "/api/cli-permissions/probe", { agentId: "claude" });
   await call("POST", "/api/cli-permissions/claude/accept-bypass", { cliVersion: version, capabilityFingerprint: offers.bypass.capabilityFingerprint, termsVersion: 1, affirmative: true });
   expect(said(await ask("Tidy my folder"))).toContain("Bypass permissions");
+  // The plan before the answer ran without that.
+  expect((await call("GET", "/api/sent")).entries.map(({ allowed }: { allowed: object[] }) => allowed)).toEqual([[{ yes: "model" }, { yes: "cli_bypass", version }], [{ yes: "model" }]]);
   updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: ["claude"] } });
   const routed = await ask("Tidy my folder", "auto");
   expect(routed.modelUsed).toBe("claude");

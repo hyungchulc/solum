@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  assertExecutionAllowed, canDetectProvider, catalogIdentity, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision, codexCatalog,
+  apiChoice, ApiKeys, assertExecutionAllowed, canDetectProvider, catalogIdentity, catalogsFromApiKeys, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision, codexCatalog,
   compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, findExecutable, forgetSeenModel,
   getSettings, ignoreModel, isIncognito, listModelSuggestionState, modelFingerprint, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelSwitches, modelUpdatePolicy,
   muteProvider, namedModelRows, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reconcilePendingModelSuggestions,
@@ -20,8 +20,8 @@ import { asObject, InputError, optString, reqString } from "./validate.js";
  * model in Slice 5; durable pending suggestions in Slice FQ).
  *
  * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, the list that Codex keeps in a
- * file of its own, the names in the help of Claude, and the tags of the configured Ollama. It runs when the app asks, and by
- * `startModelLooks` once a day. No model request is sent, nothing is bought, and nothing is switched here — a check only records
+ * file of its own, the names in the help of Claude, the tags of the configured Ollama, and what a company lists for an API key of
+ * the user. It runs when the app asks, and by `startModelLooks` once a day. No model request is sent, nothing is bought, and nothing is switched here — a check only records
  * what it saw in `model-updates.json` and returns the suggestions for what is new. Following Slice 1, the first check
  * only records the models that are already there. While Solum is incognito a check records nothing at all (the session is
  * asked again after the provider check, so a session that began meanwhile counts too): the answer still says what it
@@ -87,11 +87,28 @@ async function programsNow(): Promise<string> {
   return createHash("sha256").update(JSON.stringify([files, codex.map(({ model }) => model).sort()])).digest("hex");
 }
 
+/** The user's own keys. A workspace that never had one is only read here, and gets no table for that. */
+const keysOf = (ctx: SolumContext) => ctx.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'model_api_keys'").get() ? new ApiKeys(ctx.db).list() : [];
+/** A list that is this new is not asked for again. */
+const FRESH_MS = 60_000;
 /**
- * Free metadata only: CLI presence, OpenCode's list, what Codex has written down and what the help of Claude names, plus the
- * Ollama catalog. No model request is sent.
+ * Asks the companies of the user's own API keys which models they have, each with its key. That is no question to a model and costs
+ * nothing. One that does not answer keeps the list that it gave last. Returns the names of those.
  */
-async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal: AbortSignal): Promise<ProviderCatalog[]> {
+async function askCompanies(ctx: SolumContext, signal: AbortSignal): Promise<string[]> {
+  const due = catalogsFromApiKeys(keysOf(ctx).filter(({ checkedAt }) => !(Math.abs(Date.now() - Date.parse(checkedAt ?? "")) < FRESH_MS)));
+  if (!due.length) return [];
+  const keys = new ApiKeys(ctx.db), within = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  const failed = await Promise.all(due.map(({ provider, name }) => keys.check(provider, within).then(() => "", () => name!)));
+  signal.throwIfAborted();
+  return failed.filter(Boolean);
+}
+
+/**
+ * Free metadata only: CLI presence, OpenCode's list, what Codex has written down and what the help of Claude names, what the companies
+ * have listed for the user's API keys, plus the Ollama catalog. No model request is sent.
+ */
+async function readCatalogs(ctx: SolumContext, policy: ReturnType<typeof modelUpdatePolicy>, signal: AbortSignal): Promise<ProviderCatalog[]> {
   const local = policy.localOnly === true || policy.offline === true;
   // An Ollama at another computer is an outside provider: local-only and offline never ask it.
   const askOllama = !(local && ollamaElsewhere() !== undefined);
@@ -103,6 +120,7 @@ async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal
   signal.throwIfAborted();
   return [
     ...catalogsFromDetectedModels([...providers, ...named]),
+    ...(canDetectProvider("api", policy) ? catalogsFromApiKeys(keysOf(ctx)) : []),
     ...(ollama ? catalogsFromLocalModels(ollama) : []),
   ];
 }
@@ -126,15 +144,19 @@ export interface ModelSuggestionsAnswer {
   /** True when this call recorded the snapshot; a read-only call without the workspace key records nothing. */
   stored: boolean;
   mutedProviders: string[];
+  /** Companies that did not answer now. What they listed last counts. */
+  unanswered?: string[];
 }
 
-/** One check against the stored snapshot. Reads only: callers decide whether the check is recorded. */
-async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal, checkScope: () => void) {
+/** One check against the stored snapshot. Reads only: callers decide whether the check is recorded. `ask`: the companies of the API keys are asked first. */
+async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal, checkScope: () => void, ask = false) {
   checkScope();
   const now = new Date(), store = readModelUpdatesFile(storePath(ctx));
   const policy = modelUpdatePolicy(getSettings(ctx.db));
-  if (policy.enabled === false) return { now, store, diff: null, catalogs: [] as ProviderCatalog[] };
-  const catalogs = await readCatalogs(policy, signal);
+  if (policy.enabled === false) return { now, store, diff: null, catalogs: [] as ProviderCatalog[], unanswered: [] };
+  const unanswered = ask && canDetectProvider("api", policy) ? await askCompanies(ctx, signal) : [];
+  checkScope();
+  const catalogs = await readCatalogs(ctx, policy, signal);
   checkScope();
   // A result checked under an older opt-in/local-only policy must not be returned or recorded.
   const current = modelUpdatePolicy(getSettings(ctx.db));
@@ -142,7 +164,7 @@ async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal, checkSc
     throw refuse(409, "Model discovery settings changed. Nothing was recorded. Check again.");
   }
   const diff = diffModelCatalogs({ catalogs, snapshot: store.snapshot, state: store.state, now, policy });
-  return { now, store, diff, catalogs };
+  return { now, store, diff, catalogs, unanswered };
 }
 
 /**
@@ -167,7 +189,8 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
   return serialized(ctx, async () => {
     // Before the check, so that an update in the middle of it is looked at again.
     const programs = await programsNow();
-    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal, check);
+    // Only the app and Solum itself make it go out to a company, and never in Incognito.
+    const { now, store, diff, catalogs, unanswered } = await checkModelUpdates(ctx, signal, check, call.asked && !quiet && !isIncognito(ctx.db));
     check();
     if (!diff) {
       return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
@@ -191,6 +214,7 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
     return {
       suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
       mutedProviders: store.state.mutedProviders,
+      ...(unanswered.length && { unanswered }),
     };
   });
 }
@@ -367,6 +391,37 @@ export function unignoreSuggestion(call: ModelCall) {
   });
 }
 
+/** The model of a suggestion, when its provider lists it now just as it was shown. */
+async function listedNow(ctx: SolumContext, { provider: of, modelId, fingerprint }: ReturnType<typeof decisionOf>, signal: AbortSignal) {
+  const catalogs = await readCatalogs(ctx, modelUpdatePolicy(getSettings(ctx.db)), signal);
+  const listed = catalogs.find(({ provider }) => provider === of)?.models.find(({ id }) => id.trim() === modelId);
+  if (!listed || modelFingerprint(of, listed) !== fingerprint) throw refuse(409, "This model is not offered as it was shown any more. Nothing was changed. Check again.");
+  return listed;
+}
+
+/** Solum asks only those models of an API key that the user has chosen, and a press on "Use it" or "Try in this chat" chooses one. */
+function chooseOfKey(ctx: SolumContext, modelId: string) {
+  const api = apiChoice(modelId), keys = new ApiKeys(ctx.db), key = api && keys.list().find(({ slot }) => slot === api.slot);
+  if (key && !key.chosen.includes(api.model)) keys.choose(api.slot, [...key.chosen, api.model]);
+}
+
+/**
+ * `POST /api/models/suggestions/try`: "Try in this chat". The app puts the model into the draft of Home then, as if the user had
+ * picked it there. No setting changes, and the suggestion goes on waiting, because trying is no decision.
+ */
+export async function trySuggestion(call: ModelCall): Promise<{ modelId: string }> {
+  if (!call.asked) throw new HttpError(403, "Trying a new model needs the header X-Solum-Request: 1.");
+  const { ctx, body, signal } = call, decision = decisionOf(body), check = requireScope(call);
+  return serialized(ctx, async () => {
+    check();
+    await listedNow(ctx, decision, signal);
+    check();
+    authorizeSuggestionChange(ctx, `try ${decision.modelId} in the chat`);
+    chooseOfKey(ctx, decision.modelId);
+    return { modelId: decision.modelId };
+  });
+}
+
 /**
  * `POST /api/models/suggestions/use`: "Use it". Puts the new model where the body says, which is what the user has seen: `from`
  * stands in these places now and `to` comes there. The places are worked out again from the settings of this moment, and the model
@@ -381,14 +436,13 @@ export async function useSuggestion(call: ModelCall): Promise<{ settings: SolumS
   const check = requireScope(call);
   return serialized(ctx, async () => {
     check();
-    const catalogs = await readCatalogs(modelUpdatePolicy(getSettings(ctx.db)), signal);
+    const listed = await listedNow(ctx, decision, signal);
     check();
-    const listed = catalogs.find(({ provider }) => provider === decision.provider)?.models.find(({ id }) => id.trim() === decision.modelId);
-    if (!listed || modelFingerprint(decision.provider, listed) !== decision.fingerprint) throw refuse(409, "This model is not offered as it was shown any more. Nothing was changed. Check again.");
     const { models } = getSettings(ctx.db), shown = JSON.stringify([from, to, [...places].sort()]);
     const now = modelSwitches(models, { modelId: decision.modelId, fast: listed.fast === true }).find((one: ModelSwitch) => JSON.stringify([one.from, one.to, [...one.places].sort()]) === shown);
     if (!now) throw refuse(409, "Your choice of models has changed since this was shown. Nothing was changed. Check again.");
     authorizeSuggestionChange(ctx, `use ${to} instead of ${from}`);
+    chooseOfKey(ctx, decision.modelId);
     const roles = Object.fromEntries(now.places.filter((place) => place !== "default").map((place) => [place, to]));
     const settings = updateSettings(ctx.db, { models: { ...(now.places.includes("default") && { defaultProvider: to }), ...(Object.keys(roles).length && { taskOverrides: roles }) } });
     // The user has decided, so it is no news any more.
@@ -415,7 +469,7 @@ export async function lookForModels(ctx: SolumContext, signal: AbortSignal, now 
   // A clock that was ahead must not keep it quiet for long.
   if (look && since >= 0 && since < EVERY_MS && look.programs === await programsNow()) return false;
   signal.throwIfAborted();
-  await modelSuggestions({ ctx, signal, params: [], body: {}, asked: false, workspaceSeen: ctx.workspaceKey });
+  await modelSuggestions({ ctx, signal, params: [], body: {}, asked: true, workspaceSeen: ctx.workspaceKey });
   return true;
 }
 

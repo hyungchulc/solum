@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import type { HiddenCounts } from "../privacy/privateMode.js";
+import type { Effort } from "../types.js";
 import { getSettings } from "../settings/settings.js";
 import { isIncognito } from "../incognito/session.js";
 import { UsageLog } from "./usage.js";
@@ -49,6 +50,19 @@ export interface SentPart {
   destination?: "local" | "cloud";
 }
 
+/**
+ * What the user has said yes to, so that this could go out. A model gets it by the user's choice of it ("model") or by the list for
+ * Auto ("list"), and some need one more yes: to terms by which it may learn ("terms", or "terms_once" for this request alone), to
+ * the bill of the user's own key ("billing"), or to a CLI that may use its own tools ("cli_auto", "cli_bypass"). A tool is called by
+ * a yes to exactly this call ("call") or to the tool ("tool"). `version` is what the yes was for: the words, or the program.
+ */
+export interface SentYes {
+  yes: "model" | "list" | "terms" | "terms_once" | "billing" | "cli_auto" | "cli_bypass" | "call" | "tool" | "chat" | "agent";
+  version?: string;
+  /** When it was given, where that is known. */
+  at?: string;
+}
+
 export interface SentEntry {
   id: string;
   /** For the next page. */
@@ -62,6 +76,10 @@ export interface SentEntry {
   /** Why this model was asked. */
   reason?: string;
   parts: SentPart[];
+  /** How long the model was asked to think. Missing when that was left to it. */
+  effort?: Effort;
+  /** Missing for an entry from before Solum wrote this down, and for one that stayed on this computer. */
+  allowed?: SentYes[];
   characters: number;
   /** It could search the web. `searched` are the words that it did search for. */
   web: boolean;
@@ -80,6 +98,8 @@ export interface SentEntry {
 export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | "parts"> {
   task?: string;
   reason?: string;
+  effort?: Effort;
+  allowed?: SentYes[];
   web?: boolean;
   /** What is sent, by its parts, such as the instructions and the prompt. Left out when only a summary is recorded. */
   text?: Record<string, unknown>;
@@ -100,7 +120,7 @@ export interface SentFilter {
 
 export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool_fit", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "quick_write", "scheduled_prompt", "forest_pass", "answer_eval", "retrieval_eval", "agent_task", "annotation", "agent_history", "addition", "chat_summary", "incognito"];
 const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
-  u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
+  u.input_tokens, u.output_tokens, u.usage_source, u.rules, s.effort, s.allowed FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
 const DAY = 86_400_000;
 
 /**
@@ -112,17 +132,19 @@ export class SentLog {
     // The tokens are in its table.
     void new UsageLog(db);
     db.sqlite.exec(TABLE);
+    const there = new Set(db.sqlite.prepare("PRAGMA table_info(sent_requests)").all().map(({ name }) => name));
+    for (const column of ["effort", "allowed"]) if (!there.has(column)) db.sqlite.exec(`ALTER TABLE sent_requests ADD COLUMN ${column} TEXT`);
   }
 
   /** Called when nothing can stop the request any more. When this fails, it must not go out. */
   begin({ incognito = false, ...given }: NewSent): string {
     const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy, secret = incognito || isIncognito(this.db);
-    const { usedFor, name, place, task, reason, parts, web = false, text, characters: givenCharacters }: NewSent = secret ? { usedFor: "incognito", name: given.name, place: given.place, parts: [], text: {}, characters: 0 } : given;
+    const { usedFor, name, place, task, reason, effort, allowed, parts, web = false, text, characters: givenCharacters }: NewSent = secret ? { usedFor: "incognito", name: given.name, place: given.place, parts: [], text: {}, characters: 0 } : given;
     if (givenCharacters !== undefined && (!Number.isSafeInteger(givenCharacters) || givenCharacters < 0)) throw new TypeError("characters must be a non-negative whole number.");
     const characters = givenCharacters ?? Object.values(text ?? {}).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
-    this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
+    this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text, effort, allowed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
       .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
-        characters, Number(web), keepSentText && !secret && text ? JSON.stringify(text) : null);
+        characters, Number(web), keepSentText && !secret && text ? JSON.stringify(text) : null, effort ?? null, allowed?.length ? JSON.stringify(allowed) : null);
     return id;
   }
 
@@ -180,12 +202,13 @@ export class SentLog {
     const rows = this.db.sqlite.prepare(`${SELECT.replace("s.text IS NOT NULL AS has_text", "s.text IS NOT NULL AS has_text, s.text")} ${where} ORDER BY s.rowid`).all(...values);
     const entries = rows.map((row) => ({ ...toEntry(row), ...(row.text !== null && { text: JSON.parse(row.text as string) as unknown }) }));
     if (format === "json") return JSON.stringify(entries.map(({ number: _, hasText: __, ...entry }) => entry), null, 2) + "\n";
-    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "outcome", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
+    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "outcome", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text", "effort", "allowed"];
     return "\ufeff" + [columns, ...entries.map((entry) => [
       entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.outcome, entry.characters,
       entry.tokens?.input, entry.tokens?.output, entry.tokens?.source, entry.web ? "yes" : "no", entry.searched?.join("; "),
       entry.parts.map(({ kind, count, names, kinds }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}${kinds ? `: ${Object.entries(kinds).map(([kind, count]) => `${kind} ${count}`).join("; ")}` : ""}`).join(" | "),
-      "text" in entry ? JSON.stringify(entry.text) : undefined,
+      "text" in entry ? JSON.stringify(entry.text) : undefined, entry.effort,
+      entry.allowed?.map(({ yes, version, at }) => [yes, version, at].filter(Boolean).join(" ")).join("; "),
     ])].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
   }
 
@@ -218,6 +241,7 @@ function toEntry(row: Record<string, unknown>): SentEntry {
   return {
     id: row.id as string, number: row.number as number, at: row.at as string, usedFor: row.used_for as SentUse, name: row.name as string, place: JSON.parse(row.place as string) as SentPlace,
     ...(row.task !== null && { task: row.task as string }), ...(row.reason !== null && { reason: row.reason as string }),
+    ...(row.effort !== null && { effort: row.effort as Effort }), ...(row.allowed !== null && { allowed: JSON.parse(row.allowed as string) as SentYes[] }),
     parts: JSON.parse(row.parts as string) as SentPart[], characters: row.characters as number, web: row.web === 1,
     ...(row.searched !== null && { searched: JSON.parse(row.searched as string) as string[] }), status: row.status as SentEntry["status"],
     outcome: row.status === "ok" ? "sent" : row.status === "unsent" ? "not_sent" : "not_known",
