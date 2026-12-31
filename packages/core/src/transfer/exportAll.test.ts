@@ -310,7 +310,7 @@ describe("an export of everything", () => {
     expect(servers.list()).toHaveLength(2);
     put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
     db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
-      INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
+      INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL, '{"source":"SECRET-source"}');
       INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 1, 0, 'SECRET-unread'); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
       INSERT INTO calendar_writes (calendar_id, writes) VALUES ('d', 1); INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('d', 'SECRET-uid', 'SECRET-wish');
       INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'd', 'SECRET-uid', '', 'm', 'SECRET-title', '2099-01-01', '{}', 'done', '[]', 'SECRET-file-of-an-event'); INSERT INTO calendar_event_facts VALUES ('d', 'SECRET-uid', 1, 1);

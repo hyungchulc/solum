@@ -139,7 +139,8 @@ describe("the calendars of this Mac", () => {
     // Long over: EventKit does not name it in the window any more, and it is there all the same.
     now = NOW + 200 * DAY;
     expect(await read()).toBeUndefined();
-    expect(events()).toHaveLength(5);
+    // The window has come to the one time of the row that was too far away before.
+    expect(events().map(({ title }) => title)).toEqual(["Standup", "Standup", "Dinner", "Trip", "Too far", "Next year"]);
     fake.change(({ events: all }) => { all.work = all.work!.filter(({ external }) => external !== "a"); });
     await settle();
     expect(events().map(({ title }) => title)).not.toContain("Dinner");

@@ -60,13 +60,8 @@ pub fn answered() -> bool {
 fn parent_program() -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let length = unsafe {
-        libc::proc_pidpath(
-            libc::getppid(),
-            path.as_mut_ptr().cast(),
-            path.len() as u32,
-        )
-    };
+    let length =
+        unsafe { libc::proc_pidpath(libc::getppid(), path.as_mut_ptr().cast(), path.len() as u32) };
     path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
     Some(OsString::from_vec(path).into())
 }
@@ -113,7 +108,14 @@ mod tests {
 
     #[test]
     fn only_the_one_word_asks() {
-        let args = |list: &[&str]| is_asked(list.iter().map(OsString::from).collect::<Vec<_>>().into_iter());
+        let args = |list: &[&str]| {
+            is_asked(
+                list.iter()
+                    .map(OsString::from)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            )
+        };
         assert!(args(&["Solum", "--apple-calendar"]));
         assert!(!args(&["Solum"]));
         assert!(!args(&["Solum", "--background", "--apple-calendar"]));
@@ -122,7 +124,8 @@ mod tests {
 
     #[test]
     fn nobody_but_the_solumd_of_this_app_gets_an_answer() {
-        let root = std::env::temp_dir().join(format!("solum-apple-calendar-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("solum-apple-calendar-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let make = |path: &str| {
             let path = root.join(path);
@@ -144,8 +147,16 @@ mod tests {
         let mut command = std::process::Command::new("fixture");
         command.env(PROGRAM, "/untrusted");
         configure(&mut command, Some(app.clone()));
-        let given = command.get_envs().find(|(key, _)| *key == PROGRAM).unwrap().1.map(OsStr::to_owned);
-        assert_eq!(given, cfg!(target_os = "macos").then(|| app.into_os_string()));
+        let given = command
+            .get_envs()
+            .find(|(key, _)| *key == PROGRAM)
+            .unwrap()
+            .1
+            .map(OsStr::to_owned);
+        assert_eq!(
+            given,
+            cfg!(target_os = "macos").then(|| app.into_os_string())
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }
