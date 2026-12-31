@@ -1160,19 +1160,23 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     fields.get("modelId").is_some_and(|v| v.is_null()) || model_id("modelId"),
                 )
                 && optional("effort", fields.get("effort").is_some_and(|v| v.is_null()) || effort())
+                && optional("privateMode", boolean("privateMode"))
                 && fields.keys().all(|k| {
                     matches!(
                         k.as_str(),
-                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort"
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort" | "privateMode"
                     )
                 })
         }
         ("POST", "/api/home/ask") => {
             revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
             && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId")) && optional("effort",effort())
-            // The compact composer offers no extra web/tool grant or arbitrary source ID.
-            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
+            && optional("privateMode",boolean("privateMode"))
+            // The same help as on Home: solumd checks the web, and the grant against the tools that are on. No arbitrary source ID.
+            && optional("web",model_id("web")) && optional("tools",model_id("tools")) && optional("toolsGrant",text("toolsGrant",256))
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"|"privateMode"|"web"|"tools"|"toolsGrant"))
         }
+        ("PUT", "/api/home/private-mode") => fields.len() == 1 && boolean("on"),
         ("POST", "/api/home/moment") => {
             fields
                 .get("id")
@@ -1237,6 +1241,20 @@ fn fault_note(request: &NativeRequest) -> bool {
             })
         })
 }
+/// What private mode would take out of the words in the field. solumd answers it by itself and sends nothing.
+fn private_preview(request: &NativeRequest) -> bool {
+    request.method == "POST"
+        && request.workspace.as_deref().is_some_and(transport::valid_workspace)
+        && request
+            .body
+            .as_deref()
+            .filter(|body| body.len() <= 128 * 1024)
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .is_some_and(|body| {
+                body.as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.get("text").is_some_and(|v| v.as_str().is_some()))
+            })
+}
 /// The text of one running turn, and how much of it the window has already.
 fn live_query(query: &str) -> bool {
     let Some((turn, after)) = query
@@ -1256,6 +1274,9 @@ fn timeline_request(request: &NativeRequest) -> bool {
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
     }
+    if request.path == "/api/private-mode/try" {
+        return private_preview(request);
+    }
     if request.method != "GET"
         || request.body.is_some()
         || request.confirmed.unwrap_or(false)
@@ -1272,6 +1293,10 @@ fn timeline_request(request: &NativeRequest) -> bool {
     }
     if matches!(path, "/api/timeline" | "/api/timeline/lines") {
         return true;
+    }
+    // Which tools the user has switched on, for the grant that goes with a question.
+    if path == "/api/mcp/servers" {
+        return request.path == path;
     }
     if let Some(id) = path.strip_prefix("/api/timeline/picture/") {
         return request.path == path && transport::valid_request_id(id);
@@ -1565,24 +1590,29 @@ pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String
         .await.map_err(|_|"Download outcome uncertain.")??;
     Ok(Some(saved))
 }
+/// Only this request is refused. The connection of the window is fine, and daemonConnection.ts knows these words.
+const NOT_THIS_WINDOW: &str = "This window may not ask for that.";
 #[tauri::command]
 pub async fn managed_daemon_request(
     window: WebviewWindow,
     host: tauri::State<'_, ManagedDaemonHost>,
     request: NativeRequest,
 ) -> Result<NativeReply, String> {
+    let timeline = window.label() == crate::native_timeline::LABEL;
     if !trusted_window(&window)
         || !transport::valid_request_id(&request.request_id)
-        || (window.label() == crate::native_timeline::LABEL
-            && (!timeline_phase_allows(
+        || (timeline
+            && !timeline_phase_allows(
                 &request,
                 window.is_visible().unwrap_or(false),
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
-            ) || !timeline_request(&request)))
-        || quick_write_refuses(&window, &request)
+            ))
     {
         return Err("Invalid native caller or request.".into());
+    }
+    if (timeline && !timeline_request(&request)) || quick_write_refuses(&window, &request) {
+        return Err(NOT_THIS_WINDOW.into());
     }
     let key = RequestKey {
         window: window.label().to_owned(),
@@ -2433,8 +2463,10 @@ mod timeline_scope_tests {
             request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"effort":{invalid}}}"#));
             assert!(!timeline_request(&request));
         }
-        request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
-        assert!(!timeline_request(&request));
+        for bad in [r#""conversationId":"wrong""#, r#""localSearchSessionId":"wrong""#, r#""web":true"#, r#""tools":"""#, r#""toolsGrant":1"#, r#""privateMode":"yes""#] {
+            request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,{bad}}}"#));
+            assert!(!timeline_request(&request), "{bad}");
+        }
         request.path = "/api/home/moment".into();
         request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc"}"#.into());
         assert!(timeline_request(&request));
@@ -2610,6 +2642,37 @@ mod timeline_scope_tests {
         request.method = "DELETE".into();
         assert!(!timeline_request(&request));
     }
+    /// overlayRequests.test.tsx holds what the window asks for against the same file.
+    #[test]
+    fn everything_that_the_overlay_asks_for_is_let_through_and_no_more_of_it() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/overlay-requests.json")).unwrap();
+        let list = list.as_array().unwrap();
+        assert!(list.len() > 8);
+        for item in list {
+            let word = |key: &str| item.get(key).and_then(|v| v.as_str());
+            let path = word("path").unwrap();
+            let ask = |body: Option<String>, workspace: bool| {
+                timeline_request(&NativeRequest {
+                    request_id: "fixture".into(),
+                    method: word("method").unwrap().into(),
+                    path: path.into(),
+                    body,
+                    workspace: workspace.then(|| "fixture".into()),
+                    confirmed: item.get("confirmed").and_then(|v| v.as_bool()),
+                })
+            };
+            let context = path == "/api/timeline/context";
+            let body = word("body").map(str::to_owned);
+            assert!(ask(body.clone(), !context), "{path}");
+            assert!(!ask(body.clone(), context), "{path}");
+            let more = match &body {
+                Some(body) => body.replacen('{', r#"{"workspaceKey":"other","#, 1),
+                None => "{}".into(),
+            };
+            assert!(!ask(Some(more), !context), "{path}");
+        }
+    }
     #[test]
     fn timeline_has_only_history_reads() {
         let read = |path: &str, workspace: bool| NativeRequest {
@@ -2635,6 +2698,8 @@ mod timeline_scope_tests {
             "/api/attachments/12345678-1234-4234-8234-123456789abc/image",
             "/api/timeline/context?ignored=1",
             "/api/timeline/picture/../settings",
+            "/api/mcp/servers?all=1",
+            "/api/mcp/servers/12345678-1234-4234-8234-123456789abc",
             "/api/timeline/picture/abc",
         ] {
             assert!(!timeline_request(&read(path, true)), "{path}")

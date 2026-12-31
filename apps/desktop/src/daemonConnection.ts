@@ -129,6 +129,8 @@ function uuid() {
 function failCurrent(mine:number) {
   if(mine===generation){statusCheck++;publish(unavailable)}
 }
+/** As in managed_daemon.rs. */
+const NOT_THIS_WINDOW='This window may not ask for that.'
 /** Never retry through fetch. Cancellation asks the calling native webview's own
  * IPC request to stop; it does not promise to undo an HTTP mutation that finished. */
 async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:AbortSignal|undefined,check:(result:unknown)=>T,requestId?:string,beforeSend?:()=>void):Promise<T> {
@@ -159,6 +161,8 @@ async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:A
     return check(response)
   }catch(error){
     if(stopped||signal?.aborted||mine!==generation)throw error
+    // Timeline, Quick Ask and Quick write may ask for little. One request too many is no lost connection, and must not close the window.
+    if(error===NOT_THIS_WINDOW)throw Object.assign(new Error(translate(initializeI18n().getSnapshot().locale,'Desktop action could not be completed.')),{status:403})
     failCurrent(mine)
     throw connectionUnavailable()
   }finally{pending.delete(abandon);signal?.removeEventListener('abort',abort)}
