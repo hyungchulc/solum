@@ -5,9 +5,9 @@ servers, and memory may need to stay separate. A project profile is a named set 
 bound to.
 
 This page covers the core model that exists today (`packages/core/src/profiles/projectProfiles.ts`). The Profile
-switcher and Settings screen, the daemon routes, and the code that applies a profile to routing, tools and memory are
-later slices of #187; today nothing in the app reads a profile yet. The
-projects that Home makes by itself are in [projects.md](projects.md); a profile does not belong to them yet.
+switcher and Settings screen, and the code that applies a profile of a folder to routing, tools and memory are
+later slices of #187. A project that is a record has a profile with its own id. Of that one, Solum reads
+`privacy.privateMode` and `allowedProviders` today, and both only take away ([projects.md](projects.md#what-a-project-may-use)).
 
 ## What a profile holds
 
@@ -24,7 +24,7 @@ projects that Home makes by itself are in [projects.md](projects.md); a profile 
 - `harness`: System Harness rules by scope. Each scope is replaced on its own; rules text follows the harness limit
   (20 000 characters). A scope must be one that Solum actually uses (`global`, `task:<category>`, a provider id, or
   `ollama/<model>`); anything else, including `__proto__`, `constructor`, `prototype`, is refused.
-- `privacy`: `gateStrictness` (`strict` / `standard`), `keepSentText`, `flagSuspiciousDirectives`.
+- `privacy`: `privateMode` (only `true`, because a profile can only switch it on), `gateStrictness` (`strict` / `standard`), `keepSentText`, `flagSuspiciousDirectives`.
 
 Unknown keys, wrong types, control characters and out-of-range values are refused (`validateProfileOverrides`). A
 profile carries settings and extension choices only: it cannot name a permission grant or another unknown field, so
