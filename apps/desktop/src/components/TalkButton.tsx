@@ -67,7 +67,7 @@ export function TalkButton(props: Props) {
       awaited.current = undefined
       const read = toRead(turn)
       if (mine.talks && talk.get().step === 'thinking') {
-        if (!turn.tools?.some(step => step.taskProposal || step.jobProposal)) { void talk.answered(read); return }
+        if (!turn.tools?.some(step => step.taskProposal || step.jobProposal || step.widgetProposal)) { void talk.answered(read); return }
         talk.end('approval')
       }
       if (read?.sentences.length && visible) void speaker.read(read).then(how => { if (how === 'none') talk.tell(NO_VOICE); else if (how === 'failed') talk.tell(NOT_READ) })
