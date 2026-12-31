@@ -10,6 +10,8 @@ One page:
 - **Write a note.** `#tags` work as in the quick note of the computer. It is on the phone at once, and goes to the computer when that can be reached.
 - **What waits,** and why. You can change a note as long as it was never sent.
 - **What is due** today or overdue, by the day of the computer, with the time at which it was looked up. The list of another day never stands under **Today**.
+- **Check a task off,** also without a connection. The phone shows it as done at once and tells the computer when it can. The answer of the computer counts: a task that was moved or deleted there meanwhile stays as it is there, and the app says so.
+- **The next two weeks,** when you have allowed that.
 - **Share into Solum** from other apps: a page or a text becomes a note with its title and address, after you have looked at it.
 
 The computer is often asleep, or Tailscale is off. That is normal, and the notes wait. They are sent when you write one, when you open the app, and now and then in the background when the system allows it. Nothing depends on the last one.
@@ -19,7 +21,7 @@ It speaks the languages of Solum and takes the one of the phone.
 ## What stays on the phone
 
 - The **token** is where the system keeps passwords, for this one phone only. It is in no backup and does not come along to a new phone, so that two phones are never one device.
-- The **notes that wait** and the **last list** of what is due are in the storage of the app, which the system encrypts with the phone. The list goes when you disconnect, or when the computer does not let the phone in any more. The notes stay until they are on the computer or you delete them.
+- The **notes and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. The notes stay until they are on the computer or you delete them.
 - After a move to a new phone, or after pairing anew, a note that was sent without an answer may be on the computer already. The app says so and asks.
 - Nothing goes to Expo or to Solum's makers. No text, title or token is written to a log, and a test checks it.
 
