@@ -73,7 +73,7 @@ node packages/core/dist/memory/checkPlugin.js /path/to/your/plugin
 
 ## Adding an app plugin
 
-See [`docs/plugins.md`](docs/plugins.md) and `examples/app-plugin`. The contract is `packages/core/src/appPlugins/sdk.ts`, and `appPlugins.test.ts` runs the sample. A change that breaks a plugin of the version before raises `PLUGIN_API_VERSION`.
+See [`docs/plugins.md`](docs/plugins.md) and `examples/app-plugin`, `examples/app-plugin-importer`, `examples/app-plugin-exporter` and `examples/app-plugin-connector`. Check one with `node packages/core/dist/appPlugins/checkPlugin.js /path/to/your/plugin`. The contract is `packages/core/src/appPlugins/sdk.ts`, and `appPlugins.test.ts` and `points.test.ts` run the samples. A change that breaks a plugin of the version before raises `PLUGIN_API_VERSION`.
 
 ## Reporting security issues
 
