@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pluginJobId } from "../appPlugins/jobs.js";
 import { StoppedBackupError } from "../backup/errors.js";
@@ -19,6 +19,7 @@ import { isPausedForSpace } from "../db/diskSpace.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { inEnglish, textOf, told, type RUN_TEXTS } from "../texts.js";
+import { replaceFileSync } from "../replaceFile.js";
 
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
@@ -283,7 +284,7 @@ export class SchedulerEngine {
     this.pipelines.init();
     for (const job of await this.listJobs()) this.settle(job.id);
     try {
-      renameSync(this.legacyFile, this.legacyFile + ".imported");
+      replaceFileSync(this.legacyFile, this.legacyFile + ".imported");
     } catch (error) {
       // Usually there is no such file, or another process that started at the same time has moved it.
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -992,9 +993,11 @@ export function startScheduler(
   let current: Promise<unknown> | undefined;
   const check = () => {
     // Also during a long run, because the days and months of budgets go by the same zone.
-    followTimeZone();
+    const asked = followTimeZone();
     try { engine.look(); } catch (error) { onError(error); }
     current ??= (async () => {
+      // So that no job runs by the zone from before.
+      if (asked) await asked;
       const hub = await getHub();
       if (hub) await engine.runDue(hub);
     })().catch(onError).finally(() => { current = undefined; });
