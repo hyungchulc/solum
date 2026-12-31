@@ -255,8 +255,8 @@ it("is how every program of the user is started", () => {
     "packages/core/src/appPlugins/enforcement.ts", "packages/core/src/appPlugins/process.ts",
     // A program that a developer names for a measurement. It does not run on Windows.
     "packages/core/src/benchmarks/answerAdapter.ts",
-    // Programs of macOS, Linux and Windows themselves.
-    "packages/core/src/connectors/automation.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/onboarding/windowsPath.ts", "packages/core/src/processTree.ts",
+    // Programs of macOS, Linux and Windows themselves. And Apple's model, which a helper of the Mac app asks.
+    "packages/core/src/connectors/automation.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/appleModel.ts", "packages/core/src/onboarding/windowsPath.ts", "packages/core/src/processTree.ts",
     "packages/core/src/scheduler/keepAwake.ts", "packages/core/src/scheduler/windowsZone.ts", "packages/core/src/security/passwordGate.ts",
     "packages/core/src/security/windowsAcl.ts", "packages/core/src/security/windowsSignature.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts", "packages/daemon/src/devicesAwake.ts", "packages/daemon/src/homeNetwork.ts",
     // Helpers that come with the Mac app.

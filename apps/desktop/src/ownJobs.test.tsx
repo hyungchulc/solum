@@ -4,10 +4,11 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
-import { createServer, type AddressInfo } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { freePort } from '../../../scripts/testing/free-port.mjs'
 import { apiOf, showWorkspace, type Api, type Bootstrap, type OwnJobSettings } from './api'
 import { ChatAnswer } from './components/ChatAnswer'
 import { SchedulerView } from './components/SchedulerView'
@@ -33,10 +34,7 @@ beforeEach(async () => {
     fs.appendFileSync(${JSON.stringify(join(bin, 'asked'))}, fs.readFileSync(0, "utf8") + "\\n");
     console.log(JSON.stringify({ type: "result", is_error: false, result: "Have a good day." }));`)
   runnable(join(bin, 'claude'))
-  const free = createServer().listen(0, '127.0.0.1')
-  await once(free, 'listening')
-  const { port } = free.address() as AddressInfo
-  await new Promise(done => free.close(done))
+  const port = await freePort()
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
@@ -58,7 +56,9 @@ afterEach(async () => {
 })
 
 function show() {
-  const refresh = async () => { data = await api.bootstrap(); view.rerender(ui()) }
+  let latest = 0
+  // As in the app: what was asked for earlier and comes later is not taken.
+  const refresh = async () => { const mine = ++latest, state = await api.bootstrap(); if (mine === latest) { data = state; view.rerender(ui()) } }
   const ui = () => <WorkspaceApi value={api}><SchedulerView data={data} refresh={refresh}/></WorkspaceApi>
   const view = render(ui())
 }
@@ -113,7 +113,8 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   const change = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
   await waitFor(() => expect(change.disabled).toBe(false))
   fireEvent.click(change)
-  await within(section()).findByText('Monday to Friday at 7:30 AM')
+  // In the job itself: the window for the change, which is still open for a moment, says it too.
+  await within(job).findByText('Monday to Friday at 7:30 AM')
   expect(await api.ownJobs()).toMatchObject([{ schedule: '30 7 * * 1-5', version: 2, result: { note: true, notice: false } }])
 
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Morning' }))

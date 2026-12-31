@@ -21,6 +21,7 @@ import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
+import { needsNoAccount } from '../../../../packages/core/src/models/modelsHere'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 
 const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
@@ -73,7 +74,7 @@ function modelCards(models:ViewProps['data']['models'],found?:OnboardingConnecti
 function ProviderMark({id}:{id:string}){
   if(id==='solum-local')return <Mark width={22}/>
   if(id==='auto')return <Sparkles/>
-  if(id==='ollama'||id.startsWith('ollama/'))return <Cpu/>
+  if(needsNoAccount(id))return <Cpu/>
   if(apiChoice(id))return <KeyRound/>
   // Neutral monograms rather than unofficial copies of provider logos.
   const initials:Record<string,string>={claude:'Cl',codex:'Cx',grok:'G',agy:'Ag','cursor-agent':'Cu',opencode:'OC'}

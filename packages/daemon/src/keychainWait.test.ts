@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Calendars, ConnectorStore, OneDb, PickedDriveFiles } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { KeychainVault } from "../../core/dist/security/keychain.js";
 
 /**
@@ -100,10 +101,7 @@ beforeEach(async () => {
   // The messenger and the calendar of the person. Neither has anything new.
   mac = http.createServer((req, res) => { asked.push(req.url!.split("?")[0]!); req.resume(); res.end(req.url!.endsWith(".ics") ? "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n" : JSON.stringify({ status: 200, data: [] })); });
   await new Promise<void>((resolve) => mac.listen(0, "127.0.0.1", resolve));
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
+  port = await freePort();
 });
 afterEach(async () => {
   if (daemon.exitCode === null && daemon.signalCode === null) { const gone = once(daemon, "exit"); daemon.kill("SIGKILL"); await gone; }

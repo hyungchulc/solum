@@ -2,11 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OneDb, RecordSearch } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -78,7 +78,7 @@ it("indexes by itself after the start what came in while it was closed", async (
   try {
     new RecordSearch(db);
     cameIn(db, 50);
-    const port = await new Promise<number>((resolve) => { const free = createServer().listen(0, "127.0.0.1", () => { const at = (free.address() as AddressInfo).port; free.close(() => resolve(at)); }); });
+    const port = await freePort();
     program = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
       cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "ignore", "ignore", ...stoppable.stdio], env: { ...surroundings, PATH: dir, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: dir, SOLUM_PORT: String(port) },
     });
