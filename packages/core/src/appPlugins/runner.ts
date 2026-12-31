@@ -40,13 +40,24 @@ const solum = Object.freeze({
     delete: async (key) => { await ask("storage.delete", { key }); },
     keys: () => ask("storage.keys"),
   }),
+  fetch: (url, options = {}) => ask("fetch", { ...options, url: String(url) }),
 });
+const fileOf = ({ name, base64 }) => { const bytes = new Uint8Array(Buffer.from(base64, "base64")); return Object.freeze({ name, bytes, text: () => new TextDecoder().decode(bytes) }); };
 const own = (all, key) => (all && Object.hasOwn(all, key) ? all[key] : undefined);
 const plugin = (await import(entry)).default;
 const work = {
   "command.run": ({ id }) => [own(plugin?.commands, id), (run) => run(solum)],
   "panel.open": ({ id }) => [own(plugin?.panels, id)?.open, (open) => open.call(own(plugin.panels, id), solum)],
   "job.run": ({ id }) => [own(plugin?.jobs, id), (run) => run(solum)],
+  "file.import": ({ id, file }) => [own(plugin?.importers, id), (read) => read(solum, fileOf(file))],
+  "records.export": ({ id, records }) => [own(plugin?.exporters, id), (make) => make(solum, records)],
+  "connector.search": ({ id, question }) => [own(plugin?.connectors, id)?.search, (search) => search.call(own(plugin.connectors, id), solum, question)],
+  "connector.read": ({ id, item }) => [own(plugin?.connectors, id)?.read, (read) => read.call(own(plugin.connectors, id), solum, item)],
+  // For the tool that checks a plugin: what the manifest names and the code does not have.
+  "code.missing": ({ id, contributes }) => [() => Object.entries(contributes).flatMap(([kind, all]) => all.filter(({ id }) => {
+    const code = own(plugin?.[kind], id);
+    return (kind === "panels" ? [code?.open] : kind === "connectors" ? [code?.search, code?.read] : [code]).some((one) => typeof one !== "function");
+  }).map(({ id }) => kind + "." + id)), (find) => find()],
   "panel.action": ({ id, action }) => [own(plugin?.panels, id)?.action, (act) => act.call(own(plugin.panels, id), solum, action)],
 };
 const lines = createInterface({ input: process.stdin });
