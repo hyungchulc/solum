@@ -13,6 +13,7 @@ One page:
 - **Check a task off,** also without a connection. The phone shows it as done at once and tells the computer when it can. The answer of the computer counts: a task that was moved or deleted there meanwhile stays as it is there, and the app says so.
 - **The next two weeks,** when you have allowed that.
 - **Reminders,** off at first, under **Settings**. The phone tells you by itself, also without a connection, at the times that Solum has on your computer. It plans the next 60 each time it has reached the computer. So something that you did or moved on the computer can still ring until then, and each reminder says from when it is. A press on **Done** checks the task off. On an iPhone that opens the app.
+- **Chat,** when you have allowed that: the one chat of Home. You see who answers before you ask, the answer while it is written, and can stop it. A question of Solum, such as whether a tool may run, shows all that the computer shows, and you can allow it once or say no. A question that you wrote without a connection waits, and after three hours the app asks you before it sends it. What was said is only in the memory of the app and is asked for anew each time.
 - **Share into Solum** from other apps: a page or a text becomes a note with its title and address, after you have looked at it.
 
 The computer is often asleep, or Tailscale is off. That is normal, and the notes wait. They are sent when you write one, when you open the app, and now and then in the background when the system allows it. Nothing depends on the last one.
@@ -22,7 +23,7 @@ It speaks the languages of Solum and takes the one of the phone.
 ## What stays on the phone
 
 - The **token** is where the system keeps passwords, for this one phone only. It is in no backup and does not come along to a new phone, so that two phones are never one device.
-- The **notes and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. The notes stay until they are on the computer or you delete them.
+- The **notes, questions and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. The notes and questions stay until they are on the computer or you delete them.
 - After a move to a new phone, or after pairing anew, a note that was sent without an answer may be on the computer already. The app says so and asks.
 - Nothing goes to Expo or to Solum's makers. No text, title or token is written to a log, and a test checks it.
 

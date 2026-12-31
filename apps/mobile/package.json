@@ -2,7 +2,7 @@
   "name": "@solum/mobile",
   "version": "0.1.0",
   "private": true,
-  "description": "Solum on the phone: quick note, what is due, a queue and sharing into Solum",
+  "description": "Solum on the phone: quick note, what is due, chat, a queue and sharing into Solum",
   "license": "SEE LICENSE IN ../../LICENSE",
   "main": "index.ts",
   "expo": {
