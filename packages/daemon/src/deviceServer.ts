@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
 import { BRIDGE_PORT, DEVICE_RIGHTS, DeviceFileRefusal, reasonOf, textOf, told, type DeviceDoor, type DeviceFileWhy, type DeviceRight, type Devices, type SolumText } from "@solum/core";
+import { ChatRefused, type DeviceChat } from "./deviceChat.js";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
+import type { DevicesAwake } from "./devicesAwake.js";
 import { asObject, InputError, optBoolean, optString, optStrings, reqString, type Input } from "./validate.js";
 
 /** Connections, times and tries are those of the inbox for agents. */
@@ -13,6 +15,7 @@ const HOUR = 60 * 60_000;
 type Known = NonNullable<ReturnType<Devices["whose"]>>;
 
 /** All that a paired device can do, each with the right that it needs. What is not here does not exist for it. */
+/** The files and the chat have more than one route each, below. */
 const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(devices: Devices, device: Known, body: Input): object }> = {
   "/v1/note": { method: "POST", right: "note", run: (devices, device, body) => devices.writeNote(device, { text: reqString(body, "text"), key: reqString(body, "key") }) },
   "/v1/today": { method: "GET", right: "today", run: (devices, device) => devices.dueToday(device) },
@@ -55,6 +58,10 @@ export interface DeviceDoorStatus extends DeviceDoor {
   problem?: { error: string; text?: SolumText };
   /** Requests without a good token or code since solumd started. */
   refused: number;
+  /** How many questions of devices came in the last 24 hours. */
+  asked: number;
+  /** Whether Solum keeps this computer awake now. Missing where it cannot. */
+  keepsAwake?: boolean;
 }
 
 /**
@@ -77,12 +84,14 @@ export class DeviceServer {
   private tidy?: NodeJS.Timeout;
   /** Tests wait shorter. */
   partMs: { whole: number; still: number } = FILE_PART_MS;
+  /** The Home chat. It needs the whole of solumd, so it comes after this. */
+  chat?: DeviceChat;
 
-  constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number) {}
+  constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number, private readonly awake: DevicesAwake) {}
 
   status(): DeviceDoorStatus {
     const text = textOf(this.problem);
-    return { ...this.devices.door(), open: !!this.server, refused: this.refused, ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
+    return { ...this.devices.door(), open: !!this.server, refused: this.refused, asked: this.devices.questions.today(), ...(this.awake.possible && { keepsAwake: this.awake.on }), ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
   }
 
   /** Only solumd calls this, when it starts. A problem is shown to the user and stops nothing else. */
@@ -93,6 +102,7 @@ export class DeviceServer {
     return this.oneByOne(async () => {
       const { enabled, port } = this.devices.door();
       if (enabled) await this.open(port).catch((error: Error) => { this.problem = error; });
+      this.stayAwake();
     });
   }
 
@@ -105,6 +115,7 @@ export class DeviceServer {
       else this.shut();
       this.devices.setDoor(change);
       this.problem = undefined;
+      this.stayAwake();
     });
   }
 
@@ -133,8 +144,12 @@ export class DeviceServer {
   private shut() {
     this.server?.close();
     this.server = undefined;
+    this.stayAwake();
     for (const socket of this.connections.keys()) socket.destroy();
   }
+
+  /** Only while a device can come in. */
+  private stayAwake() { this.awake.for("devices", !this.closed && !!this.server && this.devices.door().awake); }
 
   private async open(port: number) {
     const address = this.server?.address();
@@ -192,7 +207,7 @@ export class DeviceServer {
       } else if (error instanceof InputError || error instanceof TypeError) status = 400;
       else { console.error(error); status = 500; }
       body = { error: status === 500 ? "Internal error." : (error as Error).message, ...(error instanceof UnknownRight && { knows: DEVICE_RIGHTS }),
-        ...(error instanceof DeviceFileRefusal && { why: error.why, ...(error.more.at !== undefined && { at: error.more.at }) }) };
+        ...(error instanceof DeviceFileRefusal && { why: error.why, ...(error.more.at !== undefined && { at: error.more.at }) }), ...(error instanceof ChatRefused && error.said) };
     }
     const text = JSON.stringify(body), always = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" };
     // The device has kept the answer with this mark, so it need not come again over a phone line when nothing is different.
@@ -229,6 +244,7 @@ export class DeviceServer {
     if (device.waits) throw new Refused(403, "The user has not said yes yet.");
     const file = FILE.exec(path);
     if (file) return this.file(req, server, token!, device, file[1]!, !!file[2]);
+    if (path === "/v1/chat" || path.startsWith("/v1/chat/")) return this.talk(req, server, token!, device, path);
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined, wishes = path === "/v1/rights";
     if (!route && !wishes) throw new Refused(404, "There is nothing here.");
     only(req, route?.method ?? "POST");
@@ -239,13 +255,23 @@ export class DeviceServer {
   }
 
   /** The user can have ended the device, taken the right or closed the door since the request began. */
-  private isStill(server: http.Server, token: string, { id }: Known, right?: DeviceRight): Known {
+  private isStill(server: http.Server, token: string, { id }: Known, right?: DeviceRight, seen = true): Known {
     if (this.server !== server) throw new Refused(503, "The door for devices is closed.");
     const now = this.devices.whose(token);
     if (now?.id !== id) throw this.stranger();
     if (right && !now.may.includes(right)) throw new Refused(403, "The user has not allowed this device to do that.");
-    if (right) this.devices.seen(id);
+    if (right && seen) this.devices.seen(id);
     return now;
+  }
+
+  private async talk(req: http.IncomingMessage, server: http.Server, token: string, device: Known, path: string): Promise<object> {
+    if (!this.chat) throw new Refused(404, "There is nothing here.");
+    const body = req.method === "POST" ? jsonOf(await readBody(req)) : {}, gone = new AbortController(), left = () => gone.abort();
+    req.socket.once("close", left);
+    try {
+      const query = Object.fromEntries(new URL(`http://127.0.0.1${req.url}`).searchParams);
+      return await this.chat.answer({ method: req.method!, path, query, body, still: () => this.isStill(server, token, device, "chat", false), gone: gone.signal });
+    } finally { req.socket.off("close", left); }
   }
 
   private async file(req: http.IncomingMessage, server: http.Server, token: string, device: Known, id: string, done: boolean): Promise<object> {

@@ -63,7 +63,7 @@ beforeEach(() => {
     found: [{ cli: 'codex', name: 'mine', url: 'https://mine.example/mcp', settings: {}, secrets: [], more: [] }],
   } })
   vi.spyOn(api, 'devices').mockResolvedValue({
-    door: { enabled: true, open: true, port: 47824, address: 'https://mac.tail1.ts.net:9443', refused: 0 },
+    door: { enabled: true, open: true, port: 47824, address: 'https://mac.tail1.ts.net:9443', refused: 0, questions: 50, awake: false, asked: 0, keepsAwake: false },
     waiting: [{ id: 'w', name: 'Phone', may: ['note', 'today'], check: '012345', until: '2026-12-01T00:05:00Z' }], wishes: [{ id: 'q', device: 'd', name: 'Tablet', may: ['today'], more: ['done'], until: '2026-12-01T00:05:00Z' }], devices: [{ id: 'd', name: 'Tablet', may: ['today'], mayNot: ['done'], since: { today: '2026-12-01T00:00:00Z' }, pairedAt: '2026-12-01T00:00:00Z' }],
   })
   vi.spyOn(api, 'inbox').mockResolvedValue({
