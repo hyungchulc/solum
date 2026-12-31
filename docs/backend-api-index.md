@@ -130,7 +130,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity, what this computer can do …); in recovery-only mode only the recovery status |
 | GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work. `awake` while Solum keeps this Mac from falling asleep (#748) |
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
-| GET | `/api/tray-status` | — | read | — | — | State for the menu bar and the icon: workspace key, recording alive, agents busy, capture enabled, incognito, how many notices nobody has seen |
+| GET | `/api/tray-status` | — | read | — | — | State for the menu bar and the icon: workspace key, recording alive, agents busy, how the capture of the screen stands (`off`, `paused`, `waiting`, `recording`), incognito, how many notices nobody has seen |
+| GET | `/api/capture` | — | read | — | #11 | How the capture of the screen stands: whether this solumd can do it, the state and why it waits, and what macOS said last |
+| PATCH | `/api/capture` | yes | write | — | #11 | `{ on }` gives or ends the yes of the user, `{ paused }` pauses or goes on. The setting alone is no yes |
+| POST | `/api/capture/permission` | yes | — | — | #11 | Looks what macOS allows, and with `ask` lets macOS ask the user. Starts a helper for it |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
 | POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
@@ -307,11 +310,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
 | POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
+| POST | `/api/channels/together` | — | write | — | #753 | The user says that they are the one person in the connected chats `chats`, also of different messengers: they share the last turns and `records` |
+| DELETE | `/api/channels/together/:chat` | — | write | — | #753 | Takes one chat out of those that are together |
 | POST | `/api/channels/:id/chats` | — | read | — | — | Lists the chats of a messenger to choose from (e.g. iMessage). With `like`, the ID of a connected chat, over its saved login and without the connected ones |
 | POST | `/api/channels/:id` | — | write | — | — | Connects a chat of a messenger, also one more with `like`; `records: true` once the user was told that it reads records |
 | PATCH | `/api/channels/:id` | — | write | — | — | Switches all connected chats of a messenger on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
 | DELETE | `/api/channels/:id` | — | write | — | — | Disconnects all chats of a messenger |
-| PATCH | `/api/channels/:id/chats/:chat` | — | write | — | #753 | The same for one connected chat |
+| PATCH | `/api/channels/:id/chats/:chat` | — | write | — | #753 | The same for one connected chat. `records: true` for one that is together with others needs `with`, the IDs of all of them |
 | DELETE | `/api/channels/:id/chats/:chat` | — | write | — | #753 | Disconnects one chat |
 | DELETE | `/api/channels/:id/others/:other` | — | write | — | #753 | A no to somebody who has written in a chat that is not connected. Nothing is sent |
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
@@ -485,7 +490,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (27)
+### 3.10 App plugins, devices & agent inbox (33)
 
 What a paired device itself calls is not here. Those routes (`/v1/…`) are on a port of their own, in `packages/daemon/src/deviceServer.ts`: see
 [devices.md](devices.md#protocol).
@@ -499,6 +504,12 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
+| POST | `/api/app-plugins/:id/importers/:importer` | yes | read | — | #194 | Gives a file to an importer and shows what it would add. Needs the current `X-Solum-Workspace`, like the next five |
+| POST | `/api/app-plugins/:id/import` | yes | write | — | #194 | Writes what the preview with this `receipt` has shown |
+| POST | `/api/app-plugins/:id/import/undo` | yes | write | — | #194 | Moves the records of the last import to the trash, but none that was changed or used since |
+| POST | `/api/app-plugins/:id/exporters/:exporter` | yes | read | — | #194 | Gives the records in `ids` to an exporter, without what is excluded, and answers with its file |
+| POST | `/api/app-plugins/:id/connectors/:connector/search` | yes | read | — | #194 | Asks a connector. The words leave this computer |
+| POST | `/api/app-plugins/:id/connectors/:connector/read` | yes | read | — | #194 | The text of one that was found |
 | GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each (`note`, `today`, `done`, `ahead`, `files`, `chat`, `records`, `change`) and since when, which records each may read (`reads`: `kinds`, and `tags` or null), waiting requests, `wishes` for more rights, door state with the questions a day (`questions`, `asked`) and whether the computer is kept awake (`awake`, `keepsAwake`), code expiry. `door.home` is the way in from the network at home (#774), missing while it is off: `open`, `at`, the `networks` of now with `sure` and `yes`, and `problem` |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (`enabled`, `port`, `address`), how many `questions` devices can ask in 24 hours, and `awake` |
 | GET | `/api/devices/home` | yes | read | — | #774 | The home networks in which this computer is now: `id`, `subnet`, `router`, `address`, whether its router can be told from others (`sure`), and whether it has a yes. Starts small programs of the system on macOS and Windows, and opens nothing |
@@ -599,7 +610,7 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
 | POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (63)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (66)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -665,11 +676,13 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | GET | `/api/harness/versions` | — | read | — | — | Harness version history |
 | POST | `/api/harness/versions/:id/restore` | — | write | — | — | Restores a harness version |
 | POST | `/api/harness/preview` | — | read | — | — | Previews a harness change |
-| POST | `/api/reprise/toggle` | — | write | — | — | Toggles Reprise capture |
 | POST | `/api/reprise/migrate` | — | write | — | — | Runs a Reprise migration |
 | GET | `/api/reprise/import` | — | read | — | — | Reprise import progress |
 | POST | `/api/reprise/import` | — | write | — | — | Starts a Reprise import |
 | POST | `/api/reprise/size` | — | read | — | — | How much a Reprise import would bring, and the free space |
+| GET | `/api/reprise/frames` | — | read | — | — | Whether old screens may have only a small picture, and whether this Mac app can read the movies with the full-size ones |
+| POST | `/api/reprise/frames/size` | yes | read | — | no | What these pictures would take, from a few that are read and not kept |
+| POST | `/api/reprise/frames` | yes | write | — | no | Brings them up to `atMost` bytes, the size that was shown. Progress and stop as for an import |
 | DELETE | `/api/reprise/import/:id` | — | write | — | — | Stops a Reprise import |
 
 ---

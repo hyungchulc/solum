@@ -7,11 +7,6 @@ use solum_managed_launch::{
     ManagedHttpToken, OwnedChild, ReceiptError, ShutdownError, ShutdownOutcome, StartProgress,
     StartStep, StartupError, WaitingRestore,
 };
-// Capture is only on a Mac, and with it everything here that a capture build needs.
-#[cfg(target_os = "macos")]
-use solum_managed_launch::{
-    start_owned_authenticated_with_writer_channel, OwnedCaptureWriterChannel,
-};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -37,8 +32,6 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
-#[cfg(target_os = "macos")]
-const CAPTURE_REVIEW_WINDOW: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -282,41 +275,6 @@ impl CaptureGeneration {
                 .is_some_and(|c| Arc::ptr_eq(&self.token, &c.token))
     }
 }
-/// This is a direct native *intent to request* consent, not recording consent.
-/// The dedicated native menu event creates the intent; a native modal must
-/// still explicitly confirm it. Tray preference toggle, settings, renderer and wire values
-/// cannot construct it. Consumed on the first extraction attempt, even denied.
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub(super) struct NativeCaptureGestureIntent {
-    generation: CaptureGeneration,
-    issued: Instant,
-    revoked: Arc<AtomicBool>,
-    launch_binding: Option<String>,
-}
-#[cfg(target_os = "macos")]
-impl NativeCaptureGestureIntent {
-    fn current_for(&self, generation: &CaptureGeneration) -> bool {
-        self.generation.same(generation)
-            && self.issued.elapsed() <= CAPTURE_REVIEW_WINDOW
-            && !self.revoked.load(Ordering::Acquire)
-    }
-    pub(super) fn review_current(&self, host: &ManagedDaemonHost, offer_generation: &str) -> bool {
-        self.launch_binding.as_deref() == Some(offer_generation)
-            && self.current_for(&self.generation)
-            && host.capture_generation_current(&self.generation)
-    }
-    pub(super) fn deadline(&self) -> Instant {
-        self.issued + CAPTURE_REVIEW_WINDOW
-    }
-    pub(super) fn revocation(&self) -> Arc<AtomicBool> {
-        self.revoked.clone()
-    }
-    pub(super) fn into_revocation(self) -> Arc<AtomicBool> {
-        self.revoked
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct ManagedDaemonHost {
     slot: Mutex<Slot>,
@@ -324,10 +282,6 @@ pub(crate) struct ManagedDaemonHost {
     cancelled: AtomicBool,
     /// Ends the start in progress: at the final exit, or to begin it again with an order.
     interrupted: AtomicBool,
-    #[cfg(target_os = "macos")]
-    capture_identity_checking: AtomicBool,
-    #[cfg(target_os = "macos")]
-    capture_once_busy: AtomicBool,
     requests: Arc<Requests>,
 }
 
@@ -478,58 +432,6 @@ impl ManagedDaemonHost {
         self.capture_generation()
             .is_some_and(|current| expected.same(&current))
     }
-    /// Actual signed package proof is revalidated off-lock, then exact
-    /// generation/liveness and consumed private intent checked under slot lock.
-    /// No renderer endpoint. Dedicated native menu intent only. Extraction
-    /// yields a private writer *offer* only; it cannot authorize capture.
-    #[cfg(target_os = "macos")]
-    #[allow(dead_code)]
-    fn take_verified_capture_channel(
-        &self,
-        generation: &CaptureGeneration,
-        intent: NativeCaptureGestureIntent,
-        package: &crate::native_capture_identity::VerifiedCapturePackage,
-    ) -> Option<(OwnedCaptureWriterChannel, NativeCaptureGestureIntent)> {
-        self.take_capture_channel_after_verification(generation, intent, |pid| {
-            package.daemon_verified(pid)
-        })
-    }
-    #[cfg(target_os = "macos")]
-    fn take_capture_channel_after_verification(
-        &self,
-        generation: &CaptureGeneration,
-        mut intent: NativeCaptureGestureIntent,
-        verify: impl FnOnce(u32) -> bool,
-    ) -> Option<(OwnedCaptureWriterChannel, NativeCaptureGestureIntent)> {
-        if !intent.current_for(generation)
-            || !self.capture_generation_current(generation)
-            || !verify(generation.pid)
-            || !intent.current_for(generation)
-        {
-            return None;
-        }
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if !generation.matches_slot(&slot)
-            || !intent.current_for(generation)
-            || self.cancelled.load(Ordering::Acquire)
-        {
-            return None;
-        }
-        // OwnedChild itself rechecks live process and allows one extraction;
-        // its independent revocation handle is retained through close/reap.
-        let channel = slot.child.as_mut()?.take_capture_writer_channel()?;
-        // The accepted native offer must be from this extracted launch,
-        // not merely another stream with a same-looking policy.
-        intent.launch_binding = Some(
-            crate::native_capture_transport::Binding::from_canonical(
-                b"",
-                channel.launch_digest().as_bytes(),
-                b"",
-            )
-            .generation,
-        );
-        Some((channel, intent))
-    }
     /// Fixed native tray routes, using the same verified owned connection as IPC.
     pub(crate) fn tray_request(&self, endpoint: transport::TrayRequest) -> Option<String> {
         let connection = self.connection().ok()?;
@@ -639,8 +541,17 @@ fn bundled_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
 /// Never inherit a path, probe PATH, or supply this capability for an old/incomplete bundle.
 #[cfg(unix)]
 pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
+    bundled_helper(root, &["speech", "bin", "solum-local-speech-file"])
+}
+/// The part that looks at the screen, the same way. solumd starts it, and it looks itself who has started it.
+#[cfg(target_os = "macos")]
+fn bundled_capture_path(root: &Path) -> Option<PathBuf> {
+    bundled_helper(root, &["capture", "bin", "solum-native-capture"])
+}
+#[cfg(unix)]
+fn bundled_helper(root: &Path, parts: &[&str]) -> Option<PathBuf> {
     use std::{io::Read, os::unix::fs::{MetadataExt, OpenOptionsExt}};
-    let path = resource_file(root, &["speech", "bin", "solum-local-speech-file"])?;
+    let path = resource_file(root, parts)?;
     let file = fs::OpenOptions::new().read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path).ok()?;
     let meta = file.metadata().ok()?;
@@ -674,6 +585,13 @@ pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
+#[cfg(target_os = "macos")]
+fn configure_bundled_capture(command: &mut Command, root: &Path) {
+    command.env_remove("SOLUM_CAPTURE_HELPER");
+    if let Some(helper) = bundled_capture_path(root) {
+        command.env("SOLUM_CAPTURE_HELPER", helper);
+    }
+}
 /// There is none for Windows.
 #[cfg(windows)]
 fn bundled_speech_path(_root: &Path) -> Option<PathBuf> {
@@ -835,31 +753,13 @@ fn launch(
     #[cfg(target_os = "linux")]
     crate::linux_session::pass_on(&mut command);
     configure_bundled_speech(&mut command, root);
+    #[cfg(target_os = "macos")]
+    configure_bundled_capture(&mut command, root);
     if let Some(id) = orders.cancel_restore {
         // solumd calls it off before anything else, or does not start.
         command.env("SOLUM_CANCEL_RESTORE", id);
     }
     let mut news = |progress| host.advance(progress, || waiting_restore(&work));
-    #[cfg(target_os = "macos")]
-    let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
-        start_owned_authenticated_with_writer_channel(
-            command,
-            port,
-            STARTUP_TIMEOUT,
-            interrupted,
-            &mut news,
-        )
-    } else {
-        start_owned_authenticated_cancellable(
-            &mut command,
-            port,
-            STARTUP_TIMEOUT,
-            interrupted,
-            &mut news,
-        )
-    }
-    .map_err(|error| launch_reason(error, host.last_step()))?;
-    #[cfg(not(target_os = "macos"))]
     let (child, token) = start_owned_authenticated_cancellable(
         &mut command,
         port,
@@ -905,55 +805,6 @@ fn health_reason(error: transport::StartupHealthError) -> Reason {
         E::Transport(T::TimedOut) => Reason::HealthTimedOut,
         E::Transport(T::InvalidRequest) => Reason::HealthUnavailable,
     }
-}
-
-/// A native menu action, not a Tauri command. It is separate from the
-/// persisted Pause/Resume preference. One use per managed launch; refusal,
-/// dismissal, timeout or ambiguous commit never replays/restarts automatically.
-#[cfg(target_os = "macos")]
-pub(crate) fn capture_once_from_tray(app: &tauri::AppHandle, workspace: String, language: String) {
-    use tauri::Emitter;
-    if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
-        return;
-    }
-    let host = app.state::<ManagedDaemonHost>();
-    if host.capture_once_busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-        return;
-    }
-    let Some(generation) = host.capture_generation() else {
-        host.capture_once_busy.store(false, Ordering::Release);
-        return;
-    };
-    let intent = NativeCaptureGestureIntent {
-        generation: CaptureGeneration { pid: generation.pid, token: generation.token.clone() },
-        issued: Instant::now(),
-        revoked: Arc::new(AtomicBool::new(false)),
-        launch_binding: None,
-    };
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        let host = handle.state::<ManagedDaemonHost>();
-        struct Release<'a>(&'a AtomicBool);
-        impl Drop for Release<'_> {
-            fn drop(&mut self) { self.0.store(false, Ordering::Release); }
-        }
-        let _release = Release(&host.capture_once_busy);
-        let result = (|| {
-            let resources = handle.path().resource_dir().map_err(|_| "package-unavailable")?;
-            let package = crate::native_capture_identity::verified_capture_package(&resources, generation.pid)
-                .ok_or("signed-package-unavailable")?;
-            let (channel, intent) = host.take_verified_capture_channel(&generation, intent, &package)
-                .ok_or("native-capture-unavailable")?;
-            crate::native_capture_writer_bridge::capture_owned_once(
-                &handle, channel, intent, &package, &workspace, language,
-                || host.capture_generation_current(&generation),
-            )
-        })();
-        // Only a coarse local status; never send screen text, path or token.
-        if let Some(main) = handle.get_webview_window("main") {
-            let _ = main.emit("solum:native-capture-result", result.err().unwrap_or("stored"));
-        }
-    });
 }
 
 pub fn start_for_app(app: &tauri::App) {
@@ -1213,19 +1064,23 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     fields.get("modelId").is_some_and(|v| v.is_null()) || model_id("modelId"),
                 )
                 && optional("effort", fields.get("effort").is_some_and(|v| v.is_null()) || effort())
+                && optional("privateMode", boolean("privateMode"))
                 && fields.keys().all(|k| {
                     matches!(
                         k.as_str(),
-                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort"
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort" | "privateMode"
                     )
                 })
         }
         ("POST", "/api/home/ask") => {
             revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
             && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId")) && optional("effort",effort())
-            // The compact composer offers no extra web/tool grant or arbitrary source ID.
-            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
+            && optional("privateMode",boolean("privateMode"))
+            // The same help as on Home: solumd checks the web, and the grant against the tools that are on. No arbitrary source ID.
+            && optional("web",model_id("web")) && optional("tools",model_id("tools")) && optional("toolsGrant",text("toolsGrant",256))
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"|"privateMode"|"web"|"tools"|"toolsGrant"))
         }
+        ("PUT", "/api/home/private-mode") => fields.len() == 1 && boolean("on"),
         ("POST", "/api/home/moment") => {
             fields
                 .get("id")
@@ -1257,9 +1112,16 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             boolean("approved")
                 && optional("always", boolean("always"))
                 && optional("warned", boolean("warned"))
+                && optional(
+                    "covers",
+                    fields
+                        .get("covers")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| matches!(v, "any" | "recipients")),
+                )
                 && fields
                     .keys()
-                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned"))
+                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned" | "covers"))
         }
         _ => false,
     }
@@ -1290,6 +1152,45 @@ fn fault_note(request: &NativeRequest) -> bool {
             })
         })
 }
+/// The switch that an empty Timeline shows: how it is, on, and the question of macOS.
+/// To pause or to switch off is somewhere else.
+fn capture_switch(request: &NativeRequest) -> bool {
+    if !request
+        .workspace
+        .as_deref()
+        .is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let confirmed = request.confirmed == Some(true);
+    match (
+        request.method.as_str(),
+        request.path.as_str(),
+        request.body.as_deref(),
+    ) {
+        ("GET", "/api/capture", None) => true,
+        ("PATCH", "/api/capture", Some(r#"{"on":true}"#)) => confirmed,
+        ("POST", "/api/capture/permission", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
+            confirmed
+        }
+        _ => false,
+    }
+}
+
+/// What private mode would take out of the words in the field. solumd answers it by itself and sends nothing.
+fn private_preview(request: &NativeRequest) -> bool {
+    request.method == "POST"
+        && request.workspace.as_deref().is_some_and(transport::valid_workspace)
+        && request
+            .body
+            .as_deref()
+            .filter(|body| body.len() <= 128 * 1024)
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .is_some_and(|body| {
+                body.as_object()
+                    .is_some_and(|fields| fields.len() == 1 && fields.get("text").is_some_and(|v| v.as_str().is_some()))
+            })
+}
 /// The text of one running turn, and how much of it the window has already.
 fn live_query(query: &str) -> bool {
     let Some((turn, after)) = query
@@ -1302,12 +1203,59 @@ fn live_query(query: &str) -> bool {
         && (1..=15).contains(&after.len())
         && after.bytes().all(|b| b.is_ascii_digit())
 }
+/// What a note or a change that an answer has made is now, and its Undo. solumd takes that back only while the record is just as the
+/// answer left it. Nothing else of a record.
+fn answer_receipt(request: &NativeRequest) -> bool {
+    if request.confirmed.unwrap_or(false)
+        || !request.workspace.as_deref().is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let Some(rest) = request.path.strip_prefix("/api/records/") else {
+        return false;
+    };
+    let id = transport::valid_request_id;
+    let parts: Vec<&str> = rest.split('/').collect();
+    match (request.method.as_str(), parts.as_slice(), request.body.as_deref()) {
+        ("GET", [record, look], None) => {
+            id(record) && look.strip_prefix("saved-note?receipt=").is_some_and(id)
+        }
+        ("GET", [record, "changes", receipt], None) => id(record) && id(receipt),
+        ("POST", [record, "saved-note", "undo"], Some(body)) => {
+            id(record)
+                && serde_json::from_str::<serde_json::Value>(body).ok().is_some_and(|body| {
+                    body.as_object().is_some_and(|fields| {
+                        fields.len() == 1
+                            && fields.get("receipt").and_then(|v| v.as_str()).is_some_and(id)
+                    })
+                })
+        }
+        ("POST", [record, "changes", receipt, "undo"], Some("{}")) => id(record) && id(receipt),
+        _ => false,
+    }
+}
+/// The rules that an answer was written with, by their numbers.
+fn rules_of_answer(query: &str) -> bool {
+    query.len() <= 512
+        && query
+            .split(',')
+            .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/recovery/errors" {
         return fault_note(request);
     }
+    if request.path.starts_with("/api/records/") {
+        return answer_receipt(request);
+    }
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
+    }
+    if request.path.starts_with("/api/capture") {
+        return capture_switch(request);
+    }
+    if request.path == "/api/private-mode/try" {
+        return private_preview(request);
     }
     if request.method != "GET"
         || request.body.is_some()
@@ -1325,6 +1273,13 @@ fn timeline_request(request: &NativeRequest) -> bool {
     }
     if matches!(path, "/api/timeline" | "/api/timeline/lines") {
         return true;
+    }
+    // Which tools the user has switched on, for the grant that goes with a question.
+    if path == "/api/mcp/servers" {
+        return request.path == path;
+    }
+    if let Some(ids) = request.path.strip_prefix("/api/harness/versions?ids=") {
+        return rules_of_answer(ids);
     }
     if let Some(id) = path.strip_prefix("/api/timeline/picture/") {
         return request.path == path && transport::valid_request_id(id);
@@ -1521,60 +1476,6 @@ fn last_error(work: &Path) -> Option<serde_json::Value> {
     file.take(4096).read_to_string(&mut text).ok()?;
     serde_json::from_str(&text).ok()
 }
-/// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
-/// owned-child generation must still be the same before and after the static
-/// and dynamic code-signing checks. No renderer path, PID, token or team.
-#[cfg(target_os = "macos")]
-#[tauri::command]
-pub async fn native_capture_host_identity_status(
-    app: tauri::AppHandle,
-    window: WebviewWindow,
-) -> crate::native_capture_identity::CaptureHostIdentity {
-    use crate::native_capture_identity::{self, CaptureHostIdentity as State};
-    if window.label() != "main" || !trusted_window(&window) {
-        return State::UnsupportedCaller;
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let host = app.state::<ManagedDaemonHost>();
-        let Ok(resources) = app.path().resource_dir() else {
-            return State::PackagePathInvalid;
-        };
-        capture_identity_for_owned_child(&host, |pid| {
-            native_capture_identity::inspect_owned_package(&resources, pid)
-        })
-    })
-    .await
-    .unwrap_or(State::NoManagedChild)
-}
-#[cfg(target_os = "macos")]
-fn capture_identity_for_owned_child(
-    host: &ManagedDaemonHost,
-    inspect: impl FnOnce(u32) -> crate::native_capture_identity::CaptureHostIdentity,
-) -> crate::native_capture_identity::CaptureHostIdentity {
-    use crate::native_capture_identity::CaptureHostIdentity as State;
-    if host
-        .capture_identity_checking
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return State::VerificationInProgress;
-    }
-    struct Release<'a>(&'a AtomicBool);
-    impl Drop for Release<'_> {
-        fn drop(&mut self) {
-            self.0.store(false, Ordering::Release)
-        }
-    }
-    let _release = Release(&host.capture_identity_checking);
-    let Some(generation) = host.capture_generation() else {
-        return State::NoManagedChild;
-    };
-    let result = inspect(generation.pid);
-    if !host.capture_generation_current(&generation) {
-        return State::NoManagedChild;
-    }
-    result
-}
 // No general loopback HTTP route and no renderer-supplied confirmation or
 // destination path. A dedicated native GUI review binds this exact action to
 // the focused packaged main and still-current owned daemon/workspace.
@@ -1632,24 +1533,29 @@ pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String
         .await.map_err(|_|"Download outcome uncertain.")??;
     Ok(Some(saved))
 }
+/// Only this request is refused. The connection of the window is fine, and daemonConnection.ts knows these words.
+const NOT_THIS_WINDOW: &str = "This window may not ask for that.";
 #[tauri::command]
 pub async fn managed_daemon_request(
     window: WebviewWindow,
     host: tauri::State<'_, ManagedDaemonHost>,
     request: NativeRequest,
 ) -> Result<NativeReply, String> {
+    let timeline = window.label() == crate::native_timeline::LABEL;
     if !trusted_window(&window)
         || !transport::valid_request_id(&request.request_id)
-        || (window.label() == crate::native_timeline::LABEL
-            && (!timeline_phase_allows(
+        || (timeline
+            && !timeline_phase_allows(
                 &request,
                 window.is_visible().unwrap_or(false),
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
-            ) || !timeline_request(&request)))
-        || quick_write_refuses(&window, &request)
+            ))
     {
         return Err("Invalid native caller or request.".into());
+    }
+    if (timeline && !timeline_request(&request)) || quick_write_refuses(&window, &request) {
+        return Err(NOT_THIS_WINDOW.into());
     }
     let key = RequestKey {
         window: window.label().to_owned(),
@@ -1999,6 +1905,21 @@ mod tests {
         header[4..8].copy_from_slice(&cpu.to_le_bytes());
         header[12..16].copy_from_slice(&2_u32.to_le_bytes());
         fs::write(&speech, header).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            let capture = root.join("capture/bin/solum-native-capture");
+            command.env("SOLUM_CAPTURE_HELPER", "/untrusted-fixture");
+            configure_bundled_capture(&mut command, &root);
+            assert!(command.get_envs().any(|(key, value)| key == "SOLUM_CAPTURE_HELPER" && value.is_none()));
+            fs::create_dir_all(capture.parent().unwrap()).unwrap();
+            fs::write(&capture, header).unwrap();
+            fs::set_permissions(&capture, fs::Permissions::from_mode(0o722)).unwrap();
+            assert!(bundled_capture_path(&root).is_none());
+            fs::set_permissions(&capture, fs::Permissions::from_mode(0o700)).unwrap();
+            configure_bundled_capture(&mut command, &root);
+            let canonical = capture.canonicalize().unwrap();
+            assert!(command.get_envs().any(|(key, value)| key == "SOLUM_CAPTURE_HELPER" && value == Some(canonical.as_os_str())));
+        }
         fs::set_permissions(&speech, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(bundled_speech_path(&root).is_none());
         fs::set_permissions(&speech, fs::Permissions::from_mode(0o700)).unwrap();
@@ -2185,169 +2106,6 @@ mod tests {
         assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(host.close().is_some());
     }
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn native_capture_generation_gates_one_extraction_and_revokes_moved_channel() {
-        fn ready_writer() -> ManagedDaemonHost {
-            let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.env_clear().args([
-                "--exact",
-                "managed_daemon::tests::fake_child",
-                "--ignored",
-                "--nocapture",
-            ]);
-            let (owned, token) = start_owned_authenticated_with_writer_channel(
-                cmd,
-                43217,
-                Duration::from_secs(4),
-                &AtomicBool::new(false),
-                &mut |_| (),
-            )
-            .unwrap();
-            let host = ManagedDaemonHost::default();
-            assert!(host.beginning());
-            assert!(host.admit(
-                owned,
-                Connection {
-                    port: 43217,
-                    token: Arc::new(token)
-                }
-            ));
-            host.finished(None);
-            host
-        }
-        fn gesture(g: &CaptureGeneration) -> NativeCaptureGestureIntent {
-            NativeCaptureGestureIntent {
-                generation: CaptureGeneration {
-                    token: g.token.clone(),
-                    pid: g.pid,
-                },
-                issued: Instant::now(),
-                revoked: Arc::new(AtomicBool::new(false)),
-                launch_binding: None,
-            }
-        }
-        let host = ready_writer();
-        let generation = host.capture_generation().unwrap();
-        let expired = NativeCaptureGestureIntent {
-            issued: Instant::now() - CAPTURE_REVIEW_WINDOW - Duration::from_secs(1),
-            ..gesture(&generation)
-        };
-        assert!(host
-            .take_capture_channel_after_verification(&generation, expired, |_| panic!(
-                "expired before signature"
-            ))
-            .is_none());
-        let revoked = gesture(&generation);
-        revoked.revoked.store(true, Ordering::Release);
-        assert!(host
-            .take_capture_channel_after_verification(&generation, revoked, |_| panic!(
-                "revoked before signature"
-            ))
-            .is_none());
-        // Same PID, another native launch token: not the retained generation.
-        let different = CaptureGeneration {
-            pid: generation.pid,
-            token: Arc::new(
-                solum_managed_launch::LaunchChallenge::new()
-                    .unwrap()
-                    .http_token(),
-            ),
-        };
-        assert!(host
-            .take_capture_channel_after_verification(&generation, gesture(&different), |_| panic!(
-                "wrong generation"
-            ))
-            .is_none());
-        assert!(host
-            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| false)
-            .is_none());
-        let revoke_during = gesture(&generation);
-        let flag = revoke_during.revoked.clone();
-        assert!(host
-            .take_capture_channel_after_verification(&generation, revoke_during, |pid| {
-                assert_eq!(pid, generation.pid);
-                flag.store(true, Ordering::Release);
-                true
-            })
-            .is_none());
-        // All rejected intents leave the exact channel untouched; an explicit
-        // new synthetic intent + successful proof may extract once only.
-        let (channel, review_intent) = host
-            .take_capture_channel_after_verification(&generation, gesture(&generation), |pid| {
-                pid == generation.pid
-            })
-            .unwrap();
-        assert!(host
-            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| true)
-            .is_none());
-        let expected = crate::native_capture_transport::Binding::from_canonical(
-            b"",
-            channel.launch_digest().as_bytes(),
-            b"",
-        )
-        .generation;
-        assert!(review_intent.review_current(&host, &expected));
-        assert!(!review_intent.review_current(&host, &"00".repeat(32)));
-        let (_stream, _key, _digest, live) = channel.into_parts();
-        assert!(live.is_live());
-        assert!(host.close().is_some());
-        assert!(!live.is_live());
-        assert!(!host.capture_generation_current(&generation));
-        assert!(host
-            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| panic!(
-                "closed host"
-            ))
-            .is_none());
-        let host = ready_writer();
-        let generation = host.capture_generation().unwrap();
-        assert!(host
-            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| {
-                host.close();
-                true
-            })
-            .is_none());
-    }
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn capture_identity_preflight_never_uses_unowned_pid_or_survives_close() {
-        use crate::native_capture_identity::CaptureHostIdentity as State;
-        let host = ManagedDaemonHost::default();
-        assert_eq!(
-            capture_identity_for_owned_child(&host, |_| panic!("no owned process")),
-            State::NoManagedChild
-        );
-        let (owned, token) = child();
-        let pid = owned.id();
-        assert!(host.beginning());
-        assert!(host.admit(
-            owned,
-            Connection {
-                port: 43217,
-                token: Arc::new(token)
-            }
-        ));
-        host.finished(None);
-        assert_eq!(
-            capture_identity_for_owned_child(&host, |seen| {
-                assert_eq!(seen, pid);
-                assert_eq!(
-                    capture_identity_for_owned_child(&host, |_| panic!("overlap")),
-                    State::VerificationInProgress
-                );
-                State::IdentityVerifiedNotArmed
-            }),
-            State::IdentityVerifiedNotArmed
-        );
-        assert_eq!(
-            capture_identity_for_owned_child(&host, |seen| {
-                assert_eq!(seen, pid);
-                assert!(host.close().is_some());
-                State::IdentityVerifiedNotArmed
-            }),
-            State::NoManagedChild
-        );
-    }
     #[test]
     fn inert_host_closes_and_rejects_late_own_child() {
         let host = ManagedDaemonHost::default();
@@ -2506,8 +2264,10 @@ mod timeline_scope_tests {
             request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"effort":{invalid}}}"#));
             assert!(!timeline_request(&request));
         }
-        request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
-        assert!(!timeline_request(&request));
+        for bad in [r#""conversationId":"wrong""#, r#""localSearchSessionId":"wrong""#, r#""web":true"#, r#""tools":"""#, r#""toolsGrant":1"#, r#""privateMode":"yes""#] {
+            request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,{bad}}}"#));
+            assert!(!timeline_request(&request), "{bad}");
+        }
         request.path = "/api/home/moment".into();
         request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc"}"#.into());
         assert!(timeline_request(&request));
@@ -2683,6 +2443,109 @@ mod timeline_scope_tests {
         request.method = "DELETE".into();
         assert!(!timeline_request(&request));
     }
+    /// overlayRequests.test.tsx holds what the window asks for against the same file.
+    #[test]
+    fn everything_that_the_overlay_asks_for_is_let_through_and_no_more_of_it() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/overlay-requests.json")).unwrap();
+        let list = list.as_array().unwrap();
+        assert!(list.len() > 8);
+        for item in list {
+            let word = |key: &str| item.get(key).and_then(|v| v.as_str());
+            let path = word("path").unwrap();
+            let ask = |body: Option<String>, workspace: bool| {
+                timeline_request(&NativeRequest {
+                    request_id: "fixture".into(),
+                    method: word("method").unwrap().into(),
+                    path: path.into(),
+                    body,
+                    workspace: workspace.then(|| "fixture".into()),
+                    confirmed: item.get("confirmed").and_then(|v| v.as_bool()),
+                })
+            };
+            let context = path == "/api/timeline/context";
+            let body = word("body").map(str::to_owned);
+            assert!(ask(body.clone(), !context), "{path}");
+            assert!(!ask(body.clone(), context), "{path}");
+            let more = match &body {
+                Some(body) => body.replacen('{', r#"{"workspaceKey":"other","#, 1),
+                None => "{}".into(),
+            };
+            assert!(!ask(Some(more), !context), "{path}");
+        }
+    }
+    #[test]
+    fn overlay_takes_back_what_an_answer_did_and_reaches_nothing_else_of_a_record() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let ask = |method: &str, path: String, body: Option<String>, confirmed: Option<bool>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path,
+                body,
+                workspace: Some("fixture".into()),
+                confirmed,
+            })
+        };
+        let receipt = format!(r#"{{"receipt":"{ID}"}}"#);
+        let undo = format!("/api/records/{ID}/saved-note/undo");
+        assert!(ask("POST", undo.clone(), Some(receipt.clone()), None));
+        for body in [None, Some("{}".into()), Some(r#"{"receipt":"other"}"#.into())] {
+            assert!(!ask("POST", undo.clone(), body, None));
+        }
+        assert!(!ask("POST", undo.clone(), Some(receipt.clone()), Some(true)));
+        for (method, path) in [
+            ("GET", format!("/api/records/{ID}")),
+            ("DELETE", format!("/api/records/{ID}")),
+            ("PATCH", format!("/api/records/{ID}")),
+            ("GET", format!("/api/records/{ID}/history")),
+            ("GET", format!("/api/records/{ID}/saved-note")),
+            ("GET", format!("/api/records/{ID}/saved-note?receipt={ID}&all=1")),
+            ("GET", format!("/api/records/{ID}/changes/{ID}/undo")),
+            ("POST", format!("/api/records/{ID}/changes/{ID}")),
+            ("POST", format!("/api/records/{ID}/todos/undo")),
+            ("GET", "/api/harness/versions".into()),
+            ("GET", "/api/harness/versions?ids=7&scope=chat".into()),
+            ("GET", "/api/harness/versions?ids=".into()),
+            ("POST", "/api/harness/versions/7/restore".into()),
+        ] {
+            let body = (method != "GET").then(|| receipt.clone());
+            assert!(!ask(method, path.clone(), body, None), "{method} {path}");
+        }
+        for covers in [r#""all""#, "true", "null"] {
+            let body = format!(r#"{{"approved":true,"always":true,"covers":{covers}}}"#);
+            assert!(!ask("POST", format!("/api/home/calls/{ID}"), Some(body), Some(true)), "{covers}");
+        }
+    }
+    #[test]
+    fn an_empty_timeline_can_switch_the_capture_on_and_nothing_else_of_it() {
+        let asks = |method: &str, path: &str, body: Option<&str>, confirmed: Option<bool>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path: path.into(),
+                body: body.map(Into::into),
+                workspace: Some("fixture".into()),
+                confirmed,
+            })
+        };
+        let yes = Some(true);
+        assert!(asks("GET", "/api/capture", None, None));
+        assert!(asks("PATCH", "/api/capture", Some(r#"{"on":true}"#), yes));
+        assert!(asks("POST", "/api/capture/permission", Some(r#"{"ask":true}"#), yes));
+        assert!(asks("POST", "/api/capture/permission", Some(r#"{"ask":false}"#), yes));
+        for (method, path, body, confirmed) in [
+            ("PATCH", "/api/capture", Some(r#"{"on":true}"#), None),
+            ("PATCH", "/api/capture", Some(r#"{"on":false}"#), yes),
+            ("PATCH", "/api/capture", Some(r#"{"paused":false}"#), yes),
+            ("PATCH", "/api/capture", Some(r#"{"on":true,"paused":false}"#), yes),
+            ("POST", "/api/capture/permission", None, yes),
+            ("GET", "/api/capture/permission", None, None),
+            ("DELETE", "/api/capture", None, yes),
+        ] {
+            assert!(!asks(method, path, body, confirmed), "{method} {path} {body:?}");
+        }
+    }
     #[test]
     fn timeline_has_only_history_reads() {
         let read = |path: &str, workspace: bool| NativeRequest {
@@ -2708,6 +2571,8 @@ mod timeline_scope_tests {
             "/api/attachments/12345678-1234-4234-8234-123456789abc/image",
             "/api/timeline/context?ignored=1",
             "/api/timeline/picture/../settings",
+            "/api/mcp/servers?all=1",
+            "/api/mcp/servers/12345678-1234-4234-8234-123456789abc",
             "/api/timeline/picture/abc",
         ] {
             assert!(!timeline_request(&read(path, true)), "{path}")

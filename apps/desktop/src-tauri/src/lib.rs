@@ -24,12 +24,6 @@ mod managed_transport;
 mod media_permissions;
 #[cfg(target_os = "macos")]
 mod speech_permission;
-#[cfg(target_os = "macos")]
-mod native_capture_identity;
-#[cfg(target_os = "macos")]
-mod native_capture_transport;
-#[cfg(target_os = "macos")]
-mod native_capture_writer_bridge;
 #[cfg(desktop)]
 mod native_captions;
 #[cfg(desktop)]
@@ -114,6 +108,7 @@ fn generic_notice_body(locale: &str) -> &'static str {
         "pt-BR" => "Há avisos novos. Abra o Solum para vê-los.",
         "fr" => "Il y a de nouvelles notifications. Ouvrez Solum pour les consulter.",
         "de" => "Es gibt neue Mitteilungen. Öffne Solum, um sie anzusehen.",
+        "sv" => "Det finns nya notiser. Öppna Solum för att se dem.",
         _ => "New notices are available. Open Solum to review them.",
     }
 }
@@ -160,7 +155,7 @@ mod tests {
         );
         let mut seen = std::collections::HashSet::new();
         for locale in [
-            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de", "sv",
         ] {
             let body = generic_notice_body(locale);
             assert!(body.contains("Solum") && seen.insert(body), "{locale}");
@@ -238,8 +233,6 @@ pub fn run() {
             managed_daemon::managed_daemon_cancel_restore,
             #[cfg(desktop)]
             managed_daemon::managed_daemon_last_error,
-            #[cfg(target_os = "macos")]
-            managed_daemon::native_capture_host_identity_status,
             #[cfg(desktop)]
             managed_daemon::managed_daemon_request,
             #[cfg(desktop)]

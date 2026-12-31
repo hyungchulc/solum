@@ -6,6 +6,7 @@ private struct Request: Decodable {
     let id:Int
     let privacy:NativeWirePolicy?
     let allowed:Bool?
+    let fresh:Bool?
 }
 private struct Reply: Encodable {
     let type:String
@@ -13,11 +14,12 @@ private struct Reply: Encodable {
     let permitted:Bool
     var context:NativeWireContext? = nil
     var sample:NativeWireSample? = nil
+    var unchanged:Bool? = nil
 }
 private final class Channel: @unchecked Sendable {
     private var buffered=Data()
     private let queue=DispatchQueue(label:"solum.owned-capture.input")
-    private let limit=128*1024
+    private let limit=1024*1024
     func next() async -> Request? {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -39,19 +41,22 @@ private final class Channel: @unchecked Sendable {
         }
     }
     func send(_ reply:Reply) -> Bool {
-        guard let bytes=try? JSONEncoder().encode(reply),bytes.count<=7*1024*1024 else{return false}
+        guard let bytes=try? JSONEncoder().encode(reply),bytes.count<=12*1024*1024 else{return false}
         do { try FileHandle.standardOutput.write(contentsOf:bytes+Data([10]));return true }catch{return false}
     }
 }
 
 @MainActor
 public protocol NativeCaptureProtocolOwner:AnyObject {
+    /// Whether macOS allows it now. Asks nobody.
     func permitted()->Bool
+    /// Lets macOS ask the person.
+    func ask()
     func prepare(policy:NativeWirePolicy) async -> NativeWireContext?
-    func capture(policy:NativeWirePolicy,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeWireSample?
+    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome
 }
 
-/// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands, paths or raw pixel output.
+/// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands or paths. It ends with the pipe.
 @MainActor
 public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) async {
     let channel=Channel()
@@ -61,18 +66,29 @@ public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) asyn
         switch request.type {
         case "status":
             guard channel.send(Reply(type:"status",id:request.id,permitted:owner.permitted())) else{return}
+        case "ask":
+            owner.ask()
+            // Not gone before macOS has put its question on the screen.
+            try? await Task.sleep(for:.seconds(1))
+            guard channel.send(Reply(type:"asked",id:request.id,permitted:owner.permitted())) else{return}
         case "prepare":
             guard let policy=request.privacy else{return}
             let context=await owner.prepare(policy:policy)
             guard channel.send(Reply(type:"prepared",id:request.id,permitted:owner.permitted(),context:context)) else{return}
         case "capture":
             guard let policy=request.privacy else{return}
-            let sample=await owner.capture(policy:policy,authorize:{ context in
+            let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,authorize:{ context in
                 guard channel.send(Reply(type:"revalidate",id:request.id,permitted:owner.permitted(),context:context)),
-                      let grant=await channel.next(),grant.type=="grant",grant.id==request.id,grant.allowed==true else{return false}
-                return true
+                      let grant=await channel.next(),grant.type=="grant",grant.id==request.id else{return false}
+                return grant.allowed==true
             })
-            guard channel.send(Reply(type:"sample",id:request.id,permitted:owner.permitted(),sample:sample)) else{return}
+            var reply=Reply(type:"sample",id:request.id,permitted:owner.permitted())
+            switch outcome {
+            case .taken(let sample): reply.sample=sample
+            case .unchanged: reply.unchanged=true
+            case .skipped: break
+            }
+            guard channel.send(reply) else{return}
         default:return
         }
     }

@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -103,6 +103,21 @@ describe("run marker and unclean stops", () => {
     expect(beginRun(ws, { now: new Date("2026-01-02T05:00:00Z"), safeMode: false })).toEqual({ uncleanShutdown: false, safeMode: false });
     expect(recoveryStatus(ws, {}).crashes).toHaveLength(1);
     expect(endRun(ws)).toBe(true);
+  });
+
+  it("takes a marker of this very moment, although the time of the file is a little ahead of the clock", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-recovery-"));
+    const ws = join(dir, "workspace"), now = new Date("2026-01-02T08:00:00Z"), stopped = (ahead: number) => {
+      beginRun(ws, { pid: 4242, now: new Date("2026-01-02T07:00:00Z") });
+      const at = new Date(now.getTime() + ahead);
+      utimesSync(runFile(ws), at, at);
+      clearCrashLog(ws);
+      beginRun(ws, { pid: 4343, now });
+      return readCrashLog(ws)[0]!.stoppedAt;
+    };
+    expect(stopped(0)).toBe(now.toISOString());
+    expect(stopped(3)).toBe(now.toISOString());
+    expect(stopped(60_000)).toBeUndefined();
   });
 
   it("reports a marker whose process is gone as an unclean stop before the next run reads it", () => {

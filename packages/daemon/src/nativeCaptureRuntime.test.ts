@@ -1,98 +1,181 @@
-import { mkdtempSync,rmSync } from "node:fs";
+import http from "node:http";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { beginIncognito,endIncognito,OneDb,NativeCaptureWriter,RecordSearch,captureWindow,updateSettings,workspaceKey,type NativeCaptureContext } from "@solum/core";
-import { NativeCaptureRuntime,type NativeCapturePort } from "./nativeCaptureRuntime.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beginIncognito, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { captureHelper, type Screen } from "./nativeCapture.testPrograms.js";
+import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
+import { NativeCaptureRuntime, PERMISSION_MS } from "./nativeCaptureRuntime.js";
 
-let dir:string,db:OneDb,other:OneDb,runtime:NativeCaptureRuntime|undefined;
-const context:NativeCaptureContext={activeApp:{name:"Fixture editor",bundleId:"example.fixture"},windowTitle:"Invented window",windowIdentity:"fixture:1",displayId:1,
-  visibleApps:[{name:"Fixture editor",bundleId:"example.fixture"}],visibleNotificationApps:[],visibleWindowTitles:["Invented window"],hasCompleteSourceInventory:true,secureFieldActive:false};
-beforeEach(()=>{
-  dir=mkdtempSync(join(tmpdir(),"solum-native-runtime-fixture-"));
-  db=new OneDb({workspaceDir:dir});other=new OneDb({workspaceDir:dir});
-  updateSettings(db,{connections:{repriseCaptureEnabled:true}});
+let root: string, workspaceDir: string, helper: ReturnType<typeof captureHelper>;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "solum-capture-runtime-"));
+  workspaceDir = join(root, "workspace");
+  mkdirSync(join(root, "fixture"));
+  helper = captureHelper(join(root, "fixture"));
 });
-afterEach(async()=>{await runtime?.close();runtime=undefined;other.close();db.close();rmSync(dir,{recursive:true,force:true});});
-function clock(){
-  const work=new Map<ReturnType<typeof setTimeout>,()=>void>();
-  let id=0;
-  return {work,after:(_delay:number,callback:()=>void)=>{
-    const timer=(++id as unknown) as ReturnType<typeof setTimeout>;work.set(timer,callback);return timer;
-  },cancel:(timer:ReturnType<typeof setTimeout>)=>{work.delete(timer);},fire:()=>{
-    const next=work.entries().next().value;if(!next)throw Error("No fixture timer");
-    work.delete(next[0]);next[1]();
-  }};
-}
-function fixture(beforeCommit?:()=>Promise<void>){
-  const timer=clock();
-  let verified=true,granted=true,spawned=0,acquisitions=0,asked=0;
-  runtime=new NativeCaptureRuntime(db,{verified:()=>verified,owner:(stillAuthorized)=>{
-    spawned++;
-    let armed=false;
-    const writer=new NativeCaptureWriter(db,()=>armed&&stillAuthorized(),true);
-    const port:NativeCapturePort={
-      arm:async()=>{armed=true;return writer.arm()},
-      isArmed:()=>armed&&stillAuthorized(),
-      pause:()=>{armed=false;writer.pause()},
-      captureOnce:async()=>{
-        asked++;
-        const ticket=writer.begin(context);
-        if(!ticket||!writer.revalidate(ticket,context))return false;
-        acquisitions++;
-        await beforeCommit?.();
-        return !!writer.commit(ticket,{context,text:"invented native runtime nightjar",capturedAt:new Date().toISOString()});
-      },
-    };return port;
-  }},timer);
-  return {runtime,timer,grant:{workspaceKey:workspaceKey(db),valid:()=>granted},spawned:()=>spawned,acquisitions:()=>acquisitions,asked:()=>asked,
-    deny:()=>{verified=false},revoke:()=>{granted=false}};
-}
-it("managed context without a verified native authority never arms even with persisted preference on",async()=>{
-  runtime=new NativeCaptureRuntime(db);
-  expect(runtime.status()).toEqual({state:"unavailable",captured:0});
-  expect(await runtime.arm({workspaceKey:workspaceKey(db),valid:()=>true})).toBe(false);
-  runtime.reconcile();expect(db.listRecords()).toEqual([]);
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe("when it records", () => {
+  let db: OneDb, runtime: NativeCaptureRuntime, now: { ms: number; run: () => void } | undefined;
+  const clock = {
+    after: (ms: number, run: () => void) => { now = { ms, run }; return now as unknown as ReturnType<typeof setTimeout>; },
+    cancel: (timer: ReturnType<typeof setTimeout>) => { if (now as unknown === timer) now = undefined; },
+  };
+  const begin = (screen: Partial<Screen> = {}) => {
+    helper.put(screen);
+    runtime = new NativeCaptureRuntime(db, clock);
+    runtime.attach((authorized) => new NativeCaptureOwner(db, helper.launch, authorized));
+  };
+  /** Lets the time that it waits for pass, until it waits again. */
+  const next = async () => {
+    const { ms, run } = now!;
+    now = undefined; run();
+    await vi.waitFor(() => expect(now).toBeDefined(), { timeout: 5000 });
+    return ms;
+  };
+  const stored = () => db.countRecords({ type: "capture" });
+  beforeEach(() => { now = undefined; db = new OneDb({ workspaceDir }); });
+  afterEach(async () => { await runtime?.close(); db.close(); });
+
+  it("starts no helper before the user has said yes, and none after they took it back", async () => {
+    begin(); runtime.follow();
+    updateSettings(db, { connections: { repriseCaptureEnabled: true } }); runtime.follow();
+    expect([now, helper.log(), runtime.status()]).toEqual([undefined, [], { supported: true, state: "off", permission: "unknown" }]);
+    chooseCapture(db, true); runtime.follow();
+    expect(runtime.status()).toMatchObject({ state: "waiting", why: "starting" });
+    expect([await next(), stored(), now!.ms]).toEqual([0, 1, 10_000]);
+    expect(runtime.status()).toMatchObject({ supported: true, state: "recording", permission: "allowed", since: expect.any(String), last: expect.any(String) });
+    // The same helper goes on.
+    expect([await next(), stored(), helper.count("start")]).toEqual([10_000, 2, 1]);
+    chooseCapture(db, false); runtime.follow();
+    expect([now, runtime.status().state]).toEqual([undefined, "off"]);
+  });
+
+  it("goes on after a restart where the choice still holds, and not after a restore", async () => {
+    begin(); chooseCapture(db, true); runtime.follow(); await next(); await runtime.close();
+    db.close(); db = new OneDb({ workspaceDir }); now = undefined;
+    begin(); runtime.follow(); await next();
+    expect([stored(), runtime.status().state]).toEqual([2, "recording"]);
+    await runtime.close(); now = undefined;
+    db.setSetting("workspace.generation", "after-a-restore");
+    begin(); runtime.follow();
+    expect([now, runtime.status().state, helper.count("start")]).toEqual([undefined, "off", 2]);
+  });
+
+  it("waits for the permission and begins by itself once it is there", async () => {
+    begin({ allowed: false }); chooseCapture(db, true); runtime.follow(); await next();
+    expect([runtime.status(), now!.ms]).toMatchObject([{ state: "waiting", why: "permission", permission: "missing" }, PERMISSION_MS]);
+    expect(helper.log()).toEqual(["start"]);
+    expect((await runtime.look()).permission).toBe("missing");
+    helper.put({ answer: true });
+    expect(await runtime.look(true)).toMatchObject({ permission: "allowed", state: "waiting", why: "starting" });
+    expect([helper.count("ask"), now!.ms]).toEqual([1, 0]);
+    await next();
+    expect([stored(), runtime.status().state]).toEqual([1, "recording"]);
+    // Taken away while it records.
+    helper.put({ allowed: false }); await next();
+    expect([stored(), runtime.status()]).toMatchObject([1, { state: "waiting", why: "permission", permission: "missing" }]);
+    helper.put({ allowed: true }); expect(await next()).toBe(PERMISSION_MS);
+    expect([stored(), runtime.status().state]).toEqual([2, "recording"]);
+  });
+
+  it("looks at nothing while Solum is incognito, and says so", async () => {
+    begin(); chooseCapture(db, true); runtime.follow(); await next();
+    beginIncognito(db, true);
+    expect(runtime.status()).toMatchObject({ state: "waiting", why: "incognito" });
+    const before = helper.log().length;
+    await next(); await next();
+    expect([helper.log().length, stored()]).toEqual([before, 1]);
+    endIncognito(db); await next();
+    expect([stored(), runtime.status().state]).toEqual([2, "recording"]);
+  });
+
+  it("tries again less and less often when the helper fails", async () => {
+    begin({ fault: "dead" }); chooseCapture(db, true); runtime.follow();
+    const waits: number[] = [];
+    for (let round = 0; round < 7; round++) { await next(); waits.push(now!.ms / 1000); }
+    expect([waits, runtime.status()]).toMatchObject([[15, 30, 60, 120, 240, 300, 300], { state: "waiting", why: "helper" }]);
+    helper.put({ fault: "" }); await next();
+    expect([stored(), runtime.status().state, now!.ms]).toEqual([1, "recording", 10_000]);
+  });
+
+  it("takes another interval at once", async () => {
+    begin(); chooseCapture(db, true); runtime.follow(); await next();
+    updateSettings(db, { connections: { captureIntervalSec: 3 } }); runtime.follow();
+    expect(now!.ms).toBe(3000);
+  });
+
+  it("ends an attempt in the middle when Solum quits", async () => {
+    begin({ ms: 400 }); chooseCapture(db, true); runtime.follow();
+    now!.run();
+    await vi.waitFor(() => expect(helper.count("pixels")).toBe(1));
+    await runtime.close();
+    expect([stored(), runtime.status().supported]).toEqual([0, false]);
+  });
 });
-it("unverified or stale workspace grants do not create a child",async()=>{
-  const now=fixture();
-  expect(await now.runtime.arm({...now.grant,workspaceKey:"other-workspace"})).toBe(false);
-  now.deny();expect(await now.runtime.arm(now.grant)).toBe(false);
-  expect(now.spawned()).toBe(0);expect(now.timer.work.size).toBe(0);
-});
-it("one explicitly granted synthetic capture writes the existing searchable Timeline path",async()=>{
-  const now=fixture();expect(await now.runtime.arm(now.grant)).toBe(true);
-  expect(now.acquisitions()).toBe(0);expect(now.timer.work.size).toBe(1);
-  now.timer.fire();
-  await vi.waitFor(()=>expect(now.runtime.status()).toEqual({state:"running",captured:1}));
-  expect(now.timer.work.size).toBe(1);
-  const [record]=db.listRecords();expect(record?.type).toBe("capture");
-  expect((await new RecordSearch(db).search("nightjar"))[0]?.recordId).toBe(record?.id);
-  expect(captureWindow(db).frames[0]?.id).toBe(record?.id);
-  await now.runtime.close();expect(now.timer.work.size).toBe(0);
-});
-it("does not ask the native owner for anything while Solum is incognito, and goes on after it",async()=>{
-  const now=fixture();expect(await now.runtime.arm(now.grant)).toBe(true);
-  beginIncognito(other,true);
-  for(let i=0;i<3;i++){now.timer.fire();await vi.waitFor(()=>expect(now.timer.work.size).toBe(1));}
-  expect([now.asked(),now.acquisitions(),db.listRecords()]).toEqual([0,0,[]]);
-  endIncognito(other);now.timer.fire();
-  await vi.waitFor(()=>expect(now.runtime.status()).toEqual({state:"running",captured:1}));
-  expect([now.asked(),now.acquisitions()]).toEqual([1,1]);
-});
-it("revoking a grant during an in-flight attempt invalidates final persistence and never reschedules",async()=>{
-  let finish!:()=>void;const hold=new Promise<void>(resolve=>{finish=resolve});
-  const now=fixture(()=>hold);expect(await now.runtime.arm(now.grant)).toBe(true);
-  now.timer.fire();await vi.waitFor(()=>expect(now.acquisitions()).toBe(1));
-  expect(now.timer.work.size).toBe(0);
-  now.revoke();finish();
-  await vi.waitFor(()=>expect(now.runtime.status().state).toBe("blocked"));
-  expect(db.listRecords()).toEqual([]);expect(now.timer.work.size).toBe(0);
-});
-it("policy changes require a fresh grant and no automatic resume even if reverted",async()=>{
-  const now=fixture();expect(await now.runtime.arm(now.grant)).toBe(true);
-  updateSettings(other,{privacy:{excludeApps:["Fixture editor"]}});now.runtime.reconcile();
-  expect(now.runtime.status().state).toBe("blocked");expect(now.timer.work.size).toBe(0);
-  updateSettings(other,{privacy:{excludeApps:[]}});now.runtime.reconcile();
-  expect(now.runtime.status().state).toBe("blocked");expect(now.spawned()).toBe(1);
+
+describe("over HTTP", () => {
+  let ctx: SolumContext, server: http.Server, base: string;
+  const ASKED = { "X-Solum-Request": "1" };
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = ASKED) => {
+    const response = await fetch(base + path, { method, headers: { ...(body !== undefined && { "Content-Type": "application/json" }), ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, data: (await response.json()) as any };
+  };
+  const open = async () => {
+    ctx = await createSolumContext({ workspaceDir, port: 0 });
+    ctx.nativeCaptureRuntime!.attach((authorized) => new NativeCaptureOwner(ctx.db, helper.launch, authorized));
+    server = createSolumServer(ctx);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  };
+  const shut = async () => { await ctx.nativeCaptureRuntime!.close(); server.closeAllConnections(); await new Promise((done) => server.close(done)); ctx.db.close(); };
+  beforeEach(open);
+  afterEach(shut);
+  const state = async () => (await call("GET", "/api/capture")).data.capture;
+  const permission = async () => (await call("GET", "/api/permissions")).data.permissions.find(({ kind }: { kind: string }) => kind === "capture");
+
+  it("goes from the switch over the question of macOS to a picture in the Timeline and the search, and off again", async () => {
+    helper.put({ allowed: false, answer: true });
+    updateSettings(ctx.db, { connections: { captureIntervalSec: 1 } });
+    expect(await state()).toEqual({ supported: true, state: "off", permission: "unknown" });
+    expect((await call("PATCH", "/api/capture", { on: true }, {})).status).toBe(403);
+    expect((await call("PATCH", "/api/capture", { on: true })).data.capture).toMatchObject({ state: "waiting", why: "starting" });
+    await vi.waitFor(async () => expect(await state()).toMatchObject({ state: "waiting", why: "permission", permission: "missing" }), { timeout: 5000 });
+    expect([(await call("GET", "/api/tray-status")).data.capture, await permission()]).toMatchObject(["waiting", { level: "on", since: expect.any(String) }]);
+    expect((await call("POST", "/api/capture/permission", { ask: true }, {})).status).toBe(403);
+    expect((await call("POST", "/api/capture/permission", { ask: true })).data.capture.permission).toBe("allowed");
+    await vi.waitFor(async () => expect((await state()).state).toBe("recording"), { timeout: 5000 });
+    await vi.waitFor(async () => expect((await call("GET", "/api/timeline")).data.frames.length).toBeGreaterThan(0), { timeout: 5000 });
+    const { frames } = (await call("GET", "/api/timeline")).data;
+    expect(frames[0]).toMatchObject({ app: "Fixture editor", title: "Invented window", picture: expect.any(String) });
+    expect((await call("GET", `/api/timeline/picture/${frames[0].picture}`)).data.dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    expect((await call("POST", "/api/search", { query: "예산안" })).data.hits[0].recordId).toBe(frames[0].id);
+    expect((await call("GET", "/api/tray-status")).data.capture).toBe("recording");
+
+    expect((await call("PATCH", "/api/capture", { paused: true })).data.capture.state).toBe("paused");
+    const count = ctx.db.countRecords({ type: "capture" });
+    await new Promise((done) => setTimeout(done, 1300));
+    expect(ctx.db.countRecords({ type: "capture" })).toBe(count);
+    // A pause stays over a restart, and going on does too.
+    await shut(); await open();
+    expect((await state()).state).toBe("paused");
+    await call("PATCH", "/api/capture", { paused: false });
+    await vi.waitFor(async () => expect(ctx.db.countRecords({ type: "capture" })).toBeGreaterThan(count), { timeout: 5000 });
+    await shut(); await open();
+    // Any request, and the start of the app, has it follow the choice.
+    await vi.waitFor(async () => expect((await state()).state).toBe("recording"), { timeout: 5000 });
+
+    // What the page about permissions takes back is off, and a setting alone brings nothing back.
+    const item = await permission();
+    expect((await call("POST", "/api/permissions/revoke", { items: [{ id: item.id, revision: item.revision }] })).status).toBe(200);
+    await call("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    expect([(await state()).state, mayCapture(ctx.db), await permission()]).toEqual(["off", false, undefined]);
+    // The menu bar cannot switch it on.
+    expect((await call("PATCH", "/api/capture", { paused: false })).data.capture.state).toBe("off");
+    expect(captureChoice(ctx.db).on).toBe(false);
+  }, 40_000);
 });

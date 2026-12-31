@@ -59,6 +59,8 @@ async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(url + route, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, data: await response.json() as any };
 }
+/** The brief of the morning comes at eight, also in the middle of a test. */
+const notices = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind }: any) => kind !== "brief");
 const NIGHTLY = "/api/scheduler/nightly_maintenance";
 const step = (kind: string, more: object = {}) => ({ kind, enabled: true, onFailure: "stop", ...more });
 const prompt = step("prompt", { prompt: { name: "Words", prompt: "One kind sentence.", modelId: "claude" } });
@@ -102,7 +104,7 @@ it("keeps the answer of a prompt with its run, where no list and no agent has it
   expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running.steps).toMatchObject([{ state: "running" }, { state: "skipped" }]);
   expect((await call("POST", `${NIGHTLY}/stop`)).data).toEqual({ stopping: true });
   expect((await running).data.run).toMatchObject({ status: "stopped" });
-  expect((await call("GET", "/api/notices")).data.notices).toEqual([]);
+  expect(await notices()).toEqual([]);
 }, 40_000);
 
 it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM", "interrupted"]] as const)("says which steps were done when solumd %s in the middle, and repeats nothing", async (_, signal, state) => {
@@ -119,7 +121,7 @@ it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM",
   expect((await call("GET", `${NIGHTLY}/runs/${runs[0].id}`)).data.detail.steps.map((item: { state: string }) => item.state)).toEqual(["ok", state, state, "not_run"]);
   expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running).toBeNull();
   // One notice either way. After a kill it is the one about the stop, which names everything that this has cut off.
-  expect((await call("GET", "/api/notices")).data.notices).toMatchObject([signal === "SIGKILL" ? { kind: "stopped", work: [{ kind: "job", job: { id: "nightly_maintenance" } }] } : { kind: "job_failed", id: `run:${runs[0].id}` }]);
+  expect(await notices()).toMatchObject([signal === "SIGKILL" ? { kind: "stopped", work: [{ kind: "job", job: { id: "nightly_maintenance" } }] } : { kind: "job_failed", id: `run:${runs[0].id}` }]);
   expect(asked()).toHaveLength(2);
 }, 40_000);
 
@@ -169,7 +171,7 @@ it("leaves no half backup when solumd is quit or killed in the middle of one, an
   expect((await call("PATCH", "/api/settings", { advanced: { backupDir: folder } })).status).toBe(200);
   expect((await call("POST", `${job}/toggle`, { enabled: true })).status).toBe(200);
   const partial = () => readdirSync(folder).filter((name) => name.endsWith(".partial"));
-  const failed = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind, job }: any) => kind === "job_failed" && job.id === "backup").map(({ summary }: any) => summary);
+  const failed = async () => (await notices()).filter(({ kind, job }: any) => kind === "job_failed" && job.id === "backup").map(({ summary }: any) => summary);
   const cut = async (signal: NodeJS.Signals) => {
     const run = call("POST", `${job}/run`).catch(() => undefined);
     await vi.waitFor(() => expect(partial().some((name) => existsSync(join(folder, name, "memory-forest")))).toBe(true), { timeout: 10_000, interval: 5 });
@@ -188,7 +190,7 @@ it("leaves no half backup when solumd is quit or killed in the middle of one, an
   await start();
   // The notice about the stop names it, so there is no second one. The history has the run as failed.
   expect(await failed()).toEqual([]);
-  expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "stopped", work: [{ kind: "job", job: { id: "backup" } }] }]);
+  expect(await notices()).toMatchObject([{ kind: "stopped", work: [{ kind: "job", job: { id: "backup" } }] }]);
   expect((await call("GET", `${job}/runs`)).data.runs[0]).toMatchObject({ status: "error", summary: "Solum was stopped or could not go on in the middle of this run." });
   await vi.waitFor(() => expect(partial()).toEqual([other]), { timeout: 10_000 });
   expect((await call("GET", "/api/backups")).data).toMatchObject({ backups: [], unfinished: [other] });

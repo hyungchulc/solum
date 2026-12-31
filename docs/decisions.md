@@ -8,7 +8,7 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 |---|---|---|
 | 1 | **Product name is `Solum`** | Repo `hyungchulc/solum`, packages `@solum/*`, app identifier `dev.solum.app`. |
 | 2 | **Public open-source product from day one** (public open-source and license parts superseded 2026-12-29, see below) | No Mac-only build assumption, no hardcoded personal paths, MIT license, English README for outside users. |
-| 3 | **Reprise absorbed into Solum** | No separate Reprise installation required. Solum provides direct migration from existing Reprise DBs/exports and a built-in capture module interface; search lives exclusively in Solum. |
+| 3 | **Reprise absorbed into Solum** | No separate Reprise installation required. Solum provides direct migration from existing Reprise DBs/exports and its own capture of the screen on a Mac; search lives exclusively in Solum. |
 | 4 | **Pluggable memory with Memory Forest + LLM Wiki** | Default is automatic Memory Forest; Karpathy-style LLM Wiki is a built-in first-class adapter; clean `MemoryAdapter` interface allows plugging in additional systems. Supports connect existing, start new, and cross-adapter migration. |
 | 5 | **Nightly maintenance & evals built into Scheduler** | Unified scheduler includes first-class `nightly_maintenance`, `retrieval_eval`, and `answer_eval` job types with single-owner enforcement. |
 | 6 | **Public API channel adapters** | Telegram, Slack, WhatsApp, and iMessage connect through clean public-API adapter interfaces. |
@@ -62,12 +62,26 @@ What makes records without a press for each one:
 |---|---|---|---|
 | Calendars and task lists | Provenance `web`, `calendar`, `calendarEvent` or `calendarTask`, and `link` | The same event or task stays one record | Each account, calendar and list, in Connections |
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
-| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key. A plugin adds only when one of its commands, panels or jobs runs | The plugin and its permission to add records, in Connections |
+| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key, which an importer always does. A plugin adds only when one of its commands, panels or jobs runs, and an import only what the user has seen | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
-| Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |
+| Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once. A window that has not changed is not taken again | Settings → Privacy & Security → Record the screen, only in the Mac app |
 
 Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+
+## Recording the screen (2026-12-31, issue 11)
+
+| Decision | Why |
+|---|---|
+| **It works in a build without a paid signature** | The owner has none. The helper checks its place in the app and the line of processes that started it. A team signature is an additional check where one is configured. An ad-hoc build cannot prove who made the files, and macOS asks for the permission again after each new one. |
+| **solumd starts the helper, over pipes** | As with the helper for speech. A design with a transport in the app, a private socket into solumd, a key and a native addon was built before and never switched on. It is removed: there is now one path less into the writer, and nothing that another program could inherit. |
+| **The yes is its own record** | Not the setting. It names the workspace, the folder on this disk and the time, so a restore, a copy or another computer never begins to record. |
+| **Picture and text, of the window in front** | The Timeline is of little use without the picture. Other windows, the whole display, sound and addresses of web pages are left out. |
+| **No Accessibility permission** | Secure input tells about password fields without it. Asking for a second, larger permission was not worth the few cases more. |
+| **The switch for password fields counts** | On unless the user changes it in the app. Before, the dormant part ignored it. An app that reports a password field all the time could otherwise never be recorded. |
+| **No memory pages by themselves** | A page every ten seconds would bury the memory. The captures are found by the search and by an assistant that looks for them. |
+
+Accepted: macOS gives the permission to everything that Solum starts, so a tool server or a program of a model could take pictures of the screen while it is given. The settings say so.
 
 ## Architecture Decision Records (ADRs)
 

@@ -328,11 +328,14 @@ function lastError(workspaceDir: string): (ErrorPlace & { at: string }) | undefi
   return error && at ? { ...error, at } : undefined;
 }
 
+/** Windows can give a file a time that its clock only says a moment later. */
+const CLOCK_MS = 1000;
+
 /** When a run was there last. The time of a marker that came from somewhere else says nothing. */
 function lastSeen(workspaceDir: string, startedAt: string | undefined, now: Date): string | undefined {
   try {
-    const at = statSync(runFile(workspaceDir)).mtime;
-    return startedAt && at.toISOString() >= startedAt && at <= now ? at.toISOString() : undefined;
+    const at = statSync(runFile(workspaceDir)).mtime.getTime(), seen = new Date(Math.min(at, now.getTime())).toISOString();
+    return startedAt && seen >= startedAt && at <= now.getTime() + CLOCK_MS ? seen : undefined;
   } catch {
     return undefined;
   }

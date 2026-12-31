@@ -96,7 +96,7 @@ pub fn decode(name:&str,base64:&str)->Option<Vec<u8>>{
 }
 extern "C" {
     #[cfg(target_os = "macos")]
-    fn solum_capture_confirm_text_only(title:*const c_char,message:*const c_char,cancel:*const c_char,confirm:*const c_char)->bool;
+    fn solum_confirm_desktop_action(title:*const c_char,message:*const c_char,cancel:*const c_char,confirm:*const c_char)->bool;
     #[cfg(target_os = "macos")]
     fn solum_open_desktop_url(url:*const c_char)->bool;
     fn solum_write_download(folder:*const c_char,name:*const c_char,bytes:*const u8,len:usize,out:*mut c_char,outlen:usize)->i32;
@@ -119,6 +119,8 @@ pub(crate) fn review_copy(language:&str,save:bool)->(&'static str,&'static str,&
         ("fr",false)=>("Ouvrir ce lien dans une autre app ?","Annuler","Ouvrir"),
         ("de",true)=>("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"),
         ("de",false)=>("Diesen Link in einer anderen App öffnen?","Abbrechen","Öffnen"),
+        ("sv",true)=>("Vill du spara filen i Hämtade filer?","Avbryt","Spara"),
+        ("sv",false)=>("Vill du öppna länken i en annan app?","Avbryt","Öppna"),
         (_,true)=>("Save this file in Downloads?","Cancel","Save"),
         _=>("Open this link in another app?","Cancel","Open"),
     }
@@ -132,7 +134,7 @@ pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)
     let window_now=window.clone();
     let deadline=Instant::now()+Duration::from_secs(120);
     window.run_on_main_thread(move||{
-        let accepted=Instant::now()<deadline&&trusted(&window_now)&&{crate::native_timeline::keep_open_for_review(&window_now);true}&&unsafe{solum_capture_confirm_text_only(title.as_ptr(),detail.as_ptr(),cancel.as_ptr(),confirm.as_ptr())};
+        let accepted=Instant::now()<deadline&&trusted(&window_now)&&{crate::native_timeline::keep_open_for_review(&window_now);true}&&unsafe{solum_confirm_desktop_action(title.as_ptr(),detail.as_ptr(),cancel.as_ptr(),confirm.as_ptr())};
         let _=tx.send(accepted);
     }).map_err(|_|"Desktop action unavailable.")?;
     tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(deadline.saturating_duration_since(Instant::now())))
@@ -173,12 +175,12 @@ mod tests{
     use super::*;
     #[test] fn review_asks_in_each_language_and_in_english_otherwise(){
         let mut titles=std::collections::HashSet::new();
-        for language in ["en","ko","ja","zh-Hans","zh-Hant","es","pt-BR","fr","de"]{for save in [true,false]{
+        for language in ["en","ko","ja","zh-Hans","zh-Hant","es","pt-BR","fr","de","sv"]{for save in [true,false]{
             let (title,cancel,confirm)=review_copy(language,save);
             assert!(titles.insert(title)&&!cancel.is_empty()&&cancel!=confirm,"{language}");
         }}
         assert_eq!(review_copy("de",true),("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"));
-        assert_eq!(review_copy("sv",false),review_copy("en",false));
+        assert_eq!(review_copy("it",false),review_copy("en",false));
     }
     #[cfg(target_os = "linux")]
     #[test] fn a_file_goes_into_a_linked_downloads_folder_and_never_over_another(){
