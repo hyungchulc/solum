@@ -136,6 +136,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
+| POST | `/api/passwords/try-again` | yes | write | no secrets | #749 | Asks the keychain once more after it was locked or nobody had answered it, and waits for that, up to a minute. `{ answered }` and the notices. What had waited goes on when it has answered |
 | POST | `/api/notices/claim` | — | write | — | #735 | Asks whether this window is the one to show a message about what is due. Yes once for each |
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
@@ -481,7 +482,7 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/connectors` | — | read* | ⚠ account | **#521** · #548 | Connector catalog with every service's state, granted scopes and enabled capabilities, the saved Google OAuth client (`clientId`, `hasClientSecret` — never the secret) and the account row. **The account row carries the Google address in `account.account`** — for a masked label use `/api/connectors/google/status` |
+| GET | `/api/connectors` | — | read* | ⚠ account | **#521** · #548 | Connector catalog with every service's state, granted scopes and enabled capabilities, the saved Google OAuth client (`configured`; `clientId` and `hasClientSecret` only once something has needed the client since Solum started — never the secret) and the account row. **The account row carries the Google address in `account.account`** — for a masked label use `/api/connectors/google/status` |
 | PUT | `/api/connectors/google/client` | — | write | no secrets | **#521** · #548 | Saves the user's own Google OAuth Desktop client `{ clientId, clientSecret? }` in `Credentials` (keychain); a different client disconnects the old one first. Returns `client` + catalog; never the secret |
 | POST | `/api/connectors/google/connect` | — | write | no secrets | **#521** · #548 | Starts connecting a service (or one more capability): `{ serviceId, capabilities? }` (default `["read"]`); answers `signIn` (consent URL to open) + catalog. 409 until a client is saved |
 | POST | `/api/connectors/google/disconnect` | — | write | no secrets | **#521** · #548 | Disconnects the Google account: deletes tokens here first, asks Google to revoke; `{ revoked, … }` |

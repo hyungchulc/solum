@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BlueBubbles } from "../adapters/blueBubbles.js";
 import { ChannelRuntime, type ChannelId } from "../adapters/channelRuntime.js";
 import { ChannelError, getDefaultChannelAdapters, type ChannelConnector } from "../adapters/channels.js";
@@ -19,7 +19,10 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { recordReceipt } from "../models/chatRecords.js";
 import { Notices } from "../notices.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { Credentials } from "../security/credentials.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import { PasswordsLocked } from "../security/passwordGate.js";
+import { told } from "../texts.js";
 import { CLIENT_ID, FakeGoogle, visitCallback } from "./google.testServer.js";
 import { openGoogleConnection } from "./google.js";
 import { NOT_WATCHED, Outages, WATCHED } from "./outages.js";
@@ -111,7 +114,7 @@ const refusals: Record<string, () => Promise<{ stop(): Promise<unknown>; mend():
     return {
       // It hears of it with the next look into the chat, which comes by itself even when nobody writes.
       stop: () => { slack.answers["conversations.history"] = () => ({ body: { ok: false, error: "token_revoked" } }); now += 10 * MINUTE; return check(); },
-      mend: async () => { slack.answers = {}; runtime.disconnect("slack"); await connect(); await check(); },
+      mend: async () => { slack.answers = {}; await runtime.disconnect("slack"); await connect(); await check(); },
     };
   },
   async calendar() {
@@ -252,6 +255,19 @@ describe("one that cannot be reached", () => {
     expect(outages().list()).toEqual([]);
     db.sqlite.exec("UPDATE channel_connections SET enabled = 1");
     expect(outages().list()).toEqual([]);
+  });
+
+  it("is not one whose password the keychain does not give out, for as long as that takes", async () => {
+    const chat = await messenger("telegram", () => new Telegram({ password: `123:${"a".repeat(30)}` }, service({ status: 200 }), () => now)), account = await calendar({ status: 200 });
+    const get = vi.spyOn(Credentials.prototype, "get").mockImplementation(async () => { throw told(PasswordsLocked, "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices."); });
+    after.push(() => get.mockRestore());
+    for (let i = 0; i < 36; i++) { now += 5 * MINUTE; await chat.check(); await account.check(); }
+    expect(get.mock.calls.length).toBeGreaterThan(36);
+    expect([await bell(), account.get().get(account.id)!.problem]).toEqual([[], expect.objectContaining({ locked: true })]);
+    // Gone is something else than locked: only the person can bring it back.
+    get.mockResolvedValue(undefined);
+    await chat.check();
+    expect(await bell()).toEqual([expect.objectContaining({ source: "telegram", cause: "sign_in" })]);
   });
 
   it("is not a stop, nor a service that asks for a pause", async () => {

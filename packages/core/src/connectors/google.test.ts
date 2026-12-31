@@ -17,7 +17,7 @@ let clock = 1_780_000_000_000;
 const now = () => clock;
 
 const client = { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[]; expiresAt?: number; renewAt?: number } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[]; expiresAt?: number; renewAt?: number } | null;
 
 /** What the browser does: open the consent address, come back with a code for its PKCE challenge. */
 async function browserSignIn(start: { address?: string }, scopes?: string[]): Promise<{ redirect: string; state: string; code: string }> {
@@ -58,20 +58,20 @@ describe("the Google account: the user's own client", () => {
     await expect(google.saveClient({ clientId: " has a space " })).rejects.toThrow(/client ID/);
     await expect(google.saveClient({ clientId: "x".repeat(2001) })).rejects.toThrow(/client ID/);
     await expect(google.saveClient({ clientId: CLIENT_ID, clientSecret: "has a space" })).rejects.toThrow(/client secret/);
-    expect(google.client()).toBeUndefined();
+    expect(await google.client()).toBeUndefined();
     expect(google.store.account("google")).toBeUndefined();
 
     expect(await google.saveClient(client)).toEqual(client);
-    expect(google.client()).toEqual(client);
+    expect(await google.client()).toEqual(client);
     expect(google.store.account("google")).toMatchObject({ state: "configured" });
-    expect(JSON.parse(credentials.get("google-client")!)).toEqual(client);
+    expect(JSON.parse((await credentials.get("google-client"))!)).toEqual(client);
     const files = [db.dbPath, `${db.dbPath}-wal`].filter((path) => existsSync(path)).map((path) => readFileSync(path).toString("latin1")).join("");
     expect(files.includes(CLIENT_SECRET)).toBe(false);
     // The same client again changes nothing; a client without a secret is taken too.
     await google.saveClient(client);
     expect(google.store.account("google")?.state).toBe("configured");
     await google.saveClient({ clientId: "123-other.apps.googleusercontent.com" });
-    expect(google.client()).toEqual({ clientId: "123-other.apps.googleusercontent.com" });
+    expect(await google.client()).toEqual({ clientId: "123-other.apps.googleusercontent.com" });
   });
 
   it("refuses a capability that this build does not build, and a sign-in before a client is saved", async () => {
@@ -117,7 +117,7 @@ describe("the Google account: sign-in", () => {
     await signIn();
     expect(google.store.account("google")).toMatchObject({ state: "authenticated", account: "owner@example.com" });
     expect(google.store.service("google", "gmail")).toMatchObject({ state: "authenticated", scopes: [GMAIL_READ], enabled: { read: true, write: false, send: false } });
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     expect(tokens.access).toMatch(/^ya29\./);
     expect(tokens.refresh).toMatch(/^1\/\/fake-refresh-/);
     expect(tokens.scopes).toEqual(["openid", "email", GMAIL_READ]);
@@ -152,8 +152,8 @@ describe("the Google account: sign-in", () => {
 
   it("requests the full same-account scope set for installed-app consent", async () => {
     // As if the account had signed in before with the identity scopes only.
-    credentials.add("google-tokens", JSON.stringify({ access: "ya29.earlier-access-token", refresh: "1//earlier-refresh-token", subject: "1000", scopes: ["openid", "email"], expiresAt: clock + 3600_000, renewAt: clock + 3540_000 }));
-    credentials.add("google-account-subject", "1000");
+    await credentials.add("google-tokens", JSON.stringify({ access: "ya29.earlier-access-token", refresh: "1//earlier-refresh-token", subject: "1000", scopes: ["openid", "email"], expiresAt: clock + 3600_000, renewAt: clock + 3540_000 }));
+    await credentials.add("google-account-subject", "1000");
     expect(scopesToAsk(["openid", "email", GMAIL_READ], ["openid", "email"])).toEqual([GMAIL_READ]);
     const start = await google.beginSignIn({ serviceId: "gmail" });
     const address = new URL(start.address!);
@@ -163,7 +163,7 @@ describe("the Google account: sign-in", () => {
     expect((await visitCallback(redirect, { state, code })).status).toBe(200);
     await google.settled();
     expect(google.store.service("google", "gmail")).toMatchObject({ state: "authenticated", scopes: [GMAIL_READ] });
-    expect(tokensOf()?.scopes).toEqual(["openid", "email", GMAIL_READ]);
+    expect((await tokensOf())?.scopes).toEqual(["openid", "email", GMAIL_READ]);
   });
 
   it("ignores a callback with another state, and shows why a declined or broken sign-in did not finish", async () => {
@@ -183,7 +183,7 @@ describe("the Google account: sign-in", () => {
     await google.settled();
     expect(google.store.service("google", "gmail")).toMatchObject({ state: "error", lastError: "The sign-in was declined at Google." });
     expect(google.store.account("google")?.state).toBe("configured");
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
 
     // A code that Google does not know: the exchange fails and the page says so.
     const second = await google.beginSignIn({ serviceId: "gmail" });
@@ -194,7 +194,7 @@ describe("the Google account: sign-in", () => {
     await google.settled();
     expect(google.store.service("google", "gmail")?.state).toBe("error");
     expect(google.store.service("google", "gmail")?.lastError).toMatch(/refused the sign-in/);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
   });
 
   it("ends a waiting sign-in when cancelled or when another one starts", async () => {
@@ -229,7 +229,7 @@ describe("the Google account: tokens, renewal and disconnect", () => {
   });
 
   it("hands out the access token while it is good, and renews it with the refresh token when due", async () => {
-    const first = tokensOf()!;
+    const first = (await tokensOf())!;
     expect(await google.accessToken()).toBe(first.access);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(0);
 
@@ -241,16 +241,16 @@ describe("the Google account: tokens, renewal and disconnect", () => {
     expect(calls[0]!.form.get("refresh_token")).toBe(first.refresh);
     expect(calls[0]!.form.get("client_id")).toBe(CLIENT_ID);
     expect(calls[0]!.form.get("client_secret")).toBe(CLIENT_SECRET);
-    expect(tokensOf()).toMatchObject({ access: renewed, refresh: first.refresh });
-    expect(tokensOf()!.renewAt).toBe(clock + 3600 * 1000 - 60_000);
+    expect(await tokensOf()).toMatchObject({ access: renewed, refresh: first.refresh });
+    expect((await tokensOf())!.renewAt).toBe(clock + 3600 * 1000 - 60_000);
   });
 
   it("keeps the refresh token that Google sends anew, and keeps the old one when Google sends none", async () => {
-    const first = tokensOf()!;
+    const first = (await tokensOf())!;
     fake.rotateRefresh = true;
     clock += 3600 * 1000;
     await google.accessToken();
-    const rotated = tokensOf()!;
+    const rotated = (await tokensOf())!;
     expect(rotated.refresh).not.toBe(first.refresh);
     expect(rotated.refresh).toMatch(/^1\/\/fake-refresh-/);
     expect(rotated.access).not.toBe(first.access);
@@ -260,7 +260,7 @@ describe("the Google account: tokens, renewal and disconnect", () => {
     fake.refreshFailure = "invalid_grant";
     clock += 3600 * 1000;
     await expect(google.accessToken()).rejects.toThrow(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")).toMatchObject({ state: "needs_reauth", lastError: expect.stringMatching(/invalid_grant/) });
     expect(google.store.service("google", "gmail")).toMatchObject({ state: "needs_reauth" });
     await expect(google.accessToken()).rejects.toThrow(/not connected/i);
@@ -269,19 +269,19 @@ describe("the Google account: tokens, renewal and disconnect", () => {
   it("keeps the tokens and the state when the renewal only could not be reached for now", async () => {
     fake.refreshFailure = "temporarily_unavailable";
     fake.refreshStatus = 503;
-    const before = tokensOf()!;
+    const before = (await tokensOf())!;
     clock += 3600 * 1000;
     await expect(google.accessToken()).rejects.toThrow(/temporarily_unavailable|HTTP 503/);
-    expect(tokensOf()).toEqual(before);
+    expect(await tokensOf()).toEqual(before);
     expect(google.store.account("google")?.state).toBe("authenticated");
   });
 
   it("revokes the tokens at Google on disconnect, deletes them here, and clears the row", async () => {
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     const result = await google.disconnect();
     expect(result).toEqual({ revoked: true });
     expect(fake.revoked.sort()).toEqual([tokens.access, tokens.refresh!].sort());
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("revoked");
     expect(google.store.service("google", "gmail")).toMatchObject({ state: "revoked", scopes: [], enabled: { read: false, write: false, send: false } });
     expect(await google.disconnect()).toEqual({ revoked: false });
@@ -292,33 +292,33 @@ describe("the Google account: tokens, renewal and disconnect", () => {
     fake.revokeStatus = 400;
     const result = await google.disconnect();
     expect(result).toEqual({ revoked: false });
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("revoked");
   });
 
   it("ends the connection made with the old client when the user saves another one", async () => {
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     await google.saveClient({ clientId: "999-other.apps.googleusercontent.com", clientSecret: "GOCSPX-other-secret" });
     expect(fake.revoked.sort()).toEqual([tokens.access, tokens.refresh!].sort());
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")).toMatchObject({ state: "configured" });
     expect(google.store.service("google", "gmail")?.state).toBe("revoked");
   });
 
   it("drops a renewal that arrives after the user disconnected", async () => {
-    const before = tokensOf()!;
+    const before = (await tokensOf())!;
     clock += 3600 * 1000;
     const outcome = expect(google.accessToken()).rejects.toThrow(GoogleSignInNeeded);
     await google.disconnect();
     await outcome;
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("revoked");
     expect(fake.revoked).toContain(before.refresh!);
   });
 
   it("starts over after a restore: with no token on this computer, the connect asks Google again", async () => {
     clearRestoredConnectors(db.sqlite);
-    credentials.delete("google-tokens");
+    await credentials.delete("google-tokens");
     expect(google.store.account("google")).toBeUndefined();
     expect(google.store.service("google", "gmail")?.state).toBe("discovered");
     await signIn();
@@ -341,7 +341,7 @@ describe("the Google account: tokens, renewal and disconnect", () => {
     await signIn();
     expect(google.store.account("google")?.state).toBe("authenticated");
     expect(google.store.service("google", "gmail")?.state).toBe("authenticated");
-    expect(tokensOf()?.scopes).toContain(GMAIL_READ);
+    expect((await tokensOf())?.scopes).toContain(GMAIL_READ);
   });
 });
 
@@ -350,7 +350,7 @@ it("does not carry a prior account's enabled service, scopes or picked files acr
   await signIn();
   const picked = new PickedDriveFiles(db);
   picked.pick({fileId: "synthetic-a-file", name: "Synthetic A document"});
-  const before = tokensOf();
+  const before = await tokensOf();
   fake.email = "different@example.com";
   fake.subject = "2000";
   const start = await google.beginSignIn({serviceId: "calendar"});
@@ -359,7 +359,7 @@ it("does not carry a prior account's enabled service, scopes or picked files acr
   expect(back.text).toContain("did not work");
   await google.settled();
   expect(google.store.account("google")?.account).toBe("owner@example.com");
-  expect(tokensOf()).toEqual(before);
+  expect(await tokensOf()).toEqual(before);
   expect(google.store.service("google", "gmail")?.enabled.read).toBe(true);
   expect(google.store.service("google", "calendar")?.enabled.read).toBe(false);
   expect(picked.count()).toBe(1);
@@ -367,10 +367,10 @@ it("does not carry a prior account's enabled service, scopes or picked files acr
 
 it("does not use an old credential whose provider identity has never been bound", async () => {
   await google.saveClient(client);
-  credentials.add("google-tokens", JSON.stringify({access: "ya29.legacy-token", scopes: [GMAIL_READ], expiresAt: clock + 3600000}));
+  await credentials.add("google-tokens", JSON.stringify({access: "ya29.legacy-token", scopes: [GMAIL_READ], expiresAt: clock + 3600000}));
   await expect(google.accessToken()).rejects.toBeInstanceOf(GoogleSignInNeeded);
   await expect(google.beginSignIn({serviceId: "gmail"})).rejects.toBeInstanceOf(GoogleSignInNeeded);
-  expect(tokensOf()).not.toBeNull();
+  expect(await tokensOf()).not.toBeNull();
   await google.disconnect();
   await signIn();
 });
@@ -382,7 +382,7 @@ it("does not store a new token when the provider identity cannot be verified", a
   const {redirect,state,code} = await browserSignIn(start);
   expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");
   await google.settled();
-  expect(tokensOf()).toBeNull();
+  expect(await tokensOf()).toBeNull();
 });
 
 it("retains a verified identity when a token ends; re-consent cannot replace it", async () => {
@@ -390,13 +390,13 @@ it("retains a verified identity when a token ends; re-consent cannot replace it"
   fake.refreshFailure = "invalid_grant";
   clock += 3600001;
   await expect(google.accessToken()).rejects.toBeInstanceOf(GoogleSignInNeeded);
-  expect(tokensOf()).toBeNull();
+  expect(await tokensOf()).toBeNull();
   fake.subject = "2000"; fake.email = "different@example.com";
   const start = await google.beginSignIn({serviceId: "gmail"});
   const {redirect,state,code} = await browserSignIn(start);
   expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");
   await google.settled();
-  expect(tokensOf()).toBeNull();
+  expect(await tokensOf()).toBeNull();
   expect(google.store.account("google")?.account).toBe("owner@example.com");
   await google.disconnect();
   await signIn();
@@ -411,13 +411,13 @@ it("binds by provider subject rather than a mutable email label", async () => {
   expect((await visitCallback(redirect,{state,code})).text).toContain("You are signed in");
   await google.settled();
   expect(google.store.account("google")?.account).toBe("renamed@example.com");
-  const before = tokensOf();
+  const before = await tokensOf();
   fake.subject = "2000";
   const other = await google.beginSignIn({serviceId: "drive"});
   const callback = await browserSignIn(other);
   expect((await visitCallback(callback.redirect,{state:callback.state,code:callback.code})).text).toContain("did not work");
   await google.settled();
-  expect(tokensOf()).toEqual(before);
+  expect(await tokensOf()).toEqual(before);
 });
 
 it("clears only the disconnected Google account's selections and grants before another identity can connect", async () => {
@@ -428,7 +428,7 @@ it("clears only the disconnected Google account's selections and grants before a
   await google.disconnect();
   expect(picked.count()).toBe(0);
   expect(grants.get("synthetic-agent","google","gmail")?.revokedAt).toBeTruthy();
-  expect(credentials.get("google-account-subject")).toBeUndefined();
+  expect(await credentials.get("google-account-subject")).toBeUndefined();
   fake.subject="2000";fake.email="different@example.com";
   await signIn();
   expect(google.store.account("google")?.account).toBe("different@example.com");
@@ -442,7 +442,7 @@ it("does not report a missing previously granted scope as present after fresh de
   const {redirect,state,code} = await browserSignIn(start, calendarScopes);
   expect((await visitCallback(redirect,{state,code})).text).toContain("You are signed in");
   await google.settled();
-  expect(tokensOf()?.scopes).not.toContain(GMAIL_READ);
+  expect((await tokensOf())?.scopes).not.toContain(GMAIL_READ);
   expect(google.store.service("google","gmail")?.state).toBe("needs_reauth");
 });
 
@@ -465,7 +465,7 @@ it("requires completed local cleanup even when explicit disconnect was interrupt
   const clear=vi.spyOn(PickedDriveFiles.prototype,"clear").mockImplementationOnce(()=>{throw Error("synthetic storage failure")});
   try { await expect(google.disconnect()).rejects.toThrow(/could not be cleared/); }
   finally {clear.mockRestore();}
-  expect(tokensOf()).toBeNull();
+  expect(await tokensOf()).toBeNull();
   expect(picked.count()).toBe(1);
   expect(google.currentAccount()?.state).toBe("needs_reauth");
   await google.saveClient(client); // re-saving the same client is not a completed disconnect
@@ -478,7 +478,7 @@ it("requires completed local cleanup even when explicit disconnect was interrupt
 
 it("does not send a pending read when renewal no longer grants the previous scope", async () => {
   await google.saveClient(client); await signIn();
-  const refreshed=fake.refreshTokens.get(tokensOf()!.refresh!)!;
+  const refreshed=fake.refreshTokens.get((await tokensOf())!.refresh!)!;
   refreshed.scopes=["openid","email"];
   clock+=3600001;
   fake.on("/synthetic-read",()=>({body:{data:"not requested"}}));
@@ -505,23 +505,65 @@ it("removes an optional advanced scope from every stored service when the provid
 
 it("an unverified incremental consent does not revoke the existing shared Google grant",async()=>{
   await google.saveClient(client);await signIn();
-  const before=tokensOf()!;fake.revokeSharedGrant=true;fake.userinfoStatus=401;
+  const before=(await tokensOf())!;fake.revokeSharedGrant=true;fake.userinfoStatus=401;
   const revocations=vi.spyOn(google as unknown as {revokeRemote:(...args:unknown[])=>Promise<boolean>},"revokeRemote");
   const next=await google.beginSignIn({serviceId:"calendar"});const {redirect,state,code}=await browserSignIn(next);
   expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");await google.settled();
   await Promise.allSettled(revocations.mock.results.map(result=>result.value));
-  expect(tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
+  expect(await tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
   fake.userinfoStatus=200;expect(await google.accessToken()).toBe(before.access);
 });
 
 it("cancelling consent after exchange discards it locally without revoking a previously bound grant",async()=>{
   await google.saveClient(client);await signIn();
-  const before=tokensOf()!;fake.revokeSharedGrant=true;
+  const before=(await tokensOf())!;fake.revokeSharedGrant=true;
   const revocations=vi.spyOn(google as unknown as {revokeRemote:(...args:unknown[])=>Promise<boolean>},"revokeRemote");
   let entered!:()=>void,release!:()=>void;const started=new Promise<void>(resolve=>{entered=resolve}),resume=new Promise<void>(resolve=>{release=resolve});
   fake.beforeUserinfo=async()=>{entered();await resume;};
   const next=await google.beginSignIn({serviceId:"calendar"});const {redirect,state,code}=await browserSignIn(next);
   const callback=visitCallback(redirect,{state,code}).catch(()=>undefined);await started;google.cancel();release();await callback;await google.settled();
   await Promise.allSettled(revocations.mock.results.map(result=>result.value));
-  expect(tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
+  expect(await tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
+});
+
+describe("while the keychain is slow", () => {
+  /** Does something once, while the password of this name is being saved. */
+  const during = (name: string, work: () => void) => {
+    const add = credentials.add.bind(credentials);
+    vi.spyOn(credentials, "add").mockImplementation(async (saved, value) => { if (saved === name) { work(); work = () => {}; } await new Promise(setImmediate); await add(saved, value); });
+  };
+
+  it.each(["google-account-subject", "google-tokens"])("a sign-in that is cancelled while %s is saved leaves nothing behind, and what was there before stays", async (name) => {
+    await google.saveClient(client);
+    const attempt = async () => {
+      const { redirect, state, code } = await browserSignIn(await google.beginSignIn({ serviceId: "gmail" }));
+      const answer = await visitCallback(redirect, { state, code });
+      await google.settled();
+      return answer.text;
+    };
+    during(name, () => google.cancel());
+    expect(await attempt()).not.toContain("You are signed in");
+    expect([await tokensOf(), await credentials.get("google-account-subject"), google.accountEvidence().bound]).toEqual([null, undefined, false]);
+    await signIn();
+    const before = await tokensOf();
+    google.store.markNeedsReauth("google", "Made up.");
+    // Another service, so that there is something to ask at Google.
+    const { redirect, state, code } = await browserSignIn(await google.beginSignIn({ serviceId: "contacts" }));
+    during(name, () => google.cancel());
+    await visitCallback(redirect, { state, code });
+    await google.settled();
+    expect([await tokensOf(), await credentials.get("google-account-subject")]).toEqual([before, "1000"]);
+  });
+
+  it("a disconnect while a new token is saved wins, and nothing uses the old one from the press on", async () => {
+    await google.saveClient(client);
+    await signIn();
+    clock += 2 * 3_600_000;
+    let gone: Promise<unknown> | undefined, late: Promise<unknown> | undefined;
+    during("google-tokens", () => { gone = google.disconnect(); late = google.accessToken().catch((error: Error) => error); });
+    await expect(google.accessToken()).rejects.toThrow("changed");
+    expect(await late).toBeInstanceOf(GoogleSignInNeeded);
+    await gone;
+    expect([await tokensOf(), await credentials.get("google-account-subject"), await credentials.get("google-disconnect-pending"), google.store.account("google")?.state]).toEqual([null, undefined, undefined, "revoked"]);
+  });
 });

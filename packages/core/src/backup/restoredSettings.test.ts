@@ -318,16 +318,16 @@ describe("a restore", () => {
 
   it("leaves the sign-in at an MCP server as it is here", async () => {
     const files = new Credentials(workspace, "credentials-mcp"), issuer = "https://id.test/", url = "https://a.test/";
-    const signedIn = (file: string) => { files.add(file, JSON.stringify({ url, issuer, tokens: { access: "made-up" } })); return { state: "in", issuer, file, asked: ["read"] }; };
+    const signedIn = async (file: string) => { await files.add(file, JSON.stringify({ url, issuer, tokens: { access: "made-up" } })); return { state: "in", issuer, file, asked: ["read"] }; };
     const put = (id: string, account: object | null) => db.sqlite.prepare("INSERT OR REPLACE INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check, account) VALUES (?, ?, ?, '[]', 1, '[]', '{}', ?)").run(id, id, url, account && JSON.stringify(account));
     const states = () => new McpServers(db).list().map(({ id, enabled, account }) => [id, enabled, account?.state]);
     new McpServers(db);
-    put("a renewed", signedIn("then-a")); put("b out", signedIn("then-b")); put("c none", null); put("d wants none", { state: "needed" }); put("e only then", signedIn("then-e"));
-    const status = await restored(() => {
+    put("a renewed", await signedIn("then-a")); put("b out", await signedIn("then-b")); put("c none", null); put("d wants none", { state: "needed" }); put("e only then", await signedIn("then-e"));
+    const status = await restored(async () => {
       db.sqlite.exec("DELETE FROM mcp_servers");
       // A new token has a new file, and signing out takes the file away.
-      for (const file of ["then-a", "then-b"]) files.delete(file);
-      put("a renewed", signedIn("now-a")); put("b out", { state: "out", issuer }); put("c none", signedIn("now-c")); put("d wants none", null);
+      for (const file of ["then-a", "then-b"]) await files.delete(file);
+      put("a renewed", await signedIn("now-a")); put("b out", { state: "out", issuer }); put("c none", await signedIn("now-c")); put("d wants none", null);
     });
     expect(states()).toEqual([["a renewed", false, "in"], ["b out", false, "out"], ["c none", false, "in"], ["d wants none", false, undefined], ["e only then", false, "needed"]]);
     expect(status.serversOff).toHaveLength(5);
@@ -336,7 +336,7 @@ describe("a restore", () => {
 
     // From before there were sign-ins.
     db.sqlite.exec("ALTER TABLE mcp_servers DROP COLUMN account");
-    await restored(() => { new McpServers(db); put("a renewed", signedIn("later")); });
+    await restored(async () => { new McpServers(db); put("a renewed", await signedIn("later")); });
     expect(states()[0]).toEqual(["a renewed", false, "in"]);
     // And over a workspace from then.
     await restored(() => db.sqlite.exec("ALTER TABLE mcp_servers DROP COLUMN account"));

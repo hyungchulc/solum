@@ -291,6 +291,8 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.",
+  "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.",
   "{name} was stopped, because you took back what it may do. What it had done until then stays.",
   "Solum does not start this program yet, so there is nothing to choose.",
   "Solum starts this program with a setup that refuses it every tool, so it can only run in Manual.",
