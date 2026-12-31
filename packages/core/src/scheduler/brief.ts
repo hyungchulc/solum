@@ -1,7 +1,7 @@
 import { hasExcludedWords } from "../captions/withheld.js";
 import { toMillis, type OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
-import { LANGUAGES, type Language } from "../languages.js";
+import { languageFor, LANGUAGES, type Language } from "../languages.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { homePolicy } from "../models/homePolicy.js";
 import { ModelError } from "../models/providers.js";
@@ -198,7 +198,7 @@ export async function runBrief(db: OneDb, hub: MemoryHub, when: BriefWhen, slot?
   const since = new Date(Math.max(now.getTime() - NEWS_MS, Date.parse(last ? (last.metrics.day === day ? last.metrics.since : last.at) : new Date(now.getTime() - DAY).toISOString())));
   const isHeld = heldBack(db, day), found = (await findAll(db, hub, when, since)).filter((one) => !isHeld(one) && !(one.part === "news" && one.notice?.seen)), { items } = shown(found);
   const { language: chosen } = getSettings(db).general, locale = Intl.DateTimeFormat().resolvedOptions().locale;
-  const language = LANGUAGES.find((one) => one === chosen) ?? LANGUAGES.find((one) => locale.startsWith(one.slice(0, 2))) ?? "en";
+  const language = LANGUAGES.find((one) => one === chosen) ?? languageFor(locale) ?? "en";
   let written: Awaited<ReturnType<typeof writeOverview>>, silent = false;
   try {
     written = await writeOverview(db, items, when, language, signal);

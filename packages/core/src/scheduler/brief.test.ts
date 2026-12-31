@@ -35,6 +35,7 @@ beforeEach(async () => {
   writeFileSync(join(bin, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), text = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, text + "\\0");
+fs.writeFileSync(${JSON.stringify(join(bin, "rules"))}, fs.readFileSync(process.argv[process.argv.indexOf("--system-prompt-file") + 1], "utf8"));
 if (fs.existsSync(${JSON.stringify(join(bin, "fail"))})) { console.log(JSON.stringify({ type: "result", is_error: true, result: "It is broken." })); process.exit(1); }
 console.log(JSON.stringify({ type: "result", is_error: false, result: "The review at ten matters most.\\n\\nBring the plan." }));`);
   chmodSync(join(bin, "claude"), 0o755);
@@ -181,6 +182,16 @@ describe("the first lines by a model", () => {
     // Nothing to say is nothing to ask.
     db.sqlite.exec("DELETE FROM records"); await brief(6);
     expect(asked()).toHaveLength(1);
+  });
+
+  it.each([["zh-TW", "Traditional Chinese"], ["zh-CN", "Simplified Chinese"], ["pt-PT", "Brazilian Portuguese"], ["sv-SE", "English"]])("are asked for in the language of the computer: %s", async (locale, language) => {
+    const { resolvedOptions } = Intl.DateTimeFormat.prototype;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), locale }; });
+    try {
+      plan(); updateSettings(db, { scheduler: { briefModel: "claude" } });
+      await brief(5);
+    } finally { vi.restoreAllMocks(); }
+    expect(readFileSync(join(bin, "rules"), "utf8")).toContain(`in ${language}, what matters most today`);
   });
 
   it("get nothing that the user keeps out, and nothing at all goes to a service in a workspace that stays here", async () => {
