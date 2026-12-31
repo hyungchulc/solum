@@ -1100,6 +1100,8 @@ export const ko = {
   "Connect a language model to ask your assistant. See Help under “Connect a model”.": "어시스턴트에게 질문하려면 언어 모델을 연결하세요. 도움말의 ‘모델 연결하기’를 참고하세요.",
   "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum은 이 컴퓨터의 공식 명령줄 도구를 찾습니다. 로그인되어 있는지 각각 확인하고, 로그인된 것을 미리 골라 둡니다. 다른 것으로 바꿀 수 있습니다. CLI 토큰을 읽거나 대신 로그인하지 않습니다. 로그인이 확인되어도 모델이 답한다는 보장은 아닙니다.",
   "What Solum filters": "Solum이 걸러 내는 것",
+  "Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.": "작업 공간 폴더가 다른 계정에도 열려 있어, 이 컴퓨터의 다른 계정이 데이터베이스를 읽을 수도 있습니다. 보호하려면 작업 공간을 본인의 사용자 폴더 안으로 옮기세요.",
+  "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.": "Windows에서 {program}은(는) 명령 프롬프트로만 시작할 수 있는 스크립트이고, Solum은 작성하신 내용을 명령 프롬프트에 넘기지 않습니다. 제작사에서 제공하는 프로그램 자체를 설치하세요.",
   "Permissions of this computer": "이 컴퓨터의 권한",
   "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.": "권한은 필요한 기능을 처음 쓸 때 컴퓨터가 묻습니다. 예를 들어 마이크는 녹음할 때 묻습니다. Solum은 이 창에서 알 수 있는 것만 보여 줍니다.",
   "Finished": "완료 시각",

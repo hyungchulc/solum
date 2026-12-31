@@ -258,7 +258,7 @@ it("is how every program of the user is started", () => {
     // Programs of macOS, Linux and Windows themselves. And Apple's model, which a helper of the Mac app asks.
     "packages/core/src/connectors/automation.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/appleModel.ts", "packages/core/src/onboarding/windowsPath.ts", "packages/core/src/processTree.ts",
     "packages/core/src/scheduler/keepAwake.ts", "packages/core/src/scheduler/windowsZone.ts", "packages/core/src/security/passwordGate.ts",
-    "packages/core/src/security/windowsAcl.ts", "packages/core/src/security/windowsSignature.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts", "packages/daemon/src/devicesAwake.ts",
+    "packages/core/src/security/windowsAcl.ts", "packages/core/src/security/windowsSignature.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts", "packages/daemon/src/devicesAwake.ts", "packages/daemon/src/homeNetwork.ts",
     // Helpers that come with the Mac app.
     "packages/daemon/src/movieFrames.ts", "packages/daemon/src/nativeCaptureOwner.ts", "packages/daemon/src/nativeSpeechOwner.ts",
     // afconvert of macOS.

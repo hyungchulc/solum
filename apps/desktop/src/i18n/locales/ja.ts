@@ -1065,6 +1065,8 @@ export const ja = {
   "Connect a language model to ask your assistant. See Help under “Connect a model”.": "アシスタントに質問するには言語モデルを接続してください。ヘルプの「モデルをつなぐ」を参照してください。",
   "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum はこのコンピュータの公式コマンドラインツールを探します。サインインしているかをそれぞれに確認し、サインイン済みのものを先に選んでおきます。変更もできます。CLI トークンを読んだり、代わりにサインインしたりはしません。サインインの確認は、モデルが答えることの証明ではありません。",
   "What Solum filters": "Solum が取り除くもの",
+  "Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.": "ワークスペースのフォルダーがほかのアカウントにも開かれているため、このコンピュータのほかのアカウントがデータベースを読める可能性があります。保護するには、ワークスペースを自分のユーザーフォルダーの中に移動してください。",
+  "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.": "Windows では {program} はコマンドプロンプトからしか起動できないスクリプトで、Solum はあなたの文章をコマンドプロンプトに渡しません。提供元のプログラム本体をインストールしてください。",
   "Permissions of this computer": "このコンピュータの権限",
   "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.": "権限は、それが必要な機能を初めて使うときにコンピュータが尋ねます。たとえばマイクは録音のときです。Solum は、このウィンドウで分かることだけを表示します。",
   "Finished": "終了",
