@@ -1,13 +1,25 @@
-import { useLocales } from "expo-localization";
+import { getLocales, useLocales, type Locale as PhoneLocale } from "expo-localization";
 import { formatDate, formatMoment, intlLocale, LOCALES, resolveLocale, translate, type MessageKey } from "../../../desktop/src/i18n";
 import { useEffect, useState } from "react";
 
+const choose = (locales: PhoneLocale[]) => resolveLocale("system", locales.map(({ languageTag }) => languageTag));
+
 /** The texts of the desktop app, in the language of the phone. */
 export function useTexts() {
-  const locales = useLocales(), chosen = resolveLocale("system", locales.map(({ languageTag }) => languageTag)), [, again] = useState(0);
+  const chosen = choose(useLocales()), [, again] = useState(0);
   const { messages, load } = LOCALES[chosen];
   useEffect(() => { if (!messages) void load?.().then((loaded) => { LOCALES[chosen].messages = loaded; again((times) => times + 1); }, () => { /* It stays in English. */ }); }, [chosen, messages, load]);
-  const language = messages ? chosen : "en";
+  return textsIn(messages ? chosen : "en");
+}
+
+/** The same outside of a screen. */
+export async function getTexts(): Promise<Texts> {
+  const chosen = choose(getLocales()), place = LOCALES[chosen];
+  try { place.messages ??= await place.load?.(); } catch { /* It stays in English. */ }
+  return textsIn(place.messages ? chosen : "en");
+}
+
+function textsIn(language: keyof typeof LOCALES) {
   return {
     t: (key: MessageKey, params?: Record<string, string | number>) => translate(language, key, params),
     /** A day as `YYYY-MM-DD`, which is the same day everywhere. */
@@ -17,4 +29,4 @@ export function useTexts() {
     date: (at: number) => formatDate(language, at),
   };
 }
-export type Texts = ReturnType<typeof useTexts>;
+export type Texts = ReturnType<typeof textsIn>;
