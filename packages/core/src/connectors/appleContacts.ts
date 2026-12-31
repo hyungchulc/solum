@@ -1,6 +1,7 @@
 import { McpError } from "../adapters/mcpReach.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
+import { forgetHomeLooks } from "./homeLooks.js";
 import { AppleApp, type AppleAppOptions, type AppleAppState } from "./appleApp.js";
 import { APPLE_CONTACTS_SCRIPT } from "./appleContactsScript.js";
 
@@ -104,6 +105,7 @@ export class AppleContacts {
   async disconnect(): Promise<AppleContactsStatus> {
     await this.stop();
     this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(APPLE_CONTACTS_KEY);
+    forgetHomeLooks(this.db, "apple-contacts");
     return this.status();
   }
 }

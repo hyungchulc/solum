@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Keyboard, StyleSheet, View } from "react-native";
 import type { MessageKey } from "../../../desktop/src/i18n";
 import { canSave, NOTE_LIMIT, titleOf, type Note, type PhoneState, type Right, type Trouble } from "../phone/phone";
@@ -12,11 +12,27 @@ export const TROUBLE: Record<Exclude<Trouble, "not_allowed" | "ended">, MessageK
   later: "Your computer asks to wait a moment. Try again soon.",
 };
 
+/** A text that is being written. The system can end the app at any time, and another page can come in between. */
+export function useDraft(name: string | undefined, start: string): [string, (text: string) => void] {
+  const [text, setText] = useState(() => (name && phone.draft(name)) || start), kept = useRef(text), last = useRef(text);
+  const keep = () => { if (name && kept.current !== last.current) { phone.keepDraft(name, last.current); kept.current = last.current; } };
+  useEffect(() => { const soon = setTimeout(keep, 400); return () => clearTimeout(soon); }, [text]);
+  useEffect(() => keep, []);
+  // What was saved or taken away is gone at once, or it would be there twice after a break.
+  return [text, (next) => { last.current = next; setText(next); if (!next) keep(); }];
+}
+
+/** The photos for a note that is being written. They are in the storage of the app already, so they are not forgotten there. */
+function usePhotos(): [Picked[], (change: (all: Picked[]) => Picked[]) => void] {
+  const [photos, setPhotos] = useState<Picked[]>(() => JSON.parse(phone.draft("photos") || "[]"));
+  return [photos, (change) => { const all = change(JSON.parse(phone.draft("photos") || "[]")); phone.keepDraft("photos", all.length ? JSON.stringify(all) : ""); setPhotos(all); }];
+}
+
 /** A note that is written here, comes from another app, or is changed while it waits. */
-export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus, more, children }: { start?: string; /** There is something besides the words, so they can be missing. */ more?: boolean; children?: ReactNode; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
-  const [text, setText] = useState(start), long = text.length > NOTE_LIMIT;
+export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focus, draft, onWrites, more, children }: { /** Under this name, what is half written is kept until it is saved. */ draft?: string; /** Whether the keyboard is for this. */ onWrites?(now: boolean): void; start?: string; /** There is something besides the words, so they can be missing. */ more?: boolean; children?: ReactNode; label: string; onSave(text: string): void; onCancel?(): void; texts: Texts; focus?: boolean }) {
+  const [text, setText] = useDraft(draft, start), long = text.length > NOTE_LIMIT;
   return <>
-    <Field testID="note" multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
+    <Field testID="note" onFocus={() => onWrites?.(true)} onBlur={() => onWrites?.(false)} multiline value={text} onChangeText={setText} autoFocus={focus} accessibilityLabel={label} placeholder={label} style={styles.note} />
     {long ? <Words look="bad" live>{t("A note can have at most {count} characters.", { count: NOTE_LIMIT })}</Words> : <Words look="small">{t("#tags work here too.")}</Words>}
     {children}
     <Row>
@@ -26,8 +42,8 @@ export function Editor({ start = "", label, onSave, onCancel, texts: { t }, focu
   </>;
 }
 
-export function NewNote({ state, texts }: { state: PhoneState; texts: Texts }) {
-  const { t } = texts, [last, setLast] = useState<string>(), [photos, setPhotos] = useState<Picked[]>([]), [said, setSaid] = useState<MessageKey>(), waits = last !== undefined && state.notes.some(({ key }) => key === last);
+export function NewNote({ state, texts, onWrites }: { state: PhoneState; texts: Texts; onWrites(now: boolean): void }) {
+  const { t } = texts, [last, setLast] = useState<string>(), [photos, setPhotos] = usePhotos(), [said, setSaid] = useState<MessageKey>(), waits = last !== undefined && state.notes.some(({ key }) => key === last);
   // An older Solum on the computer takes no files.
   const { computer } = state, may = !computer || computer.ended || (computer.knows ?? []).includes("files");
   const add = async (from: "library" | "camera") => {
@@ -37,8 +53,8 @@ export function NewNote({ state, texts }: { state: PhoneState; texts: Texts }) {
   return (
     <Box>
       <Words look="head">{t("Write a note")}</Words>
-      <Editor label={t("Write a note")} texts={texts} more={photos.length > 0} onSave={(text) => { setLast(phone.write(text, photos) ?? undefined); setPhotos([]); }}>
-        {photos.map((photo) => <Row key={photo.place}><Words look="small" style={styles.name}>{photo.name}</Words><Button label={t("Remove")} hint={photo.name} onPress={() => { files.delete(photo.place); setPhotos((all) => all.filter((one) => one !== photo)); }} /></Row>)}
+      <Editor draft="note" onWrites={onWrites} label={t("Write a note")} texts={texts} more={photos.length > 0} onSave={(text) => { setLast(phone.write(text, photos) ?? undefined); setPhotos(() => []); }}>
+        {photos.map((photo) => <Row key={photo.place}><Words look="small" style={styles.name}>{photo.name}</Words><Button label={t("Remove")} hint={photo.name} onPress={() => { files.delete(photo.place); setPhotos((all) => all.filter((one) => one.place !== photo.place)); }} /></Row>)}
         {said && <Words look="warning" live>{t(said)}</Words>}
         {may && <Row><Button label={t("Add photos")} onPress={() => void add("library")} /><Button label={t("Take a photo")} onPress={() => void add("camera")} /></Row>}
       </Editor>

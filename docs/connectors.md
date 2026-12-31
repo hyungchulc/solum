@@ -40,7 +40,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | --- | --- | --- | --- |
 | Gmail | `gmail.readonly` (restricted) | `gmail.compose` (restricted), `gmail.send` (sensitive) | **read** |
 | Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | **read**; write only for Solum's own sync (#143, [calendar.md](calendar.md#google-calendar-and-google-tasks)) |
-| Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | **read** (picked-file registry; Picker page and whole-Drive search not yet) |
+| Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | **read** (files picked in Google's picker; whole-Drive search not yet) |
 | Docs | `documents.readonly` | `documents` | **read** (list and search come from Drive) |
 | Sheets | `spreadsheets.readonly` | `spreadsheets` | **read** |
 | Slides | `presentations.readonly` | `presentations` | **read** (list and search come from Drive) |
@@ -76,8 +76,8 @@ The user brings their own Google OAuth client; Solum ships no client ID and no s
 
 1. In Google Cloud, make a project of your own and enable the API of each service you want: the Gmail API, the
    People API (Contacts), the Google Calendar API, the Google Drive API, the Google Docs API, the Google Sheets API,
-   the Google Slides API, the Google Tasks API, the Google Forms API, the Google Meet API. For the Drive Picker, also enable the Google Picker API and create an
-   API key (see "Real-account Google Cloud setup for the Picker" below).
+   the Google Slides API, the Google Tasks API, the Google Forms API, the Google Meet API. To choose files of Google Drive, also enable the
+   Google Picker API (see "Google Cloud setup for the picker" below).
 2. On the OAuth consent screen, use Google's **Personal mode** for your own account (Google's docs say it needs no app
    verification for that account), or an External consent screen with your own account as a test user.
 3. Under credentials, create an OAuth client ID of the kind **Desktop app**, and copy the Client ID and Client secret.
@@ -231,8 +231,7 @@ on; otherwise it refuses with a sign-in error before any call to the Google Driv
 The default consent asks for the one least-privilege, non-sensitive scope `drive.file` only: files the user opened
 with Solum's picker or that Solum created. `drive.readonly` and `drive.metadata.readonly` stay advanced and off, and
 the write capability (`drive.file`) is listed for the consent text and refused by the registry, the grant store and the
-broker. **The Picker page itself is not built yet** (slice 3h adds the picked-file registry and its daemon API,
-below): until it is, `drive.file` only sees files Solum itself created, and whole-Drive search is not built.
+broker. The user chooses the files in Google's picker in the browser (below). Whole-Drive search is not built.
 
 - **`listFiles({ query, maxResults, pageToken })`** — `files.list`, 1 to 100 files per page (default 25), `spaces=drive`,
   only the fields Solum reads. Without `query` the list leaves out files in the trash (`trashed = false`); a `query` is
@@ -255,7 +254,7 @@ below): until it is, `drive.file` only sees files Solum itself created, and whol
 - **Everything is data.** Every file, metadata, list and text result carries the provenance `drive`, which the
   execution gate treats as untrusted: a file name, description or text can never authorize a send or any other action,
   whatever it says.
-- **Not built:** the Picker page (its picked-file registry and daemon API are slice 3h, below), whole-Drive search
+- **Not built:** whole-Drive search
   (`drive.readonly`), metadata-only whole-Drive listing
   (`drive.metadata.readonly`), uploading, creating, changing, moving, deleting and sharing files, permissions,
   revisions and comments, and the Docs/Sheets/Slides APIs of their own. `drive.file` write is refused in this build.
@@ -266,9 +265,8 @@ below): until it is, `drive.file` only sees files Solum itself created, and whol
 
 ## Google Drive Picker picked files (slice 3h)
 
-`drive.file` sees only files the user opened with Solum's Picker or that Solum created. Slice 3h adds the registry
-that keeps what the user explicitly picked — before the Picker page itself is built — so that the next slice can
-show the picks and read those files with `drive.file` only.
+`drive.file` sees only files the user opened with Solum's Picker or that Solum created. This registry
+keeps what the user explicitly picked, for each Google account.
 
 ### The store: `PickedDriveFiles` (`pickedDriveFiles.ts`)
 
@@ -296,7 +294,9 @@ show the picks and read those files with `drive.file` only.
   replaces the old one, because that ends the old connection first. Google ends the `drive.file` grant with the
   tokens anyway, so the ids mean nothing afterwards.
 
-### The daemon routes (`packages/daemon/src/drivePicker.ts`, the app's own port)
+### The first routes (`packages/daemon/src/drivePicker.ts`, the app's own port)
+
+They belong to the one connection of before there were accounts. The app uses the ones of an account, below.
 
 - `GET /api/connectors/google/drive/picked` — `{ files, count, max }`; `limit` (query) is 1 to 200, 50 by default.
   Newest pick first, each `{ fileId, name?, mimeType?, pickedAt }`. A plain read: no header, no audit, writes nothing.
@@ -314,30 +314,45 @@ show the picks and read those files with `drive.file` only.
   needs the header, and with nothing picked answers `cleared: 0` without an audit entry. Audited with the fixed
   target `forget every file picked in the Google Drive picker for Google Workspace`.
 
-### Real-account Google Cloud setup for the Picker
+### Choosing files: Google's picker in the browser (`drivePick.ts`)
 
-The registry is ready; the Picker page itself (the next slice) opens Google's Picker in a window of the app with the
-user's own OAuth client and an API key. To prepare a real Google account for it:
+Connections → Google Workspace shows **Picked files of Google Drive** for each account whose Drive can be read: the
+picked files with name, type and time, a two-step **Remove** for each, and **Choose files in Google Drive**.
 
-1. In the same Google Cloud project as the OAuth client (the one from "Connecting Google", with the Google Drive API
-   enabled), enable the **Google Picker API**: APIs & Services → Library → search "Google Picker API" → Enable.
-2. Create an **API key**: APIs & Services → Credentials → Create credentials → API key. Under "API restrictions",
-   restrict the key to the Google Picker API only. The key is not the OAuth client secret, but Solum keeps it out of
-   source and logs; it is not stored by this slice (no key field exists yet — the Picker slice puts it in
-   `Credentials` next to the OAuth client).
-3. Keep the OAuth client of the "Connecting Google" section (Desktop app) and the `drive.file` scope: the Picker is
-   called with the access token of the connected Google account (`drive.file`), so the files the user picks become
-   visible to `drive.file` — and only those.
-4. Nothing else is asked from Google: `drive.readonly` and `drive.metadata.readonly` stay advanced and off, and the
-   whole-Drive search is not built.
+- **Google's own page, not one of Solum.** The button opens Google's documented picker for desktop apps: the consent
+  address with `trigger_onepick=true` and `allow_multiple=true`, for `drive.file` and nothing else (Google refuses it
+  together with another scope), with PKCE, a `state` and the loopback address of a sign-in. No script of Google runs in
+  Solum, and no API key or project number is needed.
+- **What comes back** is `picked_file_ids` and a code. The code is exchanged as Google's guide has it and what comes for
+  it is dropped: the kept token, its scopes and the connection stay as they were, and nothing is revoked.
+- **Each file is looked up first**, with the token of the account that is connected here (`files.get`). Only a file that
+  this account can read is kept, with the name and type that Drive gives. One that was chosen in another Google account,
+  and one in the trash, is not kept, and the card says how many those were. Nothing is written before all lookups are
+  done, so a failure on the way leaves the list as it was.
+- **It waits ten minutes** and ends with a new pick, a new sign-in, a disconnect, incognito, a change of workspace and
+  the end of Solum. Where it stands is in memory only, in fixed words and counts: no id, name or address.
+- **Routes**, for the user's own packaged app only (`googleAccountRoutes.ts`):
+  `GET /api/connectors/google/accounts/:accountId/drive/picked` answers `{ files, count, max, pick? }`,
+  `POST …/drive/pick` answers `{ accountId, address, until }` (409 while Drive is not connected), and
+  `DELETE …/drive/picked/:fileId` answers `{ removed, files, count, max }`. Starting and removing are audited with fixed
+  words. The app opens the address only when it is `https://accounts.google.com/o/oauth2/v2/auth` with that one scope.
+
+### Google Cloud setup for the picker
+
+In the project of the OAuth client from "Connecting Google", enable the **Google Drive API** and the **Google Picker
+API** (APIs & Services → Library). Nothing else: the Desktop app client and its `drive.file` scope stay as they are.
+The API key and project number of `/api/connectors/google/drive/picker-config` are for a picker inside a web page, which
+Solum does not have, so nothing uses them now.
 
 With the picked files kept here, `DriveReader` (`drive.ts`) sees them through its ordinary `files.list` /
-`files.get` / `readTextExport` calls under `drive.file` — no restricted scope is needed to read a picked file.
+`files.get` / `readTextExport` calls under `drive.file`. They are read by Home, after its own switch
+("Home looks in what is connected"), and by an agent with a grant for Drive.
 
-- **Not built in this slice:** the Picker page and its window, storing or using the API key, the Connections screen
-  card for picked files and EN/KO/JA strings, whole-Drive search (`drive.readonly`, `drive.metadata.readonly`),
-  uploading, creating, changing and sharing files (`drive.file` write is refused). Passing a picked file id into a
-  broker read call as an allowlist filter is slice 4c, below.
+- **Tried only against a stand-in.** The tests answer in the place of Google. Open until somebody tries it with a real
+  account: how Google's page looks and behaves with a Desktop app client, whether the kept token sees a file right after
+  it was picked, and whether exchanging the code is needed for that.
+- **Not built:** choosing a folder, whole-Drive search (`drive.readonly`, `drive.metadata.readonly`), uploading,
+  creating, changing and sharing files (`drive.file` write is refused).
 
 ### Picked-file allowlist on the broker read path (slice 4c)
 
@@ -600,6 +615,25 @@ the registry, the grant store and the broker. Recordings and transcripts sit in 
   400 marks Meet `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope
   marks only Meet `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a
   second 401 ends the sign-in.
+
+## Home looks in what is connected
+
+`packages/daemon/src/homeConnected.ts`, with the yes in `packages/core/src/connectors/homeLooks.ts`. Home reads with the same readers as the broker below, and needs no grant for an agent: the user is the one who asks. It needs a yes for each source instead, the switch **Let Home look here** on its card.
+
+| Source | What a search gets | What reading on gets |
+| --- | --- | --- |
+| Gmail | sender, recipients, subject, date, first words; the search words of Gmail and days | the text of one message, names of attachments |
+| Google Calendar | title, time, place, calendar, of up to 10 calendars; words and days, else 30 days back to 180 ahead | description, who is invited |
+| Google Drive | names of the **picked** files, by name or text | the text of a Google Doc, the first sheet of a Google Sheet, or a text file |
+| Apple Mail | sender, subject, time, mailbox | the text of one mail, names of attachments |
+| Apple Notes | title, folder, time | the text of one note |
+| Apple Contacts | name, organization; an address or a number only when asked for | — |
+
+- **The model chooses.** The planner of Home (`homeReadTools.ts`) gets `search_connected` and `read_connected` and the list of sources that are allowed now. No list of words decides it. Several accounts of Google are several sources, told apart by the masked address. What is connected and not allowed is not in the list; the model knows only that such sources can exist and where they are allowed.
+- **Labels.** What comes back is `[C1]`, `[C2]`, … and an answer that names one leads to its card: what it is, where, when, and for Google a link. The link of an event is that of its day, because the address of an event has the one of its calendar in it.
+- **Steps.** Each look is a step of the answer with the name of the service, what was searched for, how much was found, and what was not looked at.
+- **Limits, privacy and what is kept:** [security.md](security.md#home-and-connected-services).
+- **Tried** only with a made-up Google server and a made-up `osascript`.
 
 ## Shared-connection broker (core, slice 2)
 
@@ -874,7 +908,9 @@ validation, name and MIME type normalization and bounds, idempotent picks, newes
 200-file cap with nothing dropped, restore clearing and disconnect clearing, and no body, token or account address in
 the row or the database file) and `packages/daemon/src/drivePicker.test.ts` (5 tests: GET/POST/DELETE and DELETE-all
 with the `X-Solum-Request: 1` 403 guard, 400 on bad input before auditing, 409 at the 200-file cap, `user_direct`
-audit targets with no file name, id, body, token or account, and disconnect clearing the picks). Slice 3i adds
+audit targets with no file name, id, body, token or account, and disconnect clearing the picks). Choosing files in the
+browser has `drivePick.test.ts` (6 tests, against a stand-in for Google), a run through the managed HTTP routes in
+`googleAccountHttp.test.ts`, and the card in `drivePickedFilesCard.test.tsx` and `googleAccountsPanel.test.tsx`. Slice 3i adds
 `forms.test.ts` (19 tests: the least-privilege `forms.body.readonly` + `forms.responses.readonly`-only consent,
 getForm parsing of every item kind, options, grid rows and required, listResponses parsing with normalized text
 answers, the fields mask that never asks for a responder link or email, bounds on items and characters with
@@ -918,8 +954,7 @@ the fake server only; the real-account check on the owner's machine is still to 
   Google Sheets read in slice 3f (`spreadsheets.readonly` only), Google Slides read in slice 3g
   (`presentations.readonly` only), the Drive Picker's picked-file registry and daemon API in slice 3h,
   Google Forms read in slice 3i (`forms.body.readonly` + `forms.responses.readonly` only) and Google Meet read in
-  slice 3j (`meetings.space.readonly` only); the Picker
-  page itself, whole-Drive search (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the
+  slice 3j (`meetings.space.readonly` only); whole-Drive search (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the
   Workspace directory, Calendar writes by agents, Drive writes, deleting and sharing, Docs
   writes, Sheets writes, Slides writes, Tasks writes by agents, Forms writes, Meet writes (creating or changing spaces, settings
   and ending a conference), Meet recordings and transcripts (in Drive) are not. Two-way sync of Google Calendar and Google Tasks is Solum's own ([calendar.md](calendar.md)).
