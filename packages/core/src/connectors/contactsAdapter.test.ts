@@ -29,7 +29,7 @@ let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: 
 let clock = 1_780_000_000_000;
 const now = () => new Date(clock);
 const nowMs = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string } | null;
 const peopleRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/people"));
 
 async function connectContacts(): Promise<void> {
@@ -197,7 +197,7 @@ describe("connection broker Contacts reads and audit (#521)", () => {
     const searchCall = peopleRequests().find((request) => request.url.pathname === "/people/v1/people:searchContacts")!;
     expect(searchCall.url.searchParams.get("query")).toBe("ann");
     expect(searchCall.url.searchParams.get("pageSize")).toBe("5");
-    expect(searchCall.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(searchCall.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const listed = await broker.connectionsCall(call({ capability: undefined, action: "list", input: { maxResults: 2 } }));
     expect(listed.allowed).toBe(true);
@@ -223,7 +223,7 @@ describe("connection broker Contacts reads and audit (#521)", () => {
     const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM permission_audit").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connection_grants").all())
       + JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all());
-    const tokens = tokensOf()!;
+    const tokens = (await tokensOf())!;
     for (const secret of ["BODY-SECRET-9f3a", "ann.secret@example.com", "+82 10-9999-8888", "Ann Lee", tokens.access, tokens.refresh ?? "(no refresh)", CLIENT_SECRET, "attacker@example.com"]) {
       expect(stored).not.toContain(secret);
     }
@@ -240,6 +240,6 @@ describe("connection broker Contacts reads and audit (#521)", () => {
     expect(pickle.available).toEqual([expect.objectContaining({ serviceId: "contacts", capabilities: ["read"], scopes: [READ_SCOPE] })]);
     const everything = JSON.stringify(pickle);
     expect(everything).not.toContain("owner@example.com");
-    expect(everything).not.toContain(tokensOf()!.access);
+    expect(everything).not.toContain((await tokensOf())!.access);
   });
 });

@@ -37,7 +37,7 @@ const KINDS: readonly ModelReferenceKind[] = [
 ];
 const CHOOSING = new Set(["auto", "quota", "auto_quota"]);
 const RELEVANT_SETTINGS = new Set([
-  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel", "scheduler.briefModel",
+  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel", "scheduler.briefModel", "scheduler.questionModel",
 ]);
 const TASK_LOCATIONS = ["main", "main.fallback", "worker", "worker.fallback"] as const;
 type TaskLocation = typeof TASK_LOCATIONS[number];
@@ -201,6 +201,7 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
   const embedding = settings.memory.embeddingModel;
   if (typeof embedding === "string" && embedding && sameModel(embedding, target)) add("settings", "memory.embeddingModel");
 
+  if (matches(settings.scheduler.questionModel, target)) add("settings", "scheduler.questionModel");
   // The profiles of projects can name another default and other models for the kinds of work.
   if (tableExists(db.sqlite, "project_profiles")) {
     try {

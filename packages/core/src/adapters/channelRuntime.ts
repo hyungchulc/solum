@@ -7,6 +7,7 @@ import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import { PermissionStore } from "../security/permissions.js";
 import { Credentials } from "../security/credentials.js";
+import { lockedAs } from "../security/passwordGate.js";
 import type { ChannelAdapterInfo } from "../types.js";
 import { BlueBubbles } from "./blueBubbles.js";
 import { channelWords, PAUSED_SENTENCES } from "./channelWords.js";
@@ -207,7 +208,7 @@ export class ChannelRuntime {
     const cursor = await connector.start(chatId);
     const connection = randomUUID();
     // The password is there before anyone can see the connection, and the old one stays until the new connection is in place.
-    this.credentials.add(connection, password);
+    await this.credentials.add(connection, password);
     let old: Connection | null;
     try {
       old = this.db.transaction(() => {
@@ -220,24 +221,31 @@ export class ChannelRuntime {
         return before;
       });
     } catch (error) {
-      this.credentials.delete(connection);
+      await this.credentials.forget(connection);
       throw error;
     }
-    if (old) this.credentials.delete(old.id);
     this.problems.delete(id);
     this.resting.delete(id);
+    if (old) await this.credentials.forget(old.id);
   }
 
   /** The password that belongs to exactly this connection. */
-  private connector(id: ChannelId, connection: Connection): ChannelConnector {
-    const password = this.credentials.get(connection.id);
+  private async connector(id: ChannelId, connection: Connection, signal?: AbortSignal): Promise<ChannelConnector> {
+    let password: string | undefined;
+    try {
+      password = await this.credentials.get(connection.id, signal);
+    } catch (error) {
+      // The chat stays connected and waits, and nothing was sent or read.
+      throw lockedAs(error, (key) => Object.assign(told(ChannelError, key, undefined, true), { unreached: true as const }));
+    }
     if (password === undefined) throw told(ChannelError, "The saved password is gone. Connect this chat again.");
     return this.open(id, { url: connection.url, password });
   }
 
   /** The connector of a check. One that listens goes on for as long as the consent does, and only while its password is there. */
-  private listener(id: ChannelId, connection: Connection): ChannelConnector {
-    const connector = this.connector(id, connection), live = this.live.get(id);
+  private async listener(id: ChannelId, connection: Connection, signal: AbortSignal): Promise<ChannelConnector> {
+    const connector = await this.connector(id, connection, signal), live = this.live.get(id);
+    signal.throwIfAborted();
     if (live?.consent === connection.consent) return live.connector;
     this.hangUp(id);
     if (connector.close) this.live.set(id, { consent: connection.consent, connector });
@@ -254,7 +262,7 @@ export class ChannelRuntime {
     for (const id of [...this.live.keys()]) this.hangUp(id);
   }
 
-  disconnect(id: ChannelId) {
+  async disconnect(id: ChannelId): Promise<void> {
     this.hangUp(id);
     this.forget(id);
     const old = this.db.transaction(() => {
@@ -264,9 +272,9 @@ export class ChannelRuntime {
       this.db.sqlite.prepare("DELETE FROM channel_sent WHERE channel = ?").run(id);
       return before;
     });
-    if (old) this.credentials.delete(old.id);
     this.problems.delete(id);
     this.checked.delete(id);
+    if (old) await this.credentials.forget(old.id);
   }
 
   /**
@@ -284,7 +292,7 @@ export class ChannelRuntime {
     }
     const connection = this.connection(id);
     if (!connection || connection.enabled) return;
-    const connector = this.connector(id, connection);
+    const connector = await this.connector(id, connection);
     await this.alone(id, connector, async () => {
       const cursor = await connector.start(connection.chat.id);
       const changes = this.db.transaction(() => {
@@ -299,8 +307,8 @@ export class ChannelRuntime {
     this.resting.delete(id);
   }
 
-  removeUnusedPasswords() {
-    this.credentials.removeUnused(this.db.sqlite.prepare("SELECT id FROM channel_connections").all().map(({ id }) => id as string));
+  removeUnusedPasswords(): Promise<void> {
+    return this.credentials.removeUnused(this.db.sqlite.prepare("SELECT id FROM channel_connections").all().map(({ id }) => id as string));
   }
 
   /** Nothing of a chat goes into a session or comes out of one. */
@@ -372,14 +380,17 @@ export class ChannelRuntime {
     if (!connection) return;
     let connector: ChannelConnector;
     try {
-      connector = this.listener(id, connection);
+      connector = await this.listener(id, connection, signal);
     } catch (error) {
       this.hangUp(id);
       // Another process has just replaced or removed this connection.
       if (!this.isCurrent(id, connection)) return;
-      this.outages.stopped(id, connection.id, "sign_in");
+      // A keychain that does not answer says nothing about the messenger, and has a notice of its own.
+      if (!(error as Partial<ChannelError>).unreached) this.outages.stopped(id, connection.id, "sign_in");
       throw error;
     }
+    // The keychain can have taken its time. Switched off meanwhile, a connection that stays open must not begin.
+    if (!this.isCurrent(id, connection)) return this.hangUp(id);
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS), known = new Set<string>();
     let cursor: string | undefined, waiting: ChannelMessage[] = [];
     const over = () => !this.isCurrent(id, connection) || isIncognito(this.db);
@@ -707,7 +718,7 @@ export function startChannels(runtime: ChannelRuntime, { intervalMs = 5_000, may
   };
   const timer = setInterval(check, intervalMs);
   timer.unref();
-  runtime.removeUnusedPasswords();
+  void runtime.removeUnusedPasswords().catch((error: Error) => console.error(error.message));
   check();
   return async () => {
     clearInterval(timer);
