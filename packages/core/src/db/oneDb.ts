@@ -16,6 +16,7 @@ import type {
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { RepeatInput, RepeatScope, TaskRepeat } from "../calendar/repeat.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { keepOwnProperties, ownPropertiesOf, withoutOwnProperties } from "./ownProperties.js";
 import { followRepeat, repeatFor, repeatPatch } from "./repeats.js";
 import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
@@ -994,7 +995,12 @@ export class OneDb {
       if (!row) return null;
       const was = new Map(columnsOf(seen));
       if (columnsOf(patch).some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
-      if ([...was].some(([name, value]) => row[name] !== value)) throw new StaleRecordError(this.getRecord(id)!);
+      const record = this.getRecord(id)!;
+      // What Solum keeps for itself is not what the person has seen or can change, so it is not compared either.
+      const changed = ([name, value]: [string, SQLInputValue]) => name !== "properties" || !ownPropertiesOf(record).length
+        ? row[name] !== value
+        : JSON.stringify(withoutOwnProperties(record, JSON.parse(value as string) as Record<string, unknown>)) !== JSON.stringify(withoutOwnProperties(record, record.properties));
+      if ([...was].some(changed)) throw new StaleRecordError(record);
       this.editRecord(id, patch, actor, scope);
       return this.getRecord(id);
     });
@@ -1010,22 +1016,40 @@ export class OneDb {
     if (this.inTransaction()) run(); else this.transaction(run);
   }
 
-  /** What a patch says about the series of a task that repeats, and the columns with it. */
-  private setOf(id: string, patch: UpdateRecordInput, scope?: RepeatScope): [string, SQLInputValue][] {
-    const record = patch.repeat !== undefined || scope || patch.type !== undefined ? this.getRecord(id) : null;
-    return columnsOf(record ? repeatPatch(record, patch, scope) : patch);
+  /**
+   * What a patch says about the series of a task that repeats, and the columns with it. A change from outside Solum's own upkeep
+   * keeps Solum's own keys as they were stored (`own` keeps them as the patch has them, for that upkeep).
+   */
+  private setOf(id: string, patch: UpdateRecordInput, scope?: RepeatScope, own = false): [string, SQLInputValue][] {
+    const record = patch.repeat !== undefined || scope || patch.type !== undefined || patch.properties !== undefined ? this.getRecord(id) : null;
+    const next = record ? repeatPatch(record, patch, scope) : patch;
+    return columnsOf(record && !own && next.properties !== undefined ? { ...next, properties: keepOwnProperties(record, next.properties) } : next);
   }
 
-  /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
+  /**
+   * With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on,
+   * names none. What Solum keeps for itself (`OWN_PROPERTIES`) stays as it was stored: a form, a phone or an older app can neither
+   * change nor remove it. Only `updateOwnRecord` changes it.
+   */
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
     if (actor === undefined) this.write(id, this.setOf(id, patch, scope), "solum");
     else this.transaction(() => this.editRecord(id, patch, actor, scope));
     return this.getRecord(id);
   }
 
+  /**
+   * Solum's own upkeep, which may also set or remove the keys that it keeps for finding the record again or for knowing where it
+   * came from. Nothing that a save from outside Solum can do.
+   */
+  updateOwnRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
+    if (actor === undefined) this.write(id, this.setOf(id, patch, scope, true), "solum");
+    else this.transaction(() => this.editRecord(id, patch, actor, scope, true));
+    return this.getRecord(id);
+  }
+
   /** The same for a caller that holds the transaction. */
-  editRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope): void {
-    const set = this.setOf(id, patch, scope);
+  editRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope, own = false): void {
+    const set = this.setOf(id, patch, scope, own);
     noteEdit(this.sqlite, id, actor, set);
     this.write(id, set, actor);
   }

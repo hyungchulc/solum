@@ -64,9 +64,11 @@ describe("RecordSearch", () => {
   it("does not index a record again when only its bookkeeping changed", async () => {
     add("a", "Heron");
     await ids("heron");
-    db.updateRecord("a", { status: "done", properties: { memoryIndexed: true } });
+    db.updateRecord("a", { status: "done" });
     expect(stored("search_pending")).toBe(0);
-    db.updateRecord("a", { properties: { appName: "Safari" } });
+    db.updateOwnRecord("a", { properties: { memoryIndexed: true } });
+    expect(stored("search_pending")).toBe(0);
+    db.updateOwnRecord("a", { properties: { appName: "Safari" } });
     expect(await ids("safari")).toEqual(["a"]);
   });
 

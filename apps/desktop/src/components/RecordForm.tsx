@@ -9,12 +9,14 @@ import { ProjectOverview } from './ProjectOverview'
 import { TaskReceipt } from './TaskReceipt'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
+import { RecordOriginLine } from './RecordOrigin'
 import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
 import { TaskStart } from './TaskStart'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
 import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
+import { ownPropertiesOf } from '../../../../packages/core/src/db/ownProperties'
 import { atOfDue, movedSeries, planOf, ruleOf } from '../../../../packages/core/src/calendar/repeat'
 import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
 import { AlarmField, useRingTimes } from './AlarmField'
@@ -181,7 +183,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const alarms=initial&&record?alarmsIn(record.properties.alarms):[], outside=record&&(record.properties.calendarEvent??record.properties.calendarTask)!==undefined
   /** Its alarm can be chosen where that goes to the calendar or list as well, and always for what is only in Solum. */
   const rings=(type==='task'||type==='event')&&type===(record?.type??type)&&(!outside||(type==='task'?!!listed?.writes:!!facts?.writes&&(facts.open||!(facts.repeats||facts.guests>0))))
-  const hidden=[...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length||rings?['alarms']:[])]
+  const hidden=[...new Set([...(record?ownPropertiesOf(record):[]),...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length||rings?['alarms']:[])])]
   const initialTime=timeOf(initial)
   const [time,setTime]=useState(initialTime)
   /** The date in the form. One that had a time keeps it on another day. */
@@ -257,6 +259,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     </div>}
     <form className="space-y-4" hidden={deleting||!!heard} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
+      {record&&<RecordOriginLine record={record} records={records} open={changed?undefined:open}/>}
       {record?.type==='task'&&typeof record.properties.taskAdmissionId==='string'&&<TaskOfRecord runId={record.properties.taskAdmissionId} record={record}/>}
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
       <div className="grid grid-cols-2 gap-4">

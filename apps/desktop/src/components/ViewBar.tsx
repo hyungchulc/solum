@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, Pencil, Pin, PinOff, Plus, Save, SlidersHorizontal,
 import { type OneDbRecord, type SavedView } from '../api'
 import { useApi } from '../workspace'
 import { DEFAULT_VIEW, propertyText, RECORD_SOURCES, VIEW_DUE, VIEW_GROUPS, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
+import { isOwnPropertyOf } from '../../../../packages/core/src/db/ownProperties'
+import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
 import { useI18n, type MessageKey } from '../i18n'
 import { isImeEvent } from '../commandPalette'
 import { sourceNames } from '../recordSources'
@@ -21,8 +23,10 @@ function Filters({view,change,records}:{view:RecordViewSpec;change:(patch:Partia
   // What is typed has commas and spaces that the list of tags does not keep.
   const [tags,setTags]=useState(view.tags.join(', '))
   const [property,setProperty]=useState({name:'',value:''})
-  const names=[...new Set(records.flatMap(record=>Object.keys(record.properties)))].filter(name=>name.length<=200).sort()
-  const values=[...new Set(records.map(record=>propertyText(record.properties[property.name])))].filter(value=>value&&value.length<=60).slice(0,100)
+  /** What a person sees as a property: not what Solum keeps for itself, and not the alarms of a task or an event. */
+  const shown=(record:OneDbRecord,name:string,value:unknown)=>!isOwnPropertyOf(record,name)&&!(name==='alarms'&&alarmsIn(value).length>0)
+  const names=[...new Set(records.flatMap(record=>Object.entries(record.properties).filter(([name,value])=>shown(record,name,value)).map(([name])=>name)))].filter(name=>name.length<=200).sort()
+  const values=[...new Set(records.filter(record=>shown(record,property.name,record.properties[property.name])).map(record=>propertyText(record.properties[property.name])))].filter(value=>value&&value.length<=60).slice(0,100)
   function add() {
     const name=property.name.trim()
     if(!name) return
@@ -39,7 +43,7 @@ function Filters({view,change,records}:{view:RecordViewSpec;change:(patch:Partia
       <label>{t('Tags')}<input className="field" maxLength={200} placeholder={t('Separate with commas')} value={tags} onChange={e=>{setTags(e.target.value);change({tags:[...new Set(e.target.value.split(',').map(tag=>tag.trim()).filter(Boolean))].slice(0,20)})}}/></label>
       <label>{t('Sort by')}<select className="field" value={sort?.field??''} onChange={e=>change({sort:e.target.value?{field:e.target.value as SortField,direction:sort?.direction??1}:null})}>
         <option value="">{t('Last change')}</option>{Object.entries(fields).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}
-        {[...new Set([...names,...(sort&&sortName(sort.field)?[sortName(sort.field)!]:[])])].map(name=><option key={'property:'+name} value={'property:'+name}>{name}</option>)}
+        {[...new Set([...names,...(sort&&sortName(sort.field)&&names.includes(sortName(sort.field)!)?[sortName(sort.field)!]:[])])].map(name=><option key={'property:'+name} value={'property:'+name}>{name}</option>)}
       </select></label>
       <label>{t('Board columns')}<select className="field" value={view.group} onChange={e=>change({group:e.target.value as RecordViewSpec['group']})}>{VIEW_GROUPS.map(key=><option key={key} value={key}>{t(groups[key])}</option>)}</select></label>
       {sort&&<button className="btn self-end" onClick={()=>change({sort:{...sort,direction:sort.direction===1?-1:1}})}>{sort.direction===1?<ArrowUp/>:<ArrowDown/>}{t(sort.direction===1?'Ascending':'Descending')}</button>}

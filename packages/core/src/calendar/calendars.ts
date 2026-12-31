@@ -714,7 +714,7 @@ export class Calendars {
     }
     // From now on it has words that somebody else can have written, so it is not only the user's own any more. It never goes the other way.
     if (record.provenance !== "web" && (patch.title ?? patch.body ?? patch.properties) !== undefined) sqlite.prepare("UPDATE records SET provenance = 'web' WHERE id = ?").run(record.id);
-    if (Object.keys(patch).length) this.db.updateRecord(record.id, patch, CALENDAR_ACTOR);
+    if (Object.keys(patch).length) this.db.updateOwnRecord(record.id, patch, CALENDAR_ACTOR);
     note(record.id);
     return link ? "known" : "new";
   }

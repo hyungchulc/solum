@@ -278,7 +278,7 @@ export class Recordings {
         this.db.listFile({ id: row.attachmentId, name, mimeType: AUDIO.type, sizeBytes: HEADER + found, relativePath, kind: "file", uploadedAt: endAt }, row.recordId);
       }
       const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
-      record = this.db.updateRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
+      record = this.db.updateOwnRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
     }
     if(ownedStop&&record&&found===row.bytes&&found>0) enrollMeetingCompletion(this.db,record,row.attachmentId,endAt,language);
     rmSync(live, { force: true });
