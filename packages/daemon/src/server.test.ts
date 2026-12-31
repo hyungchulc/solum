@@ -1510,7 +1510,7 @@ describe("security and Reprise", () => {
     expect((await call("POST", "/api/search/ask", { ...ask, modelId: "solum-local" })).status).toBe(200);
     await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
     const { tools } = ((await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, ctx, "stdio")) as { result: { tools: { name: string }[] } }).result;
-    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringContaining("ask"));
+    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringMatching(/(?:^|_)ask/));
   });
 
   it("bookmarks captures, shows what they take and removes old ones only when told to", async () => {
@@ -2579,10 +2579,10 @@ describe("MCP", () => {
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
-      "db_change_event", "scheduler_run",
+      "db_change_event", "db_change_task", "scheduler_run",
     ]);
     expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
-      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "scheduler_run",
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "db_change_task", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);

@@ -502,3 +502,24 @@ it("puts new tasks of a project or a view into the list that was chosen for them
   await set({ writes: false }); await set(WRITE);
   expect([list().places, list("Both").places.length, [old, loose].some((id) => where().join().includes(id))]).toEqual([[], 1, false]);
 });
+
+it("sets an alarm of a task in the list, or takes it away, and keeps it where the list only reads", async () => {
+  fake.put("a", todo("a", "Milk", "DTSTART:20300110T080000Z", "DUE:20300110T100000Z", "BEGIN:VALARM", "ACTION:AUDIO", "TRIGGER:-PT15M", "X-WR-ALARMUID:k", "END:VALARM")); fake.put("b", todo("b", "Bins", "DUE;VALUE=DATE:20300110"));
+  await connect(READ);
+  const rings = (title: string, alarms?: string) => { const { alarms: _, ...others } = named(title).properties; change(title, { properties: { ...others, ...(alarms && { alarms }) } }); }, triggers = (name: string) => lines(name).filter((line) => /^(TRIGGER|X-WR)/.test(line));
+  expect([named("Milk").properties.alarms, calendars.taskFacts(named("Milk").id)]).toEqual(["135", { list: "Errands", writes: false }]);
+  rings("Bins", "900"); await sync(); await sync();
+  expect([fake.writes, named("Bins").properties.alarms]).toEqual([[], "900"]);
+  await set(WRITE); await set({ takesNew: true });
+  expect([triggers("b"), calendars.taskFacts(named("Bins").id)?.writes]).toEqual([["TRIGGER;RELATED=END:-PT900M"], true]);
+  rings("Milk", "135, 60"); await sync();
+  expect(triggers("a")).toEqual(["TRIGGER:-PT15M", "X-WR-ALARMUID:k", "TRIGGER;RELATED=END:-PT60M"]);
+  rings("Milk"); await sync();
+  expect([triggers("a"), "alarms" in named("Milk").properties]).toEqual([[], false]);
+  const made = db.createRecord({ type: "task", title: "New", dueAt: "2030-02-01T10:00:00.000Z", provenance: "user_direct", properties: { alarms: "10" } }); db.createRecord({ type: "task", title: "Some day", provenance: "user_direct", properties: { alarms: "10" } }); await sync(); await sync();
+  expect([triggers(made.id), list().refused, list().tasks]).toEqual([["TRIGGER;RELATED=END:-PT10M"], 0, 4]);
+  // Known from before Solum looked at alarms: what the list has comes in, however new the record is.
+  fake.put("a", todo("a", "Milk", "DUE:20300110T100000Z", "BEGIN:VALARM", "ACTION:AUDIO", "TRIGGER;RELATED=END:-PT15M", "END:VALARM")); db.sqlite.exec("UPDATE calendar_tasks SET seen = json_remove(seen, '$.alarms')"); change("Milk", { title: "Oat" });
+  await sync(); await sync();
+  expect([named("Oat").properties.alarms, triggers("a")]).toEqual(["15", ["TRIGGER;RELATED=END:-PT15M"]]);
+});
