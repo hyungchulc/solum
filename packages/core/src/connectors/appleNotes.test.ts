@@ -184,6 +184,13 @@ describe("a copy into Solum", () => {
   beforeEach(connect);
   const list = () => db.listRecords({ type: "note" }).filter(({ properties }) => properties.apple_notes_id);
 
+  it("opens one note as text for somebody who only reads it, and none that is locked, gone or in another folder", async () => {
+    await connect();
+    expect(await notes.open(SHOPPING, never)).toMatchObject({ title: expect.any(String), text: expect.any(String) });
+    expect([await notes.open(LOCKED, never), await notes.open(DIARY, never)]).toEqual([undefined, undefined]);
+    expect(db.countRecords()).toBe(0);
+  });
+
   it("shows first what comes, and then makes a note as text from elsewhere", async () => {
     const { seen, created, made } = await copy([NOTE]);
     expect(seen.notes).toMatchObject([{ id: NOTE, folder: "업무", attachments: ["사진.png", ""], source: seen.preview.notes[0]!.source }]);

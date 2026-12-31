@@ -218,6 +218,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleMail.connection",
   // That a model may ask where the user is: the same.
   "appleLocation.connection",
+  // Where Home may look among what is connected on this computer: the same.
+  "homeLooks.allowed",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
