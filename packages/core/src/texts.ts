@@ -22,6 +22,7 @@ export const PICK_TEXTS = [
   "It could use its own tools without any question: Bypass permissions.",
   "It ran in Manual this time, because the answer uses the web or a tool of a server.",
   "It ran in Manual this time, because private mode is on.",
+  "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
   "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
 ] as const;
@@ -966,6 +967,14 @@ export const ERROR_TEXTS = [
   "This model is not offered as it was shown any more. Nothing was changed. Check again.",
   "Your choice of models has changed since this was shown. Nothing was changed. Check again.",
   "Model discovery settings changed. Nothing was recorded. Check again.",
+  // recordStart.ts and taskLifecycle.ts of solumd
+  "This task is being worked on already.",
+  "It is not clear how the last try of this task ended. Look at it first.",
+  "A proposal from the chat waits for this task. Approve or cancel that one first.",
+  "An agent has this task already. Wait for its answer, or cancel it there first.",
+  "The task, the agent or your settings have changed since this was shown. Nothing was given away. Look at it again.",
+  "This model cannot take the task now. Look at the plan again.",
+  "Solum is in safe mode, so no task starts.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",
   "There is an agent with this name already. Choose another name.",

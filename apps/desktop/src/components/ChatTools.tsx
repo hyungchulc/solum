@@ -1,3 +1,4 @@
+import { HIDDEN_KINDS } from './PrivateModeTry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AlwaysAllow, Api, ToolCall, ToolStep } from '../api'
 import { useI18n } from '../i18n'
@@ -59,6 +60,7 @@ function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:b
     <p>{t('{model} wants to use {tool} of {server}. It gets exactly this:',{model,tool:call.tool,server:call.server.name})}</p>
     <pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto">{shown(call.input)}</pre>
     {call.description && <p className="muted break-words">{call.description}</p>}
+    {!!call.personal?.length&&<p>{t('Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.',{kinds:call.personal.map(kind=>t(HIDDEN_KINDS[kind])).join(', ')})}</p>}
     <p>{t(call.readOnly?'The server says that it changes nothing. Solum cannot check that.':'It may change something. This cannot be undone by Solum.')}{call.readOnly&&call.outside&&' '+t('It also says that the tool reaches outside.')}</p>
     {call.doubt && <p>{t(DOUBTS[call.doubt])}</p>}
     {sure ? <div role="group" aria-labelledby={'always-'+call.id} className="space-y-2" onKeyDown={event=>{ if (event.key==='Escape') { event.stopPropagation();back() } }}>
