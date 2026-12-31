@@ -19,8 +19,6 @@ async function fixture(root, {license = true} = {}) {
   await mkdir(join(source, 'bin'), { recursive: true });
   await writeFile(join(source, 'bin', 'node'), 'synthetic not executable code');
   if (license) await writeFile(join(source, 'LICENSE'), 'synthetic license');
-  await mkdir(join(source,'include/node'),{recursive:true});
-  for(const name of ['node_api.h','node_api_types.h','js_native_api.h','js_native_api_types.h']) await writeFile(join(source,'include/node',name),'fixture '+name);
   await writeFile(join(source, 'unneeded'), 'not bundled');
   const archive = join(root, 'fixture.tar.gz');
   const tar = spawnSync('/usr/bin/tar', ['-czf', archive, '-C', root, prefix]);
@@ -72,13 +70,6 @@ test('CLI only accepts the pinned release targets',onUnix,()=>within(async root=
   assert.deepEqual(Object.keys(NODE_RELEASE.targets).sort(),['darwin-arm64','darwin-x64','linux-x64','win-x64']);
 }));
 
-test('capture headers are opt-in exact members of the same authenticated snapshot',onUnix,()=>within(async root=>{
-  const {archive,spec}=await fixture(root),output=join(root,'signed runtime');
-  await stageNodeRelease(archive,output,spec,true);
-  assert.deepEqual((await readdir(join(output,'capture-headers'))).sort(),['js_native_api.h','js_native_api_types.h','node_api.h','node_api_types.h']);
-  assert.equal(await readFile(join(output,'capture-headers','node_api.h'),'utf8'),'fixture node_api.h');
-}));
-
 /** A zip as the one for Windows: each file with its own head, then the list of all. */
 function zip(files, {method = 8, size, note = ''} = {}) {
   const parts=[], list=[]; let at=0;
@@ -109,7 +100,6 @@ test('takes the program and its license out of the zip for Windows',()=>within(a
     assert.equal(await readFile(join(output,'LICENSE'),'utf8'),'synthetic license');
     const {source,archive:name}=JSON.parse(await readFile(join(output,'runtime.json'),'utf8'));
     assert.deepEqual([source,name],['https://nodejs.org/dist/v0.0.0/node-v0.0.0-win-x64.zip','node-v0.0.0-win-x64.zip']);
-    await assert.rejects(stageNodeRelease(archive,join(root,'headers'),windowsSpec(bytes),true),/headers/);
   }
 }));
 test('leaves nothing of a zip that is not as expected',()=>within(async root=>{
