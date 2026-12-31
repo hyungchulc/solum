@@ -31,13 +31,33 @@ jobs:
         with: {node-version: 24}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 17}
+      - name: The emulator
+        if: matrix.platform == 'android'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin; image="system-images;android-35;google_apis;x86_64"
+          $tools/sdkmanager --install "$image" emulator platform-tools < /dev/null | tail -2
+          echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7 | tail -1
+          sed -i 's/^disk.dataPartition.size.*/disk.dataPartition.size=3G/' ~/.android/avd/phone.avd/config.ini; mkdir -p /tmp/home
+          (nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics > /tmp/home/emulator.txt 2>&1 &)
+          sleep 15; tail -30 /tmp/home/emulator.txt; pgrep -af qemu; df -h /home | tail -1
+          timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'
       - name: The computer
         run: |
           pnpm install --frozen-lockfile && pnpm --filter @solum/core build && pnpm --filter @solum/daemon build
           mkdir -p /tmp/home && cd /tmp/home
           if [ "${{ matrix.host }}" = 10.0.2.2 ]; then name=IP:10.0.2.2; else name=DNS:${{ matrix.host }}; echo "127.0.0.1 ${{ matrix.host }}" | sudo tee -a /etc/hosts; fi
           openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem -subj "/CN=probe" -addext "subjectAltName=$name" -addext "extendedKeyUsage=serverAuth" -addext "basicConstraints=critical,CA:TRUE"
+      - id: app
+        uses: actions/cache@v4
+        with:
+          key: app-${{ matrix.platform }}-${{ hashFiles('apps/mobile/src/**', 'apps/mobile/app.json', 'apps/mobile/pnpm-lock.yaml', 'apps/mobile/patches/**', 'apps/mobile/metro*', 'apps/mobile/locales/**', 'apps/mobile/probe/network.js', 'apps/desktop/src/i18n/**') }}
+          path: |
+            apps/mobile/ios/build/Build/Products/Release-iphonesimulator/Solum.app
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
       - name: The app
+        if: steps.app.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         run: |
           pnpm install --frozen-lockfile
@@ -66,13 +86,6 @@ jobs:
             xcrun simctl keychain booted add-root-cert /tmp/home/cert.pem
             xcrun simctl install booted ios/build/Build/Products/Release-iphonesimulator/Solum.app
           else
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-            tools=$ANDROID_HOME/cmdline-tools/latest/bin; image="system-images;android-35;google_apis;x86_64"
-            $tools/sdkmanager --install "$image" emulator platform-tools < /dev/null | tail -2
-            echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7 | tail -1
-            (nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/home/emulator.txt 2>&1 &)
-            timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'
             echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
             $ANDROID_HOME/platform-tools/adb install android/app/build/outputs/apk/release/app-release.apk
           fi
