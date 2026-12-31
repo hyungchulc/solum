@@ -12,6 +12,19 @@ export function encode(blob:Blob) {
   })
 }
 
+/** The packaged window leaves drops to its page, or no file could be dropped at all. What no part of the page takes would be opened in place of
+ * Solum, a file as well as a link from a browser. Only words that go into a field are let through. */
+export function refuseStrayDrops():()=>void{
+  const stray=(event:globalThis.DragEvent)=>{
+    if(event.defaultPrevented)return
+    const field=event.target instanceof Element&&event.target.closest('input,textarea,[contenteditable]')
+    if(field&&!event.dataTransfer?.types.includes('Files'))return
+    event.preventDefault()
+    if(event.dataTransfer)event.dataTransfer.dropEffect='none'
+  }
+  document.addEventListener('dragover',stray);document.addEventListener('drop',stray)
+  return ()=>{document.removeEventListener('dragover',stray);document.removeEventListener('drop',stray)}
+}
 
 async function upload(api:Api,file:File,recordId?:string,incognito?:boolean) {
   return (await api.upload({name:file.name,mimeType:file.type||'application/octet-stream',

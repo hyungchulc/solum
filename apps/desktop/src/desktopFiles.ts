@@ -26,19 +26,6 @@ export async function saveFile(api:Pick<Api,'saveDesktopFile'>,name:string,conte
 export function linkIntent(event:Pick<MouseEvent,'isTrusted'|'button'|'altKey'|'ctrlKey'|'metaKey'|'shiftKey'>):boolean{
   return event.isTrusted&&event.button===0&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey
 }
-/** The packaged window leaves drops to its page, or no file could be dropped at all. What no part of the page takes would be opened in place of
- * Solum, a file as well as a link from a browser. Only words that go into a field are let through. */
-export function refuseStrayDrops():()=>void{
-  const stray=(event:DragEvent)=>{
-    if(event.defaultPrevented)return
-    const field=event.target instanceof Element&&event.target.closest('input,textarea,[contenteditable]')
-    if(field&&!event.dataTransfer?.types.includes('Files'))return
-    event.preventDefault()
-    if(event.dataTransfer)event.dataTransfer.dropEffect='none'
-  }
-  document.addEventListener('dragover',stray);document.addEventListener('drop',stray)
-  return ()=>{document.removeEventListener('dragover',stray);document.removeEventListener('drop',stray)}
-}
 export function openLinksOutside(failure:(message:string)=>void):()=>void{
   const click=(event:MouseEvent)=>{
     const link=event.target instanceof Element?event.target.closest<HTMLAnchorElement>('a[href][target="_blank"]'):null

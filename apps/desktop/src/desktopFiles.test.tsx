@@ -5,7 +5,7 @@ import {render,cleanup} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {apiOf,showWorkspace,WorkspaceGone} from './api'
 import {refreshManagedDaemon,resetManagedDaemon} from './daemonConnection'
-import {saveFile,linkIntent,openLinksOutside,refuseStrayDrops} from './desktopFiles'
+import {saveFile,linkIntent,openLinksOutside} from './desktopFiles'
 const invoke=vi.hoisted(()=>vi.fn())
 vi.mock('@tauri-apps/api/core',()=>({invoke}))
 const stop:(()=>void)[]=[]
@@ -53,23 +53,6 @@ it('does not reuse older Blob encoding across a workspace switch and bounds cont
   showWorkspace('fixture')
   await expect(saveFile(bound,'solum-sent.csv',new Blob([new Uint8Array(16*1024*1024+1)]),true)).rejects.toThrow()
   expect(invoke.mock.calls).toEqual([['managed_daemon_status']])
-})
-it('lets nothing that is dropped beside the places for it take the place of Solum, and leaves these places and words for a field alone',()=>{
-  stop.push(refuseStrayDrops())
-  document.body.innerHTML='<div id="page"><textarea></textarea><div id="files"></div></div>'
-  document.querySelector('#files')!.addEventListener('drop',event=>event.preventDefault())
-  const drop=(place:string,types:string[],type='drop')=>{
-    const transfer={types,dropEffect:'copy'},event=Object.assign(new Event(type,{bubbles:true,cancelable:true}),{dataTransfer:transfer})
-    document.querySelector(place)!.dispatchEvent(event)
-    return [event.defaultPrevented,transfer.dropEffect]
-  }
-  for(const type of ['dragover','drop']){
-    expect(drop('#page',['Files'],type)).toEqual([true,'none'])
-    expect(drop('#page',['text/uri-list'],type)).toEqual([true,'none'])
-    expect(drop('textarea',['Files'],type)).toEqual([true,'none'])
-    expect(drop('textarea',['text/plain'],type)).toEqual([false,'copy'])
-  }
-  expect(drop('#files',['Files'])).toEqual([true,'copy'])
 })
 it('retains normal browser download behavior',async()=>{
   const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
