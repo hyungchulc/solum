@@ -12,7 +12,7 @@ export function mockHomeNext(initial:Partial<HomeSnapshot>={}) {
   const active=()=>daemon.read().active,next=()=>daemon.read().next??[]
   const setNext=(items:HomeNext[])=>daemon.set({next:items.length?items:undefined})
   const wake=()=>{at++;const list=woken;woken=[];list.forEach(run=>run())}
-  const clear=()=>{const {draft}=daemon.read();daemon.set({draft:{...draft,value:'',onDevice:false,attachmentIds:[],attachments:[],revision:draft.revision+1}})}
+  const clear=()=>{const {draft}=daemon.read();daemon.set({draft:{...draft,privateMode:undefined,value:'',onDevice:false,attachmentIds:[],attachments:[],revision:draft.revision+1}})}
   const start=(message:string,more:{onDevice?:boolean;modelId?:string}={})=>daemon.set({active:activeFixture(message,{id:'turn-'+ ++count,onDevice:!!more.onDevice,modelId:more.modelId??'claude'})})
   daemon.ask.mockImplementation(async(req:HomeAsk)=>{
     const {draft}=daemon.read()

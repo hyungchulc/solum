@@ -9,6 +9,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { updateSettings } from "../settings/settings.js";
 import { goOnWithHistoryPages, historyMessages, historyRuns, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, type HistoryAsk } from "./pages.js";
 import { sourceIdOf } from "./sources.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, home: string, root: string, db: OneDb, hub: MemoryHub, agent: ForestAgent, computer: { home: string; env: {}; platform: "linux" };
 beforeEach(async () => {
@@ -74,7 +75,7 @@ function program() {
       if (now === "cut" && turns === 1) process.kill(process.pid, "SIGKILL");
     }
     report({ turns });`);
-  chmodSync(join(dir, "bin", "forest"), 0o755);
+  runnable(join(dir, "bin", "forest"));
 }
 const mode = (...of: unknown[]) => writeFileSync(join(dir, "mode.json"), JSON.stringify(of));
 const intakes = () => readFileSync(join(dir, "asked.txt"), "utf8").split("\n").filter((line) => line.startsWith("intake") && !line.includes("--dry-run")).length;
