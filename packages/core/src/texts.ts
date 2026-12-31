@@ -545,6 +545,7 @@ export const ERROR_TEXTS = [
   "The weakest model for a role must not be stronger than the strongest one.",
   // scheduler
   "Job is already running",
+  "Another job works on the same things now. Try again when it is over.",
   "Assign an owner before enabling the job",
   "Job is disabled or has an external owner",
   "Job is not running any more.",

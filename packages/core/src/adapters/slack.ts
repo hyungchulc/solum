@@ -157,7 +157,8 @@ export class Slack implements ChannelConnector {
     if (this.closed.signal.aborted || signal?.aborted) throw told(ChannelError, "Slack cannot be reached.", undefined, true);
     const askedToWait = (ms: number) => told(ChannelError, "Slack asks Solum to wait for {seconds} seconds.", { seconds: Math.ceil(ms / 1000) }, true, ms);
     const wait = (this.waits.get(method) ?? 0) - this.now();
-    if (wait > 0) throw askedToWait(wait);
+    // One that is longer than any comes from a clock that was wrong.
+    if (wait > 0 && wait <= MOST_WAIT_MS) throw askedToWait(wait);
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     let data: Record<string, unknown> | undefined;
@@ -266,7 +267,7 @@ export class Slack implements ChannelConnector {
     const channel = await this.inTeam(chatId, signal);
     await this.listen();
     if (this.closed.signal.aborted) return { messages: [], cursor };
-    if (room.missed || room.unread || this.now() - room.readAt >= READ_EVERY_MS) {
+    if (room.missed || room.unread || Math.abs(this.now() - room.readAt) >= READ_EVERY_MS) {
       if (!room.missed) {
         room.missed = { expected: room.unread, after: later(read, timeOf(since)), whole: false, threads: [], found: new Map(), seen: new Set() };
         // First, because a new connection can say it again meanwhile.
@@ -328,7 +329,8 @@ export class Slack implements ChannelConnector {
       if (!missed.whole) {
         const answer = await this.call("conversations.history", { channel, limit: String(PAGE), ...missed.next }, { signal });
         const rows = pageOf(answer), oldest = rows[0]?.ts, next = onward(answer, missed.seen, "chat", oldest && { latest: oldest });
-        missed.newest ??= rows.flatMap(({ ts, latest_reply }) => [ts, latest_reply]).filter(isTime).reduce(later, missed.after);
+        // Only what is there. `after` can come from the clock, and one that is ahead would move the saved place past everything still to come.
+        missed.newest ??= rows.flatMap(({ ts, latest_reply }) => [ts, latest_reply]).filter(isTime).reduce(later, "");
         keep(rows);
         for (const { ts, latest_reply } of rows) if (isTime(latest_reply) && latest_reply > missed.after) missed.threads.push({ ts });
         if (next && !(oldest && oldest <= missed.after)) missed.next = next;
@@ -399,7 +401,7 @@ export class Slack implements ChannelConnector {
     if (this.closed.signal.aborted || (this.socket && !again)) return;
     if (!this.opening) {
       const now = this.now();
-      if (now < this.nextOpening) {
+      if (now < this.nextOpening && this.nextOpening - now <= MOST_BACK_OFF_MS) {
         if (this.failure && !this.socket) throw this.failure;
         return;
       }
