@@ -1,11 +1,12 @@
-import {useRef,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {ArrowRightLeft,BookOpen,FolderOpen,Plug,RefreshCw,Trash2,Trees} from 'lucide-react'
 import type {MemoryCopyPreview,MemoryPluginLook,MemorySystemKind} from '../api'
+import {includedIn,placeOfSource} from '../../../../packages/core/src/pluginSource'
 import {useApi} from '../workspace'
 import {useI18n,type MessageKey} from '../i18n'
 import {ForestPanel} from './ForestPanel'
 import {MemoryAbout} from './MemoryAbout'
-import {Disclosure,StatusPill,memoryNames,useAction,type ViewProps} from './ui'
+import {Disclosure,GuideLink,StatusPill,memoryNames,useAction,type ViewProps} from './ui'
 
 type Notice = {key: MessageKey; params: Record<string,string|number>}
 
@@ -17,24 +18,40 @@ export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:s
   const [asked,setAsked] = useState<{path:string;plugin:MemoryPluginLook}>()
   const {busy:looking,error,run,clear} = useAction(), latest=useRef('')
   const change=(next:string)=>{latest.current=next.trim();setPath(next);setAsked(undefined);clear()}
-  return <form className="card space-y-3" onSubmit={e=>{e.preventDefault();const dirPath=path.trim();void run('look',async()=>{const plugin=await api.lookAtMemoryPlugin(dirPath);if(latest.current===dirPath)setAsked({path:dirPath,plugin})})}}>
-    <h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>
-    <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file. The guide is docs/memory-plugins.md.')}</p>
-    <div className="flex gap-2">
-      <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>change(e.target.value)}/>
-      <button className="btn" disabled={busy||!!looking||!path.trim()||!!asked}>{t(looking?'Looking…':'Add')}</button>
-    </div>
-    {asked && <div role="group" aria-label={t('Run this plugin?')} className="warning rounded-lg p-3 space-y-2">
-      <p>{t('A plugin is a program. Solum runs it with all the rights you have on this computer, so add only one that you trust.')}</p>
+  // The one that comes with Solum needs only the folder of the user, so it is asked for that and not for its own.
+  const [included,setIncluded] = useState<{source:string;id:string;name:string}[]>([]), [notes,setNotes] = useState('')
+  useEffect(()=>{let here=true;void api.includedMemoryPlugins().then(all=>{if(here)setIncluded(all)},()=>{/* The rest works without them. */});return()=>{here=false}},[api])
+  const look=(source:string)=>{latest.current=source;setAsked(undefined);void run('look',async()=>{const plugin=await api.lookAtMemoryPlugin(source);if(latest.current===source)setAsked({path:source,plugin})})}
+  const question = asked && <div role="group" aria-label={t('Run this plugin?')} className="warning rounded-lg p-3 space-y-2">
+      <p>{t(includedIn(asked.path)?'This plugin comes with Solum. It runs with all the rights you have on this computer, and reads and changes the notes in this folder where they are.':'A plugin is a program. Solum runs it with all the rights you have on this computer, so add only one that you trust.')}</p>
       <h4>{asked.plugin.name} <span className="muted">{asked.plugin.id}</span></h4>
-      <p className="font-mono break-all">{asked.path}</p>
-      {asked.plugin.replaces!==undefined&&<p>{t('It takes the place of the plugin with the same name in {folder}.',{folder:asked.plugin.replaces})}</p>}
+      <p className="font-mono break-all">{placeOfSource(asked.path)}</p>
+      {asked.plugin.replaces!==undefined&&<p>{t('It takes the place of the plugin with the same name in {folder}.',{folder:placeOfSource(asked.plugin.replaces)})}</p>}
       <MemoryAbout about={asked.plugin.about} label={t('What {name} can do',{name:asked.plugin.name})}/>
       <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>setAsked(undefined)}>{t('Cancel')}</button>
-        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked.path,asked.plugin.digest)) setPath('');setAsked(undefined)}}>{t('Run and add')}</button></div>
-    </div>}
-    {error&&<p role="alert">{error}</p>}
-  </form>
+        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked.path,asked.plugin.digest)) {setPath('');setNotes('')} setAsked(undefined)}}>{t('Run and add')}</button></div>
+    </div>
+  return <>
+  {included.map(({source,id,name})=>{const mine=!!asked&&includedIn(asked.path)?.name===includedIn(source)?.name;return <form key={id} className="card space-y-3" aria-label={name} onSubmit={e=>{e.preventDefault();look(`${source}#${notes.trim()}`)}}>
+    <h3 className="flex items-center gap-2"><FolderOpen className="text-accent"/>{id==='markdown-folder'?t('A folder of Markdown notes'):name}</h3>
+    <p className="muted">{t('Comes with Solum. It uses the notes that you have, such as those of Obsidian or Logseq, where they are. Nothing is moved or copied.')}</p>
+    <div className="flex gap-2">
+      <input className="field" aria-label={t('Folder with your notes')} placeholder={t('Absolute folder path')} spellCheck={false} value={notes} disabled={busy} onChange={e=>{latest.current='';setNotes(e.target.value);setAsked(undefined);clear()}}/>
+      <button className="btn" disabled={busy||!!looking||!notes.trim()||mine}>{t(looking?'Looking…':'Add')}</button>
+    </div>
+    {mine&&question}
+    {error&&includedIn(latest.current)&&<p role="alert">{error}</p>}
+  </form>})}
+  <form className="card space-y-3" onSubmit={e=>{e.preventDefault();look(path.trim())}}>
+    <h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>
+    <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file.')} <GuideLink file="memory-plugins.md"/></p>
+    <div className="flex gap-2">
+      <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>change(e.target.value)}/>
+      <button className="btn" disabled={busy||!!looking||!path.trim()||!!asked&&!includedIn(asked.path)}>{t(looking?'Looking…':'Add')}</button>
+    </div>
+    {asked&&!includedIn(asked.path)&&question}
+    {error&&!includedIn(latest.current)&&<p role="alert">{error}</p>}
+  </form></>
 }
 
 /** Engine registration, connection, migration and external Forest setup belong to Settings. */
@@ -81,9 +98,9 @@ export function MemoryManagement({data,refresh}:ViewProps) {
                   <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind)})}>{t('Switch')}</button>}
               </div>
               {!unavailableDir&&!problem && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
-              {(problem||unavailableDir)&&<p role="alert">{t('{name} is out of reach.',{name})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>}
+              {(problem||unavailableDir)&&<p role="alert">{t('{name} is out of reach.',{name})} {problem??t('Its folder {folder} cannot be opened.',{folder:placeOfSource(unavailableDir!)})}</p>}
               <Disclosure title={t('What {name} can do',{name})}><MemoryAbout about={about} label={t('What {name} can do',{name})}/></Disclosure>
-              <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir : unavailableDir??rootDir}</p>
+              <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir&&placeOfSource(pluginDir) : unavailableDir??rootDir}</p>
               {isPlugin(kind) ? removing===kind ? <div role="group" aria-label={t('Remove {item}',{item:name})} className="space-y-2">
                 <p>{t('Solum forgets this plugin. Its pages stay where they are, and you can add it again.')}</p>
                 <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setRemoving(undefined)}>{t('Cancel')}</button>
@@ -92,7 +109,7 @@ export function MemoryManagement({data,refresh}:ViewProps) {
                     return {key:'Removed {name}.',params:{name}}
                   })}>{t('Remove')}</button></div>
               </div> : <div className="flex flex-wrap gap-2">
-                <button className="btn" disabled={!!busy||!pluginDir} title={t('After you changed its files')} onClick={()=>void addPlugin(pluginDir!,kind)}><RefreshCw/>{t('Load again')}</button>
+                <button className="btn" disabled={!!busy||!pluginDir} title={pluginDir&&includedIn(pluginDir)?undefined:t('After you changed its files')} onClick={()=>void addPlugin(pluginDir!,kind)}><RefreshCw/>{t('Load again')}</button>
                 <button className="btn" disabled={!!busy||selected} title={selected?t('Switch to another memory first'):undefined} aria-label={t('Remove {item}',{item:name})} onClick={()=>setRemoving(kind)}><Trash2/>{t('Remove')}</button>
               </div> : <form className="flex gap-2" onSubmit={e=>{
                 e.preventDefault()

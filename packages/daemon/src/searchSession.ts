@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { RecordSearch, checkedChatMemoryContext, type MemoryCitation, type RecordSearchFilters, type MemorySearchHit, type LocalSearchSnapshot } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { HttpError } from "./refuse.js";
+import { HttpError, refuse } from "./refuse.js";
 
 
 type Entry = {
@@ -15,7 +15,7 @@ type Entry = {
 const MAX_SESSIONS=16, TTL=15*60_000, MAX_BYTES=512*1024, MAX_RECORDS=50, MAX_MEMORY=12;
 const caches=new WeakMap<SolumContext,Map<string,Entry>>();
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const expired=()=>new HttpError(409,"This local search session has expired or its sources changed. Search again.");
+const expired=()=>refuse(409,"What was found has changed since. Search again.");
 function cache(ctx:SolumContext) {
   let map=caches.get(ctx);
   if(!map) { map=new Map(); caches.set(ctx,map); }

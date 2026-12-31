@@ -59,7 +59,7 @@ describe('what only a Mac has', () => {
   /** Where such a name may stand, and what keeps it from the screen of another computer. */
   const guarded: Record<string, string> = {
     'desktop/components/AppleConnections.tsx': 'Connections shows it only where Apple apps are', 'desktop/components/AppleContacts.tsx': 'the same', 'desktop/components/AppleLocation.tsx': 'the same', 'desktop/components/AppleMail.tsx': 'the same', 'desktop/components/AppleNotes.tsx': 'the same',
-    'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three',
+    'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/calendar/macServer.ts': 'refuses with “only the Solum app on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three',
     'desktop/desktopFiles.ts': 'an error that is not shown, after a link that only a Mac follows', 'desktop/macSpeech.ts': 'only with the helper of the Mac app', 'desktop/components/voiceParts.tsx': 'only after a problem of that helper', 'desktop/components/MeetingSpeech.tsx': 'only where solumd has that helper',
     'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/QuickWriteSettings.tsx': 'only in the Mac app, where it says so in Settings', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/ScreenRecording.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
   }
@@ -93,7 +93,7 @@ const bootstrap = (): Bootstrap => ({
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', '')
   if (path === 'bootstrap') return Response.json(bootstrap())
-  if (path === 'home/conversation') return Response.json(homeSnapshot('key'))
+  if (path.startsWith('home/conversation')) return Response.json(homeSnapshot('key'))
   if (path === 'settings') { const patch = JSON.parse(init.body as string) as SettingsPatch; saves.push(patch); stored = mergeSettings(stored, patch); return Response.json({ settings: stored }) }
   if (path.startsWith('timeline')) return Response.json(path.includes('lines') ? { lines: [] } : { frames: [], older: false, newer: false })
   if (path === 'permissions') return Response.json({ since: '2026-12-01T00:00:00Z', permissions: [{ id: 'capture', kind: 'capture', name: '', level: 'on', tracked: false }], more: 0 })

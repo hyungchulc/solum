@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Api, LocalSearchSnapshot, MemoryAdapterStatus, MemoryPageList } from './api'
+import type { Api, MemoryAdapterStatus, MemoryPageList } from './api'
 import { MemoryPages } from './components/MemoryPages'
 import { TimelineSearch } from './components/TimelineSearch'
 import { WorkspaceApi } from './workspace'
@@ -41,16 +41,16 @@ it('stops asking for titles when the view is closed', async () => {
   expect(memoryPages).toHaveBeenCalledTimes(1)
 })
 
-it('says that a search can miss something while new records are indexed, and only then', async () => {
-  const found: LocalSearchSnapshot = { sessionId: '12345678-1234-4234-8234-123456789abc', workspaceKey: 'fixture', query: 'heron', filters: {}, records: [], memory: { hits: [], skipped: true }, createdAt: '2026-12-31T00:00:00.000Z' }
-  const createLocalSearch = vi.fn().mockResolvedValueOnce({ ...found, indexing: 41_000 }).mockResolvedValue(found)
-  render(<WorkspaceApi value={{ createLocalSearch } as unknown as Api}><TimelineSearch workspaceKey="fixture" onHandoff={vi.fn()} onCapture={vi.fn()}/></WorkspaceApi>)
-  fireEvent.click(screen.getByRole('button', { name: 'Search records and memory' }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search records and memory' }), { target: { value: 'heron' } })
+it('says that the search in the timeline can miss something while new records are indexed, and only then', async () => {
+  const searchRecords = vi.fn().mockResolvedValueOnce({ hits: [], indexing: 41_000 }).mockResolvedValue({ hits: [] })
+  render(<WorkspaceApi value={{ searchRecords } as unknown as Api}><TimelineSearch go={vi.fn()}/></WorkspaceApi>)
+  fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'heron' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await settle()
-  expect(screen.getByRole('status').textContent).toMatch(/41000 left\), so some can be missing here/)
+  expect(screen.getByText(/41000 left\), so some can be missing here/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await settle()
-  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.getByText('No capture has “heron”.')).toBeTruthy()
+  expect(screen.queryByText(/missing here/)).toBeNull()
 })
