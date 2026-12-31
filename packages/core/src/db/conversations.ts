@@ -56,6 +56,31 @@ CREATE TABLE IF NOT EXISTS chat_queue (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_queue ON chat_queue(conversation_id, id);
+-- Messages that were sent on Home while an answer was being made, in their order. See NextMessages in the daemon.
+CREATE TABLE IF NOT EXISTS home_next (
+  number INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- Of the turn too that it becomes.
+  id TEXT NOT NULL UNIQUE,
+  message TEXT NOT NULL,
+  on_device INTEGER NOT NULL,
+  -- What the user picked, if anything, and who that was then.
+  model TEXT,
+  effort TEXT,
+  chosen TEXT NOT NULL,
+  files TEXT NOT NULL,
+  -- Whether it may search the web and use which tools.
+  help TEXT NOT NULL,
+  -- Stands for the settings about privacy when it was sent, as they were for this workspace.
+  policy TEXT NOT NULL,
+  authorized INTEGER NOT NULL,
+  -- The message to which it is an addition, as the model says.
+  adds_to TEXT,
+  -- "waiting" or "held". Nothing takes a held one up again but the user.
+  state TEXT NOT NULL,
+  reason TEXT,
+  revision INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 `;
 
 const TITLE_LENGTH = 80;
