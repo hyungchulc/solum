@@ -470,6 +470,26 @@ describe("the pause", () => {
   });
 });
 
+it("waits for a messenger that cannot be reached for a moment before it sends the answer of a job, such as right after the computer woke up", async () => {
+  const mine = service(false), waited: number[] = [], runtime = new ChannelRuntime(db, async () => ({ reply: "" }), { telegram: () => mine.connector }, () => now, async (ms) => { waited.push(ms); });
+  await runtime.connect("telegram", { url: "", password: "x" }, "chat", [PERSON]);
+  const { id } = runtime.jobChats()[0]!, { people } = mine.connector, may = vi.fn();
+  let away = 3;
+  mine.connector.people = async (...args) => { if (away-- > 0) throw Object.assign(new ChannelError("away"), { unreached: true }); return people(...args); };
+  await runtime.post(id, "Your morning", { asked: "The brief", here: true, may });
+  expect([mine.sent, waited.length]).toEqual([["Your morning"], 3]);
+  // Not for ever, and not when it was refused or the user has decided otherwise meanwhile.
+  away = 1000;
+  await expect(runtime.post(id, "Later", { asked: "", here: true, may })).rejects.toThrow("away");
+  expect(waited.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(5 * 60_000);
+  waited.length = 0;
+  mine.connector.people = async () => { throw new ChannelError("refused", true); };
+  await expect(runtime.post(id, "Later", { asked: "", here: true, may })).rejects.toThrow("refused");
+  mine.connector.people = async () => { await runtime.setEnabled("telegram", false); throw Object.assign(new ChannelError("away"), { unreached: true }); };
+  await expect(runtime.post(id, "Later", { asked: "", here: true, may })).rejects.toThrow("switched off");
+  expect([mine.sent.length, waited.length]).toEqual([1, 1]);
+});
+
 it("sends the answer of a job to the one chat that was picked, and to no other, no changed and no paused one", async () => {
   const asked: AskedInChat[] = [], mine = service(true), runtime = new ChannelRuntime(db, async (message) => { asked.push(message); return { reply: "It is the second one." }; }, { imessage: () => mine.connector }, () => now);
   const about = { asked: "Plan my day.", here: false, may: () => {} }, check = () => runtime.run(new AbortController().signal);

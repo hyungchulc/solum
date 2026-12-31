@@ -108,6 +108,8 @@ const MOST_OTHERS = 5, MOST_NOES = 200;
 const LOOK_MS = 60_000;
 /** For how long a code counts that somebody has sent to a messenger which hands it over only once. */
 const CODE_MS = 15 * 60_000, MOST_CODES = 20;
+/** How long the answer of a job waits for a messenger that cannot be reached. The network needs a moment after the computer has woken up. */
+const JOB_WAITS_MS = [2_000, 5_000, 10_000, 20_000, 40_000, 60_000];
 const REST_MS = 5_000, LONGEST_REST_MS = 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
@@ -899,7 +901,16 @@ export class ChannelRuntime {
     let state: "failed" | "sending" | "unsure" = "failed";
     may();
     try {
-      await this.requireSamePeople(connection, connector, () => {}, signal);
+      for (const waits = [...JOB_WAITS_MS]; ;) {
+        try { await this.requireSamePeople(connection, connector, () => {}, signal); break; } catch (error) {
+          // Nothing has gone out yet, so it can be tried again. What the messenger has refused stays so.
+          const ms = error instanceof ChannelError && !error.refused && !signal.aborted ? waits.shift() : undefined;
+          if (ms === undefined) throw error;
+          await this.wait(ms, signal);
+          may();
+          if (!this.isCurrent(id, connection)) break;
+        }
+      }
       may();
       if (!this.isCurrent(id, connection)) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
       const sent = await this.deliver(id, connection, connector, reply, undefined, (now) => { state = now; }, () => { state = "failed"; }, signal, may);
