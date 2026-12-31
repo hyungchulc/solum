@@ -288,7 +288,8 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   fireEvent.click(region.getByRole('switch', { name: 'Run Propose highlights' }))
   await waitFor(() => expect(region.getByRole('switch', { name: 'Run Propose highlights' }).getAttribute('aria-checked')).toBe('false'))
   fireEvent.click(region.getByRole('button', { name: 'Stop' }))
-  expect((await region.findByText('The run ends after the steps that are at work.')).className).toBe('muted')
+  // Looked for together, because the run can end right after this and the same line is empty then.
+  await region.findByText('The run ends after the steps that are at work.', { selector: '.muted' })
   await waitFor(() => expect(within(card('Kind words')).getByText('Stopped')).toBeTruthy(), { timeout: 5000 })
   // It has ended, so that is no longer said.
   expect(region.queryByText('The run ends after the steps that are at work.')).toBeNull()
