@@ -24,11 +24,13 @@ const card = (name='Pickle') => within(screen.getByRole('article',{name}))
 beforeEach(()=>{ for (const mock of Object.values(api)) mock.mockReset();initializeI18n().setPreference('en') })
 afterEach(()=>{ cleanup();vi.useRealTimers() })
 
+/** An agent with a permission reads pages of the memory there, see forestInbox.test.ts, so neither question may say that nobody can. */
+const ALLOWED = /with its token it can read pages of the memory, or use a connection such as Gmail\. Without your yes to that agent it gets neither\./
 it('opens the inbox only after saying what can be reached then',async()=>{
   await show({})
   fireEvent.click(screen.getByRole('switch',{name:'Open the inbox for agents'}))
   const group = within(screen.getByRole('group',{name:'Open the inbox?'}))
-  group.getByText(/Only this inbox is there/); group.getByText(/only once it has a public address/)
+  group.getByText(/Only this inbox is there\. Your notes, chats and the app are not\./); group.getByText(ALLOWED); group.getByText(/only once it has a public address/)
   expect(api.changeInbox).not.toHaveBeenCalled()
   fireEvent.change(group.getByLabelText('Port on this computer'),{target:{value:'40000'}})
   api.changeInbox.mockResolvedValueOnce({door:{...door,enabled:true,open:true,port:40000,refused:3},agents:[]})
@@ -56,7 +58,7 @@ it('makes the inbox public with one button, after a yes to the address, and does
   api.lookAtFunnel.mockResolvedValueOnce({door:listens,agents:[],tailscale:{state:'ready',at,address:HOST}})
   await click('Get an address with Tailscale')
   const group = within(screen.getByRole('group',{name:'Make the inbox public?'}))
-  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/only while Solum runs and the inbox is open/); group.getByText(/When Solum starts again, it opens this address again by itself/)
+  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached.* Your notes, chats and the app cannot\./); group.getByText(ALLOWED); group.getByText(/only while Solum runs and the inbox is open/); group.getByText(/When Solum starts again, it opens this address again by itself/)
   group.getByText(/does not try the address by itself/)
   expect(api.openFunnel).not.toHaveBeenCalled()
   const now = {...listens,url:HOST,funnel}, seen = {state:'open' as const,at,address:HOST}
