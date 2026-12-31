@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -120,7 +121,9 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); this.server = undefined; }
     await new Promise((resolve) => setTimeout(resolve, 50));
     this.ctx?.db.close();
-    rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });
+    // A message that waited can have started its program at the last moment. Windows gives a folder away only when nobody has anything in it
+    // open, and this process has to go on meanwhile, because it can be the one that has.
+    await rm(this.dir, { recursive: true, force: true, maxRetries: 20 });
   }
 
   send(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {
