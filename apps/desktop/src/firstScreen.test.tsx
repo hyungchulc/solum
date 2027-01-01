@@ -115,7 +115,7 @@ describe('the first screen', () => {
   // The parts of the first screen are drawn once solumd has answered, or here once the read of the layout has failed and every part is there.
   const open = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Dashboard', level: 1 }); await screen.findByRole('region', { name: 'Connections' }) }
   const card = (name: string) => within(screen.getByRole('region', { name }))
-  const launcher = () => screen.queryByRole('button', { name: 'Ask Solum' })
+  const launcher = () => screen.queryByRole('button', { name: 'Ask Home' })
   const field = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })
 
   it('opens first, with what goes on, what today has, and what waits', async () => {
@@ -125,6 +125,14 @@ describe('the first screen', () => {
     expect(card('Tasks').getByRole('button', { name: 'Write the letter' })).toBeTruthy()
     expect(card('Latest notes').getByRole('button', { name: 'Thoughts' })).toBeTruthy()
     expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('uses the same assistant name on the launcher and the open conversation', async () => {
+    data.settings.general.assistantName = 'Orbit'
+    await open()
+    expect(launcher()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Orbit' }))
+    expect(screen.getByRole('complementary', { name: 'Orbit' }).querySelector('strong')?.textContent).toBe('Orbit')
   })
 
   it('counts a task that is still in the inbox as an open one', async () => {

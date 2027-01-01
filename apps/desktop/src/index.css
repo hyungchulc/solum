@@ -1230,7 +1230,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .home-fast-confirm p { flex:1 0 100%; color:var(--label-secondary); }
 .home-composer-notices { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; inline-size:100%; margin-block-start:6px; font:var(--type-caption); color:var(--label-secondary); }
 .home-composer-notices:empty { display:none; }
-.home-context-details { min-inline-size:0; margin-inline-start:auto; }
+.home-context-details, .home-context-note { min-inline-size:0; margin-inline-start:auto; overflow-wrap:anywhere; }
 .home-context-details summary { text-align:end; cursor:pointer; }
 .home-context-details[open] { flex-basis:100%; }
 .home-context-details p { margin-block:6px; overflow-wrap:anywhere; }
@@ -1347,7 +1347,7 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
   z-index: 12;
   right: 16px;
   inset-block: 16px;
-  inline-size: min(440px, calc(100% - 32px));
+  inline-size: min(516px, calc(100% - 32px));
   display: flex;
   flex-direction: column-reverse;
   gap: 8px;
@@ -1377,6 +1377,15 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
   pointer-events: auto;
 }
 .chat-beside-heading { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-block-end: 1px solid var(--separator); }
+.chat-place[data-beside] .compose-area { padding: 12px 16px 16px; }
+.chat-place[data-beside] .composer { padding: 12px 12px 10px; container: floating-composer / inline-size; }
+.chat-place[data-beside] .composer textarea { margin-block-end: 8px; }
+.chat-place[data-beside] .home-composer-actions { gap: 6px; }
+.chat-place[data-beside] .home-model-controls { flex: 1 1 0; }
+.chat-place[data-beside] .program-picker-mark:not(:empty) + .home-model-provider { max-inline-size: calc(100% - 22px); }
+@container floating-composer (max-width: 350px) {
+  .chat-place[data-beside] .home-model-controls { order: -1; flex-basis: 100%; }
+}
 .chat-beside-heading strong { flex: 1; min-inline-size: 0; }
 .first-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
 .first-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
