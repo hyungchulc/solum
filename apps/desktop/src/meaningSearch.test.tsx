@@ -57,9 +57,11 @@ it('shows what goes out and what it costs before anything is agreed, with captur
   expect(await screen.findByText(/Your memory pages, records and captures go to OpenAI once/)).toBeTruthy()
   const boxes = screen.getAllByRole<HTMLInputElement>('checkbox').map(box => [box.closest('label')!.textContent, box.checked])
   expect(boxes).toEqual([['Memory pages', true], ['Records', true], ['Captures', false]])
-  expect(screen.getByTestId('meaning-estimate').textContent).toContain('about 4,000,000 tokens, about $0.08')
-  expect(screen.getByTestId('meaning-estimate').textContent).toContain('$0.02 per million tokens, as of Dec 30, 2026')
-  expect(screen.getByTestId('meaning-estimate').textContent).toContain('monthly budget')
+  // The estimate arrives with the answer of the daemon; its own status says so until then.
+  const estimate = await screen.findByTestId('meaning-estimate')
+  expect(estimate.textContent).toContain('about 4,000,000 tokens, about $0.08')
+  expect(estimate.textContent).toContain('$0.02 per million tokens, as of Dec 30, 2026')
+  expect(estimate.textContent).toContain('monthly budget')
   // Captures can be chosen; the agreement is then another one.
   await act(async () => { fireEvent.click(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Captures' })) })
   expect(save).toHaveBeenCalledWith({ memory: { openaiEmbeddingSources: ['pages', 'records', 'captures'] } })
