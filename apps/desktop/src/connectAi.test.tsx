@@ -59,7 +59,7 @@ describe('Setup without an AI', () => {
     const view = render(ui())
     fireEvent.click(await screen.findByRole('button', { name: 'Install OpenCode' }))
     await screen.findByText('Getting OpenCode from Anomaly…'); has.opencode = true
-    await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is ready.')
+    await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is installed.')
     const model = await screen.findByRole<HTMLInputElement>('radio', { name: /^OpenCode/ })
     await waitFor(() => expect(model.disabled).toBe(false))
     expect(model.checked).toBe(false)
@@ -178,7 +178,7 @@ describe('Setup without an AI', () => {
     const second = open(); fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Codex' })); second.unmount()
     expect(stop).toHaveBeenCalledTimes(1); await act(async () => { answer() }); expect(stop).toHaveBeenCalledTimes(2)
 
-    const third = open(); fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' })); await screen.findByText('Getting Claude Code from Anthropic…')
+    const third = open(); fireEvent.click(await screen.findByText('Add another AI')); fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' })); await screen.findByText('Getting Claude Code from Anthropic…')
     third.unmount(); await act(async () => { await vi.advanceTimersByTimeAsync(100) }); expect(stop).toHaveBeenCalledTimes(2)
 
     // One that was begun in Settings for another account.
@@ -212,13 +212,14 @@ describe('Setup without an AI', () => {
     expect(screen.queryByText('Claude Code is installed.')).toBeNull()
   })
 
-  it('goes on with one that was under way before', async () => {
+  it('resumes an installation as installed and leaves selection to a separate sign-in', async () => {
     now = { id: 'claude', run: 'r', step: 'install' }
     open()
     expect(await screen.findByText(/^Installing Claude Code/)).toBeTruthy()
     has.claude = { installed: true, signedIn: true }
-    await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is ready.')
-    await waitFor(() => expect(claude().checked).toBe(true))
+    await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is installed.')
+    await waitFor(() => expect(claude().disabled).toBe(false))
+    expect(claude().checked).toBe(false)
   })
 })
 

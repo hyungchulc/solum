@@ -2,6 +2,11 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Model settings": "Modellinställningar",
+  "Install and manage AI programs on this computer.": "Installera och hantera AI-program på den här datorn.",
+  "Publisher unverified": "Utgivaren är inte verifierad",
+  "Program details": "Programinformation",
+  "Installed \u00b7 Sign-in not checked": "Installerat · Inloggning ej kontrollerad",
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum kunde inte registrera kortkommandot för {name}. Det kan redan användas av en annan app.",
   "System & App Protection Override": "Förbigå skydd för system och appar",
   "Device Control and Data Access": "Enhetsstyrning och dataåtkomst",
@@ -2860,7 +2865,7 @@ export const sv: LoadedTexts = {
   "Names, numbers and the words of web searches are kept, but not the rest of the text.": "Namn, siffror och orden i webbsökningar sparas, men inte resten av texten.",
   "Entries go away after {days} days.": "Raderna försvinner efter {days} dagar.",
   "Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. The answer eval also asks the questions again that you saved from rated answers. When a job fails, the bell at the top says so. The nightly job shows its steps and what each of them does, and you can put them in another order. There you can also let Claude or Codex keep your Memory Forest. You can also make jobs of your own there, or ask for one in Home.": "Jobb körs av sig själva på sin tid, medan Solums bakgrundsprogram körs. Stäng av ett jobb, ändra dess schema eller kör det nu, och se hur de senaste körningarna gick. Svarstestet ställer också om frågorna som du har sparat från betygsatta svar. När ett jobb misslyckas säger klockan högst upp till. Nattjobbet visar sina steg och vad vart och ett gör, och du kan ändra ordningen. Där kan du också låta Claude eller Codex sköta din Memory Forest. Du kan även skapa egna jobb där eller be om ett på Hem.",
-  "For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.": "För uttrycklig begäran om arbete på Hem. Skapar en lokal uppgift som inte startar, och ett projekt när arbetet blir långvarigt. Utförare startar aldrig utan ett eget exakt godkännande. För något på en bestämd tid visas ett schemalagt jobb, som sparas först efter ditt ja.",
+  "For explicit work requests in Home, propose a Task and a project for longer work. Review each Task by default, or turn on Full access in Home for text work. Scheduled jobs still need your approval.": "När du uttryckligen ber om arbete på startsidan får du förslag på en uppgift och, för längre arbete, ett projekt. Granska varje uppgift som vanligt eller slå på full åtkomst på startsidan för textarbete. Schemalagda jobb kräver fortfarande ditt godkännande.",
   "One DB: events and open tasks of the next 7 days, what is new since the last run, and what matches the prompt. No screen captures.": "One DB: händelser och öppna uppgifter de kommande 7 dagarna, det som är nytt sedan förra körningen och det som passar prompten. Inga skärmbilder.",
   "Memory pages that match the prompt": "Minnessidor som passar prompten",
   "Moves with this computer": "Följer med datorn",
@@ -4586,6 +4591,9 @@ export const sv: LoadedTexts = {
   "This only saves who is to do it. You start it in the saved task, after you have seen the plan.": "Det här sparar bara vem som ska göra det. Du startar det i den sparade uppgiften när du har sett planen.",
   "This only saves who is to do it. Nothing starts before you press Start and say yes to the plan.": "Det här sparar bara vem som ska göra det. Inget startar förrän du trycker på Starta och säger ja till planen.",
   "Solum, with one of your models": "Solum, med en av dina modeller",
+  "Prepare task": "Förbered uppgiften",
+  "Prepare another run": "Förbered en ny körning",
+  "Provider default": "Leverantörens standardval",
   "Start this task": "Starta uppgiften",
   "Start": "Starta",
   "Start it again": "Starta den igen",
