@@ -23,6 +23,7 @@ import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
+import { isImeEvent } from '../commandPalette'
 
 const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
 /** A press that comes right after the last step appears is the second half of the press that brought it there (issue 935), not a wish to finish. */
@@ -319,7 +320,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     }}/>}
     {step===0 && <div className="space-y-4" onKeyDown={event=>{
       // Enter in a field of this page goes on to the next one, as it would in a form, and saves nothing (issue 935).
-      if(event.key!=='Enter'||event.defaultPrevented||event.nativeEvent.isComposing||busy||keyWaits)return
+      if(event.key!=='Enter'||event.defaultPrevented||isImeEvent(event)||event.repeat||busy||keyWaits)return
       if(!(event.target as HTMLElement).matches('input[type=radio],input[type=checkbox]'))return
       event.preventDefault();setSettled(false);setStep(step+1)
     }}>
