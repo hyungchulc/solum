@@ -237,7 +237,7 @@ describe('protected native timeline window',()=>{
     expect(screen.getByRole('log').textContent).not.toContain('Gemini')
     expect(home.turns).toHaveLength(2)
     expect((model as HTMLSelectElement).value).toBe('claude')
-    expect((screen.getByRole('option',{name:'Grok · Unavailable'}) as HTMLOptionElement).disabled).toBe(true)
+    expect((screen.getByRole('option',{name:'Grok CLI · Unavailable'}) as HTMLOptionElement).disabled).toBe(true)
     fireEvent.change(model,{target:{value:'codex'}})
     const effort=await screen.findByRole('combobox',{name:'Thinking'})
     fireEvent.change(effort,{target:{value:'high'}})

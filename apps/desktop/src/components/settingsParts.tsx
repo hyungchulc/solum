@@ -16,7 +16,7 @@ export function useFocusOn() {
 export function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
   return <section className="settings-group"><h3>{title}</h3><div className="settings-group-body">{children}</div>{hint && <p className="settings-hint">{hint}</p>}</section>
 }
-export function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
+export function Row({ label, children, hint, id }: { label: ReactNode; children: ReactNode; hint?: string; id?: string }) {
   return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
 }
 /** Registered fields are flushed only by a voluntary Settings navigation/close.
