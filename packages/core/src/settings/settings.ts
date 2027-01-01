@@ -85,6 +85,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
     skipSecureFields: true, scrubCaptures: true, privateMode: false, privateLocalOnly: false, privateNames: [], keepSentText: false, sentRetentionDays: 30,
+    // Not asked yet: the first time a picture of the screen would go to a model outside this computer (#520).
+    pictureOutside: "",
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
@@ -143,6 +145,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
   "privacy.agentAskWait": AGENT_ASK_WAITS,
+  "privacy.pictureOutside": ["", "always", "text_only", "local_only", "never"],
 };
 
 /** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */
@@ -151,7 +154,7 @@ export const isChoice = (path: string, value: unknown) => typeof value === "stri
 /** What each shortcut of the app is for. No two of them can be the same keys. */
 const SHORTCUTS = {
   "general.globalShortcut": { name: "globalShortcut", taken: "This is the shortcut of the timeline. Choose another one." },
-  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
+  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of Quick note. Choose another one." },
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },

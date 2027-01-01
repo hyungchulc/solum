@@ -3,7 +3,7 @@ import type { EarlierMessage } from "../db/conversations.js";
 import type { LiveDashboardSpec } from "../types.js";
 import { SOLUM_RULES } from "./harness.js";
 import { PERSONAL_TOUCHES_RULE } from "./personalTouches.js";
-import type { ModelAnswer, ModelRequest } from "./providers.js";
+import type { ModelAnswer, ModelImage, ModelRequest } from "./providers.js";
 
 export const LOCAL_MODEL = "solum-local";
 /** Lets Solum pick from the models the user allowed. See routing.ts. */
@@ -51,6 +51,10 @@ export interface AssistantRequest {
   personalTouches?: boolean;
   /** Earlier messages of the same chat, oldest first. */
   history?: EarlierMessage[];
+  /** Pictures that go with the message to a model that positively sees pictures (#520). */
+  images?: readonly ModelImage[];
+  /** The user answered "this time only" for the picture of this message (#520). */
+  pictureOnce?: true;
   recordStats: { total: number; tasks: number; projects: number; events: number };
 }
 
@@ -88,7 +92,7 @@ export async function generateAssistantReply(input: AssistantRequest, send?: (re
     if (!send) throw new Error("A model gets a request only through runRouted.");
     // The facts of this moment go only with the sentence: a quick question, a message to somebody else or a saved case gets neither.
     const system = [input.system ?? SOLUM_RULES, input.personalTouches ? PERSONAL_TOUCHES_RULE : undefined, input.personalTouches ? input.moment : undefined].filter(Boolean).join("\n\n");
-    const { text, usage } = await send({ system, prompt: earlier + message + notes + (input.findings ? "\n\n" + input.findings : "") + (input.situation ? "\n\nAbout this chat, from Solum itself:\n" + input.situation : ""), effort: input.effort });
+    const { text, usage } = await send({ system, prompt: earlier + message + notes + (input.findings ? "\n\n" + input.findings : "") + (input.situation ? "\n\nAbout this chat, from Solum itself:\n" + input.situation : ""), effort: input.effort, ...(input.images?.length && { images: input.images, ...(input.pictureOnce && { pictureOnce: true as const }) }) });
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;

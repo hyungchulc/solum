@@ -46,7 +46,7 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     {active.additions?.map(item=><ContextMenuArea key={item.id} className="message-user" items={()=>messageMenu?.(item.message)??[]}>{item.message}<AskedOn device={item.device}/></ContextMenuArea>)}
     {!!active.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={active.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}
-    {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):model} busy={deciding} decide={decide}/>}
+    {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):call.picture?nameOf(call.picture.model):model} busy={deciding} decide={decide}/>}
     <div className="muted flex flex-wrap gap-2 items-center">{running&&<LoaderCircle className="animate-spin" aria-hidden="true"/>}
       <span role="status">{now}{phase==='interrupted'&&partial&&<> · {t('This answer is not complete.')}</>}</span>
       {phase!=='interrupted'&&<button type="button" className="btn" disabled={stopping||phase==='cancelling'} onClick={cancel}>{stop}{several&&<>: <span dir="auto">{short(active.message)}</span></>}</button>}</div>

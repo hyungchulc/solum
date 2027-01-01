@@ -322,6 +322,34 @@ describe("usage", () => {
   });
 });
 
+describe("a picture of a marked part that did not go along", () => {
+  // What the daemon writes into the attached text when only the text of a marked part goes (#520).
+  const marked = "Marked by the user: a part of this screen, upper right, from 70% to 95% of the width and from 5% to 45% of the height.\nNot included: the picture of that part. This model cannot be given pictures here.";
+  it("holds the text back from a model elsewhere under 'only an AI on this computer', and gives it to one on this computer", async () => {
+    updateSettings(db, { privacy: { pictureOutside: "local_only" } });
+    for (const modelId of ["claude", "codex", "ollama/big:cloud"]) {
+      await expect(chat({ modelId, contextSnippets: [marked] }), modelId).rejects.toThrow("You chose that screen pictures go only to an AI on this computer, so nothing was sent to " + modelId + ".");
+    }
+    // Nothing reached any of them.
+    expect(new UsageLog(db).list().filter(({ status }) => status === "ok")).toEqual([]);
+    // A model on this computer gets the text as before: only the picture is kept from a model elsewhere.
+    expect((await chat({ modelId: "ollama/small", contextSnippets: [marked] })).reply).toBe("From Ollama");
+    // Auto passes over the models elsewhere and lets the one on this computer answer the text.
+    allow("claude", "ollama/big:cloud", "ollama/small");
+    const auto = await chat({ modelId: "auto", contextSnippets: [marked] });
+    expect(auto.modelUsed).toBe("ollama/small");
+    expect(auto.routing!.skipped.map(({ model }) => model)).toEqual(["claude", "ollama/big:cloud"]);
+    // With another choice the text goes to a model elsewhere as before.
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
+    expect((await chat({ modelId: "claude", contextSnippets: [marked] })).reply).toBe("From Claude");
+    updateSettings(db, { privacy: { pictureOutside: "" } });
+    expect((await chat({ modelId: "claude", contextSnippets: [marked] })).reply).toBe("From Claude");
+    // A message that is not about a marked part is not held back.
+    updateSettings(db, { privacy: { pictureOutside: "local_only" } });
+    expect((await chat({ modelId: "claude", contextSnippets: ["A note."] })).reply).toBe("From Claude");
+  });
+});
+
 describe("local-only final dispatch", () => {
   const local = { models: [{ name: "small" }] };
   const ask = (modelId: string, onDevice: boolean, check = vi.fn()) => answerChat(db, {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHAT_PANEL_WIDTH, createDefaultDashboardLayout, DASHBOARD_ANCHOR_KIND, DASHBOARD_CARD_DEFAULT_SPANS, DASHBOARD_CARD_KINDS,
-  DASHBOARD_LAYOUT_VERSION, readDashboardLayout, serializeDashboardLayout, setDashboardCardHidden, setChatPanelMode,
+  DASHBOARD_LAYOUT_VERSION, moveDashboardCard, readDashboardLayout, serializeDashboardLayout, setDashboardCardHidden, setChatPanelMode,
   visibleDashboardCards, type DashboardLayout,
 } from "./dashboardLayout.js";
 import { hasDashboardAnchorCard, missingProtectedSidebarPages } from "./layoutStore.js";
@@ -276,5 +276,15 @@ describe("version-safe layout export and import", () => {
   it("refuses an unknown kind on export and import as well", () => {
     expect(() => exportLayout("other" as LayoutKind, createDefaultSidebarLayout())).toThrow(/layout kind must be one of/);
     expect(() => validateLayoutImport("other" as LayoutKind, serializeLayoutExport("sidebar", createDefaultSidebarLayout()))).toThrow(/layout kind must be one of/);
+  });
+});
+
+describe("the narrow order of a dashboard", () => {
+  it("goes through an export and import, and a broken one is refused", () => {
+    const layout = moveDashboardCard(createDefaultDashboardLayout(), "usage", 0, "narrow");
+    const document = exportLayout("dashboard", layout);
+    expect(validateLayoutImport("dashboard", JSON.parse(JSON.stringify(document)))).toEqual(layout);
+    expect(() => validateLayoutImport("dashboard", { ...document, layout: { ...layout, narrowOrder: "usage" } })).toThrow(/narrowOrder must be a list/);
+    expect(() => validateLayoutImport("dashboard", { ...document, layout: { ...layout, narrowOrder: "usage" } })).not.toThrow(/unknown key/);
   });
 });

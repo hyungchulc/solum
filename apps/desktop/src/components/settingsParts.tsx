@@ -16,7 +16,7 @@ export function useFocusOn() {
 export function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
   return <section className="settings-group"><h3>{title}</h3><div className="settings-group-body">{children}</div>{hint && <p className="settings-hint">{hint}</p>}</section>
 }
-export function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
+export function Row({ label, children, hint, id }: { label: ReactNode; children: ReactNode; hint?: string; id?: string }) {
   return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
 }
 /** Registered fields are flushed only by a voluntary Settings navigation/close.
@@ -35,19 +35,20 @@ export function flushSettingFields(fields:Set<Flush>):boolean|Promise<boolean>{
   }
   return walk(0)
 }
-export function ValueInput({ value, label, id, onChange, min, max, disabled, placeholder }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean; placeholder?: string }) {
-  const [draft, setDraft] = useState(String(value))
-  const input=useRef<HTMLInputElement>(null),dirty=useRef(false),draftNow=useRef(String(value)),pending=useRef<Promise<boolean>|undefined>(undefined)
+export function ValueInput({ value, label, id, onChange, min, max, disabled, placeholder, zeroAsBlank }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean; placeholder?: string; /** A field where 0 means no limit: it is shown empty, with the placeholder saying so. */ zeroAsBlank?: boolean }) {
+  const shown=(number: string | number)=>zeroAsBlank&&number===0?'':String(number)
+  const [draft, setDraft] = useState(shown(value))
+  const input=useRef<HTMLInputElement>(null),dirty=useRef(false),draftNow=useRef(shown(value)),pending=useRef<Promise<boolean>|undefined>(undefined)
   const fields=useContext(PendingSettingFields)
   const set=(next:string)=>{draftNow.current=next;setDraft(next)}
-  useEffect(()=>{if(!dirty.current&&!pending.current)set(String(value))},[value])
+  useEffect(()=>{if(!dirty.current&&!pending.current)set(shown(value))},[value])
   const commit:Flush=()=>{
     if(pending.current)return pending.current
     if(!dirty.current)return true
     if(!input.current||disabled)return false
     const text=draftNow.current
-    if(!input.current.checkValidity()||(typeof value==="number"&&!text.trim())){dirty.current=false;set(String(value));return true}
-    const next=typeof value==="number"?Number(text):text
+    if(!input.current.checkValidity()||(typeof value==="number"&&!text.trim()&&!zeroAsBlank)){dirty.current=false;set(shown(value));return true}
+    const next=typeof value==="number"?(text.trim()===''?0:Number(text)):text
     if(next===value){dirty.current=false;return true}
     // Double blur/close while a request is running joins the same acknowledgement.
     const saving=onChange(next).then(saved=>{

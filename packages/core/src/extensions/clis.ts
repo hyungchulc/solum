@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { findExecutable } from "../models/catalogProcess.js";
-import { hasCursorCli } from "../models/programs.js";
+import { hasCursorCli, hasGrokBuildCli } from "../models/programs.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 import { askInstalled } from "../startProgram.js";
 import { told } from "../texts.js";
@@ -51,7 +51,7 @@ const DOLLAR = { write: (variable: string) => `\${${variable}}`, read: /^\$\{([A
 const header = ({ prefix = "" }: SecretRef, reference: string) => prefix + reference;
 const filled = (key: string, table: Table): Table => (Object.keys(table).length ? { [key]: table } : {});
 
-function plainEntry(cli: Cli, { url, command = [], settings, secrets }: ServerSpec, names: { url: string; type?: { url: string; command: string } }): Table {
+function plainEntry(cli: Pick<Cli, "reference">, { url, command = [], settings, secrets }: ServerSpec, names: { url: string; type?: { url: string; command: string } }): Table {
   const { write } = cli.reference ?? DOLLAR, given = { ...settings, ...Object.fromEntries(secrets.map((secret) => [secret.name, header(secret, write(secret.variable))])) };
   if (url !== undefined) return { ...(names.type?.url && { type: names.type.url }), [names.url]: url, ...filled("headers", given) };
   return { ...(names.type?.command && { type: names.type.command }), command: command[0]!, args: command.slice(1), ...filled("env", given) };
@@ -146,7 +146,7 @@ export function unsure(cli: Cli, { home, env }: CliPlace): Error | undefined {
 }
 
 /** The program of a CLI, the one that Solum uses also for a message. */
-export const commandOf = (cli: Cli, { env }: CliPlace): Promise<string | undefined> => findExecutable(cli.command, env);
+export const commandOf = (cli: Pick<Cli, "command">, { env }: CliPlace): Promise<string | undefined> => findExecutable(cli.command, env);
 
 /** Whether a CLI is used here. The command of Cursor counts only when it says that it is Cursor, because Grok Build can have it too. */
 export async function isUsedHere(cli: Cli, place: CliPlace): Promise<boolean> {
@@ -249,9 +249,42 @@ export function startedBy(entry: Plain): string[] {
 export const OWN_ENTRY = {
   claude: { add: (name: string, command: string[]) => ["mcp", "add", "--scope", "user", name, "--", ...command], remove: (name: string) => ["mcp", "remove", "--scope", "user", name] },
   codex: { add: (name: string, command: string[]) => ["mcp", "add", name, "--", ...command], remove: (name: string) => ["mcp", "remove", name] },
-} as const satisfies Partial<Record<CliId, object>>;
-export type OwnCli = keyof typeof OWN_ENTRY;
-export const OWN_CLIS = Object.keys(OWN_ENTRY) as OwnCli[];
+} as const satisfies Partial<Record<OwnCli, object>>;
+
+/**
+ * The programs that can use Solum over its tool server (#947): the two that are added by their own command, and the ones whose
+ * settings file Solum changes. Grok CLI (1.x, the command grok) and Grok Build (2.x, which installs itself as cursor-agent) are
+ * two programs of their own, each with its own settings.
+ */
+export const OWN_CLI_IDS = ["claude", "codex", "grok", "grokBuild", "antigravity", "opencode"] as const;
+export type OwnCli = (typeof OWN_CLI_IDS)[number];
+export const OWN_CLIS: readonly OwnCli[] = OWN_CLI_IDS;
+export const OWN_CLI_NAMES: Record<OwnCli, string> = {
+  claude: "Claude Code", codex: "Codex", grok: "Grok CLI", grokBuild: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode",
+};
+/** What the list of agents on this computer needs of a program: its settings, how it is added, and how it is seen here. */
+export type AgentCli = Omit<Cli, "id"> & { id: OwnCli; /** Whether it is installed here. */ here?(place: CliPlace): Promise<boolean> };
+const cursorStyle = {
+  reference: { write: (variable: string) => `\${env:${variable}}`, read: /^\$\{env:([A-Za-z_]\w*)\}$/ }, address: ["url"],
+} satisfies Partial<Cli>;
+export const AGENT_CLIS: Record<OwnCli, AgentCli> = {
+  claude: { ...CLIS.claude, id: "claude", name: OWN_CLI_NAMES.claude, byCommand: true },
+  codex: { ...CLIS.codex, id: "codex", name: OWN_CLI_NAMES.codex, byCommand: true },
+  grok: {
+    ...CLIS.grok, id: "grok", name: OWN_CLI_NAMES.grok,
+    // The folder ~/.grok is used by Grok Build too, so only its own command or its settings file says that Grok CLI is here.
+    here: async (place) => existsSync(CLIS.grok.file(place)) || !!(await commandOf(CLIS.grok, place)),
+  },
+  grokBuild: {
+    id: "grokBuild", name: OWN_CLI_NAMES.grokBuild, command: "cursor-agent", format: "json",
+    file: ({ home }) => join(home, ".cursor", "mcp.json"),
+    tables: () => [["mcpServers"]], ...cursorStyle,
+    entry: (spec) => plainEntry({ ...cursorStyle }, spec, { url: "url", type: { url: "", command: "stdio" } }),
+    here: ({ env }) => hasGrokBuildCli(env),
+  },
+  antigravity: { ...CLIS.antigravity, id: "antigravity", name: OWN_CLI_NAMES.antigravity },
+  opencode: { ...CLIS.opencode, id: "opencode", name: OWN_CLI_NAMES.opencode },
+};
 
 /** For a CLI that is changed through its own command. */
 export const commandLines = (name: string, value: Table | undefined, there: boolean): string[][] => [
