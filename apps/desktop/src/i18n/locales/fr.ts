@@ -7022,4 +7022,7 @@ export const fr: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} fait maintenant {columns} colonnes de large.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Toutes les parties sont masquées. Choisissez « Ajouter une carte » pour en afficher une de nouveau.",
   "Every card is on the screen.": "Toutes les cartes sont à l’écran.",
+  "You have not chosen a memory yet.": "Vous n\u2019avez pas encore choisi de m\u00e9moire.",
+  "{name} is in use now.": "{name} est utilis\u00e9 maintenant.",
+  "Do not show this again": "Ne plus afficher",
 }

@@ -7023,4 +7023,7 @@ export const zhHant: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} 現在寬 {columns} 欄。",
   "Every part is hidden. Choose “Add a card” to show one again.": "所有部分都已隱藏。選擇「新增卡片」可再次顯示。",
   "Every card is on the screen.": "所有卡片都在畫面上。",
+  "You have not chosen a memory yet.": "\u4f60\u9084\u6c92\u6709\u9078\u64c7\u8a18\u61b6\u3002",
+  "{name} is in use now.": "\u73fe\u5728\u4f7f\u7528\u7684\u662f {name}\u3002",
+  "Do not show this again": "\u4e0d\u518d\u986f\u793a",
 }

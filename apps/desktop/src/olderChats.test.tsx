@@ -154,6 +154,7 @@ it('opens the chat of an answer that was rated down, at that answer', async () =
   const seen: (string | null)[] = []; Element.prototype.scrollIntoView = function () { seen.push(this.textContent) }
   try {
     showWorkspace(data.workspaceKey); render(<WorkspaceApi value={apiOf(data.workspaceKey)}><SchedulerView data={data} refresh={async () => {}}/></WorkspaceApi>)
+    fireEvent.click(screen.getByText('Evaluation & maintenance details'))
     fireEvent.click(await screen.findByRole('radio', { name: 'Answer Eval' }))
     await press('Answers rated down'); await press(/^Open the chat “/)
     const chat = await screen.findByRole('dialog', { name: 'Chat' }); expect(screen.queryByRole('dialog', { name: 'Answers rated down' })).toBeNull()
