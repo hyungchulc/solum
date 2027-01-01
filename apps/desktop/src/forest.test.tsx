@@ -69,7 +69,7 @@ it('answers no question by itself, and sets up only what was shown',async()=>{
   await click('Show what would be written')
   api.setUpForest.mockResolvedValue({version:'1.0.0b6',agent:{...agent,conversations:'none'},waiting:0})
   await click('Set it up')
-  expect(api.setUpForest).toHaveBeenLastCalledWith({...none,conversations:'none'},'d1')
+  expect(api.setUpForest).toHaveBeenLastCalledWith({...none,conversations:'none'},'d1',undefined)
   screen.getByText(/No chats come in\.$/); expect(refresh).toHaveBeenCalledOnce()
 })
 
