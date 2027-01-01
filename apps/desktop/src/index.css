@@ -164,7 +164,7 @@
   :root, [data-theme="light"] { --surface-sidebar: #F3F2ED; --surface-toolbar: #FAF9F6; --surface-inspector: #F7F6F2; --scrim: rgba(26, 25, 24, 0.5); }
   [data-theme="dark"] { --surface-sidebar: #131314; --surface-toolbar: #18181A; --surface-inspector: #151517; --scrim: rgba(0, 0, 0, 0.8); }
   .sidebar, .unified-toolbar, .inspector, dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .timeline :is(.timeline-header, .timeline-caption, .timeline-dock, .timeline-said, .timeline-text-panel, .timeline-preview-label, .timeline-draw-tools, .timeline-conversation-panel .timeline-conversation) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .timeline :is(.timeline-header, .timeline-caption, .timeline-dock, .timeline-said, .timeline-text-panel, .timeline-draw-tools, .timeline-conversation-panel .timeline-conversation) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 @theme inline {
@@ -1076,7 +1076,6 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 /* The picture at its real size in the middle of the stage: one picture pixel on one screen pixel. A capture of the display
    fills the stage; a window from before, or a display of another shape, stands in the middle on black, never stretched. */
 .timeline-preview { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
-.timeline-preview-label { position: absolute; z-index: 2; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 4px 8px; color: var(--label-primary); background: var(--timeline-chrome); border: 1px solid var(--separator); border-radius: var(--radius-control); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); font: var(--type-caption); text-align: center; }
 .timeline-picture { position: relative; width: 100%; height: 100%; transform: translate(var(--view-x, 0px), var(--view-y, 0px)) scale(var(--view-zoom, 1)); transform-origin: center; }
 .timeline-preview[data-sized] .timeline-picture { width: min(100%, var(--picture-width)); height: auto; max-height: 100%; aspect-ratio: var(--picture-aspect); }
 .timeline-screen .timeline-preview img, .timeline-draw { position: absolute; inset: 0; width: 100%; height: 100%; }

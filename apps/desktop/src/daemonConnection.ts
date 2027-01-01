@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { timelineClosing, timelineGeneration } from './timelinePresentation'
 import { initializeI18n, translate, type MessageKey } from './i18n'
 
 export const usesManagedDaemon = () =>
@@ -60,7 +61,7 @@ function checkedStatus(value:unknown):ManagedStatus {
 /** Status contains no endpoint or credential. A missing/failed native method remains closed. */
 let retryInFlight:Promise<void>|undefined
 export async function refreshManagedDaemon():Promise<void> {
-  if(!usesManagedDaemon())return
+  if(!usesManagedDaemon() || timelineClosing())return
   if(retryInFlight)return retryInFlight
   const mine=++statusCheck
   let timer:ReturnType<typeof setTimeout>|undefined
@@ -175,6 +176,10 @@ async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:A
   signal?.addEventListener('abort',abort,{once:true});pending.add(abandon)
   try{
     for(let wait=50;;wait=Math.min(wait*2,1000)){
+      if (timelineClosing()) {
+        const request = args.request as ManagedRequest | undefined
+        if (request?.method !== 'PATCH' || request.path !== '/api/home/draft') throw ONE_REQUEST.notThisWindow
+      }
       try{beforeSend?.()}catch(problem){held=problem;throw problem}
       try{
         const response=await Promise.race([invoke<unknown>(command,args),cancelled])
@@ -197,7 +202,7 @@ async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:A
 export async function managedRequest(request:ManagedRequest,signal?:AbortSignal,beforeSend?:()=>void):Promise<ManagedResponse> {
   if(!safePath(request.path)||!['GET','POST','PUT','PATCH','DELETE'].includes(request.method))throw connectionUnavailable()
   const requestId=uuid()
-  return nativeCall('managed_daemon_request',{request:{...request,requestId}},signal,(value)=>{
+  return nativeCall('managed_daemon_request',{request:{...request,requestId},opening:timelineGeneration()},signal,(value)=>{
     const reply=value as Partial<ManagedResponse>|null
     if(!reply||!Number.isInteger(reply.status)||reply.status!<100||reply.status!>599||typeof reply.body!=='string'||(reply.contentType!==null&&typeof reply.contentType!=='string'))throw connectionUnavailable()
     return reply as ManagedResponse

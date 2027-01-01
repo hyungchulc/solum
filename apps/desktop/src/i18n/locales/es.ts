@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const es: LoadedTexts = {
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum no pudo registrar el atajo de {name}. Es posible que otra aplicación ya lo use.",
   "Workspace summary": "Resumen del espacio de trabajo",
   "Dashboard summary": "Resumen del panel",
   "Memory Forest proposals": "Propuestas de Memory Forest",

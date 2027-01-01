@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 無法註冊{name}快速鍵。其他應用程式可能已在使用這個快速鍵。",
   "Workspace summary": "工作區摘要",
   "Dashboard summary": "儀表板摘要",
   "Memory Forest proposals": "Memory Forest 提案",

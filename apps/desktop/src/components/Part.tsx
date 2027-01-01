@@ -16,9 +16,9 @@ type Kind =
   | 'floating'
   /** All that a small window of its own shows. */
   | 'window'
-interface Props { kind: Kind; visible?: boolean; close?: () => void; children: ReactNode }
+interface Props { kind: Kind; visible?: boolean; close?: () => void; onFailureVisible?: (visible: boolean) => void; children: ReactNode }
 
-function Failed({ kind, visible = true, close, fault, words, tries, again }: Omit<Props, 'children'> & Failure) {
+function Failed({ kind, visible = true, close, onFailureVisible, fault, words, tries, again }: Omit<Props, 'children'> & Failure) {
   const { t } = useI18n()
   const report = useContext(OpenReport)
   const sentence = useRef<HTMLParagraphElement>(null)
@@ -29,6 +29,11 @@ function Failed({ kind, visible = true, close, fault, words, tries, again }: Omi
     const busy = document.activeElement?.closest('dialog[open]') ?? document.activeElement?.closest('input,textarea,select')
     if (!busy || busy.contains(sentence.current)) sentence.current?.focus()
   }, [visible, tries])
+  useEffect(() => {
+    if (!visible || !onFailureVisible) return
+    onFailureVisible(true)
+    return () => onFailureVisible(false)
+  }, [visible, onFailureVisible])
   const small = kind === 'window'
   useEffect(() => {
     if (!small || !close) return

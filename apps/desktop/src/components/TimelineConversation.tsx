@@ -16,6 +16,7 @@ import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n,type MessageKey} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
+import {beginTimelineClose, holdTimelineDraft, takeTimelineDraft, timelineGeneration} from '../timelinePresentation'
 import {AskedOn,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
 import {useMyTools} from './ChatTools'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
@@ -90,6 +91,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const operating=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const latest=useRef(canonical);latest.current=canonical
+  useEffect(() => {
+    if (!nativeOverlay || !ready || !timelineGeneration()) return
+    const saved = takeTimelineDraft(workspaceKey)
+    if (saved) latest.current.recoverDraft(saved)
+  }, [nativeOverlay, ready, workspaceKey])
   const syncBeforeClose=async()=>{
     const now=latest.current
     if(!now.ready)return true // no input was enabled yet
@@ -120,7 +126,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     void import('@tauri-apps/api/event').then(({listen})=>listen<number>('solum:timeline-before-close',event=>{
       if(!live||!Number.isSafeInteger(event.payload)||event.payload<=0)return
       const ticket=event.payload
-      void guard.current().then(flushed=>{if(live)return nativeTimelineWindow.finishClose(ticket,flushed)}).catch(()=>{})
+      if (!beginTimelineClose(ticket)) return
+      const flush = guard.current()
+      const draft = latest.current.unsyncedDraft()
+      if (timelineGeneration() && draft) holdTimelineDraft(workspaceKey, draft)
+      void flush.then(flushed=>{if(live)return nativeTimelineWindow.finishClose(ticket,flushed)}).catch(()=>{})
     })).then(stop=>{if(live)dispose=stop;else stop()}).catch(()=>{})
     return()=>{live=false;dispose?.()}
   },[nativeOverlay])
