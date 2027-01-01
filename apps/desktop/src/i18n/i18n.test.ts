@@ -54,6 +54,27 @@ describe('translation catalogs', () => {
   it('calls every language by its own name', () => {
     expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Português (Brasil)', 'Français', 'Deutsch', 'Svenska'])
   })
+  it('never says microphone or speech recognition together, in any of the ten languages', async () => {
+    const old = 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.'
+    const translations = [
+      old,
+      'Solum이 마이크나 음성 인식을 사용할 수 없습니다. 컴퓨터 설정에서 허용한 다음 다시 시도하세요.',
+      'Solumはマイクまたは音声認識を使用できません。コンピュータの設定で許可してから、もう一度お試しください。',
+      'Solum 没有麦克风或语音识别的权限。请在电脑的设置中允许，然后重试。',
+      'Solum 沒有使用麥克風或語音辨識的權限。請在電腦的設定中允許，再試一次。',
+      'Solum no tiene permiso para usar el micrófono o el reconocimiento de voz. Permítelo en los ajustes de tu equipo e inténtalo de nuevo.',
+      'O Solum não tem permissão para usar o microfone ou o reconhecimento de fala. Permita nos ajustes do computador e tente de novo.',
+      'Solum n’a pas le droit d’utiliser le microphone ou la reconnaissance vocale. Autorisez-le dans les réglages de votre ordinateur, puis réessayez.',
+      'Solum darf das Mikrofon oder die Spracherkennung nicht benutzen. Erlaube es in den Einstellungen deines Computers und versuche es erneut.',
+      'Solum får inte använda mikrofonen eller röstigenkänningen. Tillåt det i datorns inställningar och försök igen.',
+    ]
+    expect(Object.hasOwn(en, old)).toBe(false)
+    for (const locale of SUPPORTED_LOCALES) {
+      const messages: Record<string, string> = LOCALES[locale].messages ?? await LOCALES[locale].load!()
+      expect(Object.hasOwn(messages, old), locale).toBe(false)
+      expect(Object.values(messages).filter(text => translations.includes(text)), locale).toEqual([])
+    }
+  })
   it('names the memory that the nightly run works on in all ten languages', async () => {
     const keys = [
       "Works on Solum's own memory. Your other memories stay as they are.",

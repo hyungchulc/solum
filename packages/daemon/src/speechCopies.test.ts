@@ -7,6 +7,7 @@ import {basename,join} from "node:path";
 import {afterEach,beforeEach,expect,it as test,vi} from "vitest";
 import {AUDIO,createBackup,exportAll,findPlaces,MeetingCompletion,OneDb,prepareRestore,Recordings,updateSettings} from "@solum/core";
 import { freePort } from "../../../scripts/testing/free-port.mjs";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import {diagnose} from "./doctor.js";
 import {DaemonSpeechOwner,NativeSpeechService} from "./nativeSpeechOwner.js";
 import {clearSpeechCopies,makeSpeechCopy,speechCopiesLeft,tidySpeechCopies} from "./speechCopies.js";
@@ -63,7 +64,7 @@ async function solumd():Promise<{child:ChildProcess;log():string}>{
   const port = await freePort();
   let log="";
   const child=spawn(process.execPath,["--no-warnings","--import","tsx","src/server.ts"],{cwd:join(import.meta.dirname,".."),stdio:["ignore","pipe","pipe"],
-    env:{PATH:dir,HOME:dir,USERPROFILE:dir,TMPDIR:dir,TEMP:dir,SOLUM_WORKSPACE_DIR:workspace,SOLUM_PORT:String(port),OLLAMA_HOST:"127.0.0.1:1"}});
+    env:{...surroundings,PATH:dir,HOME:dir,USERPROFILE:dir,TMPDIR:dir,TEMP:dir,SOLUM_WORKSPACE_DIR:workspace,SOLUM_PORT:String(port),OLLAMA_HOST:"127.0.0.1:1"}});
   started.push(child);
   for(const stream of [child.stdout!,child.stderr!])stream.on("data",part=>{log+=part;});
   await vi.waitFor(()=>{if(!log.includes("listening on"))throw Error(`solumd is not ready: ${log}`);},{timeout:15_000,interval:50});

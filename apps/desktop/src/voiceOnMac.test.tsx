@@ -11,6 +11,7 @@ import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { macSpeech } from './macSpeech'
 import { microphone } from './microphone'
+import { MICROPHONE_SETTINGS } from './microphonePermission'
 import { voiceSpeech } from './speech'
 import { requestSpeechPermission } from './speechPermission'
 import { LONGEST_MS } from './voice'
@@ -134,6 +135,8 @@ it('keeps what was said until the microphone was gone, and says when there is no
   ask.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' })); await act(async () => track.onended!()); await pass(500)
   expect([field().value, said().includes('The microphone is gone'), daemon.ask.mock.calls.length]).toEqual(['see you at three', true, 0]); await letGo()
   ask.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' })); await hold(); await letGo(); expect(said()).toContain('Solum may not use the microphone.')
+  expect(screen.getByRole('link', { name: 'Open System Settings' }).getAttribute('href')).toBe(MICROPHONE_SETTINGS)
+  expect(said()).not.toContain('speech recognition')
 })
 
 it('goes on with the next microphone, and does not send the message by itself after that', async () => {
@@ -166,6 +169,13 @@ it('lets macOS ask only after a press for that, and offers nothing else while ma
   expect([said().includes('Speech recognition is switched off for Solum.'), screen.getByRole('link', { name: 'Open System Settings' }).getAttribute('href')]).toEqual([true, 'x-apple.systempreferences:speech'])
   vi.useRealTimers(); const { violations } = await axe.run(document.querySelector('.composer')!, { rules: { 'color-contrast': { enabled: false } } }); expect(violations).toEqual([])
   expect(Engine.started).toBe(0)
+})
+
+it('names speech recognition alone when only that is refused, and opens its own settings page', async () => {
+  check.mockResolvedValue({ reason: 'authorizationDenied' })
+  await home({ general: { voiceElsewhere: true } }); await hold(); await letGo()
+  expect([ask.mock.calls.length, Engine.started, said().includes('Speech recognition is switched off for Solum. Switch it on in System Settings, and try again.'), said().includes('Solum may not use the microphone'), screen.getByRole('link', { name: 'Open System Settings' }).getAttribute('href')])
+    .toEqual([0, 0, true, false, 'x-apple.systempreferences:speech'])
 })
 
 it('does not use the file of the helper in incognito, and says so', async () => {
