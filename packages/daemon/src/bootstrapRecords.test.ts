@@ -86,6 +86,7 @@ it("capture and bookmark changes invalidate both hydrated record data and captur
   const bookmarked=bootstrapRecords(db,"workspace",changed.recordsRevision);
   expect(bookmarked).toMatchObject({records:expect.arrayContaining([expect.objectContaining({id:note.id,bookmarkedAt:"2030-01-01T00:00:00.000Z"})])});
   expect(bookmarked.recordsRevision).not.toBe(changed.recordsRevision);
-  db.sqlite.prepare("DELETE FROM records WHERE id=?").run(capture.id);
+  // A capture of the screen is a moment, in its own store (#957).
+  db.sqlite.prepare("DELETE FROM moments WHERE id=?").run(capture.id);
   expect(bootstrapRecords(db,"workspace",bookmarked.recordsRevision)).toMatchObject({captures:{total:0,listed:0}});
 });
