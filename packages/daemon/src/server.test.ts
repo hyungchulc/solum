@@ -502,6 +502,38 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`);
     expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
+  it("leaves signed-out programs out of answer-model routes while keeping the CLI installed", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
+    const signedOut = path.join(workspaceDir, "signed-out");
+    const authCalls = path.join(workspaceDir, "fixture-auth-calls");
+    await writeFile(signedOut, "");
+    runnable(path.join(bin, "claude"), `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv.slice(2).join(" ") === "auth status") {
+  fs.appendFileSync(${JSON.stringify(authCalls)}, "x");
+  process.exit(fs.existsSync(${JSON.stringify(signedOut)}) ? 1 : 0);
+}`);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      await ok("PATCH", "/api/settings", { models: { providerPriority: ["claude"] } });
+      await ok("GET", "/api/bootstrap");
+      expect(await readFile(authCalls, "utf8").catch(() => "")).toBe("");
+      expect((await ask("/api/onboarding/sign-in")).connections.clis.find(({id}: {id: string}) => id === "claude"))
+        .toMatchObject({ installed: true, signedIn: false });
+      const choices = async () => (await ok("GET", "/api/bootstrap")).models as { id: string; available: boolean; installed?: boolean; note: string }[];
+      let models = await choices();
+      expect(models.find(({id}) => id === "claude")).toMatchObject({ installed: true, available: false });
+      expect(models.filter(({id}) => ["auto", "quota", "auto_quota"].includes(id)).every(({available,note}) => !available && !note.includes("Claude"))).toBe(true);
+      expect(await readFile(authCalls, "utf8")).toBe("x");
+      await rm(signedOut);
+      expect(await ask("/api/models/claude/sign-in")).toMatchObject({ signedIn: true });
+      models = await choices();
+      expect(models.find(({id}) => id === "claude")?.available).toBe(true);
+      expect(models.find(({id}) => id === "auto")?.note).toContain("It may ask Claude.");
+      expect(await readFile(authCalls, "utf8")).toBe("xx");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
     const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");

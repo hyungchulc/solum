@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { CalendarDays, MoreHorizontal, Plus, Undo2, X } from 'lucide-react'
 import { DASHBOARD_CARD_DEFAULT_SPANS, moveDashboardCard, orderedDashboardCards, setDashboardCardHidden, setDashboardCardSpan, withWidgetCards, type DashboardCard, type DashboardCardKind, type DashboardLayout, type DashboardWidth } from '../../../../packages/core/src/settings/dashboardLayout'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import type { Bootstrap, Notice, OneDbRecord, SavedWidget } from '../api'
 import { isFirstArrangement, useFirstScreenLayout } from '../firstScreenLayout'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
+import { everyModel, isLanguageModel } from '../modelChoice'
 import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
 import { useWidgets } from '../widgets'
@@ -12,6 +14,7 @@ import { useApi } from '../workspace'
 import { DashboardPicker } from './Dashboard'
 import { FirstScreenUsage } from './FirstScreenUsage'
 import { LiveActivity, type LiveActivityData } from './LiveActivity'
+import { modelLabel } from './ModelPicker'
 import { MorningBrief } from './MorningBrief'
 import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
@@ -224,7 +227,8 @@ export function droppedOrder(ids: readonly string[], id: string, x: number, y: n
  * app has already, and it goes on by itself: the time each second, what runs with each look at it, and the rest within a minute.
  * Cards are moved where they are, by dragging their surface or using their menu, resized at their corner, hidden and brought back from "Add a card".
  */
-export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chooseMemory, writeNote, newRecord, askInChat }: {
+export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chooseMemory, writeNote, newRecord, askInChat, chatModel }: {
+  chatModel?: string
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
   open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
   /** Opens Setup on its Workspace & Memory page, from the one-time line of a Setup that skipped it (issue 935). */
@@ -314,7 +318,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     return () => observer.disconnect()
   }, [orderKey, layout, narrow, spanPreview])
   const notes = useMemo(() => data.records.filter(record => record.type === 'note' && record.status !== 'archived').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, NOTES), [data.records])
-  const answering = data.models.filter(model => model.available && model.id !== 'solum-local' && model.kind !== 'builtin')
+  const answering = data.models.filter(model => model.available && !model.account && isLanguageModel(model,data.settings.memory?.embeddingModel))
+  const chosen = chatModel && everyModel(data).find(item => item.id === chatModel && item.available && (isLanguageModel(item,data.settings.memory?.embeddingModel) || isChoosing(item.id)))
   const body = useCallback((card: DashboardCard): ReactNode => {
     switch (card.kind) {
       case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings}/>
@@ -322,11 +327,11 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       case 'notifications': return <Notices data={data} open={open} go={go}/>
       case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="min-w-0 flex items-center gap-1.5" dir="auto"><span className="truncate">{note.title}</span>{isExample(note) && <ExampleBadge/>}</span></button></li>)}</ul>
         : <div className="space-y-2"><p className="muted">{t('Notes you write will show here.')}</p>{writeNote && <button type="button" className="btn" onClick={() => writeNote()}>{t('Write your first note')}</button>}</div>
-      case 'connections': return <><p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p><button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></>
+      case 'connections': return <>{chosen&&<p className="muted">{t('Chat model')} · {modelLabel(chosen.id,everyModel(data),t)}</p>}{(answering.length>0||!chosen)&&<p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p>}{!answering.length&&!chosen&&<button type="button" className="btn" onClick={openModelSettings}>{t('Connect an AI')}</button>}<button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></>
       case 'usage': return <FirstScreenUsage data={data} live={quotas} open={() => go('Usage')}/>
       default: return null
     }
-  }, [activity, answering, data, go, newRecord, notes, open, openModelSettings, quotas, t, writeNote])
+  }, [activity, answering, chosen, data, go, newRecord, notes, open, openModelSettings, quotas, t, writeNote])
   const busy = stored.status !== 'ready', editing = !!layout && (stored.status === 'ready' || stored.status === 'saving')
   /** Saves one change and keeps the way back to what was there before it. */
   const apply = async (next: DashboardLayout, word: string, before: DashboardLayout = layout!) => {
