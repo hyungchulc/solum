@@ -152,7 +152,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // Only a press takes a moment along, and only the one that is on the screen then. It is a file of the draft from there on.
   // With a part that was marked, it is two, and they take the place of what was taken of this moment before.
   const [taken,setTaken]=useState<Record<string,string[]>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
-  /** The marked part the answer beside the picture belongs to (#954), and the question that was asked about it. */
+  /** The marked part the answer beside the picture belongs to (issue 954), and the question that was asked about it. */
   const [beside,setBeside]=useState<{mark:Mark;momentId:string;files:string[];asked?:{base:number;activeAt?:string;seq:number;private:boolean;question:string}}>(),[besideClosed,setBesideClosed]=useState(false)
   const askSeq=useRef(0)
   useEffect(()=>{setBeside(undefined);setBesideClosed(false)},[moment?.id])
@@ -176,7 +176,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   },[visible,ready])
   const ask=()=>{
     if(launching.current||pending||sending||canonical.composing.current)return
-    // Remember that this question is about the marked part when its files are still attached (#954).
+    // Remember that this question is about the marked part when its files are still attached (issue 954).
     const ids=draft.attachmentIds
     setBeside(now=>now&&{...now,asked:now.files.length>0&&now.files.every(file=>ids.includes(file))?{base:turnCount(snapshot),activeAt:snapshot?.active?.id,seq:++askSeq.current,private:!!draft.privateMode||!!snapshot?.privateMode,question:draft.value.trim()}:undefined})
     if(!why){search.dismiss();setOptions(false)}
@@ -294,7 +294,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {saving&&<span role="status" className="sr-only">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}
     </form>
-  // The answer to the marked part, beside the mark on the picture (#954). It shows only while this window is still looking at that moment and the question was sent with that mark.
+  // The answer to the marked part, beside the mark on the picture (issue 954). It shows only while this window is still looking at that moment and the question was sent with that mark.
   const markAsked=beside&&moment&&beside.momentId===moment.id&&!besideClosed&&!drawing?beside.asked:undefined
   // Only the answer to this question belongs beside the mark; a turn that was already running or that another window asked does not.
   const answersMark=(message:string)=>!!markAsked&&message.trim()===markAsked.question

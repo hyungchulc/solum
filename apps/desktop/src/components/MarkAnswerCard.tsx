@@ -4,6 +4,7 @@ import type { AnnotationRect } from '../../../../packages/core/src/capture/annot
 import { parseDrawnAnswer } from '../../../../packages/core/src/capture/answerDrawing'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { closeMarkdown } from '../markdown/partial'
 import { CopyButton, Markdown } from './Markdown'
 import { AnswerDrawing, answerDrawingParts } from './AnswerDrawing'
@@ -121,7 +122,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
     setOffset(now => ({ x: now.x + step[0], y: now.y + step[1] }))
   }
   const cardKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    if (event.key !== 'Escape' || isImeEvent(event)) return
     // Closing the card comes before closing the conversation or the Timeline.
     event.preventDefault(); event.stopPropagation(); onClose()
   }
@@ -146,7 +147,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={moveKey}>
         <GripVertical aria-hidden="true" size={14}/>
       </button>
-      {who && <span className="mark-answer-who" style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flex: 1, fontSize: 12, color: 'var(--label-secondary)' }}>
+      {who && <span className="mark-answer-who" style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flex: 1, fontSize: 'calc(12px * var(--text-scale))', color: 'var(--label-secondary)' }}>
         {identity && <AssistantAvatar icon={identity.assistantIcon} size={14}/>}
         {identity?.assistantName && <strong dir="auto">{identity.assistantName}</strong>}
         {identity?.assistantName && modelName && <span aria-hidden="true">·</span>}
@@ -156,7 +157,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
         <X aria-hidden="true" size={14}/>
       </button>
     </div>
-    {question.trim() && <p className="mark-answer-question muted" title={question} style={{ margin: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{question}</p>}
+    {question.trim() && <p className="mark-answer-question muted" title={question} style={{ margin: 0, fontSize: 'calc(12px * var(--text-scale))', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{question}</p>}
     {shown && <div className="mark-answer-text" style={{ fontSize: 'calc(13px * var(--text-scale))' }} aria-live={running ? 'off' : 'polite'}>
       <Markdown text={running ? closeMarkdown(shown) : shown}/>
     </div>}
