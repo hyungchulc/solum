@@ -21,6 +21,7 @@ const task = (title: string, more: object = {}) =>
 function homeCreate(message: string, reply: object): NonNullable<ReturnType<typeof makeChange>> {
   const planned = plannedChange(db, message, JSON.stringify(reply));
   if ("refused" in planned) throw new Error(`Home refused: ${planned.refused}`);
+  if (planned.made === "preference") throw new Error("Home made a preference, not a record change");
   return db.transaction(() => makeChange(db, planned));
 }
 

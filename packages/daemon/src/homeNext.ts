@@ -12,6 +12,8 @@ export interface NextHelp {
   privateMode?: true;
   /** It came from a paired device. The yes to let a program do more than Manual was for messages that are sent in the app, so it is not for this one. */
   device?: true;
+  /** It was asked from the small Quick Ask window, so its answer never ends with a short line of Solum's own (#952). */
+  quick?: true;
   /** The IANA time zone of the paired phone that asked, when it named one. Kept while the question waits, so that "today" stays its day. */
   timeZone?: string;
 }
@@ -43,7 +45,7 @@ export const NEXT_HELD = {
 /** What the user has said about where a message may go, as it is now. Also a change there and back is another one, and so is a restore. */
 export const policyNow = (db: OneDb): string => { const { privateMode: on, privateLocalOnly } = getSettings(db).privacy; return JSON.stringify([homePolicy(db), on, on && privateLocalOnly]); };
 /** Only messages with the same choices ever share a request. So nothing that stays here gets into one that goes to a service. */
-export const choicesOf = ({ onDevice, modelId, effort, help: { web, tools, toolsGrant, widget, device, privateMode } }: Pick<NextRow, "onDevice" | "modelId" | "effort" | "help">) => JSON.stringify([onDevice, modelId, effort, web, tools, toolsGrant, !!privateMode, widget, ...(device ? [device] : [])]);
+export const choicesOf = ({ onDevice, modelId, effort, help: { web, tools, toolsGrant, widget, device, privateMode, quick } }: Pick<NextRow, "onDevice" | "modelId" | "effort" | "help">) => JSON.stringify([onDevice, modelId, effort, web, tools, toolsGrant, !!privateMode, widget, ...(device ? [device] : []), ...(quick ? [quick] : [])]);
 
 /**
  * The messages that were sent on Home while an answer was being made, each a row of its own. A row leaves the table in the same step in
