@@ -15,7 +15,8 @@ import { ANNOTATION_CROP_MARKER, decideAnnotationCropDelivery } from "../capture
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelPictureSupport, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
-import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
+import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
+import { grokCompatibilityText } from "./grokCompatibilityText.js";
 import { hasLearnConsent, isLearnModel } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
@@ -212,7 +213,7 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   if (asked.secret && !forgets(id)) return { reason: KEEPS };
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
   const available=models.find(one=>one.id===id);
-  if(!available?.available)return {reason:{key:id==="grok"&&available?.compatibility?GROK_COMPATIBILITY_NOTES[available.compatibility]:"It is not available."}};
+  if(!available?.available)return {reason:available?.compatibility&&(id==="grok"||id==="cursor-agent")?grokCompatibilityText(available.name,available.compatibility,available.compatibilityMissing):{key:"It is not available."}};
   // A model whose terms say that what is sent to it may learn from it needs a yes to the current version of the terms, for it alone.
   // A "Use once" lets exactly one request through, and is gone right after: it is taken only by the check right before that send.
   if (available.learns && !hasLearnConsent(settings.learnsConsent, id)
@@ -523,9 +524,13 @@ export async function runRouted(
       if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
       models.push({...row,id:wanted});
     }
-    if(wanted==="grok"){
-      const grok=models.find(model=>model.id===wanted);
-      if(!grok?.available)throw Object.assign(told(ModelError,grok?.compatibility?GROK_COMPATIBILITY_NOTES[grok.compatibility]:"It is not available."),{unsent:true as const});
+    if(wanted==="grok"||wanted==="cursor-agent"){
+      const program=models.find(model=>model.id===wanted);
+      if(!program?.available){
+        const text=program?.compatibility?grokCompatibilityText(program.name,program.compatibility,program.compatibilityMissing):undefined;
+        if(text)throw Object.assign(withText(new ModelError(inEnglish(text)),text),{unsent:true as const});
+        throw Object.assign(told(ModelError,"It is not available."),{unsent:true as const});
+      }
     }
     if (onDevice && !isOnDevice(wanted, models)) {
       throw onlyHere ? told(ModelError, "This message may only go to a model on this computer. Choose one of those.")
