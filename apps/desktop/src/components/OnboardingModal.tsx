@@ -308,7 +308,6 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       {detectError&&<p role="alert">{detectError}</p>}
       {found?.signInChecked&&!detecting&&!cards.some(card=>card.available)&&<p role="status">{t('No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.')}</p>}
       <fieldset className="setup-models"><legend>{t('Default model')}</legend>
-        <p className="muted">{t('Choose a default language model. Solum Local is an offline fallback, not a language model.')}</p>
         <section className="setup-group" aria-label={t('Your AI programs')}>
           <h3 className="setup-group-heading">{t('Your AI programs')}</h3>
           {!!herePrograms.length&&<div className="setup-provider-grid">{herePrograms.map(({brand:brandId,card})=>tile(card,brandId?brand(brandId).name:card.name,brandId))}</div>}

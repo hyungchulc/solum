@@ -163,6 +163,7 @@ describe('program catalogue (issue 946)', () => {
 describe('the first page of Setup in three groups', () => {
   it('allows offline setup with no radio selected and keeps unavailable programs under More', async () => {
     const { updateSettings, complete } = open({})
+    expect(screen.queryByText(/Solum Local/)).toBeNull()
     const programs = region('Your AI programs')
     await waitFor(() => expect(within(programs).getByText('More')).toBeTruthy())
     expect(screen.getByRole('heading', { name: 'Your AI programs' })).toBeTruthy()
