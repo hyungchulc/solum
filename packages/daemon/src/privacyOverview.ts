@@ -29,7 +29,7 @@ function databaseBytes(workspaceDir: string): number {
 function counts({ db: { sqlite } }: SolumContext): Omit<PrivacySummaryInput["counts"], "memoryPages"> {
   const count = (rows: string) => Number(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${rows}`).get()!.n);
   return {
-    records: count("records"), chats: count("conversations"), chatMessages: count("conversation_turns"), captures: count("records WHERE type = 'capture'"),
+    records: count("records"), chats: count("conversations"), chatMessages: count("conversation_turns"), captures: count("moments"),
     meetings: count("records WHERE type = 'event' AND json_extract(properties, '$.kind') = 'meeting'"), attachments: count("attachments"), trash: count("trash"),
   };
 }

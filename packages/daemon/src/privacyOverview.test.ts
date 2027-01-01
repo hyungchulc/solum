@@ -62,11 +62,12 @@ describe("the privacy overview", () => {
       at: new Date().toISOString(), model: "claude", task: "chat", reason: "", mode: "manual", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1, status: "ok",
     } as unknown as Parameters<UsageLog["record"]>[0]);
     ctx.db.createRecord({ type: "event", title: "Meeting", properties: { kind: "meeting" }, provenance: "user_direct" });
+    // A capture is a moment, in its own store (#957): it counts as a capture, not as a record of One DB.
     ctx.db.createRecord({ type: "capture", title: "Screen", provenance: "user_direct" });
     // Two chats of one messenger are one messenger.
     for (const id of ["a", "a2"]) ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', ?, ?, 1, 0, '', ?, ?, ?)").run(id, "b", "c", "d", "e");
     const after = await overview();
-    expect(line(after, "local.records")!.params!.count).toBe(line(before, "local.records")!.params!.count! + 2);
+    expect(line(after, "local.records")!.params!.count).toBe(line(before, "local.records")!.params!.count! + 1);
     expect(line(after, "local.meetings")!.params!.count).toBe(line(before, "local.meetings")!.params!.count! + 1);
     expect(line(after, "local.captures")!.params!.count).toBe(line(before, "local.captures")!.params!.count! + 1);
     expect(line(after, "kept.requests")!.params).toEqual({ days: 12 });
@@ -112,7 +113,7 @@ describe("the privacy overview", () => {
   it("holds none of the user's words, names or paths, neither in the answer nor in the file", async () => {
     const { db } = ctx, say = (what: string) => `${what} ${MARK}`;
     const { id } = db.createRecord({ type: "note", title: say("Title"), body: say("Body"), tags: [MARK], provenance: "user_direct" });
-    db.sqlite.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, 5, ?, 'file', '2026-12-01T00:00:00Z')").run(`${MARK}-file`, id, `${MARK}.pdf`, `text/${MARK}`, `attachments/${MARK}`);
+    db.sqlite.prepare("INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at) VALUES (?, ?, ?, ?, 5, ?, 'file', '2026-12-01T00:00:00Z')").run(`${MARK}-file`, id, `${MARK}.pdf`, `text/${MARK}`, `attachments/${MARK}`);
     new Conversations(db).add(undefined, { message: say("Asked"), reply: say("Answered"), modelUsed: `ollama/${MARK}`, onDevice: true, context: [], files: [] });
     await overview();
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, secrets, secret_file, enabled, tools, last_check) VALUES (?, ?, ?, ?, ?, 1, '[]', ?)")

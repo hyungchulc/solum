@@ -93,7 +93,9 @@ describe("in One DB", () => {
 
   it("finds by kind, status, priority, tag and words of the title", () => {
     add({ title: "Pay the rent", tags: ["Home"], priority: "high" }); add({ title: "Pay the phone", tags: ["work"], status: "in_progress" }); add({ title: "Old", status: "done" }); add({ title: "Gone", status: "archived" });
-    add({ type: "note", title: "Rent: what it covers", body: "pay" }); add({ type: "capture", title: "A window" });
+    add({ type: "note", title: "Rent: what it covers", body: "pay" });
+    // A capture of the screen is a moment of its own store (#957): a widget of One DB never shows it.
+    db.createRecord({ id: "a-window", type: "capture", title: "A window", status: "inbox", provenance: "ocr" });
     expect(titles({ types: ["task"], sort: "title" })).toEqual(["Pay the phone", "Pay the rent"]);
     expect(titles({ tags: ["home"] })).toEqual(["Pay the rent"]);
     expect(titles({ words: "RENT pay" })).toEqual(["Pay the rent"]);
