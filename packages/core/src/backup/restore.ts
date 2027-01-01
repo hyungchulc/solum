@@ -49,7 +49,7 @@ import { HOME_LOOKS_KEY } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
-import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
+import { DEFAULT_SOLUM_SETTINGS, isDefaultSetting, MODEL_ROLES, settingsIn } from "../settings/settings.js";
 import { replaceFileSync } from "../replaceFile.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
@@ -671,7 +671,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       .run(key, value, new Date().toISOString());
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
     if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
-    for (const [key, off] of now.off) set(key, JSON.stringify(off));
+    // Switched off to what a new workspace starts with is no choice of the user: no row stays for it (#939).
+    for (const [key, off] of now.off) {
+      if (isDefaultSetting(key, off)) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+      else set(key, JSON.stringify(off));
+    }
     if (now.names.length) set(PRIVATE_NAMES_KEY, JSON.stringify([...new Set([...now.names, ...(setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[]])]));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
     // Whether Solum is incognito is about now, not about the time of the backup. A session goes on through the restore.

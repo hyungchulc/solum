@@ -45,7 +45,7 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryVie
   })
 
   if(current?.connected===false)return <div className="page memory-view">
-    <p>{t('Choose a memory in Connections.')}</p>
+    <p className="muted">{t('Choose a memory in Connections.')}</p>
     {openSettings&&<button type="button" className="btn" onClick={openSettings}><Settings2/>{t('Memory settings')}</button>}
   </div>
   return <>
