@@ -146,6 +146,8 @@ export const RESTORED: {
       activeSystem: { pick: (now, backup) => backup.startsWith("custom:") && backup !== now ? now : backup, narrowest: "memory-forest" }, autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
       // Solum embeds only with a model on this computer, whatever is written here.
       retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
+      // A restore is no new yes to send the memory to OpenAI: the agreement of a backup never turns it on here.
+      openaiEmbedding: "now", openaiEmbeddingSources: "now", openaiEmbeddingAgreed: "now",
       // A yes in a backup is none here, and the plugin of that name can be another one by now.
       homePlugin: { pick: (now, backup) => now === backup ? now : "", narrowest: "" },
     },
@@ -279,6 +281,8 @@ export const RESTORED: {
     answer_eval_cases: "narrower",
     brief_items: "back",
     channel_messages: "back", channel_sent: "back", channel_others: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
+    // What the search by meaning with OpenAI made from the notes: it is made again by itself once the user agrees here, so a backup's vectors do not come back.
+    meaning_embeddings: "now", meaning_items: "now", meaning_builds: "now",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
