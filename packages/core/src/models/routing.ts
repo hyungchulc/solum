@@ -31,6 +31,8 @@ export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   usedFor?: "chat" | "channel" | "answer_eval";
   /** See RoutedCall. */
   because?: string;
+  /** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952), however long the question. */
+  quick?: boolean;
   /** Trusted intra-turn provider-model selection; null explicitly pins the provider default. Never a raw UI field. */
   pinnedName?: string | null;
   /** What stands behind `contextSnippets` and `findings`, by name. */
@@ -601,6 +603,8 @@ export async function answerChat(
     ...(contextSnippets.length ? [{ kind: "memory" as const, count: contextSnippets.length }] : []), ...(findings ? [{ kind: "tool_answers" as const }] : []),
   ] } = request;
   const task = classifyTask(request.message), role = roleOf(request.message, task);
+  // The main conversation may end with one short line of its own when the moment is there (#952); a message for somebody else, an evaluation or a quick question never does.
+  const personalTouches = usedFor === "chat" && task !== "quick_lookup" && !request.quick && getSettings(db).general.personalTouches;
   let snippets = contextSnippets;
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
@@ -610,7 +614,7 @@ export async function answerChat(
     textLength: () => request.message.length + snippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: async (modelId, standing, send) => {
       snippets = [...await request.attached?.(modelId) ?? [], ...contextSnippets];
-      return generateAssistantReply({ ...request, ...standing, modelId, contextSnippets: snippets }, (asked) => send(asked, options));
+      return generateAssistantReply({ ...request, ...standing, modelId, contextSnippets: snippets, personalTouches }, (asked) => send(asked, options));
     },
   }, { now });
 }

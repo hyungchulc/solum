@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +8,8 @@ import { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { TaskAdmissions, type TaskAdmission } from "./taskAdmission.js";
 import { askTaskAnswer, taskAnswerPayload } from "./taskAnswer.js";
+import { updateSettings } from "../settings/settings.js";
+import { PERSONAL_TOUCHES_RULE } from "../models/personalTouches.js";
 
 let root: string, db: OneDb, run: TaskAdmission;
 beforeEach(() => {
@@ -39,4 +41,29 @@ it("gives the last step its deadline in working time: a sleep does not use it up
   expect((await answer).reply).toBe("Together");
   rmSync(join(root, "go"));
   await expect(ask()).rejects.toThrow("Claude was stopped.");
+});
+
+it("may end the answer of a long piece of work with a short line of its own, with the time where the user is, only while Personal touches are on (#952)", async () => {
+  const bin = process.env.PATH!, got = join(root, "got.json");
+  writeFileSync(join(bin, "claude"), `#!${process.execPath}
+if (process.argv.includes("--help")) { console.log("--model <model>"); process.exit(0); }
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(got)}, JSON.stringify({ prompt: fs.readFileSync(0, "utf8"), instructions: fs.readFileSync("instructions.txt", "utf8") }));
+console.log(JSON.stringify({ type: "result", is_error: false, result: "Together", usage: { input_tokens: 1, output_tokens: 1 } }));`);
+  runnable(join(bin, "claude"));
+  const on = taskAnswerPayload(db, run)!;
+  expect(on.system).toContain(PERSONAL_TOUCHES_RULE);
+  // The prompt that is approved keeps its shape, with the time as a marked place that is filled in when the answer is written.
+  expect(JSON.parse(on.prompt)).toMatchObject({ onUserComputer: "[the time where the user is when this answer is written]" });
+  const answer = await askTaskAnswer(db, on, run.plan!, [], { signal: new AbortController().signal, admit() {} });
+  expect(answer.reply).toBe("Together");
+  const asked = JSON.parse(readFileSync(got, "utf8")) as { prompt: string; instructions: string };
+  expect(asked.instructions).toContain(PERSONAL_TOUCHES_RULE);
+  expect(JSON.parse(asked.prompt)).toMatchObject({ onUserComputer: expect.stringMatching(/^[A-Z][a-z]+day, \d{4}-\d{2}-\d{2}, \d{2}:\d{2} \(.+\)$/) });
+  // Switched off, the last step gets neither, so nothing of the kind comes in any language.
+  updateSettings(db, { general: { personalTouches: false } });
+  const off = taskAnswerPayload(db, run)!;
+  expect(off.system).not.toContain(PERSONAL_TOUCHES_RULE);
+  expect(off.system).not.toBe(on.system);
+  expect(off.digest).not.toBe(on.digest);
 });

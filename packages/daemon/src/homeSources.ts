@@ -1,5 +1,5 @@
 import {
-  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, recordPlaceText, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory,
+  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localNowText, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, recordPlaceText, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory,
   type ChatMemorySnapshot, type ChatRecordReceipt, type LookPlace, type MemoryCitation, type MemoryHub, type MemoryLayer, type MemorySearchHit, type OneDb, type RecordSearchFilters, type RecordSearchHit, type ToolStep,
 } from "@solum/core";
 import { parseConnectedCall, type ConnectedCall, type HomeConnected } from "./homeConnected.js";
@@ -43,11 +43,38 @@ Every [R#] and [M#] leads the user to exactly that line, screen or second, so ci
 
 /** What the computer knows better than a model does: which day it is, the time and its zone, and which days the question means. */
 export function questionFacts(question: string, now = new Date(), timeZone = computerZone()): string {
-  const local = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone });
-  const { weekday, year, month, day } = Object.fromEntries(local({ weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now).map(({ type, value }) => [type, value]));
-  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(now);
   const dates = questionDates(question, now).map(({ said, since, until }) => `${JSON.stringify(said)} is ${since === until ? since : `${since} to ${until}`}`);
-  return `On the user's computer: ${weekday}, ${year}-${month}-${day}, ${time} (${timeZone}).${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
+  return `On the user's computer: ${localNowText(now, timeZone)}.${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
+}
+
+/** How long ago, in words a person reads quickly: "12 minutes", "3 hours", "14 days". */
+function agoOf(ms: number): string {
+  const many = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return "less than a minute";
+  if (minutes < 90) return many(Math.max(1, minutes), "minute");
+  const hours = Math.round(minutes / 60);
+  return hours < 36 ? many(hours, "hour") : many(Math.round(hours / 24), "day");
+}
+
+/**
+ * What is true of this moment in the main conversation (#952), along with the day and time of `questionFacts`: when
+ * the user last wrote here, and what was finished since then. These are facts only; whether the moment calls for a
+ * short line of its own is not decided here, and no date or word is compared for that.
+ */
+export function momentFacts(db: OneDb, conversationId: string | undefined, now = new Date(), timeZone = computerZone()): string {
+  if (!conversationId) return "";
+  const at = now.toISOString();
+  const last = db.sqlite.prepare("SELECT max(created_at) AS at FROM conversation_turns WHERE conversation_id = ? AND message <> '' AND created_at <= ?").get(conversationId, at)?.at as string | undefined;
+  if (!last) return "";
+  const parts = [`The user's last message in this conversation was at ${localTimeText(last, timeZone)}, ${agoOf(now.getTime() - Date.parse(last))} ago.`];
+  // What became done since then, by the change that set its status, with when it was created so that its length can be told.
+  const finished = db.sqlite.prepare(`SELECT r.title, r.type, r.created_at, c.at AS finished_at FROM record_changes c JOIN records r ON r.id = c.record_id
+    WHERE r.type IN ('project', 'task') AND r.status = 'done' AND c.at > ? AND c.at <= ?
+      AND json_extract(c.before, '$.status') IS NOT NULL AND json_extract(c.before, '$.status') <> 'done'
+    GROUP BY r.id ORDER BY max(c.at) DESC LIMIT 5`).all(last, at) as { title: string; type: string; created_at: string; finished_at: string }[];
+  if (finished.length) parts.push(`Finished since then: ${finished.map(({ title, type, created_at, finished_at }) => `${type} ${JSON.stringify(title)} (created ${localTimeText(created_at, timeZone)}, finished ${localTimeText(finished_at, timeZone)})`).join("; ")}.`);
+  return parts.join(" ");
 }
 
 const NAMES: Record<LookPlace, string> = { records: "notes, tasks and events", captures: "screen history", meetings: "meetings", memory: "memory",
