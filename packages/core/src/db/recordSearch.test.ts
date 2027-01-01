@@ -131,7 +131,8 @@ describe("RecordSearch", () => {
   });
 
   it("does not index a record again when only its bookkeeping changed", async () => {
-    add("a", "Heron");
+    // A note, of One DB: a capture of the screen is a moment in its own store (#957).
+    db.createRecord({ id: "a", type: "note", title: "Window", body: "Heron", provenance: "user_direct" });
     await ids("heron");
     db.updateRecord("a", { status: "done" });
     expect(stored("search_pending")).toBe(0);
@@ -211,7 +212,8 @@ describe("RecordSearch", () => {
     }
     expect(await ids("हिन्द")).not.toEqual([]);
     expect(await ids("मोर")).toEqual([]);
-    add("tagged", "Only text", { title: "Résumé", tags: ["Bewerbung"], properties: { appName: "Pages" } });
+    // Tags belong to records of One DB; a moment has none (#957).
+    db.createRecord({ id: "tagged", type: "note", title: "Résumé", body: "Only text", tags: ["Bewerbung"], properties: { appName: "Pages" }, provenance: "user_direct" });
     for (const query of ["resume", "bewerbung", "pages"]) {
       expect(await search.search(query)).toMatchObject([{ recordId: "tagged", excerpt: "Only text", inText: false }]);
     }

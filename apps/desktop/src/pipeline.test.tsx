@@ -66,6 +66,8 @@ it('keeps the nightly editor out of the first schedule and loads it from the job
   expect(pipeline).not.toHaveBeenCalled()
   expect(history).not.toHaveBeenCalled()
   expect(screen.queryByText('Offline retrieval benchmark')).toBeNull()
+  // The three summary cards are the one place for the latest numbers, shown before any detail is opened.
+  for (const name of ['Nightly Maintenance', 'Retrieval Eval', 'Answer Eval']) expect(screen.getByRole('heading', { name })).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'Steps of Nightly Memory Maintenance' })).toBeNull()
   const row = within(button.closest('tr')!)
   row.getByText('Solum')
@@ -85,6 +87,11 @@ it('keeps the nightly editor out of the first schedule and loads it from the job
   fireEvent.click(screen.getByText('Evaluation & maintenance details'))
   await screen.findByText('Offline retrieval benchmark')
   expect(history).toHaveBeenCalled()
+  // The opened details add history and reports only; the latest score is not repeated under the summary cards.
+  expect(screen.getByRole('heading', { name: 'Score history' })).toBeTruthy()
+  expect(screen.queryByText('Latest score:')).toBeNull()
+  expect(screen.getAllByRole('heading', { name: 'Retrieval Eval' })).toHaveLength(1)
+  expect(screen.getAllByRole('heading', { name: 'Answer Eval' })).toHaveLength(1)
 })
 
 async function show() {
@@ -354,7 +361,8 @@ it('names the memory the nightly run works on, follows a switch at once, and lea
   writeFileSync(join(root, '05 daily/2026-12-28.md'), 'The kiln was painted.\n')
   writeFileSync(join(root, '.forest/setup/fern.json'), JSON.stringify({ name: 'Fern', answers: { main: 'yes', conversations: 'none', keeper: 'this' } }))
   const everything = () => Object.fromEntries(readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => statSync(join(root, name)).isFile()).sort().map(name => [name, readFileSync(join(root, name)).toString('base64')]))
-  await api.connect('memory-forest', root)
+  const current = () => data.memoryStatuses.find(status => status.kind === data.activeMemorySystem && status.connected)?.instance
+  await api.connect('memory-forest', root, current())
   await refresh()
   await screen.findByText(readLine)
   expect(screen.queryByText(ownLine)).toBeNull()
@@ -365,11 +373,11 @@ it('names the memory the nightly run works on, follows a switch at once, and lea
   expect(detail.steps.find(step => step.kind === 'collect_notes')).toMatchObject({ state: 'skipped', summary: 'Skipped. The connected memory is maintained outside Solum.' })
   expect(everything()).toEqual(before)
   // Switching the memory changes the line at once.
-  await api.switchMemory('llm-wiki')
+  await api.switchMemory('llm-wiki', data.memoryStatuses.find(status => status.kind === 'llm-wiki')?.instance, current())
   await refresh()
   await screen.findByText(ownLine)
   expect(screen.queryByText(readLine)).toBeNull()
-  await api.switchMemory('memory-forest')
+  await api.switchMemory('memory-forest', data.memoryStatuses.find(status => status.kind === 'memory-forest')?.instance, current())
   await refresh()
   await screen.findByText(readLine)
 }, 40_000)

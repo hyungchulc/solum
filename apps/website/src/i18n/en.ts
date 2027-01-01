@@ -186,8 +186,8 @@ const docs: DocsText = {
           id: "setup",
           h: "What Setup looks for",
           p: [
-            "At first launch, Setup looks for Claude Code (claude), Codex (codex), Gemini (agy), Grok (grok), the Cursor CLI, OpenCode (opencode), and Ollama. It asks each installed Claude, Codex, or Gemini whether it is signed in and preselects one of those, or Auto when there are more. You can change it before you finish.",
-            "Each CLI keeps its own login, and Solum never reads a CLI token. Grok and the Cursor CLI are detected, but Solum sends nothing to either of them yet. OpenCode 2 needs no account; Solum asks before using a free model whose terms may let your data improve it.",
+            "At first launch, Setup looks for Claude Code (claude), Codex (codex), Gemini (agy), Grok (grok), the Cursor CLI, OpenCode (opencode), and Ollama. It asks each installed Claude, Codex, Gemini, supported Grok CLI or Grok Build whether it is signed in and preselects one of those, or Auto when there are more. You can change it before you finish.",
+            "Each CLI keeps its own login, and Solum never reads a CLI token. Grok CLI (grok 1.x) and Grok Build (cursor-agent or grok 2.x) can answer when their installed versions support all the required safety controls, and the older Cursor CLI gets nothing from Solum yet. On a Mac, Setup can also start a Grok sign-in after the xAI signature check. OpenCode 2 needs no account; Solum asks before using a free model whose terms may let your data improve it.",
           ],
           list: [
             "Claude Code (claude): models through your Claude subscription or Anthropic account.",

@@ -1,6 +1,6 @@
 # Widgets of your own
 
-Part of #768 and #770. This page describes the format of a widget, for whoever shows one or lets a model write one. How a widget
+Part of #768, #770 and #993. This page describes the format of a widget, for whoever shows one or lets a model write one. How a widget
 is made, saved and changed is in [permissions](permissions.md#widgets-of-the-users-own-768-770).
 
 A widget is a **description**: data that says what to look up and with which parts to show it. It has no code. The computer
@@ -11,6 +11,16 @@ It is the widget of a dashboard (`DashboardWidgetSpec`) with more kinds and a lo
 `dashboards`. A row with a `version` is a widget, and one without is a dashboard. The types are `WidgetSpec` and `WidgetPart` in
 `packages/core/src/types.ts`, and everything else is in `packages/core/src/widgets/`: `readWidget` checks a description,
 `widgetValues` looks it up, and `widgetAdds` says in what a changed one goes beyond the one before.
+
+## Asking for a card
+
+Type “Show this week’s usage by model on my dashboard” in Home or its floating chat. You can also choose the same
+example under **Add a card**, change the draft and send it. Solum recognizes common requests for usage, a clock or
+tasks locally in English, Korean and Japanese. Other requests use the usual Home model and sharing settings.
+
+The preview reads this workspace. **Add to the first screen** saves the card. If an equivalent card is already there,
+the preview shows its name and offers to bring it back if it is hidden. For example, “I want to see Usage on my dashboard”
+matches the built-in seven-day summary. The card menu lets you edit the name, size, period or grouping of a custom usage card.
 
 ## The description
 
@@ -39,6 +49,7 @@ the app has colors for, and there is no other color.
 | `kind` | Shows | Needs | Can have |
 | --- | --- | --- | --- |
 | `kpi` | A number: how many there are | `query` | |
+| `usage` | Model requests, failures and reported or estimated tokens in Solum | `period`, `groupBy` | |
 | `record_list` | A list | `query` | |
 | `check_list` | A list of tasks with check boxes | `query` | |
 | `progress` | What is done of all | `query`, without `statuses` | |
@@ -47,6 +58,17 @@ the app has colors for, and there is no other color.
 | `countdown` | The time until a date | `to`, as `2030-12-24` or `2030-12-24T18:00`, or else a `query`, for what comes next | |
 | `text` | A text of the user's own, at most 500 characters. It is plain text. | `text` | |
 | `buttons` | 1 to 3 buttons | `buttons` | |
+
+### Usage
+
+```json
+{ "version": 1, "title": "Usage by model", "size": "medium", "parts": [
+  { "kind": "usage", "period": "this_week", "groupBy": "model" } ] }
+```
+
+Choose `today`, `this_week` (from Monday), `this_month`, `last_7_days` or `last_30_days`. Each period includes today
+through the current time on this computer. Choose `total`, `model` or `day` to see the summary alone or with a breakdown.
+Only days with requests appear. The preview omits prompts, request details and costs. Usage outside Solum is unavailable.
 
 ### The query
 
@@ -86,7 +108,7 @@ a limit, and a day that there is not. Nothing of such a description is taken, no
 what would be right, because it goes back to the model that wrote it:
 
 ```
-parts[0].kind: "weather" is not known. Use one of: kpi, record_list, check_list, progress, chart, clock, countdown, text, buttons.
+parts[0].kind: "weather" is not known. Use one of: kpi, record_list, check_list, progress, usage, chart, clock, countdown, text, buttons.
 parts[1].query.limit: every query needs a limit, from 1 to 20.
 ```
 
@@ -133,6 +155,9 @@ The days until the next exam, and a line of one's own:
 ```
 
 - The parts are in the order of the description, with their `title` and `tone`.
+- `usage` has a `total` and `rows` labeled by model or local date. Each has `calls`, `failures`, `tokens`, `estimatedCalls` and
+  `unknownCalls`. Tokens include input and output, counting cached input once. A missing token report still counts as a
+  request. The view marks partial and estimated counts, and shows “Unknown” if all token reports are missing.
 - `at` of the whole says when it was looked up, so that whoever shows it later can say how old it is.
 - **Of a record there is only `id`, `title`, one time (`at`) and `check`**: whether it can be checked off now. A date without a time stands for the whole day. The text, the tags, the
   place, the people and the files of a record are never in it. A test holds that.

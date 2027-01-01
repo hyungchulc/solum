@@ -73,10 +73,13 @@ function accountOf(value: unknown): unknown {
  */
 export const EXPORTED: Record<string, Kept> = {
   records: { file: "records", plain: "id type title body status priority due_at start_at end_at provenance created_at updated_at", json: "repeats tags properties" },
+  // The captures of the screen are moments, in a store of their own (#957), with their own pictures (attachments.moment_id).
+  moments: { file: "moments", plain: "id at kind title body app_name bundle_id url source source_id provenance bookmarked_at end_at created_at updated_at", json: "properties" },
+  moment_links: { file: "moment-links", plain: "part_id whole_id created_at" },
   record_links: { file: "record-links", plain: "part_id whole_id created_at" },
   bookmarks: { file: "bookmarks", plain: "record_id created_at" },
   attachments: {
-    file: "attachments", plain: "id record_id name mime_type size_bytes kind uploaded_at",
+    file: "attachments", plain: "id record_id moment_id name mime_type size_bytes kind uploaded_at",
     as: { relative_path: ["file", (path, file) => file(String(path)) ?? null] },
   },
   // The receipt is what Undo goes by, and that counts only in this workspace.
@@ -101,6 +104,7 @@ export const EXPORTED: Record<string, Kept> = {
   saved_views: { file: "saved-views", plain: "id name created_at", json: "view", flags: "pinned" },
   saved_searches: { file: "searches", plain: "id query searched_at", json: "filters" },
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
+  saved_moment_hits: { file: "search-result-moments", plain: "search_id position moment_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
   conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", as: { routing: ["routing", parsedClean] }, json: "context files rules web tools pages memory_context record_context", flags: "on_device imported private_mode", not: "forest" },
@@ -247,6 +251,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "examples.prompt",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
   "memory.forestPassSeen",
+  // A disconnected workspace needs an explicit choice before it opens another store.
+  "memory.disconnected",
   // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
   "models.learnsCleared",
   // That an older workspace took out the defaults of its first day once, and what the line about it still asks: a note of Solum about its own work (#939).
@@ -287,6 +293,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "team_checks",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
+  // The captures of an earlier version before they became moments: kept in this workspace as the backup of the move (#957),
+  // never carried in an export. The moments themselves are above.
+  "moments_migration_backup",
   // What sync knows of versions and devices, by ids. The records and chats themselves are above.
   "sync_items", "sync_changed", "sync_devices", "sync_links",
   // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record

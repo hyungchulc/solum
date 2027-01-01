@@ -1,3 +1,5 @@
+import {Impact,memoryLocation,type Status} from './MemoryChoice'
+import {useAction} from './ui'
 import { onWindowFocus } from '../windowFocus'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
@@ -55,7 +57,10 @@ import { RecoveryPanel } from './RecoveryPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { createLoginItemController, nativeLoginItem, type LoginItemResult } from '../loginItem'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
-import { DevicePermissions } from './DevicePermissions'
+import { DevicePermissions, DevicePermissionLink, PermissionSummary } from './DevicePermissions'
+import { appleConnectionClient } from '../appleConnections'
+import { readNativePermissions } from '../devicePermissions'
+import { permissionEvent, reopenForPermissions } from '../macPermissions'
 import { useComputer } from '../computer'
 import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
@@ -95,20 +100,28 @@ export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general'
 
 /** Changing the active memory affects the workspace; a native select's arrow
  * keys must only choose a candidate, never persist the switch by themselves. */
-function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;save:(kind:MemorySystemKind)=>Promise<boolean>}) {
+function ActiveMemoryChoice({value,statuses,disabled,refresh}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;refresh:()=>void|Promise<void>}) {
+  const api=useApi(),{busy,run,error}=useAction(async()=>refresh())
+  const [agreed,setAgreed]=useState(false)
+  const current=statuses.find(status=>status.kind===value&&status.connected!==false)
+  const nameOf=(status:Status)=>status.name??memoryNames[status.kind]
   const {t}=useI18n()
   const identity=JSON.stringify(statuses.map(status=>[status.kind,status.instance,status.rootDir,status.pluginDir,status.problem,status.unavailableDir]))
   const [choice,setChoice]=useState({value,identity,picked:value})
   const picked=choice.value===value&&choice.identity===identity?choice.picked:value
-  const setPicked=(picked:MemorySystemKind)=>setChoice({value,identity,picked})
-  useEffect(()=>setChoice({value,identity,picked:value}),[value,identity])
+  const setPicked=(picked:MemorySystemKind)=>{setAgreed(false);setChoice({value,identity,picked})}
+  useEffect(()=>{setChoice({value,identity,picked:value});setAgreed(false)},[value,identity])
   const options=[...new Set([...statuses.map(status=>status.kind),value])]
   const selected=statuses.find(status=>status.kind===picked)
   return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
-    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled||!!busy} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
       {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
     </select>
-    <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
+    {current&&selected&&picked!==value&&<Impact current={current} to={nameOf(selected)} place={memoryLocation(selected)} checked={agreed} change={setAgreed}/>}
+    <button type="button" className="btn" disabled={disabled||!!busy||!!current&&(picked===value||!agreed)||!selected} onClick={()=>{
+      if(selected)void run('connect',()=>api.switchMemory(picked,selected.instance,current?.instance)).then(ok=>{if(!ok)setPicked(value)})
+    }}>{t(current?'Switch memory system':'Connect')}</button>
+    {error&&<p role="alert">{error}</p>}
   </Row>
 }
 function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
@@ -149,12 +162,21 @@ function NativeNoticeSetting() {
   return <Row label={label} id="native-notices" hint={t('Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.')}>
     <button id="native-notices" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={enabled} disabled={busy} onClick={async()=>{
       setBusy(true);setError(undefined)
+      if(!enabled&&appleConnectionClient.here()){
+        const {notifications}=await readNativePermissions()
+        if(notifications!=='granted'&&notifications!=='limited'){
+          setBusy(false)
+          window.dispatchEvent(new Event(permissionEvent))
+          return
+        }
+      }
       const result=await nativeNotices.setEnabled(!enabled)
       setEnabled(nativeNotices.enabled())
       if(result==='denied') setError('Notification permission was not granted. Check system settings.')
       if(result==='unavailable') setError('System notifications could not be enabled or saved. They are off for this session.')
       setBusy(false)
     }}><span/></button>
+    {appleConnectionClient.here()&&<DevicePermissionLink/>}
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
@@ -226,6 +248,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
   const can = useComputer(), hears = can.system === 'mac' || voiceSpeech.supported()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [permissions,setPermissions] = useState(initialPlace==='device-permissions')
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -316,7 +339,16 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
     // From the menu of the app, while another tab is open here.
     const toUpdates=()=>goTo('general','check-for-updates')
     window.addEventListener('solum:check-updates',toUpdates)
-    return ()=>window.removeEventListener('solum:check-updates',toUpdates)
+    const toPermissions=()=>navigate(()=>{
+      const find=()=>document.getElementById('device-permissions')
+      if(tab==='privacy'&&permissions){find()?.focus();return}
+      focusOn(find)
+      setPermissions(true)
+      setTab('privacy')
+      setReset(undefined)
+    })
+    window.addEventListener(permissionEvent,toPermissions)
+    return ()=>{window.removeEventListener('solum:check-updates',toUpdates);window.removeEventListener(permissionEvent,toPermissions)}
   })
   const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
   const { voices } = useSyncExternalStore(speaker.watch, speaker.get), voiceNow = settings.general.voiceAnswerVoice
@@ -368,7 +400,6 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
   // Keep a previously selected version visible if its program or model has disappeared.
   const allModels = everyModel(data)
   const forDefault = allModels.filter(model => !model.account && isAnswerModel(model) && (model.available || model.id === settings.models.defaultProvider))
-    .map(model => ({ ...model, name: modelLabel(model.id, allModels, t) }))
   const defaultGone = hasModelSelection(settings.models.defaultProvider) && !availabilityOfChoice(forDefault, settings.models.defaultProvider)
   const currentChatName = currentChatModel && hasModelSelection(currentChatModel) && modelLabel(currentChatModel, allModels, t)
   const modelGroup = settings.models.routingMode === 'manual' ? settings.models.defaultProvider : settings.models.routingMode
@@ -562,7 +593,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
       </>
       case 'memory': return <>
         <Group title={t('Memory')}>
-          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
+          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} refresh={onData}/>
           {plugin&&<Row label={t('Let Home search this memory')} id="settings-memory-homePlugin" hint={t('{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.',{name:data.memoryStatuses.find(({kind})=>kind===plugin)?.name??plugin})}>
             <button id="settings-memory-homePlugin" type="button" role="switch" className="mac-switch" aria-label={t('Let Home search this memory')} aria-checked={settings.memory.homePlugin===plugin} disabled={busy} onClick={()=>void change('memory','homePlugin',settings.memory.homePlugin===plugin?'':plugin)}><span/></button>
           </Row>}
@@ -594,6 +625,16 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
+        {appleConnectionClient.here() ? <div id="device-permissions" tabIndex={-1}>
+          <Group title={t('What Solum may use on this Mac')}>
+            {permissions ? <>
+              <DevicePermissions disabled={busy} reopen={<button type="button" className="btn" onClick={()=>navigate(()=>{
+                void reopenForPermissions(data.workspaceKey).catch(()=>setError(t('Desktop action could not be completed.')))
+              })}>{t('Open again')}</button>}/>
+              <button type="button" className="btn" onClick={()=>setPermissions(false)}>{t('Done')}</button>
+            </> : <PermissionSummary/>}
+          </Group>
+        </div> : <Group title={t('Permissions of this computer')}><DevicePermissions/></Group>}
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
         <Group title={t('Home chat privacy')}>
           {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or external tools. Private turns and drafts stay private even after switching this off. Waiting messages are held.')}
@@ -636,7 +677,6 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}
           {can.capture&&field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.')}
         </Group>
-        <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} id={`settings-privacy-${key}`} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>

@@ -267,7 +267,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect((await call("POST", `/api/forest-proposals/${second.id}/reject`, undefined, ASKED)).status).toBe(409);
   });
 
-  it("approves and rejects a waiting Memory Forest proposal while another memory is in use, and queues nothing of that other memory", async () => {
+  it("keeps waiting Forest proposals unchanged while another memory is connected", async () => {
     await grant("pickle", { kind: "all" }, "propose");
     const waiting = await proposed("pickle");
     await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
@@ -276,7 +276,10 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect((await propose("pickle", { path: "topics/a.md", layer: "wiki", content: `# A\n\n${SECRET}\n` })).error).toBeUndefined();
     expect((await queue("?status=pending")).proposals.map(({ id }) => id)).toEqual([waiting.id]);
 
-    // The forest's own proposal is approved through the forest, not the memory in use.
+    expect((await approveProposal(waiting.id)).status).toBe(409);
+    expect((await call("POST", `/api/forest-proposals/${waiting.id}/reject`, undefined, ASKED)).status).toBe(409);
+    expect(rowOf(waiting.id)!.status).toBe("pending");
+    await ok("POST", "/api/memory/switch", { kind: "memory-forest", replace: ctx.memoryHub.instance() });
     const approved = await approveOk(waiting.id);
     expect(approved.proposal).toMatchObject({ id: waiting.id, status: "approved" });
     expect((await ctx.memoryHub.getAdapter("memory-forest").read(NEW_PAGE)).content).toBe(waiting.content);

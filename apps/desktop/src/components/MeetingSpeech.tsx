@@ -1,3 +1,5 @@
+import { appleConnectionClient } from '../appleConnections'
+import { DevicePermissionLink } from './DevicePermissions'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, LoaderCircle, Square } from 'lucide-react'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
@@ -152,8 +154,8 @@ export function MeetingSpeech({ meeting, hasTranscript, spoken, visible, refresh
         <p role={why === 'permission' ? undefined : 'alert'}>{t(WHY[why])}</p>
         <div className="flex flex-wrap items-center gap-2">
           {speech.canAsk && (why === 'language' || why === 'silent') && picker}
-          {speech.canAsk && why !== 'long' && <button type="button" className="btn primary" disabled={busy} onClick={() => void (asks ? allow() : start())}>{t(why === 'permission' ? 'Allow speech recognition' : 'Try again')}</button>}
-          {why === 'denied' && <a className="btn" href={SPEECH_SETTINGS}>{t('Open System Settings')}</a>}
+          {asks && appleConnectionClient.here() ? <DevicePermissionLink/> : speech.canAsk && why !== 'long' && <button type="button" className="btn primary" disabled={busy} onClick={() => void (asks ? allow() : start())}>{t(why === 'permission' ? 'Allow speech recognition' : 'Try again')}</button>}
+          {!appleConnectionClient.here() && why === 'denied' && <a className="btn" href={SPEECH_SETTINGS}>{t('Open System Settings')}</a>}
         </div>
       </>
       : speech.canAsk && <div className="flex flex-wrap items-center gap-2">{picker}

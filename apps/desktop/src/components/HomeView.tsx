@@ -120,7 +120,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const taskAccess=consent?.workspace===draftKey?consent.grant:undefined
   useEffect(()=>{setConsent(undefined)},[draftKey,data.settings.models.autoTaskProposals,data.settings.privacy.homeLocalOnly])
   const eligible=taskAccess&&!widget.changing&&!privateNow(canonical)&&!onDevice&&!files.length
-  const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
+  const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,localCards:!widget.changing,uploading:!!uploads.pending,
     more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id}),...(eligible&&{taskAccess})}),
     before:()=>{widget.goes();canonical.newest()},
     failed:()=>{widget.failed();if(tools)mine.look()},
@@ -265,7 +265,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} {...canonical.composerEvents} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+          <textarea ref={composer} {...canonical.composerEvents} data-home-composer rows={3} disabled={preparing} placeholder={t('Ask {assistant} anything…',{assistant:identity.assistantName||t('Home')})} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(!canonical.composing.current&&!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>
@@ -418,7 +418,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={t('Ask {assistant} anything…',{assistant:identity.assistantName||t('Home')})} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>

@@ -204,6 +204,8 @@ export const RESTORED: {
     "database.recovery": "now",
     // `restore.ts` has the code of these. The one of now, but a workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
     "backup.encryption": "narrower",
+    // A revoked memory must not be reactivated by restoring a backup.
+    "memory.disconnected": "now",
     // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
     // Closed, see `closeRestoredInbox`. The ports that a small program of this computer keeps are the ones it has now: they let nobody in, also after a restore.
@@ -238,6 +240,8 @@ export const RESTORED: {
     "models.programs": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
+    // Where the move of the old captures into moments stands on this database (#957): what came from a backup is moved again here.
+    "moments.migration": "now",
     // That the question about keeping the examples was answered comes back with the examples that the backup has.
     "examples.prompt": "back",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
@@ -281,6 +285,8 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
+    // The moments — captures of the screen — and what leads to them come back with the backup (#957). The backup of an older capture is kept too.
+    moments: "back", moment_links: "back", saved_moment_hits: "back", moments_migration_backup: "back",
     saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", imported_views: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.

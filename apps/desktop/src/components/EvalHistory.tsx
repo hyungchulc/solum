@@ -49,7 +49,7 @@ export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestion
     <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('Score history')}</h2>
       {types.length>1 && <SegmentedControl label={t('Evaluation')} value={type} onChange={setPicked} options={types.map(value=>({value,label:t(evals[value].title)}))}/>}</div>
     {failure ? <p role="alert">{failure}</p> : !runs ? <p role="status">{t('Loading…')}</p> : !runs.length ? <p className="muted">{t('No evaluations yet')}</p> : <>
-      {last ? <p>{t('Latest score:')} <strong className="text-2xl font-semibold tabular-nums">{number(last.metrics[key],key)}</strong> <span className="muted">{t(label)} · {stamp(last.finishedAt,locale)}</span></p> : <p className="muted">{t('None of these runs has a score.')}</p>}
+      {!last && <p className="muted">{t('None of these runs has a score.')}</p>}
       {newest && newest!==last && <p>{t('The latest run has no score: {outcome}, {date}.',{outcome:t(outcome(newest,key)),date:stamp(newest.finishedAt,locale)})}</p>}
       {points.length>1 && <ScoreTrendChart label={t('{metric} over the last runs',{metric:t(label)})} points={points.map(run=>({
         id:run.id,at:stamp(run.finishedAt,locale),score:run.metrics[key] as number,rows:metrics.map(([name,text])=>({name:t(text),value:number(run.metrics[name],name)}))}))}/>}

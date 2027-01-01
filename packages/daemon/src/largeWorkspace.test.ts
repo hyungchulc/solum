@@ -40,18 +40,22 @@ async function call(url: string, method = "GET", body?: object) {
 
 it("answers a search at once after a large import, says what is missing, and has it all a moment later", async () => {
   const url = await start(), many = 20_000;
-  // What a new workspace begins with.
-  await call(`${url}/api/search`, "POST", { query: "heron" });
-  cameIn(ctx!.db, many);
+  cameIn(ctx!.db, 1);
+  expect((await call(`${url}/api/search`, "POST", { query: "heron" })).hits).toHaveLength(1);
+  cameIn(ctx!.db, many - 1);
   const search = () => call(`${url}/api/search`, "POST", { query: "heron", limit: 100_000 });
-  // The search in Home and in the Timeline says the same.
-  const [first, session] = await Promise.all([search(), call(`${url}/api/search/session`, "POST", { workspaceKey: ctx!.workspaceKey, query: "heron", includeMemory: false })]);
-  expect(first.indexing).toBeGreaterThan(0);
-  expect(first.hits.length + first.indexing).toBe(many);
-  expect(session.indexing).toBeGreaterThan(0);
-  // Something small is answered in between, before all of it is there.
-  await call(`${url}/api/activity`);
-  expect(ctx!.db.sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()).toBeDefined();
+  // A second writer keeps the index pending until both searches and the activity request have returned.
+  const writer = new OneDb({ workspaceDir: dir });
+  try {
+    writer.sqlite.exec("BEGIN IMMEDIATE");
+    const [first, session] = await Promise.all([search(), call(`${url}/api/search/session`, "POST", { workspaceKey: ctx!.workspaceKey, query: "heron", includeMemory: false })]);
+    expect(first.indexing).toBeGreaterThan(0);
+    expect(first.hits).toHaveLength(1);
+    expect(first.hits.length + first.indexing).toBe(many);
+    expect(session.indexing).toBeGreaterThan(0);
+    await call(`${url}/api/activity`);
+    expect(ctx!.db.sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()).toBeDefined();
+  } finally { writer.close(); }
   await vi.waitFor(() => expect(ctx!.db.sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()).toBeUndefined(), { timeout: 20_000, interval: 50 });
   const last = await search();
   expect(last.hits).toHaveLength(many);

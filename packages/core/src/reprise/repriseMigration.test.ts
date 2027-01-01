@@ -280,7 +280,9 @@ describe("SQLite migration", () => {
     expect(onMemoryIndex.mock.lastCall).toEqual([expect.objectContaining({
       nativeMoment: { recordId: record.id, previousPageHash: "a".repeat(64) },
     })]);
-    expect(db.getRecord(record.id)).toMatchObject({ body: "new OCR", tags: ["my tag"], status: "done" });
+    // A moment has no status or tags of its own (#957): the status of work made an ordinary note of it, with the link.
+    expect(db.getRecord(record.id)).toMatchObject({ body: "new OCR" });
+    expect(db.getRecord(`moment-note-${record.id}`)).toMatchObject({ status: "done", tags: ["my tag"] });
     db.updateRecord(record.id, { body: "Local edit" });
     update("Third OCR");
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [expect.stringContaining("local edits")] });

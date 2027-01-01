@@ -155,7 +155,7 @@ describe("crash recovery endpoints", () => {
     const added = await call("POST", "/api/memory/plugins", { dirPath: example });
     expect(added.status).toBe(200);
     const kind = added.data.kind as string;
-    // It is loaded (its code ran) but not the active memory, so it can be removed again.
+    expect((await call("POST", "/api/memory/switch", { kind: "memory-forest", replace: ctx.memoryHub.instance() })).status).toBe(200);
     await call("PUT", "/api/recovery/safe-mode", { on: true });
     expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(true);
     const removed = await call("DELETE", `/api/memory/plugins/${encodeURIComponent(kind.slice("custom:".length))}`);

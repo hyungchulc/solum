@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { connectTestForest } from "./connectedForest.testFixture.js";
 import { handleMcpRequest } from "./mcp.js";
 
 /**
@@ -275,9 +276,14 @@ describe("MCP Memory Forest reads with a grant (#524)", () => {
   });
 
   it("says that a connected forest cannot be searched with some folders only, and never gives an empty list", async () => {
-    const { AgentForestAdapter } = await import("@solum/core");
     const asked: string[][] = [];
-    ctx.memoryHub.registerAdapter(new AgentForestAdapter(workspaceDir, { run: async (args) => { asked.push(args); return args[0] === "agents" ? { agents: [] } : { results: [{ path: "02 ltm/HIDDEN.md", sections: [{ text: "heron" }] }] }; } }));
+    const forestDir = await mkdtemp(path.join(workspaceDir, "agent-forest-"));
+    await writeFile(path.join(forestDir, "forest.toml"), "");
+    await connectTestForest(ctx, forestDir, async (args) => {
+      if (args[0] === "agents") return { agents: [] };
+      asked.push(args);
+      return { results: [{ path: "02 ltm/HIDDEN.md", sections: [{ text: "heron" }] }] };
+    });
     await grant("pickle", { kind: "folders", folders: ["02 ltm/open"] });
     const { result, error } = await tool("pickle", "memory_search", { query: "heron" });
     expect(result).toBeUndefined();
@@ -379,8 +385,9 @@ describe("what the user can choose from (#524)", () => {
   });
 
   it("offers only the layers of a connected forest, which gives out no list", async () => {
-    const { AgentForestAdapter } = await import("@solum/core");
-    ctx.memoryHub.registerAdapter(new AgentForestAdapter(workspaceDir, { run: async () => ({ agents: [] }) }));
+    const forestDir = await mkdtemp(path.join(workspaceDir, "agent-forest-"));
+    await writeFile(path.join(forestDir, "forest.toml"), "");
+    await connectTestForest(ctx, forestDir, async () => ({ agents: [] }));
     expect(await ok("GET", "/api/forest-grants/choices")).toEqual({ folders: [], tags: [], layers: ["xltm", "ltm", "mtm", "stm", "daily"], unlisted: true });
     // The path of such a page tells its layer too.
     await grant("pickle", { kind: "layers", layers: ["daily"] });

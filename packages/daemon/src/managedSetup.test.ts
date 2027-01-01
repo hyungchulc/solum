@@ -66,7 +66,7 @@ it("preserves a legacy enabled workspace without following integrations during m
   updateSettings(ctx.db,{general:{onboardingCompleted:true}});
   await ctx.followSettings();await ctx.activateStartupForest?.();await ctx.activateStartupForest?.();
   expect(managedSetupReady(ctx.db)).toBe(true);
-  expect(plugin).toHaveBeenCalledTimes(1);
+  expect(plugin).not.toHaveBeenCalled();
   expect(forest).toHaveBeenCalledTimes(1);expect(recover).toHaveBeenCalledTimes(1);
   expect(ctx.db.getRecord(record.id)?.body).toBe("preserve");
   await ctx.inboxServer.close();ctx.db.close();ctx=undefined;
