@@ -236,7 +236,7 @@ export class NativeCaptureWriter {
     return current;
   }
 
-  /** Consume once, even on rejection. The final policy check and record insert share SQLite's write lock. */
+  /** Consume once, even on rejection. The final policy check and moment insert share SQLite's write lock. */
   commit(ticket: string, sample: NativeCaptureSample): OneDbRecord | null {
     const pending = this.pending;
     if (!pending || pending.ticket !== ticket) return null;
@@ -270,14 +270,16 @@ export class NativeCaptureWriter {
         // A window without a title is kept under the name of its app.
         const heading = sample.context.windowTitle.trim() ? sample.context.windowTitle : sample.context.activeApp.name;
         const title = clean(heading), body = clean(sample.text), secretsRemoved = title.removed + body.removed;
-        const { id } = this.db.createRecord({
-          type: "capture", provenance: "ocr", title: title.text, body: body.text,
-          startAt: timestamp, tags: ["native-screen"],
-          properties: { source: "solum-native-screen", appName: sample.context.activeApp.name,
-            bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp, ...(secretsRemoved && { secretsRemoved }) },
+        // A capture is a moment, kept in its own store and never as a record of One DB (#957).
+        const properties = { source: "solum-native-screen", appName: sample.context.activeApp.name,
+          bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp, ...(secretsRemoved && { secretsRemoved }) };
+        const moment = this.db.moments.create({
+          provenance: "ocr", title: title.text, body: body.text, at: timestamp,
+          appName: sample.context.activeApp.name, bundleId: sample.context.activeApp.bundleId,
+          source: "solum-native-screen", properties,
         });
-        if (file) this.db.listFile(file, id);
-        return this.db.getRecord(id);
+        if (file) this.db.listFile(file, moment.id);
+        return this.db.getRecord(moment.id);
       });
     } finally {
       if (file && !record) this.db.dropFile(file);
