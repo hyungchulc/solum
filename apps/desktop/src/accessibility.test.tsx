@@ -230,6 +230,7 @@ describe('automated accessibility check', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Connections' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Extensions' }))
     fireEvent.click(await screen.findByRole('radio', { name: 'Skills' }))
     await screen.findByRole('article', { name: 'pdf' })
     const openAll = () => act(() => { for (const details of document.querySelectorAll('details')) details.open = true })

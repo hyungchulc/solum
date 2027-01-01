@@ -42,6 +42,7 @@ for (const state of ["", "-recording", "-agents", "-paused"]) {
   save(`tray-color${state}.png`, draw(`tray-color${state}`, 32));
 }
 // Only a Mac looks at the screen.
+save("tray-template-permission@2x.png", draw("tray-template-permission", 44));
 save("tray-template-capture@2x.png", draw("tray-template-capture", 44));
 for (const place of ["desktop", "website"]) copyFileSync(join(icons, "source/app-small.svg"), join(import.meta.dirname, "../apps", place, "public/favicon.svg"));
 

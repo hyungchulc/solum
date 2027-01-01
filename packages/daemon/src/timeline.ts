@@ -1,4 +1,4 @@
-import { captureWindow, linesAround, type LinesPlace, type TimelinePlace } from "@solum/core";
+import { captureInterruptions, captureWindow, linesAround, type LinesPlace, type TimelinePlace } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { InputError, optDate, optString, reqString, type Input } from "./validate.js";
 
@@ -14,7 +14,15 @@ export function windowPlace(input: Input): TimelinePlace {
 }
 
 /** The captures there. */
-export const timelineWindow = ({ db }: SolumContext, input: Input): ReturnType<typeof captureWindow> => captureWindow(db, windowPlace(input));
+export function timelineWindow({ db }: SolumContext, input: Input): ReturnType<typeof captureWindow> {
+  const place = windowPlace(input), part = captureWindow(db, place);
+  // Only the desktop Timeline gets these intervals. They stay out of the agent view.
+  const from = "after" in place ? place.after.at : part.older ? part.frames[0]?.at ?? Infinity : 0;
+  const until = "before" in place ? place.before.at : part.newer ? part.frames.at(-1)?.at ?? -Infinity : Date.now();
+  const gaps = captureInterruptions(db).filter(gap => (gap.until ?? Infinity) >= from && gap.from <= until);
+  if (gaps.length) part.pauses = [...part.pauses ?? [], ...gaps].sort((a, b) => a.from - b.from);
+  return part;
+}
 
 /** Around a moment, or before or after a line that is known. */
 export function linesPlace(input: Input): LinesPlace {
