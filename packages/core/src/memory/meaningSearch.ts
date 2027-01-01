@@ -107,6 +107,11 @@ export interface MeaningItem {
   itemHash: string;
 }
 
+/** A page, record or capture as it is read, before anything that stays on this computer is left out. */
+type RawItem =
+  | { source: "pages" | "records"; id: string; title: string; content: string }
+  | { source: "captures"; id: string; title: string; content: string; capture: { appName?: string; bundleId?: string; site?: string } };
+
 /** What the OpenAI embeddings endpoint returns, or a stand-in of the tests. */
 export type MeaningEmbed = (model: string, texts: string[], signal?: AbortSignal) => Promise<{ vectors: number[][]; tokens?: number }>;
 
@@ -146,6 +151,14 @@ function dot(a: Float32Array, b: Float32Array) {
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const sourceHashOf = (title: string, content: string) => sha(`${title}\n${content}`);
 
+/** What a capture says about where it came from. A row that cannot be read has none. */
+function captureFields(properties: string): { appName?: string; bundleId?: string; site?: string } {
+  let says: Record<string, unknown> = {};
+  try { says = JSON.parse(properties || "{}") as Record<string, unknown>; } catch { /* a row that cannot be read has none */ }
+  const field = (name: string) => typeof says[name] === "string" && says[name] ? says[name] as string : undefined;
+  return { appName: field("appName"), bundleId: field("bundleId"), site: field("site") };
+}
+
 /** How much of a text to take: up to the last sentence or word that ends in it, unless it is the rest of the line. */
 function cut(text: string, last: boolean): number {
   if (last) return text.length;
@@ -179,7 +192,8 @@ function passagesOf(title: string, content: string, held: ReadonlySet<number>, r
     from += full.length + 1;
     line++;
   }
-  if (!pieces.length && content.trim()) pieces.push({ line: 0, start: 0, end: content.length, body: content });
+  // Nothing that was held is put back whole: an item whose every line is held has no passage at all.
+  if (!pieces.length && !held.size && content.trim()) pieces.push({ line: 0, start: 0, end: content.length, body: content });
   return pieces.map((piece) => {
     const raw = `${title}\n${piece.body}`;
     const text = redact ? redact(raw) : raw;
@@ -284,9 +298,9 @@ export class MeaningIndex {
 
   private setProblem(code: MeaningProblem, message: string) { this.problem = { code, message }; }
 
-  /** All items that belong to OpenAI now, with the lines that stay here left out. */
-  private async items(sources: readonly MeaningSource[]): Promise<MeaningItem[]> {
-    const out: MeaningItem[] = [];
+  /** Every page, record and capture of those places, as it is read now, before anything is left out. */
+  private async rawItems(sources: readonly MeaningSource[]): Promise<RawItem[]> {
+    const out: RawItem[] = [];
     if (sources.includes("pages")) {
       const adapter = this.options.pages?.();
       // A plugin memory is not read here: nobody knows what its pages are, and its program can send what it gets.
@@ -296,31 +310,17 @@ export class MeaningIndex {
           if (outline.path.startsWith(".")) continue;
           const page = await adapter.read(outline.path).catch(() => null);
           if (!page) continue;
-          const item = this.pageItem(outline.path, outline.title, page.content);
-          if (item) out.push(item);
+          out.push({ source: "pages", id: outline.path, title: outline.title, content: page.content });
         }
       }
     }
     if (sources.includes("records")) {
       const rows = this.db.sqlite.prepare("SELECT id, title, body FROM records WHERE type <> 'capture' ORDER BY id").all() as { id: string; title: string; body: string }[];
-      for (const row of rows) {
-        const item = this.recordItem("records", row.id, row.title, row.body);
-        if (item) out.push(item);
-      }
+      for (const row of rows) out.push({ source: "records", id: row.id, title: row.title, content: row.body });
     }
     if (sources.includes("captures")) {
-      const rules = settingsToExclusionRules(this.settings());
       const rows = this.db.sqlite.prepare("SELECT id, title, body, properties FROM records WHERE type = 'capture' ORDER BY id").all() as { id: string; title: string; body: string; properties: string }[];
-      for (const row of rows) {
-        let says: Record<string, unknown> = {};
-        try { says = JSON.parse(row.properties || "{}") as Record<string, unknown>; } catch { /* a row that cannot be read is left out */ }
-        const field = (name: string) => typeof says[name] === "string" && says[name] ? says[name] as string : undefined;
-        // A capture of an app that the user excludes now never goes out, also not one from before the rule.
-        const allowed = evaluateIngestFilter({ kind: "capture", appName: field("appName"), bundleId: field("bundleId"), site: field("site"), title: row.title }, rules).allowed;
-        if (!allowed) continue;
-        const item = this.recordItem("captures", row.id, row.title, row.body);
-        if (item) out.push(item);
-      }
+      for (const row of rows) out.push({ source: "captures", id: row.id, title: row.title, content: row.body, capture: captureFields(row.properties) });
     }
     return out;
   }
@@ -330,22 +330,43 @@ export class MeaningIndex {
     return privateMode(this.db).on ? (text) => tryPrivateMode(this.db, text).text : undefined;
   }
 
-  private pageItem(path: string, title: string, content: string): MeaningItem | undefined {
+  /**
+   * What of a raw item may go out at this moment: the exclusion rules, the excluded apps and the private mode are read here,
+   * so that asking again right before a request gives what is held at that moment.
+   */
+  private itemOf(raw: RawItem): MeaningItem | undefined {
+    if (raw.source === "captures") {
+      // A capture of an app that the user excludes now never goes out, also not one from before the rule.
+      const rules = settingsToExclusionRules(this.settings());
+      if (!evaluateIngestFilter({ kind: "capture", ...raw.capture, title: raw.title }, rules).allowed) return undefined;
+    }
     const excluded = excludedNow(this.db);
-    if (!content.trim() || excluded.has(title)) return undefined;
-    const held = excluded.written(content.split(/\r?\n/));
-    const passages = passagesOf(title, content, held, this.redactor());
+    const empty = raw.source === "pages" ? !raw.content.trim() : !`${raw.title}${raw.content}`.trim();
+    if (empty || excluded.has(raw.title)) return undefined;
+    const held = excluded.written(raw.content.split(/\r?\n/));
+    const passages = passagesOf(raw.title, raw.content, held, this.redactor());
     if (!passages.length) return undefined;
-    return { source: "pages", id: path, title, sourceHash: sourceHashOf(title, content), passages, itemHash: sha(passages.map(({ hash }) => hash).join(",")) };
+    return { source: raw.source, id: raw.id, title: raw.title, sourceHash: sourceHashOf(raw.title, raw.content), passages, itemHash: sha(passages.map(({ hash }) => hash).join(",")) };
   }
 
-  private recordItem(source: "records" | "captures", id: string, title: string, body: string): MeaningItem | undefined {
-    const excluded = excludedNow(this.db);
-    if (!`${title}${body}`.trim() || excluded.has(title)) return undefined;
-    const held = excluded.written(body.split(/\r?\n/));
-    const passages = passagesOf(title, body, held, this.redactor());
-    if (!passages.length) return undefined;
-    return { source, id, title, sourceHash: sourceHashOf(title, body), passages, itemHash: sha(passages.map(({ hash }) => hash).join(",")) };
+  /** All items that belong to OpenAI now, with the lines that stay here left out. */
+  private async items(sources: readonly MeaningSource[]): Promise<MeaningItem[]> {
+    const out: MeaningItem[] = [];
+    for (const raw of await this.rawItems(sources)) {
+      const item = this.itemOf(raw);
+      if (item) out.push(item);
+    }
+    return out;
+  }
+
+  /** Whether something stops the next request right now: the agreement changed, incognito, only this computer, the budget or no key. */
+  private blockedNow(model: string, source: MeaningSource): { code: MeaningProblem; message: string } | undefined {
+    const now = this.wanted();
+    if (!now || now.model !== model || !now.sources.includes(source)) return { code: "not-agreed", message: "The search by meaning with OpenAI was changed while it was being built." };
+    const blocked = this.stoppedBy();
+    if (blocked) return blocked;
+    if (!this.options.embed && !this.options.keys?.openAiKeySlot()) return { code: "no-key", message: "There is no OpenAI API key. Add one under Models in the settings." };
+    return undefined;
   }
 
   /** What the estimate in the settings says: the real amount of text that is still to be sent for this model. */
@@ -444,41 +465,57 @@ export class MeaningIndex {
     const indexModel = this.indexModel(wanted.model);
     const price = meaningPriceOf(wanted.model);
     if (!price) { this.setProblem("error", `OpenAI has no such embedding model: ${wanted.model}`); return; }
-    const items = await this.items(wanted.sources);
+    const raw = await this.rawItems(wanted.sources);
+    const items = raw.flatMap((one) => { const item = this.itemOf(one); return item ? [item] : []; });
     this.lastTotal = items.length;
     const { sqlite } = this.db;
     const storedItem = sqlite.prepare("SELECT source_hash, item_hash FROM meaning_items WHERE model = ? AND source = ? AND item_id = ?");
     const storedEmbedding = sqlite.prepare("SELECT dims, vector FROM meaning_embeddings WHERE model = ? AND text_hash = ?");
     const insertEmbedding = sqlite.prepare("INSERT OR REPLACE INTO meaning_embeddings (model, text_hash, dims, vector) VALUES (?, ?, ?, ?)");
     const insertItem = sqlite.prepare("INSERT OR REPLACE INTO meaning_items (model, source, item_id, source_hash, item_hash, parts) VALUES (?, ?, ?, ?, ?, ?)");
-    const current = new Set(items.map(({ source, id }) => `${source}\0${id}`));
+    const keyOf = ({ source, id }: { source: string; id: string }) => `${source}\0${id}`;
+    const current = new Set(items.map(keyOf));
+    // What each item came to be the last time it was read: the completeness below is about that, not about the first reading.
+    const settled = new Map<string, MeaningItem | undefined>();
 
-    for (const item of items) {
+    for (const one of raw) {
       if (this.stopping) throw new MeaningError("The pass was stopped.", "stopped");
-      // Settings, incognito and the budget are asked again before each item, because all of them can change on the way.
-      const now = this.wanted();
-      if (!now || now.model !== wanted.model || !now.sources.includes(item.source)) { this.setProblem("not-agreed", "The search by meaning with OpenAI was changed while it was being built."); return; }
-      const blocked = this.stoppedBy();
+      // Settings, incognito, the budget, the key, the exclusion rules and the private mode are asked again before each item, because all of them can change on the way.
+      const blocked = this.blockedNow(wanted.model, one.source);
       if (blocked) { this.setProblem(blocked.code, blocked.message); return; }
+      let item = this.itemOf(one);
+      if (!item) { current.delete(keyOf(one)); settled.set(keyOf(one), undefined); continue; }
+      current.add(keyOf(one));
       const before = storedItem.get(indexModel, item.source, item.id) as { source_hash: string; item_hash: string } | undefined;
-      if (before && before.source_hash === item.sourceHash && before.item_hash === item.itemHash) continue;
+      if (before && before.source_hash === item.sourceHash && before.item_hash === item.itemHash) { settled.set(keyOf(one), item); continue; }
 
-      const missing: MeaningPassage[] = [];
-      for (const passage of item.passages) {
-        if (storedEmbedding.get(indexModel, passage.hash)) continue;
-        if (missing.some(({ hash }) => hash === passage.hash)) continue;
-        missing.push(passage);
-      }
       // What has to be sent, one request at a time, stored right after each answer so that a stop loses nothing that was paid for.
-      for (let i = 0; i < missing.length; i += this.batch) {
+      // Right before each request the rules and the private mode are read again: what is held now never goes out.
+      for (;;) {
         if (this.stopping) throw new MeaningError("The pass was stopped.", "stopped");
-        const chunk = missing.slice(i, i + this.batch);
+        const guard = this.blockedNow(wanted.model, one.source);
+        if (guard) { this.setProblem(guard.code, guard.message); return; }
+        const fresh = this.itemOf(one);
+        // Held now in full: nothing more of it goes out, and what was stored of it goes below.
+        if (!fresh) { item = undefined; break; }
+        // The rules or the private mode changed on the way: what was computed before is dropped, and only the item as it is now goes out.
+        item = fresh;
+        const missing: MeaningPassage[] = [];
+        for (const passage of item.passages) {
+          if (storedEmbedding.get(indexModel, passage.hash)) continue;
+          if (missing.some(({ hash }) => hash === passage.hash)) continue;
+          missing.push(passage);
+        }
+        if (!missing.length) break;
+        const chunk = missing.slice(0, this.batch);
         await this.send(wanted.model, indexModel, item, chunk, price, (vectors) => {
           return this.db.transaction(() => {
             for (const [at, passage] of chunk.entries()) insertEmbedding.run(indexModel, passage.hash, vectors[at]!.length, new Uint8Array(unit(vectors[at]!).buffer));
           });
         });
       }
+      if (!item) { current.delete(keyOf(one)); settled.set(keyOf(one), undefined); continue; }
+      settled.set(keyOf(one), item);
 
       await this.db.scrubbing;
       const parts = item.passages.flatMap((passage) => {
@@ -489,7 +526,7 @@ export class MeaningIndex {
       if (parts.length === item.passages.length) {
         this.db.transaction(() => {
           // What was deleted or changed meanwhile is no longer the item that was sent.
-          if (!current.has(`${item.source}\0${item.id}`)) return;
+          if (!current.has(keyOf(item))) return;
           insertItem.run(indexModel, item.source, item.id, item.sourceHash, item.itemHash, JSON.stringify(parts));
         });
       }
@@ -507,7 +544,10 @@ export class MeaningIndex {
     if (stale.length) this.db.transaction(() => { const del = sqlite.prepare("DELETE FROM meaning_embeddings WHERE model = ? AND text_hash = ?"); for (const { text_hash } of stale) del.run(indexModel, text_hash); });
 
     // Every item that belongs to it has its vectors: this model is complete. The earlier index is no longer needed, and goes.
-    const incomplete = items.some((item) => {
+    const incomplete = raw.some((one) => {
+      const item = settled.get(keyOf(one));
+      // Held now in full: not part of this index, and its old rows were taken out above.
+      if (!item) return false;
       const row = storedItem.get(indexModel, item.source, item.id) as { source_hash: string; item_hash: string } | undefined;
       return !row || row.source_hash !== item.sourceHash || row.item_hash !== item.itemHash;
     });
@@ -617,16 +657,24 @@ export class MeaningIndex {
     const prepared = await this.prepare(query);
     if (!prepared) return null;
     const { sqlite } = this.db;
+    const byPath = new Map(pages.map((page) => [page.path, page]));
     const current = new Map<string, string>();
     for (const page of pages) if (!allowed || allowed(page.path)) current.set(page.path, sourceHashOf(page.title, page.content));
     if (!current.size) return null;
-    const rows = sqlite.prepare(`SELECT i.item_id, i.source_hash, p.value AS part, e.dims, e.vector
+    const rows = sqlite.prepare(`SELECT i.item_id, i.source_hash, i.item_hash, p.value AS part, e.dims, e.vector
       FROM meaning_items i, json_each(i.parts) p
       JOIN meaning_embeddings e ON e.model = i.model AND e.text_hash = json_extract(p.value, '$.h')
-      WHERE i.model = ? AND i.source = 'pages'`).all(prepared.indexModel) as { item_id: string; source_hash: string; part: string; dims: number; vector: Uint8Array }[];
+      WHERE i.model = ? AND i.source = 'pages'`).all(prepared.indexModel) as { item_id: string; source_hash: string; item_hash: string; part: string; dims: number; vector: Uint8Array }[];
+    // What an item is now: the same text with another exclusion rule or private mode is not what its old parts were made of.
+    const asNow = new Map<string, string | undefined>();
     const best = new Map<string, Similarity>();
     for (const row of rows) {
       if (current.get(row.item_id) !== row.source_hash || row.dims !== prepared.dims) continue;
+      if (!asNow.has(row.item_id)) {
+        const page = byPath.get(row.item_id);
+        asNow.set(row.item_id, page ? this.itemOf({ source: "pages", id: page.path, title: page.title, content: page.content })?.itemHash : undefined);
+      }
+      if (asNow.get(row.item_id) !== row.item_hash) continue;
       const part = JSON.parse(row.part) as { line: number; start: number; end: number };
       const similarity = dot(prepared.vector, floats(row.vector));
       const known = best.get(row.item_id);
@@ -644,17 +692,17 @@ export class MeaningIndex {
     const prepared = await this.prepare(query);
     if (!prepared) return null;
     const { sqlite } = this.db;
-    const rows = sqlite.prepare(`SELECT i.item_id, i.source_hash, p.value AS part, e.dims, e.vector
+    const rows = sqlite.prepare(`SELECT i.item_id, i.source_hash, i.item_hash, p.value AS part, e.dims, e.vector
       FROM meaning_items i, json_each(i.parts) p
       JOIN meaning_embeddings e ON e.model = i.model AND e.text_hash = json_extract(p.value, '$.h')
-      WHERE i.model = ? AND i.source = ?`).all(prepared.indexModel, source) as { item_id: string; source_hash: string; part: string; dims: number; vector: Uint8Array }[];
-    const best = new Map<string, { similarity: number; line: number; start: number; end: number; sourceHash: string }>();
+      WHERE i.model = ? AND i.source = ?`).all(prepared.indexModel, source) as { item_id: string; source_hash: string; item_hash: string; part: string; dims: number; vector: Uint8Array }[];
+    const best = new Map<string, { similarity: number; line: number; start: number; end: number; sourceHash: string; itemHash: string }>();
     for (const row of rows) {
       if (row.dims !== prepared.dims) continue;
       const part = JSON.parse(row.part) as { line: number; start: number; end: number };
       const similarity = dot(prepared.vector, floats(row.vector));
       const known = best.get(row.item_id);
-      if (!known || similarity > known.similarity) best.set(row.item_id, { similarity, line: part.line, start: part.start, end: part.end, sourceHash: row.source_hash });
+      if (!known || similarity > known.similarity) best.set(row.item_id, { similarity, line: part.line, start: part.start, end: part.end, sourceHash: row.source_hash, itemHash: row.item_hash });
     }
     // Checked against the record as it is now, so that what changed since it was indexed is not shown by its old text.
     const get = sqlite.prepare("SELECT id, title, body, type, properties, status, start_at, due_at, created_at FROM records WHERE id = ?");
@@ -663,6 +711,11 @@ export class MeaningIndex {
       const record = get.get(id) as MeaningRecord | undefined;
       if (!record || (source === "captures" ? record.type !== "capture" : record.type === "capture")) continue;
       if (sourceHashOf(record.title, record.body) !== hit.sourceHash || !allow(record)) continue;
+      // The same text with another exclusion rule or private mode is not what its old parts were made of: what is held now is not shown by them.
+      const raw: RawItem = source === "captures"
+        ? { source, id, title: record.title, content: record.body, capture: captureFields(record.properties) }
+        : { source, id, title: record.title, content: record.body };
+      if (this.itemOf(raw)?.itemHash !== hit.itemHash) continue;
       found.push({ recordId: id, similarity: hit.similarity, line: hit.line, start: hit.start, end: hit.end });
       if (found.length >= limit) break;
     }

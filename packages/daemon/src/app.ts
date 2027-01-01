@@ -2630,6 +2630,8 @@ function changeExclusions({ ctx, body }: RouteCall) {
     excludeNotificationApps: rules.excludeNotifications?.apps,
     excludeNotificationKeywords: rules.excludeNotifications?.keywords,
   } } satisfies SettingsPatch);
+  // A word or app excluded now takes the vectors made of it out of the index without waiting for the next search.
+  kickMeaning(ctx, true);
   return { exclusionRules: exclusionRules(ctx.db) };
 }
 

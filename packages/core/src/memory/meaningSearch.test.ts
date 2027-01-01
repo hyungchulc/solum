@@ -335,4 +335,98 @@ describe("search by meaning with OpenAI's embeddings", () => {
     expect(received.every(({ model }) => model === LARGE)).toBe(true);
     expect(large.status().searchModel).toBe(`openai/${LARGE}`);
   });
+
+  it("drops a line, the line after it and an item held in full that become excluded while a build pass is running, from the requests that follow", async () => {
+    await page("02-ltm/a-harbor.md", "# Harbor\n\nA calm morning at the dock.");
+    await page("02-ltm/b-bank.md", "# Bank\n\nKeep the receipt.\nProject Falcon starts on Monday.\nThe spare key is under the mat.\nPay the rent on Friday.");
+    await page("02-ltm/c-lemons.md", "# Lemons\n\nA basket of lemons for the kitchen.");
+    db.createRecord({ id: "rec-secret", type: "note", title: "Drop point", body: "Project Falcon is the drop point.", provenance: "user_direct" });
+    await agree(SMALL, ["pages", "records"]);
+    const base = reply;
+    let asked = 0;
+    companies.onAsk = (res, got) => {
+      base(res, got);
+      // The user adds the words while the first request of the pass is on its way.
+      if (++asked === 1) updateSettings(db, { privacy: { excludeNotificationKeywords: ["project falcon"] } });
+    };
+    const engine = index({ batchSize: 1 });
+    await engine.run();
+    expect(asked).toBeGreaterThanOrEqual(3);
+    const sent = received.flatMap(({ texts }) => texts);
+    expect(sent.some((text) => text.includes("calm morning"))).toBe(true);
+    expect(sent.some((text) => text.includes("Keep the receipt"))).toBe(true);
+    expect(sent.some((text) => text.includes("Pay the rent on Friday"))).toBe(true);
+    expect(sent.some((text) => text.includes("lemons"))).toBe(true);
+    // Nothing of the excluded line, of the line after it, or of the item held in full went out, also not after the rule.
+    for (const held of ["Falcon", "starts on Monday", "spare key", "under the mat", "drop point"]) expect(sent.some((text) => text.includes(held))).toBe(false);
+    // The record whose only line is held has no vector and no place in the index.
+    expect(db.sqlite.prepare("SELECT 1 FROM meaning_items WHERE model = ? AND item_id = ?").get(`openai/${SMALL}`, "rec-secret")).toBeUndefined();
+    expect(engine.status()).toMatchObject({ state: "ready" });
+  });
+
+  it("leaves out a capture of an app that is excluded while a build pass is running", async () => {
+    db.createRecord({ id: "cap-a", type: "capture", title: "Editor", body: "A draft of the launch note.", provenance: "ocr", properties: { appName: "TextEdit" } });
+    db.createRecord({ id: "cap-b", type: "capture", title: "Notes board", body: "The private diary entry of Friday.", provenance: "ocr", properties: { appName: "Notes" } });
+    db.createRecord({ id: "cap-c", type: "capture", title: "Editor again", body: "A list of errands for the weekend.", provenance: "ocr", properties: { appName: "TextEdit" } });
+    await agree(SMALL, ["captures"]);
+    const base = reply;
+    let asked = 0;
+    companies.onAsk = (res, got) => {
+      base(res, got);
+      // The user excludes the app while the first capture is on its way.
+      if (++asked === 1) updateSettings(db, { privacy: { excludeApps: ["Notes"] } });
+    };
+    const engine = index({ batchSize: 1 });
+    await engine.run();
+    expect(asked).toBeGreaterThanOrEqual(2);
+    const sent = received.flatMap(({ texts }) => texts);
+    expect(sent.some((text) => text.includes("launch note"))).toBe(true);
+    expect(sent.some((text) => text.includes("errands"))).toBe(true);
+    expect(sent.some((text) => text.includes("diary entry"))).toBe(false);
+    expect(db.sqlite.prepare("SELECT 1 FROM meaning_items WHERE model = ? AND item_id = ?").get(`openai/${SMALL}`, "cap-b")).toBeUndefined();
+  });
+
+  it("takes personal data out of the texts that go out when private mode is turned on while a build pass is running", async () => {
+    await page("02-ltm/a-harbor.md", "# Harbor\n\nA calm morning at the dock.");
+    await page("02-ltm/b-people.md", "# Lunch\n\nLunch with Ana Silva on Friday.");
+    await page("02-ltm/c-lemons.md", "# Lemons\n\nA basket of lemons for the kitchen.");
+    await agree(SMALL, ["pages"]);
+    const base = reply;
+    let asked = 0;
+    companies.onAsk = (res, got) => {
+      base(res, got);
+      // The user turns private mode on while the first request of the pass is on its way.
+      if (++asked === 1) updateSettings(db, { privacy: { privateMode: true, privateNames: ["Ana Silva"] } });
+    };
+    const engine = index({ batchSize: 1 });
+    await engine.run();
+    expect(asked).toBeGreaterThanOrEqual(3);
+    const sent = received.flatMap(({ texts }) => texts);
+    expect(sent.some((text) => text.includes("calm morning"))).toBe(true);
+    // The name goes out only as what stands for it, and the rest of the pages are still sent.
+    expect(sent.some((text) => text.includes("Ana Silva"))).toBe(false);
+    expect(sent.some((text) => text.includes("[PERSON_1]") && text.includes("Lunch"))).toBe(true);
+    expect(sent.some((text) => text.includes("lemons"))).toBe(true);
+    expect(engine.status()).toMatchObject({ state: "ready" });
+  });
+
+  it("answers no page or record by meaning whose held lines changed since it was indexed, before the next pass clears it", async () => {
+    const bank = "# Bank\n\nCall the bank about the card.\nProject Falcon starts on Monday.\nThe spare key is under the mat.";
+    await page("02-ltm/bank.md", bank);
+    db.createRecord({ id: "rec-bank", type: "note", title: "Bank visit", body: "Call the bank about the card.\nProject Falcon starts on Monday.\nThe spare key is under the mat.", provenance: "user_direct" });
+    await agree(SMALL, ["pages", "records"]);
+    const engine = index();
+    await engine.run();
+    const pages = [{ path: "02-ltm/bank.md", title: "Bank", content: bank }];
+    expect((await engine.similarPages("bank card", pages))?.size ?? 0).toBe(1);
+    expect(await engine.similarRecords("bank card", "records", () => true)).toHaveLength(1);
+    // The words are excluded, and no pass has run yet: the old parts may not answer with what is held now.
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["project falcon"] } });
+    expect(await engine.similarPages("bank card", pages)).toBeNull();
+    expect(await engine.similarRecords("bank card", "records", () => true)).toBeNull();
+    // The next pass indexes it again from only the lines that may go out.
+    await engine.run();
+    expect((await engine.similarPages("bank card", pages))?.size ?? 0).toBe(1);
+    expect(await engine.similarRecords("bank card", "records", () => true)).toHaveLength(1);
+  });
 });
