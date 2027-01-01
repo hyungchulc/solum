@@ -91,12 +91,12 @@ describe('Apple connection permissions',()=>{
     const allowed=rows.map(row=>row.service==='calendar'?{...row,permission:'allowed' as const}:row)
     const status=vi.fn().mockResolvedValue(allowed)
     const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}
-    render(<AppleConnections client={client}/>)
-    const verify=await screen.findByRole('button',{name:'Verify local access'}) as HTMLButtonElement
+    render(<AppleConnections services={appleServices} client={client}/>)
+    const verify=await screen.findByRole('button',{name:'Check available lists'}) as HTMLButtonElement
     status.mockRejectedValueOnce(new Error('offline'))
     fireEvent.focus(window)
     await waitFor(()=>expect(verify.disabled).toBe(true))
-    expect(screen.getByRole('button',{name:'Verify local access'})).toBe(verify)
+    expect(screen.getByRole('button',{name:'Check available lists'})).toBe(verify)
     fireEvent.focus(window)
     await waitFor(()=>expect(verify.disabled).toBe(false))
     expect(client.verify).not.toHaveBeenCalled()
