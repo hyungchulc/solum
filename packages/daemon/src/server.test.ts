@@ -10,7 +10,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import {createLocalSearch,getLocalSearch,resolveComposerSearch} from "./searchSession.js";
-import { ending, runnable } from "../../../scripts/testing/stand-in.mjs";
+import { ending, removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let workspaceDir: string;
 let testHome: string;
@@ -143,6 +143,51 @@ describe("deleting for good", () => {
 });
 
 describe("server basics", () => {
+  it("resumes unchanged windows in one small reply and sends only changed sections", async()=>{
+    const first=await ok("GET","/api/bootstrap");
+    const path="/api/bootstrap?recordsRevision="+first.recordsRevision+"&resumeRevision="+first.resumeRevision;
+    const same=await ok("GET",path);
+    expect(same).toEqual({workspaceKey:first.workspaceKey,recordsRevision:first.recordsRevision,resumeRevision:first.resumeRevision,resumeFrom:first.resumeRevision,changed:{},removed:[]});
+    expect(Buffer.byteLength(JSON.stringify(same))).toBeLessThan(400);
+    ctx.bridgeSeenAt="2030-01-01T00:00:00.000Z";
+    const next=await ok("GET",path);
+    expect(next.changed).toEqual({grokBotBridge:{...first.grokBotBridge,seenAt:ctx.bridgeSeenAt}});
+    expect(next.resumeRevision).not.toBe(first.resumeRevision);
+    const missing=await ok("GET",path+"-missing");
+    expect(missing).toMatchObject({settings:first.settings,recordsUnchanged:true});
+    expect(missing).not.toHaveProperty("resumeFrom");
+    ctx.db.createRecord({type:"note",title:"New while away",provenance:"user_direct"});
+    const updated=await ok("GET",path);
+    expect(updated.records).toEqual(expect.arrayContaining([expect.objectContaining({title:"New while away"})]));
+    expect(updated).not.toHaveProperty("resumeFrom");
+  });
+
+  it("keeps a named model through a 20 second stall but drops it as soon as its executable disappears",async()=>{
+    const stall=path.join(testHome,"stall"), attempts=path.join(testHome,"help-attempts");
+    const program=runnable(path.join(testHome,"bin","claude"),`#!${process.execPath}
+      if (process.argv[2] !== "--help") process.exit(2);
+      const fs=require("node:fs");
+      fs.appendFileSync(${JSON.stringify(attempts)}, "x");
+      if (fs.existsSync(${JSON.stringify(stall)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20_000);
+      console.log("  --model <model>    Use the alias 'opus'.");
+    `);
+    await ok("PATCH","/api/settings",{general:{onboardingCompleted:true}});
+    const first=await ok("GET","/api/bootstrap");
+    expect(first.homeModels).toContainEqual(expect.objectContaining({id:"claude/opus",available:true}));
+    await writeFile(stall,"");
+    const now=performance.now.bind(performance);
+    const elapsed=vi.spyOn(performance,"now").mockImplementation(()=>now()+301_000);
+    try {
+      const slow=await ok("GET","/api/bootstrap");
+      expect(await readFile(attempts,"utf8")).toBe("xx");
+      expect(slow.homeModels).toContainEqual(expect.objectContaining({id:"claude/opus",available:true}));
+      removeProgram(program);
+      const gone=await ok("GET","/api/bootstrap");
+      expect(gone.models).toContainEqual(expect.objectContaining({id:"claude",available:false}));
+      expect(gone.homeModels).not.toContainEqual(expect.objectContaining({id:"claude/opus"}));
+    } finally { elapsed.mockRestore(); }
+  },20_000);
+
   it("conditional bootstrap omits only records/captures; fresh status remains and edits require full records", async()=>{
     const payload="synthetic ".repeat(8192);
     const record=ctx.db.createRecord({type:"note",title:"conditional fixture",body:payload,provenance:"user_direct"});
@@ -270,7 +315,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "capture", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "examples", "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "providerActivity", "records", "recordsRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "overlaps", "providerActivity", "records", "recordsRevision", "resumeRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);

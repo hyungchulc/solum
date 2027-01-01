@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useState } from 'react'
 import { shortcutsClash } from '../../../../packages/core/src/shortcuts/shortcuts'
 import type { SolumSettings } from '../api'
@@ -85,8 +86,9 @@ function Permissions() {
       void quickWriteAccessibility().then(answer => { if (live && current === check) setAccess(answer) })
       void readDevicePermissions().then(all => { if (live) setMicrophone(all.find(({ id }) => id === 'microphone')?.state ?? 'unknown') })
     }
-    look(); window.addEventListener('focus', look)
-    return () => { live = false; window.removeEventListener('focus', look) }
+    look();
+    const stopFocus = onWindowFocus(look)
+    return () => { live = false; stopFocus() }
   }, [])
   const openAccess = async () => {
     setAccessProblem(false)

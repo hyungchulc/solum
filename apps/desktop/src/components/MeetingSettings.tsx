@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useRef, useState } from 'react'
 import { CALL_APPS } from '../../../../packages/core/src/meetings/callApps'
 import type { MeetingWatchStatus } from '../../../../packages/core/src/meetings/meetingWatch'
@@ -17,8 +18,8 @@ export function MeetingSettings({ refresh }: { refresh?: ViewProps['refresh'] })
     void take(api.meetingWatch()).then(({ supported, others }) => { if (supported && others) return take(api.meetingPermission(false)) }).catch(() => undefined)
     // The user may have been in the System Settings.
     const back = () => { void take(api.meetingWatch()).then(({ others }) => { if (others) return take(api.meetingPermission(false)) }).catch(() => undefined) }
-    window.addEventListener('focus', back)
-    return () => { asked.current++; window.removeEventListener('focus', back) }
+    const stopFocus = onWindowFocus(back)
+    return () => { asked.current++; stopFocus() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api])
   if (!status) return null
