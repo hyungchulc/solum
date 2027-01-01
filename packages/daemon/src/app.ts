@@ -1585,6 +1585,10 @@ export interface Question {
   allow?: SourceFilter;
   /** It was written on another day, so “today” in it is not the present one. */
   earlierDay?: boolean;
+  /** The IANA time zone of the phone that asked, when it named one. */
+  timeZone?: string;
+  /** When the message was written, for one that waited for its turn. */
+  writtenAt?: string;
   /** Home requests only; channels/meeting answers do not use Home settings. */
   home?: HomePolicy;
   /** Shows the answer while it is written. */
@@ -1645,7 +1649,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1693,12 +1697,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
     })
-    :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
+    :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // Auto has found nobody elsewhere, or nobody could be reached.
@@ -1855,7 +1859,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
+    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"), timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await readAttached(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
@@ -2020,7 +2024,7 @@ function sendNext(ctx:SolumContext):void {
 }
 async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
   const again=next.state==="offline"&&next.waits!=="here"?next.waits:undefined;
-  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
+  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,writtenAt:next.createdAt,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
   let attempt:HomeAttempt,conversationId:string;
   const same=()=>{if(whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.model,undefined,"stopped");};
   const resend=again&&{message:next.message,written:again,check:((texts,to)=>{same();ctx.chatQueue.requireAllowed({...again,...next,chosen:chosenNow(ctx.db,next.modelId)},texts,to);}) satisfies QueueCheck};

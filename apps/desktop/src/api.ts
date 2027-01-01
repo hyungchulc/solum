@@ -64,6 +64,8 @@ import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { ProgramView } from '../../../packages/core/src/models/programs'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
+import type { TelemetryPreview } from '../../../packages/core/src/telemetry/payload'
+import type { TelemetryChoice } from '../../../packages/core/src/telemetry/consent'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, SpaceUse, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
@@ -721,6 +723,12 @@ export const api = {
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport;programs?:ProgramView[]}>('doctor','GET',undefined,signal,ASKED),
   /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
   privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
+  /** The exact allowlisted telemetry preview and gate. Local only: this build sends nothing. */
+  telemetry: (signal?:AbortSignal) => request<TelemetryPreview>('telemetry','GET',undefined,signal),
+  /** Gives or revokes the explicit local consent to the field list; a yes needs its version. */
+  saveTelemetryConsent: (choice:TelemetryChoice,signal?:AbortSignal) => request<TelemetryPreview>('telemetry/consent','PUT',choice,signal,ASKED),
+  /** Replaces the random install ID while sharing is on. */
+  resetTelemetryInstallId: (signal?:AbortSignal) => request<TelemetryPreview>('telemetry/install-id/reset','POST',{},signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   /** That something in the window failed: the class of the error and its place in the code. Never the message, and of no workspace. */
   noteFault: (kind:string,place:string) => request<unknown>('recovery/errors','POST',{kind,place},undefined,ASKED),

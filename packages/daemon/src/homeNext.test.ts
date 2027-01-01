@@ -101,6 +101,24 @@ describe("a message that is sent during an answer", () => {
     expect(desk.asked()).toEqual(["List my open tasks", "New words"]);
   });
 
+  it("gives edited words a new moment, so that what they say about tomorrow counts from when they were written", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T09:00:00Z") });
+    try {
+      await desk.open();
+      desk.play([SLOW]);
+      const { reply } = await slow(), id = await next("Old words");
+      vi.setSystemTime(new Date("2026-12-31T09:00:00Z"));
+      const changed = (await desk.send("PUT", `/api/home/next/${id}`, { message: "What is due tomorrow?", expectedRevision: 1 })).data.next;
+      expect(changed).toMatchObject({ message: "What is due tomorrow?", revision: 2, createdAt: "2026-12-31T09:00:00.000Z" });
+      expect(homeConversation(desk.ctx!).store.next.get(id)).toMatchObject({ message: "What is due tomorrow?", createdAt: "2026-12-31T09:00:00.000Z" });
+      desk.go();
+      await reply;
+      await idle();
+      const run = desk.runs().find(({ asked }) => asked.includes("What is due tomorrow?"))!;
+      expect(run.system).toContain('"tomorrow" is 2027-01-01');
+    } finally { vi.useRealTimers(); }
+  });
+
   it("goes on when the user stops the one before it, which keeps its place and what there was of it", async () => {
     await desk.open();
     desk.play([SLOW]);

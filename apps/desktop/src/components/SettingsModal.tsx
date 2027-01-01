@@ -1,5 +1,5 @@
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
-import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
@@ -16,6 +16,7 @@ import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { OlderChats } from './OlderChats'
 import { PrivacyOverview } from './PrivacyOverview'
+import { TelemetryPanel } from './TelemetryPanel'
 import { RemovalPanel } from './RemovalPanel'
 import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
@@ -65,6 +66,9 @@ import { MeetingSettings } from './MeetingSettings'
 import { RECORDING, ScreenRecording } from './ScreenRecording'
 import { RecordSources } from './RecordSources'
 import { UpdateSettings } from './Updates'
+import { AboutSolum } from './AboutSolum'
+
+export type SettingsTab = SettingsSection | 'about'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -76,11 +80,12 @@ export const settingsTabs = [
   { id: 'privacy', title: 'Privacy & Security', description: 'Control what enters your workspace.', icon: ShieldCheck },
   { id: 'usage', title: 'Usage', description: 'Stay aware of your model usage.', icon: BarChart3 },
   { id: 'advanced', title: 'Advanced', description: 'Fine-tune your local workspace.', icon: Wrench },
+  { id: 'about', title: 'About Solum', description: 'What Solum is made of, with the licence of every part.', icon: Info },
 ] as const
 
-export function settingsTabFromUrl(search = window.location.search): SettingsSection | undefined {
+export function settingsTabFromUrl(search = window.location.search): SettingsTab | undefined {
   const value = new URLSearchParams(search).get('settings')
-  return SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsSection : undefined
+  return value === 'about' || SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsTab : undefined
 }
 export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general' | 'appearance'>) {
   initializeTheme().syncFromSettings(settings.appearance)
@@ -223,7 +228,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
 
 export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
@@ -245,7 +250,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const sidebarPresets = useSidebarPresetsContext()
   const can = useComputer(), hears = can.system === 'mac' || voiceSpeech.supported()
   const { t, locale } = useI18n()
-  const [tab, setTab] = useState<SettingsSection>(initialTab)
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -627,9 +632,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('GitHub, for skills')}><StatusPill>{t('Only when you look for one')}</StatusPill></Row>
         </Group>
         <Group title={t('Anonymous usage')} hint={t('Off unless you opt in. This version still sends nothing. You can change this later.')}>
-          <Row label={t('Share anonymous usage data')} hint={t('Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.')}>
-            <button type="button" role="switch" className="mac-switch" aria-label={t('Share anonymous usage data')} aria-checked={settings.privacy.telemetryShare} onClick={() => void save({ privacy: { telemetryShare: !settings.privacy.telemetryShare, telemetryAsked: true } })}><span/></button>
-          </Row>
+          <TelemetryPanel shareSetting={settings.privacy.telemetryShare} changed={onData}/>
         </Group>
         <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
           <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>
@@ -667,6 +670,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
+      case 'about': return <AboutSolum/>
     }
   }
   return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); navigate(close) }}>
@@ -691,7 +695,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{tab === 'about' ? '' : error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}{tab !== 'about' && <button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button>}</div></footer>
     </div>
     {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>

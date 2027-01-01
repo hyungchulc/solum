@@ -551,6 +551,14 @@
 .settings-pane { flex: 1; overflow-y: auto; overscroll-behavior: none; padding: 24px 28px; min-block-size: 0; }
 .settings-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
 .settings-group { margin-block-end: var(--density-gap); }
+.licence-group { padding: 12px 14px; border-block-start: 1px solid var(--separator); }
+.licence-group:first-child { border-block-start: 0; }
+.licence-group h4 { font: var(--type-headline); margin-block-end: 8px; }
+.licence-table th, .licence-table td { padding: 6px 8px; border-block-end: 1px solid var(--separator); text-align: start; vertical-align: top; overflow-wrap: break-word; }
+.licence-table th { font: var(--type-subheadline); color: var(--label-secondary); }
+.licence-table details summary { cursor: pointer; color: var(--label-secondary); }
+.licence-file { display: block; font: var(--type-caption); color: var(--label-tertiary); }
+.licence-text { max-block-size: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin-block-start: 6px; padding: 10px; border-radius: 7px; background: var(--fill-subtle); }
 .settings-group h3, .settings-list h4 { font: var(--type-headline); margin-block-end: 9px; }
 .settings-group-body { border: 1px solid var(--separator); background: var(--bg-elevated); border-radius: 10px; overflow: hidden; }
 .settings-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-block-size: var(--density-row); padding: var(--density-pad) 16px; }
