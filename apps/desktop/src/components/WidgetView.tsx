@@ -3,6 +3,7 @@ import type { WidgetValues } from '../api'
 import { intlLocale, useI18n } from '../i18n'
 import { timeLeft } from '../schedule'
 import { dateOf, dayKey, longDate, shortDate, StatusDot } from './ui'
+import { ExampleBadge } from './Examples'
 
 const DayCounts = lazy(() => import('./charts/EvilCharts').then(module => ({ default: module.DayCountChart })))
 type Part = WidgetValues['parts'][number]
@@ -45,7 +46,7 @@ function Countdown({ part: { to, record }, open }: { part: Extract<Part, { kind:
     <p className="metric-hint">{to.length > 10 ? at.toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }) : longDate(to, locale)}</p></>
 }
 
-const Title = ({ record: { id, title }, open }: { record: Shown; open?: WidgetActs['open'] }) => open ? <button type="button" className="text-start hover:text-accent" dir="auto" onClick={() => void open(id)}>{title}</button> : <span dir="auto">{title}</span>
+const Title = ({ record: { id, title, example }, open }: { record: Shown; open?: WidgetActs['open'] }) => open ? <button type="button" className="text-start hover:text-accent" dir="auto" onClick={() => void open(id)}>{title}{example && <ExampleBadge/>}</button> : <span dir="auto">{title}{example && <ExampleBadge/>}</span>
 
 function Records({ part, acts, busy }: { part: Extract<Part, { records: unknown }>; acts: WidgetActs; busy: boolean }) {
   const { t } = useI18n(), when = useWhen(), boxes = part.kind === 'check_list'
@@ -53,7 +54,7 @@ function Records({ part, acts, busy }: { part: Extract<Part, { records: unknown 
   return <><ul className="first-list">{part.records.map(record => <li key={record.id} className="flex items-center gap-1">
     {boxes && record.check && <input type="checkbox" checked={false} disabled={busy || !acts.checkOff} aria-label={t('Mark as done: {title}', { title: record.title })} title={t('Done')} onChange={() => void acts.checkOff?.(record)}/>}
     <button type="button" disabled={!acts.open} onClick={() => void acts.open?.(record.id)}>
-      <span className="min-w-0 flex-1" dir="auto">{record.title}</span>{record.at && <span className="muted">{when(record.at)}</span>}</button></li>)}</ul>
+      <span className="min-w-0 flex-1" dir="auto">{record.title}{record.example && <ExampleBadge/>}</span>{record.at && <span className="muted">{when(record.at)}</span>}</button></li>)}</ul>
     {part.total > part.records.length && <p className="muted">{t('{count} more', { count: part.total - part.records.length })}</p>}</>
 }
 
