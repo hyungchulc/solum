@@ -36,6 +36,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { ASKS } from './dueRuns'
 import { initializeI18n } from './i18n'
 
+import { ComputerHere } from './computer'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
@@ -853,11 +855,88 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Reprise Import' })).toBeNull()
-    expect(screen.queryByText(/Reprise/)).toBeNull()
+    expect(screen.getByRole('searchbox',{name:'Search connections'})).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Calendar'})).toBeTruthy()
+    expect(screen.queryByRole('heading',{name:'Installed Models'})).toBeNull()
+    expect(screen.queryByRole('heading',{name:'Reprise Import'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'External Agents'}))
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
     screen.getByText(/Its token gives access only to its own tasks/)
+  })
+
+  it('finds one calendar by its local names, reports account state, and opens settings without changing access', async () => {
+    const openModels=vi.fn(), add=vi.spyOn(api,'addCalendar'), sync=vi.spyOn(api,'syncCalendar')
+    vi.mocked(api.calendars).mockResolvedValue({accounts:[{id:'feed',kind:'ics',name:'Week',host:'example.com',enabled:true,running:false,calendars:[],taskLists:[],lastOk:'2026-05-10T12:00:00Z',problem:{signIn:true,error:'Sign in',at:'2026-05-11T10:00:00Z'}}]})
+    render(h(ConnectionsView,{data:fixture(),refresh,openModels}))
+    const filter=screen.getByRole('searchbox',{name:'Search connections'})
+    for(const word of ['calendar','일정','カレンダー']){
+      fireEvent.change(filter,{target:{value:word}})
+      expect(screen.getAllByRole('button',{name:'Calendar'})).toHaveLength(1)
+      expect(screen.queryByRole('button',{name:'Apple Contacts'})).toBeNull()
+    }
+    const calendar=within(screen.getByRole('article',{name:'Calendar'}))
+    await calendar.findByText('Sign-in needed')
+    calendar.getByText(/^Last read /)
+    fireEvent.click(calendar.getByRole('button'))
+    await screen.findByRole('article',{name:'Week'})
+    fireEvent.click(screen.getByRole('button',{name:'Connections'}))
+    expect((filter as HTMLInputElement).value).toBe('カレンダー')
+    fireEvent.change(filter,{target:{value:''}})
+    expect(screen.queryByText('Solum Local')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Models'}))
+    expect(openModels).toHaveBeenCalledOnce()
+    expect(add).not.toHaveBeenCalled()
+    expect(sync).not.toHaveBeenCalled()
+  })
+
+  it('lists each Mac service once and keeps Windows calendars and Google available without Apple-only controls', async () => {
+    const check=(system:string)=>render(h(ComputerHere,{value:computerAbilities(system)},h(ConnectionsView,{data:fixture(),refresh})))
+    const mac=check('darwin')
+    for(const name of ['Calendar','Apple Notes','Apple Contacts','Apple Mail','Location','Google Workspace']){
+      const [row,...duplicates]=screen.getAllByRole('article',{name})
+      expect(duplicates).toHaveLength(0)
+      expect(within(row!).getAllByRole('button')).toHaveLength(1)
+      expect(row!.querySelector('svg')).toBeTruthy()
+    }
+    await act(async()=>{})
+    mac.unmount()
+    const apple=vi.spyOn(api,'appleContacts');apple.mockClear()
+    check('win32')
+    for(const name of ['Apple Notes','Apple Contacts','Apple Mail','Location'])
+      expect(screen.queryByRole('button',{name})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Calendar'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Add a calendar'}))
+    screen.getByRole('radio',{name:'A Google account'})
+    screen.getByRole('radio',{name:'A calendar by its address'})
+    expect(screen.queryByRole('radio',{name:'Calendar and Reminders on this Mac'})).toBeNull()
+    expect(apple).not.toHaveBeenCalled()
+  })
+
+  it('opens only the chosen channel, retaining drafts through collapse, search and switching until leaving Connections', async () => {
+    const data=fixture(), base={protocol:'',available:true,configured:false,enabled:false,docsUrl:''}
+    data.channels=[{...base,id:'telegram',name:'Telegram'},{...base,id:'slack',name:'Slack'}]
+    const connect=vi.spyOn(api,'connectChannel'), look=vi.spyOn(api,'channelChats')
+    const page=render(h(ConnectionsView,{data,refresh}))
+    const toggle=(name:string)=>screen.getByRole('button',{name})
+    expect(['Telegram','Slack'].every(name=>toggle(name).getAttribute('aria-expanded')==='false')).toBe(true)
+    expect(screen.queryByLabelText('Token of the bot')).toBeNull()
+    fireEvent.click(toggle('Telegram'))
+    const token=screen.getByLabelText('Token of the bot') as HTMLInputElement
+    fireEvent.change(token,{target:{value:'draft'}})
+    fireEvent.click(toggle('Slack'))
+    expect(toggle('Telegram').getAttribute('aria-expanded')).toBe('false')
+    fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Telegram'}})
+    expect(screen.queryByRole('button',{name:'Slack'})).toBeNull()
+    fireEvent.click(toggle('Telegram'))
+    expect(token.value).toBe('draft')
+    fireEvent.click(toggle('Telegram'))
+    expect(screen.queryByRole('button',{name:'Find my chat'})).toBeNull()
+    expect(connect).not.toHaveBeenCalled();expect(look).not.toHaveBeenCalled()
+    page.unmount()
+    render(h(ConnectionsView,{data,refresh}))
+    expect(toggle('Telegram').getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle('Telegram'))
+    expect((screen.getByLabelText('Token of the bot') as HTMLInputElement).value).toBe('')
   })
 
   it('connects an iMessage chat only after the user confirms who is in it', async () => {
@@ -869,6 +948,7 @@ describe('desktop workflow preservation', () => {
     const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: imessage })
     const { rerender } = render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('iMessage')
     expect(screen.getAllByText('Not available yet.')).toHaveLength(1)
     const password = screen.getByLabelText('Password of BlueBubbles Server') as HTMLInputElement
     expect(password.type).toBe('password')
@@ -916,6 +996,7 @@ describe('desktop workflow preservation', () => {
     const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: data.channels[0]! }), chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [{ id: 'c3', name: 'Family', people: ['a@example.com', 'b@example.com'] }] })
     const leave = vi.spyOn(api, 'leaveOtherChat').mockResolvedValue({ channel: data.channels[0]! }), update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: data.channels[0]! })
     const page = render(h(ConnectionsView, { data, refresh })), click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('iMessage')
     const hint = screen.getByRole('group', { name: 'Messages from alex@example.com' })
     within(hint).getByText('There are also messages from alex@example.com. Answer there too?')
     await click('No, not alex@example.com')
@@ -959,9 +1040,10 @@ describe('desktop workflow preservation', () => {
     const show = (all: typeof data.channels) => h(ConnectionsView, { data: { ...data, channels: all }, refresh })
     // With one of them alone, there is nothing to put together.
     const page = render(show(channels([phone, family], []))), click = async (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('iMessage')
     expect(screen.queryByRole('button', { name: /^Put together/ })).toBeNull()
     page.rerender(show(channels([phone, family], [bot])))
-    expect(screen.getAllByRole('button', { name: /^Put together/ }).map(item => item.getAttribute('aria-label'))).toEqual(['Put together with my other chats… +15550100', 'Put together with my other chats… Telegram'])
+    expect(screen.getAllByRole('button', { name: /^Put together/ }).map(item => item.getAttribute('aria-label'))).toEqual(['Put together with my other chats… +15550100'])
     const join = vi.spyOn(api, 'joinChats').mockResolvedValue({ channels: [] })
     await click('Put together with my other chats… +15550100')
     const card = screen.getByRole('group', { name: 'Are you alone in each of these chats?' }), yes = within(card).getByRole('button', { name: 'Yes, all of these are me' }) as HTMLButtonElement
@@ -988,6 +1070,7 @@ describe('desktop workflow preservation', () => {
     await act(async () => { fireEvent.click(screen.getAllByRole('switch', { name: /^Look in your records too/ })[0]!) })
     expect(read).toHaveBeenLastCalledWith('imessage', false, 'one')
     const part = vi.spyOn(api, 'partChat').mockResolvedValue({ channels: [] })
+    await click('Telegram')
     await click('Keep this chat apart again: Telegram')
     expect(part).toHaveBeenCalledExactlyOnceWith('two')
   })
@@ -998,6 +1081,7 @@ describe('desktop workflow preservation', () => {
     const chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [other] }), connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: data.channels[0]! })
     render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('Telegram')
     // Anybody can choose this name, so the number stands with it.
     screen.getByText('There are also messages from Owner @owner2 (9). Answer there too?')
     await click('Answer there too…')
@@ -1019,6 +1103,7 @@ describe('desktop workflow preservation', () => {
     const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: telegram })
     render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('Telegram')
     const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent
     const token = screen.getByLabelText('Token of the bot') as HTMLInputElement
     expect(token.type).toBe('password')
@@ -1042,6 +1127,7 @@ describe('desktop workflow preservation', () => {
       {id:'pickle',name:'Pickle',kind:'inbox',route:'scoped-inbox',status:'not-seen',connected:false,enabled:true,provenanceRequired:true,description:'Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.',configHint:'Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.'}
     ]
     render(h(ConnectionsView,{data,refresh}))
+    fireEvent.click(screen.getByRole('button',{name:'External Agents'}))
     expect(screen.getByText('ChatGPT Dots')).toBeTruthy()
     expect(screen.getByText('Grok Bot')).toBeTruthy()
     expect(screen.getByText('No check-in yet')).toBeTruthy()
@@ -1061,6 +1147,7 @@ describe('desktop workflow preservation', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('Slack')
     // Copying is not the same as sending the form.
     await click('Copy manifest')
     expect(screen.getByText('Copied')).toBeTruthy()
@@ -1093,6 +1180,7 @@ describe('desktop workflow preservation', () => {
   it('saves whether Grok Bot comes over the bridge, and shows what solumd says about it', async () => {
     const data = fixture(); data.agentServices = [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', description: '', configHint: '', connected: false, enabled: false, provenanceRequired: true }]
     const page = render(h(ConnectionsView, { data, refresh }))
+    fireEvent.click(screen.getByRole('button', {name:'External Agents'}))
     const bridge = () => screen.getByRole('switch', { name: 'Tailscale SSH VM Bridge' })
     expect([bridge().getAttribute('aria-checked'), screen.queryByText('ssh …')]).toEqual(['false', null])
     await act(async () => { fireEvent.click(bridge()) })
@@ -1112,6 +1200,7 @@ describe('desktop workflow preservation', () => {
       tools: [{ name: 'vm_health', description: 'Check the VM' }],
     } })
     render(h(ConnectionsView, { data: fixture(), refresh }))
+    fireEvent.click(screen.getByRole('button', {name:'External Agents'}))
     expect(screen.getByRole('heading', { name: 'Check an MCP server' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: ' /mcp-check ' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
