@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, getSettings, isPluginKind, isSafeMode, MemoryHub, superseded, updateSettings,
+import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, MARKDOWN, getSettings, isPluginKind, isSafeMode, MemoryHub, superseded, updateSettings,
   type ForestAgent, type MemoryAdapterStatus, type MemorySystemKind, type OneDb } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -33,6 +33,7 @@ export function candidate(db: OneDb, hub: MemoryHub, kind: MemorySystemKind): Me
   const dir = source(db, kind);
   const instance = kind === hub.activeKind ? hub.instance() : createHash("sha256").update(JSON.stringify([hub.instance(), kind, dir])).digest("hex");
   return { kind, connected: false, instance, fileCount: 0, pendingProposals: 0, currentRevision: "",
+    ...(!isPluginKind(kind) && !dir && { about: MARKDOWN }),
     rootDir: isPluginKind(kind) ? "" : dir ?? path.join(db.workspaceDir, kind), ...(isPluginKind(kind) && { pluginDir: dir }) };
 }
 

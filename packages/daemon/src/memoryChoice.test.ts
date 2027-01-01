@@ -40,13 +40,16 @@ it("shows what a plugin says of itself without running it, and runs only what wa
   const { data: { plugin: again } } = await post("plugins/look", { dirPath: plugin });
   const added = await post("plugins", { dirPath: plugin, digest: again.digest });
   expect(added.data).toMatchObject({ kind: "custom:mine", status: { about: { search: "solum", outside: { says: false } } } });
-  // It is there and not in use, and the one in use is as it was.
-  expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+  expect(added.data.status.connected).toBe(true);
+  expect(ctx.memoryHub.activeKind).toBe("custom:mine");
+  expect(ctx.memoryHub.kinds).toEqual(["custom:mine"]);
   expect((await post("plugins/look", { dirPath: plugin })).data.plugin.replaces).toBe(plugin);
 });
 
-it("says what each memory can do in the first answer to the app", async () => {
+it("describes both local choices on first run without creating the unselected wiki", async () => {
   const { memoryStatuses } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/bootstrap`)).json() as any;
+  expect(memoryStatuses.filter(({ connected }: any) => connected)).toEqual([]);
+  expect(existsSync(path.join(ctx.workspaceDir, "llm-wiki"))).toBe(false);
   expect(memoryStatuses.map(({ kind, about }: any) => [kind, about.pages, about.outside])).toEqual([["memory-forest", "edit", "nothing"], ["llm-wiki", "edit", "nothing"]]);
 });
 
