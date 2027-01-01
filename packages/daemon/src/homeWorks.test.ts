@@ -35,6 +35,14 @@ describe("workTitle", () => {
   it("has nothing to show when there are no words", () => {
     expect(workTitle(" \n\t ")).toBe("");
   });
+
+  it("never leaves half of a placeholder where the cut falls", () => {
+    // The value was taken out of the whole text first; its placeholder lies on the 80th character.
+    const title = workTitle("a".repeat(71) + "[EMAIL_1]" + " and more");
+    expect(title).toBe("a".repeat(71) + "…");
+    expect(workTitle("a".repeat(75) + "[EMAIL_1]" + " and more")).toBe("a".repeat(75) + "…");
+    expect(workTitle("a".repeat(70) + "[EMAIL_1]" + " and more")).toBe("a".repeat(70) + "[EMAIL_1]…");
+  });
 });
 
 describe("elapsedText", () => {
@@ -92,13 +100,14 @@ describe("worksOf", () => {
     ]);
   });
 
-  it("leaves out an answer that was interrupted, and a message that goes into the running answer", () => {
+  it("leaves out an answer that was interrupted, a message that goes into the running answer, and one that is held", () => {
     expect(worksOf({ active: active({ phase: "interrupted", end: "stopped" }), turns: [] }, { now: NOW })).toEqual([]);
     const works = worksOf({
       next: [queued({ id: "joins", state: "joining" }), queued({ id: "offline", state: "offline" }), queued({ id: "held", state: "held" })],
       turns: [],
     }, { now: NOW });
-    expect(works.map(({ id, state }) => [id, state])).toEqual([["offline", "waiting"], ["held", "waiting"]]);
+    // A held message does not wait to go out: what held it, such as an excluded word, may not be sent with another question.
+    expect(works.map(({ id, state }) => [id, state])).toEqual([["offline", "waiting"]]);
   });
 
   it("keeps waiting messages in the order that they were sent", () => {
@@ -150,6 +159,13 @@ describe("worksOf", () => {
 
   it("has no work when there is none", () => {
     expect(worksOf({ turns: [] }, { now: NOW })).toEqual([]);
+  });
+
+  it("takes the values out of the whole message before cutting its title", () => {
+    const message = "a".repeat(70) + "minsu.kim@example.com please";
+    const hide = (text: string) => text.replace(/minsu\.kim@example\.com/gu, "[EMAIL_1]");
+    expect(worksOf({ active: active({ message }) }, { now: NOW, hide })[0]!.title).toBe("a".repeat(70) + "[EMAIL_1]…");
+    expect(worksOf({ active: active({ message }) }, { now: NOW })[0]!.title).toBe("a".repeat(70) + "minsu.kim…");
   });
 });
 

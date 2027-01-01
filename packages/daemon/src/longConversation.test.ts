@@ -153,3 +153,17 @@ it("takes a changed or deleted turn out of what goes along, also out of the syno
   expect(reply).not.toContain("FACT-WRONG");
   expect(JSON.stringify(after)).not.toContain("FACT-WRONG");
 }, 60_000);
+
+it("leaves the Home work list out rather than drop the chat of a small local model", async () => {
+  await ask("Remember FACT-TUESDAY", "claude");
+  await ask(`Turn 1: ${text}`, "claude");
+  await ask(`Turn 2: ${text}`, "claude");
+  // A model the user picked that runs on this computer, not "only here": its 4096 window is full of the rules already,
+  // so the work list would push out the history and the fact with it.
+  const local = await ask("What is the fact? Local", "ollama/small:latest");
+  const last = local.sent.at(-1)!;
+  expect(last.by).toBe("ollama");
+  expect(tokensOf(last.system + last.prompt)).toBeLessThanOrEqual(WINDOW * 0.75);
+  expect(last.system).not.toContain("Home work");
+  expect(local.reply).toMatch(/FACT-TUESDAY/);
+}, 60_000);

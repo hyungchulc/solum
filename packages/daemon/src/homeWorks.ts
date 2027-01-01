@@ -1,4 +1,4 @@
-import { isIncognito, type ConversationTurn, type HomeActive, type HomeNext, type OneDb, type Unfinished } from "@solum/core";
+import { isIncognito, type ConversationTurn, type HomeActive, type HomeNext, type OneDb, type PrivateCover, type Unfinished } from "@solum/core";
 import { NextMessages, shownNext } from "./homeNext.js";
 
 /**
@@ -44,6 +44,8 @@ export interface WorkListOptions {
   now?: number;
   /** Ended work older than this is left out. */
   recentMs?: number;
+  /** Takes the values out of a whole message before its title is cut: a cut value is no longer known, so it could not be taken out later. */
+  hide?: (message: string) => string;
 }
 
 const isEnded = (state: HomeWorkState): boolean => state === "done" || state === "stopped" || state === "interrupted";
@@ -51,7 +53,12 @@ const isEnded = (state: HomeWorkState): boolean => state === "done" || state ===
 /** The words of a request as one short line, without runs of space. Long text keeps its beginning and ends in an ellipsis. */
 export function workTitle(message: string, limit = TITLE_CHARS): string {
   const line = message.replace(/\s+/gu, " ").trim();
-  return line.length > limit ? line.slice(0, limit - 1).trimEnd() + "…" : line;
+  if (line.length <= limit) return line;
+  let cut = line.slice(0, limit - 1);
+  // A placeholder stands whole or not at all: half of [EMAIL_1] would be no value, but a broken one could not be put back either.
+  const open = cut.lastIndexOf("[");
+  if (open >= 0 && !cut.slice(open).includes("]") && /^\[[A-Z]{0,6}(?:_\d*)?$/u.test(cut.slice(open))) cut = cut.slice(0, open);
+  return cut.trimEnd() + "…";
 }
 
 /** A span of time in a few words: "a few seconds", "40 seconds", "3 minutes", "2 hours 5 minutes", "4 days". */
@@ -67,8 +74,8 @@ export function elapsedText(ms: number): string {
   return `${d} ${d === 1 ? "day" : "days"}`;
 }
 
-const workOfActive = (active: Pick<HomeActive, "id" | "message" | "phase" | "startedAt">): HomeWork => ({
-  id: active.id, title: workTitle(active.message), state: active.phase === "waiting" ? "waiting" : "running", since: active.startedAt,
+const workOfActive = (active: Pick<HomeActive, "id" | "message" | "phase" | "startedAt">, title: (message: string) => string): HomeWork => ({
+  id: active.id, title: title(active.message), state: active.phase === "waiting" ? "waiting" : "running", since: active.startedAt,
 });
 
 /**
@@ -77,15 +84,17 @@ const workOfActive = (active: Pick<HomeActive, "id" | "message" | "phase" | "sta
  * answer (`joining`) is not a work of its own. A turn that Solum wrote by itself, one imported from another chat, and an answer that
  * was interrupted but is not kept as a turn yet are left out. A time ahead of `now` is read as just now.
  */
-export function worksOf({ active, next = [], turns = [] }: HomeWorkFacts, { now = Date.now(), recentMs = JUST_ENDED_MS }: WorkListOptions = {}): HomeWork[] {
-  const running: HomeWork[] = active && active.phase !== "interrupted" ? [workOfActive(active)] : [];
-  const waiting: HomeWork[] = next.filter(({ state }) => state !== "joining").map((item): HomeWork => ({
-    id: item.id, title: workTitle(item.message), state: "waiting", since: item.createdAt,
+export function worksOf({ active, next = [], turns = [] }: HomeWorkFacts, { now = Date.now(), recentMs = JUST_ENDED_MS, hide }: WorkListOptions = {}): HomeWork[] {
+  const title = (message: string) => workTitle(hide ? hide(message) : message);
+  const running: HomeWork[] = active && active.phase !== "interrupted" ? [workOfActive(active, title)] : [];
+  // A message that is held goes out only when the user says so; it is not waiting to go, and what held it may not be sent.
+  const waiting: HomeWork[] = next.filter(({ state }) => state !== "joining" && state !== "held").map((item): HomeWork => ({
+    id: item.id, title: title(item.message), state: "waiting", since: item.createdAt,
   }));
   const ended: HomeWork[] = turns
     .filter((turn) => turn.id !== undefined && !turn.imported && !!turn.message.trim() && now - Date.parse(turn.createdAt) <= recentMs)
     .map((turn): HomeWork => ({
-      id: String(turn.id), title: workTitle(turn.message), since: turn.createdAt,
+      id: String(turn.id), title: title(turn.message), since: turn.createdAt,
       state: turn.unfinished === "stopped" ? "stopped" : turn.unfinished === "interrupted" ? "interrupted" : "done",
     }))
     .sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
@@ -131,7 +140,7 @@ interface TurnRow { id: number; message: string; created_at: string; unfinished:
  * the model it was written for, the one that `modelId` names. Nothing when Home was never opened, or while Solum is incognito.
  * Today a turn is the one that is running, so it is in the list as `running`.
  */
-export function worksInDb(db: OneDb, { now = Date.now(), modelId }: { now?: number; modelId?: string } = {}): HomeWork[] {
+export function worksInDb(db: OneDb, { now = Date.now(), modelId, cover }: { now?: number; modelId?: string; cover?: Pick<PrivateCover, "hide"> } = {}): HomeWork[] {
   if (isIncognito(db)) return [];
   if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation'").get()) return [];
   const row = db.sqlite.prepare("SELECT conversation_id, active_id, active_message, active_phase, active_started, active_private, active_private_mode FROM home_conversation WHERE singleton = 1").get() as ActiveRow | undefined;
@@ -147,5 +156,5 @@ export function worksInDb(db: OneDb, { now = Date.now(), modelId }: { now?: numb
     id: turn.id, message: turn.message, createdAt: turn.created_at,
     ...(turn.unfinished && { unfinished: turn.unfinished as Unfinished }), ...(turn.imported === 1 && { imported: true as const }),
   }));
-  return worksOf({ active, next, turns }, { now });
+  return worksOf({ active, next, turns }, { now, ...(cover && { hide: (message: string) => cover.hide(message) }) });
 }

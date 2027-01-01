@@ -340,6 +340,10 @@ export interface RoutedCall {
   incognito?: boolean;
   /** Takes out of the log what goes to the model and is written down nowhere, such as where the user is. */
   hide?: (text: string) => string;
+  /** A cover the caller already made for text it prepared with it, such as a title that was cut after its values were taken out, so that the whole request shares one set of placeholders and the answer gets the values back. Without one the cover is made here. */
+  cover?: PrivateCover;
+  /** Text already covered with `cover`, put after the covered system prompt so it is not covered twice. Left out when the request is not covered, as for a model on this computer. */
+  coveredTail?: () => string | undefined;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
@@ -352,7 +356,7 @@ const KEEPS: SolumText = { key: "Its program can keep a history of its own, and 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, hide = (text) => text, run }: RoutedCall,
+  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, hide = (text) => text, cover: preparedCover, coveredTail, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
@@ -408,8 +412,10 @@ export async function runRouted(
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
       // Only a place that askModel proves to be this computer gets the words as they are.
-      const privateNow = privateMode(db), cover = localOnly ? undefined : outgoingCover(db);
-      const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
+      const privateNow = privateMode(db), cover = localOnly ? undefined : preparedCover ?? outgoingCover(db);
+      const hidden = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
+      // What the caller already covered with the same cover keeps its placeholders; covering it again would take them for someone else's words.
+      const system = hidden.system + (cover ? coveredTail?.() ?? "" : ""), prompt = hidden.prompt;
       // What another request or another model has written is not this answer.
       shown?.text(undefined);
       // The words of a service are covered in private mode until the end of a placeholder is there.
