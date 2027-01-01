@@ -51,21 +51,25 @@ final class DisplayChoiceTests: XCTestCase {
         XCTAssertEqual(beside.cutOutPIDs, [103])
         // The same app in front, or one excluded by its bundle id: nothing is recorded.
         XCTAssertNil(choose([window(4, bank, pid: 103, "Accounts", CGRect(x: 50, y: 50, width: 600, height: 400))]))
-        let vault = CaptureApp(name: "Vault", bundleID: "com.agilebits.onepassword")
+        let vault = CaptureApp(name: "Vault", bundleID: "com.1password.mac")
         XCTAssertNil(choose([window(5, vault, pid: 106, "Vault", CGRect(x: 50, y: 50, width: 600, height: 400))]))
     }
 
     func testAPrivateWindowAnywhereOnTheDisplayStopsThePicture() throws {
-        let windows = [
+        let onFirst = [
             window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400)),
             window(2, notes, pid: 102, "Private Browsing - Shop", CGRect(x: 700, y: 50, width: 500, height: 400)),
         ]
-        XCTAssertNil(choose(windows))
+        XCTAssertNil(choose(onFirst))
         // On the other display it does not stop the one in use.
         let displays = [first, second]
-        XCTAssertNotNil(choose(windows, displays: displays, typed: 1, pointed: 10))
+        let onSecond = [
+            window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400)),
+            window(2, notes, pid: 102, "Private Browsing - Shop", CGRect(x: 1640, y: 50, width: 500, height: 400)),
+        ]
+        XCTAssertNotNil(choose(onSecond, displays: displays, typed: 1, pointed: 10))
         // A private window of an excluded app stops it too.
-        XCTAssertNil(choose(windows + [window(4, bank, pid: 103, "Private Browsing", CGRect(x: 100, y: 100, width: 200, height: 200))]))
+        XCTAssertNil(choose(onFirst + [window(4, bank, pid: 103, "Private Browsing", CGRect(x: 100, y: 100, width: 200, height: 200))]))
     }
 
     func testSolumIsNeverInThePicture() throws {

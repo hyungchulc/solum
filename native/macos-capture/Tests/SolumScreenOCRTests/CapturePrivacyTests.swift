@@ -44,7 +44,7 @@ final class CapturePrivacyTests: XCTestCase {
     func testAWindowWithoutATitleIsAllowedAndTheRulesTellAppsAndTitlesApart() {
         XCTAssertTrue(rules.preflight(context(title: "")))
         XCTAssertTrue(rules.excludesApp(name: "Bank", bundleID: "example.bank"))
-        XCTAssertTrue(rules.excludesApp(name: "Something", bundleID: "com.agilebits.onepassword"))
+        XCTAssertTrue(rules.excludesApp(name: "Something", bundleID: "com.1password.mac"))
         XCTAssertFalse(rules.excludesApp(name: "Editor", bundleID: "example.editor"))
         XCTAssertTrue(rules.excludesTitle("Private Browsing - Shop"))
         XCTAssertFalse(rules.excludesTitle(""))
