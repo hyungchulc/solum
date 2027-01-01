@@ -46,7 +46,7 @@ beforeEach(() => {
   // So do the accounts of the programs, here for somebody who has only one.
   vi.spyOn(api,'aiAccounts').mockResolvedValue({programs:[],oneLogin:[]})
   vi.spyOn(api,'modelKeys').mockResolvedValue([])
-  // It asks each program of this computer for its version when the page of models is open.
+  vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:''},agents:[],inboxOpen:false,signInChecked:false}})
   vi.spyOn(api,'programs').mockResolvedValue([])
   // Settings → Models also reads the non-consuming metadata summary; keep this isolated fixture network-free.
   vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})

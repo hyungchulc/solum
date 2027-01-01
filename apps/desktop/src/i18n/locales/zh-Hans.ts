@@ -2,6 +2,11 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Model settings": "模型设置",
+  "Install and manage AI programs on this computer.": "在此电脑上安装和管理 AI 程序。",
+  "Publisher unverified": "发布者未验证",
+  "Program details": "程序详情",
+  "Installed \u00b7 Sign-in not checked": "已安装 · 尚未检查登录状态",
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 无法注册{name}快捷键。其他应用可能已在使用此快捷键。",
   "System & App Protection Override": "系统与App保护覆盖",
   "Device Control and Data Access": "设备控制与数据访问",

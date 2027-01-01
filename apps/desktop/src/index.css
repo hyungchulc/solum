@@ -1100,6 +1100,43 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .assistant-icon-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .assistant-icon-choice:focus-visible { outline: var(--focus-width) solid var(--focus-ring); }
 .assistant-icon-choice[aria-pressed="true"]:focus-visible { border-color:transparent; }
+.settings-assistant-identity { padding: var(--density-pad) 16px; }
+.settings-assistant-identity .assistant-identity-fields > label { display: grid; gap: 4px; max-inline-size: 420px; }
+.settings-assistant-identity .assistant-icon-picker { grid-template-columns: repeat(auto-fill, 36px); }
+.ai-programs-panel { display: grid; gap: 12px; min-inline-size: 0; }
+.ai-programs-panel > .settings-group { margin-block-end: 0; }
+.ai-program-list { list-style: none; padding: 0; margin: 0; container-type: inline-size; }
+.ai-program, .ai-program-footer { padding: var(--density-pad) 16px; }
+.ai-program + .ai-program, .ai-program-footer { border-block-start: 1px solid var(--separator); }
+.ai-program-summary, .ai-program-actions, .ai-program-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ai-program-summary .program-name { min-inline-size: 0; overflow-wrap: anywhere; }
+.ai-program-actions { margin-inline-start: auto; }
+.ai-program-actions a { text-decoration: underline; }
+.ai-program > p, .ai-program > .muted, .ai-program > details { margin-block-start: 6px; overflow-wrap: anywhere; }
+.ai-program-list .ai-program-summary { display: grid; grid-template-columns: clamp(158px, 30%, 224px) minmax(0,1fr) minmax(0,40%); gap: 10px; }
+.ai-program-list .program-name { display: grid; grid-template-columns: 24px minmax(0,1fr); }
+.ai-program-mark { display: grid; place-items: center; }
+.ai-program-list .status-pill { justify-self: start; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ai-program-list .ai-program-actions { display: grid; width: 100%; grid-template-columns: minmax(0,1fr) repeat(3,28px); gap: 4px; }
+.ai-program-list .ai-program-actions > * { display: inline-flex; justify-content: center; align-items: center; min-height: 28px; max-width: 100%; padding-inline: 5px; border-radius: 6px; }
+.ai-program-list .ai-program-actions > .btn:first-child:not(.program-check) { justify-self: end; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+.ai-program-list .program-check { grid-column: 2; }
+.ai-program-list .program-help { grid-column: 3; }
+.ai-program-list .program-more { grid-column: 4; }
+.ai-program-list .program-help, .ai-program-list .program-more { color: var(--label-secondary); }
+.ai-program-list :is(.program-help, .program-more):hover { background: var(--fill-subtle); color: var(--label-primary); }
+.ai-program-list .program-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.ai-program-details { padding-block: 8px 0; overflow-wrap: anywhere; }
+.ai-program-list .ai-program > p, .ai-program-details { padding-inline-start: 32px; }
+@container (max-width: 535px) {
+  .ai-program-list .ai-program-summary { grid-template-columns: minmax(0,1fr) minmax(102px,48%); gap: 4px 8px; }
+  .ai-program-list .status-pill { grid-column: 1; margin-inline-start: 32px; max-inline-size: calc(100% - 32px); }
+  .ai-program-list .ai-program-actions { grid-column: 2; grid-row: 1 / 3; }
+}
+@container (max-width: 380px) {
+  .ai-program-list .ai-program-summary { grid-template-columns: minmax(0,1fr); }
+  .ai-program-list .ai-program-actions { grid-column: 1; grid-row: auto; }
+}
 .assistant-identity-fields { min-width: 0; }
 
 /* Keep identity choices compact in the dedicated setup frame. */

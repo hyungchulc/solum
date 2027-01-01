@@ -2,6 +2,11 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "Model settings": "Configurações do modelo",
+  "Install and manage AI programs on this computer.": "Instale e gerencie programas de IA neste computador.",
+  "Publisher unverified": "Fornecedor não verificado",
+  "Program details": "Detalhes do programa",
+  "Installed \u00b7 Sign-in not checked": "Instalado · Login não verificado",
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "O Solum não conseguiu registrar o atalho de {name}. Outro aplicativo pode já estar usando esse atalho.",
   "System & App Protection Override": "Ignorar Proteção do Sistema e dos Apps",
   "Device Control and Data Access": "Controle do Dispositivo e Acesso a Dados",

@@ -2,6 +2,11 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "Model settings": "模型設定",
+  "Install and manage AI programs on this computer.": "在這部電腦上安裝及管理 AI 程式。",
+  "Publisher unverified": "發行者未驗證",
+  "Program details": "程式詳細資料",
+  "Installed \u00b7 Sign-in not checked": "已安裝 · 尚未檢查登入狀態",
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 無法註冊{name}快速鍵。其他應用程式可能已在使用這個快速鍵。",
   "System & App Protection Override": "覆蓋系統與App防護",
   "Device Control and Data Access": "裝置控制與資料取用",
