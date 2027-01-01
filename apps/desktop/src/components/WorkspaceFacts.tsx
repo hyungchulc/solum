@@ -19,7 +19,8 @@ export function WorkspaceFacts({data,modelId}:{data:Bootstrap;modelId:string}) {
   const {t} = useI18n()
   return <>
     <Mark width={32}/><h3>{t('Your local workspace')}</h3><p className="muted">{t('Your ideas, knowledge, and routines in one place.')}</p>
-    <MetricWidget label={t('Records')} value={data.records.length+data.captures.total-data.captures.listed}/>
+    {/* One DB has no capture of the screen (issue 957): the number counts notes, tasks and what goes with them. */}
+    <MetricWidget label={t('Records')} value={data.records.filter(({type})=>type!=='capture').length}/>
     <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
     <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
     <div className="inspector-property"><span>{t('Model')}</span><strong>{(data.homeModels??data.models).find(model=>model.id===modelId)?.name??modelId}</strong></div>

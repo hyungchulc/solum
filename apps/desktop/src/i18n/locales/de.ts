@@ -2398,6 +2398,7 @@ export const de: LoadedTexts = {
   "No captures": "Keine Aufnahmen",
   "Loading the timeline…": "Zeitleiste wird geladen …",
   "Captured moments": "Aufgenommene Momente",
+  "Moments": "Momente",
   "{time} without captures": "{time} ohne Aufnahmen",
   "What was said": "Was gesagt wurde",
   "There is no transcript of this moment.": "Zu diesem Moment gibt es kein Transkript.",

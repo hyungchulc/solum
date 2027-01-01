@@ -656,9 +656,10 @@ describe("records, uploads and dashboards", () => {
     expect((await ok("GET", of('["c1","gone","note"]'))).records.map(({ id }: { id: string }) => id)).toEqual(["note", "c1"]);
     expect((await ok("GET", of("[]"))).records).toEqual([]);
     for (const wrong of ["c1", '{"a":1}', "[1]", JSON.stringify(Array(201).fill("a"))]) expect((await call("GET", of(wrong))).status).toBe(400);
-    // An agent gets no endless list either, and learns how many there are.
+    // One DB has no capture of the screen (#957): db_query gives none, with or without its type.
     const found = JSON.parse((await tool("db_query", { type: "capture" })).result.content[0].text);
-    expect([found.records.length, found.total]).toEqual([200, 320]);
+    expect([found.records.length, found.total]).toEqual([0, 0]);
+    expect(ctx.db.countRecords({ type: "capture" })).toBe(320);
     expect(JSON.parse((await tool("db_query", { limit: 5 })).result.content[0].text).records).toHaveLength(5);
   });
 
@@ -1217,7 +1218,7 @@ describe("a library of Reprise", () => {
       expect((stopped.report.imported) + done.report.imported).toBe(all);
       const { hits } = await ok("POST", "/api/search", { query: "ibis", limit: 1 });
       expect(hits).toHaveLength(1);
-      const [record] = ctx.db.listRecords({ search: "Ibis 399" });
+      const [record] = ctx.db.listRecords({ search: "Ibis 399", captures: true });
       const [file] = ctx.db.listAttachments(record!.id);
       expect((await ask(`/api/attachments/${file!.id}/image`)).dataUrl).toMatch(/^data:image\/heic;base64,/);
 
@@ -1291,6 +1292,23 @@ describe("search", () => {
     expect((await call("GET", `/api/searches/${search.id}`)).status).toBe(404);
     expect((await call("DELETE", `/api/searches/${search.id}`)).status).toBe(404);
     expect((await call("POST", "/api/search", { query: " " })).status).toBe(400);
+  });
+
+  it("finds records and moments apart, so that many moments push no record out (#957)", async () => {
+    const start = Date.UTC(2027, 0, 10, 9);
+    ctx.db.transaction(() => {
+      for (let i = 0; i < 60; i++) ctx.db.createRecord({ type: "capture", title: "Window", body: "heron at the lake", startAt: new Date(start + i * 1000).toISOString(), provenance: "ocr", properties: { appName: "Notes" } });
+    });
+    const note = ctx.db.createRecord({ type: "note", title: "Plan", body: "heron at the lake", provenance: "user_direct" });
+    const records = await ok("POST", "/api/search", { query: "heron lake", captures: false, limit: 5 });
+    expect(records.hits.map((hit: { recordId: string }) => hit.recordId)).toEqual([note.id]);
+    const moments = await ok("POST", "/api/search", { query: "heron lake", type: "capture", limit: 5 });
+    expect(moments.hits).toHaveLength(5);
+    expect(moments.hits.every((hit: { type: string }) => hit.type === "capture")).toBe(true);
+    // The page gets each group on its own, so a word that was on the screen does not push the record out of what it holds.
+    const snapshot = await ok("POST", "/api/search/session", { workspaceKey: ctx.workspaceKey, query: "heron lake", includeMemory: false }, ASKED);
+    expect(snapshot.records.map((hit: { recordId: string }) => hit.recordId)).toEqual([note.id]);
+    expect(snapshot.moments).toHaveLength(50);
   });
 });
 
@@ -1536,7 +1554,9 @@ describe("security and Reprise", () => {
     const { records } = await ok("GET", "/api/records?type=capture");
     const kept = records.find((record: { title: string }) => record.title.includes("Kept"));
     expect((await ok("PUT", `/api/records/${kept.id}/bookmark`)).record.bookmarkedAt).toBeTruthy();
-    expect((await ok("GET", "/api/records?bookmarked=true")).records).toHaveLength(1);
+    expect((await ok("GET", "/api/records?type=capture&bookmarked=true")).records).toHaveLength(1);
+    // One DB lists no capture, and no star of a moment shows up as a record there (#957).
+    expect((await ok("GET", "/api/records?bookmarked=true")).records).toEqual([]);
     expect((await call("PUT", "/api/records/none/bookmark")).status).toBe(404);
     const before = await ok("GET", "/api/storage");
     expect(before.apps).toContainEqual({ app: "Notes", captures: 2, textBytes: expect.any(Number) });
@@ -1698,10 +1718,10 @@ describe("security and Reprise", () => {
 
       await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: false } });
       expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, errors: [] });
-      expect(ctx.db.listRecords({ search: secrets[0] })).toHaveLength(1);
+      expect(ctx.db.listRecords({ search: secrets[0], captures: true })).toHaveLength(1);
       await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: true } });
       expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, secretsRemoved: 5, errors: [] });
-      expect(ctx.db.listRecords({ search: secrets[0] })).toEqual([]);
+      expect(ctx.db.listRecords({ search: secrets[0], captures: true })).toEqual([]);
       expect((await ask(`/api/memory/search?q=${secrets[1]}`)).hits.filter(({ excerpt = "" }: { excerpt?: string }) => excerpt.includes(secrets[1]!))).toEqual([]);
     } finally {
       for (const spy of spoken) spy.mockRestore();

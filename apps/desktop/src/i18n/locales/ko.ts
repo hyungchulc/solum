@@ -2479,6 +2479,7 @@ export const ko = {
   "No captures": "캡처 없음",
   "Loading the timeline…": "타임라인을 불러오는 중…",
   "Captured moments": "캡처한 순간",
+  "Moments": "순간",
   "{time} without captures": "{time} 동안 캡처 없음",
   "What was said": "말한 내용",
   "There is no transcript of this moment.": "이 순간의 대화 기록이 없습니다.",

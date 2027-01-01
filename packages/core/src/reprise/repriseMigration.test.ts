@@ -35,7 +35,7 @@ function sqlite(sql: string): string {
   return path;
 }
 
-const allText = () => JSON.stringify(db.listRecords());
+const allText = () => JSON.stringify(db.listRecords({ captures: true }));
 
 describe("JSONL migration", () => {
   it("imports allowed captures as ocr and never stores or indexes excluded ones", async () => {
@@ -55,7 +55,7 @@ describe("JSONL migration", () => {
       indexedInMemory: 2,
       errors: [],
     });
-    const records = db.listRecords();
+    const records = db.listRecords({ captures: true });
     expect(records).toHaveLength(2);
     expect(records.every((r) => r.type === "capture" && r.provenance === "ocr")).toBe(true);
     expect(records.find((r) => r.title === "Plan")).toMatchObject({
@@ -97,7 +97,7 @@ describe("JSONL migration", () => {
     const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
-    expect(db.listRecords()).toHaveLength(1);
+    expect(db.listRecords({ captures: true })).toHaveLength(1);
   });
 
   it("reports a missing file", async () => {
@@ -126,7 +126,7 @@ describe("SQLite migration", () => {
     const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
     const report = await run();
     expect(report).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, indexedInMemory: 2, errors: [] });
-    const records = db.listRecords();
+    const records = db.listRecords({ captures: true });
     expect(records).toHaveLength(2);
     expect(records.find(r => r.title === "Plan")).toMatchObject({
       body: "Ship docs", provenance: "ocr", startAt: "2030-01-02T03:04:05.125Z",
@@ -147,10 +147,10 @@ describe("SQLite migration", () => {
     });
     const report = await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
     expect(report).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
-    const [record] = db.listRecords();
+    const [record] = db.listRecords({ captures: true });
     expect(record!.title).toBe("Deploy Bearer [redacted]");
     expect(record!.body).toBe("curl -H 'Authorization: Bearer [redacted]' https://a.test/?api_key=[redacted]");
-    expect(JSON.stringify([db.listRecords(), onMemoryIndex.mock.calls])).not.toMatch(/syntheticBearerToken|syntheticKey123/);
+    expect(JSON.stringify([db.listRecords({ captures: true }), onMemoryIndex.mock.calls])).not.toMatch(/syntheticBearerToken|syntheticKey123/);
   });
 
   it("drops a capture address that carries a credential, on fresh import and on refresh, and keeps a clean one", async () => {
@@ -163,25 +163,25 @@ describe("SQLite migration", () => {
       try { source.exec(sql); } finally { source.close(); }
     };
     expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
-    const record = db.listRecords()[0]!;
+    const record = db.listRecords({ captures: true })[0]!;
     expect(record.properties.url).toBeUndefined();
     expect(record.properties.repriseSeen).toEqual({});
-    expect(JSON.stringify([db.listRecords(), onMemoryIndex.mock.calls])).not.toContain("syntheticUrlToken123");
+    expect(JSON.stringify([db.listRecords({ captures: true }), onMemoryIndex.mock.calls])).not.toContain("syntheticUrlToken123");
     // A refresh with another token in the address keeps nothing of it either.
     update("UPDATE moments SET text='screen text 2', url='https://a.test/view?id=1&api_key=syntheticNewKey456' WHERE id='s1'");
     expect(await run()).toMatchObject({ updated: 1, errors: [] });
-    expect(JSON.stringify(db.listRecords())).not.toMatch(/syntheticUrlToken123|syntheticNewKey456/);
+    expect(JSON.stringify(db.listRecords({ captures: true }))).not.toMatch(/syntheticUrlToken123|syntheticNewKey456/);
     // An address without a credential-shaped part is kept as the link it is.
     update("UPDATE moments SET text='screen text 3', url='https://a.test/view?id=1' WHERE id='s1'");
     expect(await run()).toMatchObject({ updated: 1, errors: [] });
-    expect(db.listRecords()[0]!.properties).toMatchObject({ url: "https://a.test/view?id=1", repriseSeen: { url: "https://a.test/view?id=1" } });
+    expect(db.listRecords({ captures: true })[0]!.properties).toMatchObject({ url: "https://a.test/view?id=1", repriseSeen: { url: "https://a.test/view?id=1" } });
   });
 
   it("scrubs a request for pending memory indexing of a legacy capture title", async () => {
     const sourcePath = jsonl({ id: 1, app_name: "Browser", window_title: "Plan", ocr_text: "Ship docs", captured_at: "2030-01-02T03:04:05Z" });
     const onMemoryIndex = vi.fn(async () => {});
     expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex })).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
-    const record = db.listRecords()[0]!;
+    const record = db.listRecords({ captures: true })[0]!;
     db.updateOwnRecord(record.id, { title: "Display Bearer syntheticLegacy123456789", properties: { ...record.properties, memoryIndexed: false } });
     const retry = vi.fn(async () => {});
     expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex: retry })).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
@@ -196,7 +196,7 @@ describe("SQLite migration", () => {
         ('s2', 1893553446, 'Editor', 'Plan', 'nothing in it', 'screen', NULL), ('m1', 1893553447, 'Reprise', 'Standup', 'We say password: heron7', 'meeting', NULL);`);
     const report = await migrateRepriseExport({ sourcePath, db, rules });
     expect(report).toMatchObject({ imported: 3, secretsRemoved: 4, errors: [] });
-    const [first, second, meeting] = ["s1", "s2", "m1"].map((id) => db.listRecords().find(({ properties }) => properties.sourceId === `moments:${id}`)!);
+    const [first, second, meeting] = ["s1", "s2", "m1"].map((id) => db.listRecords({ captures: true }).find(({ properties }) => properties.sourceId === `moments:${id}`)!);
     expect(first).toMatchObject({ title: "pw: [redacted]", body: "password: [redacted] api_key=[redacted]", properties: { secretsRemoved: 4 } });
     expect(second!.properties).not.toHaveProperty("secretsRemoved");
     expect(meeting!.body).toContain("password: heron7");
@@ -209,7 +209,7 @@ describe("SQLite migration", () => {
     let scrub = false;
     const pages: string[] = [];
     const run = (after = scrub) => migrateRepriseExport({ sourcePath, db, rules, get scrubCaptures() { return scrub; }, onMemoryIndex: async ({ content }) => { pages.push(content); scrub = after; } });
-    const one = (title: string) => db.listRecords().find((record) => record.title === title)!;
+    const one = (title: string) => db.listRecords({ captures: true }).find((record) => record.title === title)!;
     // Switched on during the import.
     expect(await run(true)).toMatchObject({ imported: 2, secretsRemoved: 1 });
     expect([one("One").body, one("Two").body]).toEqual(["password: syntheticPw1", "password: [redacted]"]);
@@ -234,14 +234,14 @@ describe("SQLite migration", () => {
     const older = (text: string) => `reprise-${createHash("sha256").update(JSON.stringify([undefined, "Notes", "Plan", text, undefined, "2030-01-02T03:04:05.000Z"])).digest("hex").slice(0, 32)}`;
     const run = (scrubCaptures: boolean) => migrateRepriseExport({ sourcePath: jsonl(line), db, rules, scrubCaptures });
     expect(await run(true)).toMatchObject({ imported: 1 });
-    expect(db.listRecords()[0]).toMatchObject({ body: "pin password: [redacted]" });
-    expect(db.listRecords()[0]!.id).not.toBe(older(line.ocr_text));
+    expect(db.listRecords({ captures: true })[0]).toMatchObject({ body: "pin password: [redacted]" });
+    expect(db.listRecords({ captures: true })[0]!.id).not.toBe(older(line.ocr_text));
     for (const scrub of [true, false]) expect(await run(scrub)).toMatchObject({ imported: 0, errors: [] });
 
-    db.deleteRecord(db.listRecords()[0]!.id);
+    db.deleteRecord(db.listRecords({ captures: true })[0]!.id);
     db.createRecord({ id: older(line.ocr_text), type: "capture", title: "Plan", body: "from an earlier version", provenance: "ocr" });
     expect(await run(true)).toMatchObject({ imported: 0, errors: [] });
-    expect(db.listRecords()).toHaveLength(1);
+    expect(db.listRecords({ captures: true })).toHaveLength(1);
   });
 
   it("refreshes native moments in place when their OCR or transcript changes", async () => {
@@ -250,13 +250,13 @@ describe("SQLite migration", () => {
     const onMemoryIndex = vi.fn(async () => {});
     const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
     expect(await run()).toMatchObject({ imported: 2, indexedInMemory: 2, errors: [] });
-    const ids = db.listRecords().map(r => r.id).sort();
+    const ids = db.listRecords({ captures: true }).map(r => r.id).sort();
     const source = new DatabaseSync(sourcePath);
     source.exec("UPDATE moments SET text = CASE id WHEN 's1' THEN 'new OCR' ELSE 'new transcript' END");
     source.close();
     expect(await run()).toMatchObject({ imported: 0, updated: 2, indexedInMemory: 2, errors: [] });
-    expect(db.listRecords().map(r => r.id).sort()).toEqual(ids);
-    expect(db.listRecords().map(r => r.body).sort()).toEqual(["## Transcript\n\n- new transcript", "new OCR"]);
+    expect(db.listRecords({ captures: true }).map(r => r.id).sort()).toEqual(ids);
+    expect(db.listRecords({ captures: true }).map(r => r.body).sort()).toEqual(["## Transcript\n\n- new transcript", "new OCR"]);
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
     expect(onMemoryIndex).toHaveBeenCalledTimes(4);
   });
@@ -271,7 +271,7 @@ describe("SQLite migration", () => {
     const onMemoryIndex = vi.fn(async () => ({ pageHash: "a".repeat(64) }));
     const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
     expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
-    const record = db.listRecords()[0]!;
+    const record = db.listRecords({ captures: true })[0]!;
     db.updateRecord(record.id, { tags: ["my tag"], status: "done" });
     update("new OCR");
     onMemoryIndex.mockRejectedValueOnce(new Error("offline"));
@@ -299,8 +299,8 @@ describe("SQLite migration", () => {
     const report = await migrateRepriseExport({ sourcePath, db, rules });
     expect(report).toMatchObject({ scanned: 7, imported: 3, filteredByExcludeApps: 3 });
     expect(report.errors).toEqual([expect.stringContaining("transcripts row 3")]);
-    expect(db.listRecords().map((r) => r.body).sort()).toEqual(["frame text", "spoken", "visible"]);
-    expect(db.listRecords().every((r) => r.provenance === "ocr" && r.startAt === "2030-01-02T03:04:05.000Z")).toBe(true);
+    expect(db.listRecords({ captures: true }).map((r) => r.body).sort()).toEqual(["frame text", "spoken", "visible"]);
+    expect(db.listRecords({ captures: true }).every((r) => r.provenance === "ocr" && r.startAt === "2030-01-02T03:04:05.000Z")).toBe(true);
     expect(allText()).not.toContain("SECRET");
   });
 

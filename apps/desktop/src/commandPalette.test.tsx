@@ -254,6 +254,26 @@ describe('command palette in the app', () => {
     expect(within(dialog).getByRole('group', { name: 'One DB records' })).toBeTruthy()
   })
 
+  it('lists no capture among One DB records, finds a moment under Moments, and opens the Timeline there (#957)', async () => {
+    const shot = { ...record('c1', 'Screen'), type: 'capture', startAt: '2026-12-01T09:00:00.000Z', properties: { appName: 'Notes' } } as OneDbRecord
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [...fixture().records, shot] }))
+    const at = '2026-12-01T09:00:00.000Z'
+    vi.mocked(api.searchRecords).mockImplementation(async (_query, filters) => filters.type === 'capture'
+      ? { hits: [{ recordId: 'c1', type: 'capture', title: 'Screen', at, app: 'Notes', excerpt: 'heron', inText: true, score: 1 }] }
+      : { hits: [] })
+    const timeline = vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [{ id: 'c1', at: Date.parse(at), app: 'Notes', title: 'Screen', text: '', bookmarked: false }], older: false, newer: false })
+    await openApp()
+    await openPalette({ key: 'p' })
+    const beforeTyping = within(screen.getByRole('group', { name: 'One DB records' })).getAllByRole('option').map(option => option.textContent).join(' ')
+    expect(beforeTyping).not.toContain('Screen')
+    fireEvent.change(input(), { target: { value: 'heron' } })
+    const moment = await within(await screen.findByRole('group', { name: 'Moments' })).findByRole('option', { name: /Screen/ })
+    fireEvent.click(moment)
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(await screen.findByRole('dialog', { name: 'Timeline' })).toBeTruthy()
+    await waitFor(() => expect(timeline).toHaveBeenCalledWith({ around: Date.parse(at) }))
+  })
+
   it('moves with the arrow keys, wraps, and opens the chosen view with Enter', async () => {
     await openApp()
     const dialog = await openPalette()
@@ -302,8 +322,8 @@ describe('command palette in the app', () => {
     let read = 0
     const many = Array.from({ length: 50 }, (_, index) => Object.defineProperty(record('n' + index, '메모 ' + index), 'body', { enumerable: true, get: () => { read++; return '회의 안건' } }))
     vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [...many, record('r2', '회의 준비')] }))
-    let finish!: (value: Awaited<ReturnType<typeof api.searchRecords>>) => void
-    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    let finish: ((value: Awaited<ReturnType<typeof api.searchRecords>>) => void)[] = []
+    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { finish.push(resolve) }))
     await openApp(); await openPalette()
     read = 0
     for (const value of ['ㅎ', '호', '회', '회의']) fireEvent.change(input(), { target: { value } })
@@ -311,7 +331,7 @@ describe('command palette in the app', () => {
     const labels = () => within(screen.getByRole('group', { name: 'One DB records' })).getAllByRole('option').map(option => option.textContent)
     expect(labels()).toEqual([expect.stringContaining('회의 준비')])
     await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
-    await act(async () => finish({ hits: [{ recordId: 'n7', type: 'note', title: '메모 7', at: '', excerpt: '회의 안건', inText: true, score: 1 }] }))
+    await act(async () => { for (const done of finish.splice(0)) done({ hits: [{ recordId: 'n7', type: 'note', title: '메모 7', at: '', excerpt: '회의 안건', inText: true, score: 1 }] }) })
     expect(labels()).toEqual([expect.stringContaining('메모 7')])
     expect(read).toBe(0)
   })
@@ -333,31 +353,31 @@ describe('command palette in the app', () => {
   it('keeps the selected record by identity after ranking changes its position', async () => {
     const items = [record('a', 'Planning alpha'), record('b', 'Planning beta'), record('c', 'Planning gamma')]
     vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: items }))
-    let finish!: (value: Awaited<ReturnType<typeof api.searchRecords>>) => void
-    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    let finish: ((value: Awaited<ReturnType<typeof api.searchRecords>>) => void)[] = []
+    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { finish.push(resolve) }))
     await openApp(); await openPalette()
     fireEvent.change(input(), { target: { value: 'planning' } })
     const beta = await screen.findByRole('option', { name: /Planning beta/ })
     fireEvent.mouseMove(beta)
     expect(selected()).toBe(beta)
     await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
-    await act(async () => finish({ hits: [items[2], items[1], items[0]].map(item => ({ recordId: item.id, type: 'note', title: item.title, at: '', excerpt: 'ranked', inText: true, score: 1 })) }))
+    await act(async () => { for (const done of finish.splice(0)) done({ hits: [items[2], items[1], items[0]].map(item => ({ recordId: item.id, type: 'note', title: item.title, at: '', excerpt: 'ranked', inText: true, score: 1 })) }) })
     expect(selected().textContent).toContain('Planning beta')
   })
 
   it('clears vanished selections and never opens another result until explicit navigation', async () => {
     const items = [record('a', 'Planning alpha'), record('b', 'Planning beta'), record('c', 'Planning gamma')]
     vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: items }))
-    let records!: (value: Awaited<ReturnType<typeof api.searchRecords>>) => void
+    let pending: ((value: Awaited<ReturnType<typeof api.searchRecords>>) => void)[] = []
     let memory!: (value: Awaited<ReturnType<typeof api.search>>) => void
-    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { records = resolve }))
+    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { pending.push(resolve) }))
     vi.mocked(api.search).mockImplementation(() => new Promise(resolve => { memory = resolve }))
     await openApp(); await openPalette()
     fireEvent.change(input(), { target: { value: 'planning' } })
     fireEvent.mouseMove(await screen.findByRole('option', { name: /Planning beta/ }))
     expect(selected().textContent).toContain('Planning beta')
     await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
-    await act(async () => records({ hits: [{ recordId: 'c', type: 'note', title: 'Planning gamma', at: '', excerpt: 'ranked', inText: false, score: 1 }] }))
+    await act(async () => { for (const records of pending.splice(0)) records({ hits: [{ recordId: 'c', type: 'note', title: 'Planning gamma', at: '', excerpt: 'ranked', inText: false, score: 1 }] }) })
     expect(options().every(option => option.getAttribute('aria-selected') === 'false')).toBe(true)
     expect(input().hasAttribute('aria-activedescendant')).toBe(false)
     fireEvent.keyDown(input(), { key: 'Enter' })

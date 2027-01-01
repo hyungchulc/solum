@@ -81,7 +81,8 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
   function useSnapshot(snapshot:LocalSearchSnapshot,scope:string) {
     if (snapshot.workspaceKey!==data.workspaceKey || liveScope.current!==scope) return
     const own=snapshot.memory.instance===memory?.instance && snapshot.memory.system===data.activeMemorySystem
-    setResult({query:snapshot.query,filters:snapshot.filters,hits:snapshot.records,indexing:snapshot.indexing,
+    // Moments are a group of their own (issue 957), apart from the records of One DB.
+    setResult({query:snapshot.query,filters:snapshot.filters,hits:[...snapshot.records,...snapshot.moments??[]],indexing:snapshot.indexing,
       recordProblem:snapshot.recordProblem?t('Local search could not read some records.'):undefined,
       memory:{scope,instance:own?snapshot.memory.instance:undefined,hits:own?snapshot.memory.hits:[],skipped:!own||snapshot.memory.skipped,
         problem:snapshot.memory.problem?t('Local search could not read some memory pages.'):undefined}})
@@ -103,9 +104,14 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         if(request.current===controller&&!controller.signal.aborted)await loadSearches()
         return
       }
-      const [records,pages] = await Promise.allSettled([
-        api.searchRecords(text,chosen(chosenFilters),controller.signal),
+      const typed=chosen(chosenFilters)
+      // One DB records and the moments of the Timeline are asked for apart, so that many moments push no record out (issue 957).
+      const momentFilters=typed.type&&typed.type!=='capture'?undefined:{...typed,type:'capture' as const}
+      const noMoments:ReturnType<typeof api.searchRecords>=Promise.resolve({hits:[]})
+      const [records,pages,moments] = await Promise.allSettled([
+        api.searchRecords(text,{...typed,captures:false},controller.signal),
         api.search(text,controller.signal,memory!.instance!),
+        momentFilters?api.searchRecords(text,momentFilters,controller.signal):noMoments,
       ])
       if (request.current!==controller || controller.signal.aborted || liveScope.current!==memoryScope) return
       const memoryResult:MemoryResult = {
@@ -113,8 +119,10 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         hits:pages.status==='fulfilled' ? pages.value.filter(hit=>hit.system===data.activeMemorySystem) : [],
         problem:pages.status==='rejected'?errorMessage(pages.reason):undefined,
       }
-      setResult({query:text,filters:chosen(chosenFilters),hits:records.status==='fulfilled'?records.value.hits:[],indexing:records.status==='fulfilled'?records.value.indexing:undefined,memory:memoryResult,
-        recordProblem:records.status==='rejected'?errorMessage(records.reason):undefined})
+      const recordHits=records.status==='fulfilled'?records.value.hits.filter(hit=>hit.type!=='capture'):[]
+      const momentHits=moments.status==='fulfilled'?moments.value.hits.filter(hit=>hit.type==='capture'):[]
+      setResult({query:text,filters:typed,hits:[...recordHits,...momentHits],indexing:(records.status==='fulfilled'?records.value.indexing:undefined)??(moments.status==='fulfilled'?moments.value.indexing:undefined),memory:memoryResult,
+        recordProblem:records.status==='rejected'?errorMessage(records.reason):moments.status==='rejected'?errorMessage(moments.reason):undefined})
       if (pages.status==='rejected' && pages.reason?.status===409) void refresh()
       if (request.current===controller && !controller.signal.aborted) await loadSearches()
     } catch (e) {
@@ -158,14 +166,30 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
     return <li key={hit.recordId} className="card" tabIndex={-1}>
       <div className="flex items-start gap-2">
         <button className="flex-1 text-left font-medium hover:text-accent break-words" disabled={!record} onClick={()=>setEditing(record)}>{hit.title}</button>
-        {record && openCapture && hit.type==='capture' && Number.isFinite(Date.parse(hit.at)) && <button className="btn" onClick={()=>openCapture(hit)}>{t('Open in Timeline')}</button>}
         {record && <BookmarkButton record={record} busy={!!changing} run={run}/>}
       </div>
       <p className="muted flex flex-wrap items-center gap-1.5">{[t(recordTypes[hit.type]),hit.app,day(hit.at),hit.repeats&&t('Repeats')].filter(Boolean).join(' · ')}{record && isExample(record) && <ExampleBadge/>}</p>
       {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
     </li>
   })}</ol>
+  /** A moment opens at its place in the Timeline; there is no record of it in One DB (issue 957). */
+  const momentList = (hits:RecordSearchHit[]) => <ol className="search-hits">{hits.map(hit=>{
+    const record = data.records.find(item=>item.id===hit.recordId) ?? others.find(item=>item.id===hit.recordId)
+    const open = openCapture ? () => openCapture(hit) : undefined
+    return <li key={hit.recordId} className="card" tabIndex={-1}>
+      <div className="flex items-start gap-2">
+        <button className="flex-1 text-left font-medium hover:text-accent break-words" disabled={!open} onClick={open}>{hit.title}</button>
+        {open && <button className="btn" onClick={open}>{t('Open in Timeline')}</button>}
+        {record && <BookmarkButton record={record} busy={!!changing} run={run}/>}
+      </div>
+      <p className="muted">{[hit.app,hit.spoken&&t('What was said'),day(hit.at)].filter(Boolean).join(' · ')}</p>
+      {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
+    </li>
+  })}</ol>
   const bookmarks = data.records.filter(record=>record.bookmarkedAt).sort((a,b)=>b.bookmarkedAt!.localeCompare(a.bookmarkedAt!))
+  /** A starred moment goes to the Timeline, as the other stars go to their record. */
+  const openBookmark = (record:OneDbRecord) => record.type!=='capture' ? ()=>setEditing(record)
+    : openCapture ? ()=>openCapture({recordId:record.id,type:'capture',title:record.title,at:record.startAt??record.createdAt,excerpt:'',inText:false,score:0}) : undefined
 
   return <div className="page space-y-3" hidden={!visible}>
     {back && <button className="btn" onClick={back}><ChevronLeft/>{t('Back')}</button>}
@@ -200,9 +224,17 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
       {result.searchedAt && <p className="muted">{t('What this search found on {date}. Search again for newer records.',{date:day(result.searchedAt)})} {t('Memory pages are not kept with a search.')}</p>}
       {result.memory && <h3>{t('Records')}</h3>}
       <StillIndexing count={result.indexing} again={()=>void find(result.query,{...none,...result.filters})}/>
-      {result.recordProblem ? <p role="alert">{result.recordProblem}</p> : result.hits.length ? list(result.hits)
-        : <EmptyState icon={<Search/>} title={t('No matching records')} description={t('Try other words, or fewer filters.')}/>}
-      {result.hits.length>=MOST && <p className="muted">{t('Only the best {count} records are shown. More words or filters find fewer and better ones.',{count:MOST})}</p>}
+      {result.recordProblem ? <p role="alert">{result.recordProblem}</p> : (()=>{
+        const records=result.hits.filter(hit=>hit.type!=='capture'), moments=result.hits.filter(hit=>hit.type==='capture')
+        return <>
+          {records.length ? list(records) : !moments.length && <EmptyState icon={<Search/>} title={t('No matching records')} description={t('Try other words, or fewer filters.')}/>}
+          {records.length>=MOST && <p className="muted">{t('Only the best {count} records are shown. More words or filters find fewer and better ones.',{count:MOST})}</p>}
+          {!!moments.length && <section className="space-y-2" aria-label={t('Moments')}>
+            <h3>{t('Moments')}</h3>
+            {momentList(moments)}
+          </section>}
+        </>
+      })()}
       {result.memory && <section className="space-y-2" aria-label={t('Memory')}>
         <h3>{t('Memory')} · {memoryName}</h3>
         {result.memory.scope!==memoryScope ? <p className="muted">{t('The active memory changed. Search again for current pages.')}</p>
@@ -223,10 +255,10 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         </li>)}</ul> : <p className="muted">{t('Your searches and questions are kept here, on this computer.')}</p>}
       </section>
       <section className="card space-y-3"><h2>{t('Bookmarks')}</h2>
-        {bookmarks.length ? <ul>{bookmarks.map(record=><li key={record.id} className="flex items-center gap-2 py-1">
-          <button className="flex-1 min-w-0 text-left break-words hover:text-accent" onClick={()=>setEditing(record)}>{record.title}{isExample(record) && <ExampleBadge/>}<span className="block muted">{t(recordTypes[record.type])}</span></button>
+        {bookmarks.length ? <ul>{bookmarks.map(record=>{const open=openBookmark(record); return <li key={record.id} className="flex items-center gap-2 py-1">
+          <button className="flex-1 min-w-0 text-left break-words hover:text-accent" disabled={!open} onClick={open}>{record.title}{isExample(record) && <ExampleBadge/>}<span className="block muted">{record.type==='capture'?t('Moments'):t(recordTypes[record.type])}</span></button>
           <BookmarkButton record={record} busy={!!changing} run={run}/>
-        </li>)}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
+        </li>})}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
       </section>
     </div>}
     {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}

@@ -6,7 +6,7 @@ import {
 import { useRecorder } from './RecordingBar'
 import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
-import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
+import { formatDate, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs, type SettingsTab } from './SettingsModal'
 import { AssistantAvatar } from './AssistantIdentity'
 import { LayoutDashboard } from 'lucide-react'
@@ -26,6 +26,8 @@ export interface PaletteActions {
   goToView: (view: string) => void
   openSettings: (tab: SettingsTab) => void
   openRecord: (id: string) => Promise<unknown>
+  /** Opens the Timeline at a moment that the search found (issue 957). */
+  openMoment: (hit: RecordSearchHit) => void
   newRecord: () => void
   quickCapture: () => void
   timeline: () => void
@@ -81,18 +83,18 @@ const views = [
 ] as const
 
 const groupLabels = {
-  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands', help: 'Help', all: 'Search',
+  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', moments: 'Moments', memory: 'Memory pages', actions: 'Commands', help: 'Help', all: 'Search',
 } satisfies Record<PaletteGroup, MessageKey>
 
 const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
-  commands: ['recent', 'views', 'settings', 'actions', 'records', 'memory', 'help', 'all'],
-  goto: ['recent', 'views', 'settings', 'records', 'memory', 'help', 'all'],
+  commands: ['recent', 'views', 'settings', 'actions', 'records', 'moments', 'memory', 'help', 'all'],
+  goto: ['recent', 'views', 'settings', 'records', 'moments', 'memory', 'help', 'all'],
 }
 
 const perGroup = 6
 
-/** What solumd found, and for what it was asked. */
-interface Answer { scope: string; records?: RecordSearchHit[]; indexing?: number; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
+/** What solumd found, and for what it was asked. Moments are found on their own, so that they push no record out (issue 957). */
+interface Answer { scope: string; records?: RecordSearchHit[]; moments?: RecordSearchHit[]; indexing?: number; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
 
 /** A command together with what it would act on. */
 const targetOf = (item: Item) => item.id + ' ' + (item.target ?? '')
@@ -129,13 +131,15 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
 
   const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)
   const memoryAllowed = !!memory?.instance && !memory.unavailableDir && !memory.problem && !data.activeMemorySystem.startsWith('custom:')
-  const recordTitles = useMemo(() => data.records.map(({ id, title, type, tags }) => ({ id, title, type, keywords: tags })), [data.records])
-  const recordIds = useMemo(() => new Set(data.records.map(({ id }) => id)), [data.records])
+  // One DB has no capture (issue 957): what was on the screen is a moment, found in its own group below.
+  const oneDbRecords = useMemo(() => data.records.filter(({ type }) => type !== 'capture'), [data.records])
+  const recordTitles = useMemo(() => oneDbRecords.map(({ id, title, type, tags }) => ({ id, title, type, keywords: tags })), [oneDbRecords])
+  const recordIds = useMemo(() => new Set(oneDbRecords.map(({ id }) => id)), [oneDbRecords])
   const newest = useMemo(() => data.records.reduce((latest, { updatedAt }) => updatedAt > latest ? updatedAt : latest, ''), [data.records])
   // An answer counts only for the words, the workspace and the memory it was asked for. So nothing of another one stays on
   // the screen, not even until the next search.
   const scope = JSON.stringify([term, data.workspaceKey, data.workspaceDir, data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision, memoryAllowed, data.records.length, newest])
-  const { records, indexing, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
+  const { records, moments, indexing, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
   const searching = !!term && !(answer?.scope === scope && answer.over)
   const problem = refusal || failure
 
@@ -147,7 +151,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     const timer = setTimeout(() => {
       // The two read-only navigation lanes settle independently. In particular,
       // a slow/unavailable memory must not hide the record results.
-      let left = 2
+      let left = 3
       let problem: string | undefined
       const take = async <T,>(search: () => Promise<T>, read: (value?: T) => Partial<Answer>, onError?: (error: unknown) => void) => {
         if (controller.signal.aborted) return
@@ -161,7 +165,8 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         const part = { ...read(value), problem, over: --left === 0 }
         setAnswer(now => ({ ...(now?.scope === scope ? now : { scope }), ...part }))
       }
-      void take(() => api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [], indexing: value?.indexing }))
+      void take(() => api.searchRecords(term, { captures: false }, controller.signal, false), value => ({ records: (value?.hits ?? []).filter(hit => hit.type !== 'capture'), indexing: value?.indexing }))
+      void take(() => api.searchRecords(term, { type: 'capture' }, controller.signal, false), value => ({ moments: (value?.hits ?? []).filter(hit => hit.type === 'capture') }))
       // Never search through a custom, errored, disconnected or unbound memory adapter from the palette.
       void take(
         () => memoryAllowed ? api.search(term, controller.signal, memory!.instance) : Promise.resolve([]),
@@ -250,12 +255,18 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   }
 
   /** At the end, and only chosen on purpose. Nothing to show more of when there was nothing, unless a memory plugin was not asked. */
-  const all: Item | undefined = !term || !searching && !records?.length && !pages?.length && !failure && !data.activeMemorySystem.startsWith('custom:') ? undefined
+  const all: Item | undefined = !term || !searching && !records?.length && !moments?.length && !pages?.length && !failure && !data.activeMemorySystem.startsWith('custom:') ? undefined
     : { id: 'all', group: 'all', title: t('Show all results'), detail: term, icon: <Search />, shortcut: 'allResults', once: true, run: () => actions.searchAll(term) }
 
   const recordItem = (record: { id: string; title: string; detail?: string }): Item => ({
     id: 'record:' + record.id, group: 'records', title: record.title, detail: record.detail, icon: <SquarePen />,
     run: () => actions.openRecord(record.id),
+  })
+  /** A moment opens in the Timeline at its place, not in One DB (issue 957). */
+  const momentItem = (hit: RecordSearchHit): Item => ({
+    id: 'moment:' + hit.recordId, group: 'moments', title: hit.title,
+    detail: [hit.app, Number.isFinite(Date.parse(hit.at)) ? formatDate(locale, new Date(hit.at)) : '', hit.excerpt].filter(Boolean).join(' · '), icon: <History />,
+    once: true, run: () => actions.openMoment(hit),
   })
   const pageItem = (page: { path: string; title: string; detail?: string }): Item => ({
     id: 'memory:' + page.path, group: 'memory', title: page.title || page.path, detail: page.detail ?? page.path, icon: <BookIcon />, once: true,
@@ -277,7 +288,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       if (recents.length) add('recent', recents)
       add('views', catalog.filter(item => item.group === 'views'))
       if (mode === 'commands') add('actions', catalog.filter(item => item.group === 'actions'))
-      else add('records', data.records.slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) })))
+      else add('records', oneDbRecords.slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) })))
     } else {
       const local = catalog.filter(item => mode === 'commands' || item.group !== 'actions')
       for (const group of ['views', 'settings', 'actions', 'help'] as const) {
@@ -286,10 +297,12 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       }
       // Loaded titles and tags show immediately; bodies are searched only by the daemon.
       const recordHits: Item[] = records
-        ? records.filter(hit => hit.type === 'capture' || recordIds.has(hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
+        ? records.filter(hit => hit.type !== 'capture' && recordIds.has(hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
         : rankItems(term, recordTitles)
           .slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
       if (recordHits.length) add('records', recordHits)
+      const momentHits = (moments ?? []).slice(0, perGroup).map(momentItem)
+      if (momentHits.length) add('moments', momentHits)
       const seen = new Set<string>()
       const pageHits = (pages ?? []).filter(hit => !seen.has(hit.path) && seen.add(hit.path)).slice(0, perGroup)
         .map(hit => pageItem({ path: hit.path, title: hit.title, detail: hit.path + (hit.excerpt && ' · ' + hit.excerpt) }))
@@ -298,7 +311,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     if (all) add('all', [all])
     return groupOrder[mode].filter(group => found.get(group)?.length).map(group => ({ group, items: found.get(group)! }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalog, data.records, mode, pages, recent, records, recordTitles, recordIds, t, term, !all])
+  }, [catalog, data.records, mode, moments, pages, recent, records, recordTitles, recordIds, t, term, !all])
 
   const flat = useMemo(() => sections.flatMap(section => section.items), [sections])
   const selectionQuery = JSON.stringify([term, mode])

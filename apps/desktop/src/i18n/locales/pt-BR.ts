@@ -2398,6 +2398,7 @@ export const ptBR: LoadedTexts = {
   "No captures": "Nenhuma captura",
   "Loading the timeline…": "Carregando a Linha do tempo…",
   "Captured moments": "Momentos capturados",
+  "Moments": "Momentos",
   "{time} without captures": "{time} sem capturas",
   "What was said": "O que foi dito",
   "There is no transcript of this moment.": "Não há transcrição deste momento.",

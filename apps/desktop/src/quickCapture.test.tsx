@@ -267,9 +267,10 @@ describe('the shortcut of the timeline', () => {
     expect((await screen.findByText('This record is no longer there.')).closest('[role=alert]')).toBeTruthy()
     press(); await screen.findByText('A page')
     fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
-    expect(timeline()).toBeNull()
-    await screen.findByRole('heading', { name: 'One DB', level: 1 })
-    expect((within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('A page')
+    // A capture is a moment (issue 957): One DB has no record of it, so it stays in the Timeline.
+    await screen.findByText('A page')
+    expect(timeline()).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'One DB', level: 1 })).toBeNull()
   })
 
   it('opens no record of another workspace, also when it has the same id', async () => {

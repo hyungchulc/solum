@@ -102,7 +102,7 @@ describe("the trash", () => {
     add("note", { startAt: taken(-1) });
     // The same captures as the cleanup of One DB would take.
     expect(new CaptureStorage(db).plan(30, now)).toMatchObject({ captures: 1, kept: 2 });
-    for (const { id } of db.listRecords()) { attach(id); trash.put(id, "me"); }
+    for (const { id } of db.listRecords({ captures: true })) { attach(id); trash.put(id, "me"); }
     expect(() => trash.purgeOldCaptures(0)).toThrow(TypeError);
     expect(trash.purgeOldCaptures(30, now)).toEqual({ removed: 1, filesLeft: 0 });
     expect([files(), trash.list({ query: "older" }).items]).toEqual([5, []]);
