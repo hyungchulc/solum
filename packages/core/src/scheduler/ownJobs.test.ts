@@ -248,6 +248,9 @@ describe("a run", () => {
     updateSettings(db, { scheduler: { enabled: false } });
     expect(await engine.runDue(hub)).toEqual([]);
     updateSettings(db, { scheduler: { enabled: true } });
+    // The pause trigger stamps SQLite's own clock, which the fake timer does not move. Put the cursor back at this test's time,
+    // so the result does not depend on when the test runs.
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(new Date().toISOString(), id);
     at("2027-01-01T23:00:20Z");
     const other = new SchedulerEngine(db);
     const both = await Promise.all([engine.runDue(hub), other.runDue(hub)]);
