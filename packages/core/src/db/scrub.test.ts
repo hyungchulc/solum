@@ -215,10 +215,16 @@ describe("secure delete and scrub", () => {
 
   it("reads no other record again after something was deleted for good, so the next search does not wait for that", async () => {
     const search = new RecordSearch(db), chats = new Conversations(db);
-    for (let i = 0; i < 60; i++) {
-      add(`r${i}`, `common word${i} ${i === 31 ? "zebraquartzmarker" : ""}`);
-      // Many small segments, as after weeks of captures and searches.
-      if (i % 6 === 5) await search.search("common");
+    // Keep each fixture batch in one indexing transaction. If indexing yields partway through a batch,
+    // its background WAL checkpoint can still hold the checkpoint lock when the synchronous scrub starts.
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      for (let i = 0; i < 60; i++) {
+        add(`r${i}`, `common word${i} ${i === 31 ? "zebraquartzmarker" : ""}`);
+        if (i % 6 === 5) await search.search("common");
+      }
+    } finally {
+      clock.mockRestore();
     }
     const waiting = () => db.sqlite.prepare("SELECT record_id FROM search_pending ORDER BY record_id").all().map(({ record_id }) => record_id);
     expect(waiting()).toEqual([]);
@@ -302,6 +308,36 @@ describe("secure delete and scrub", () => {
     writer.close();
     expect(db.flushScrub()).toMatchObject({ scrubbed: true });
     expect(db.hasPendingScrub).toBe(false);
+  });
+
+  it("retries a purge when a concurrent WAL checkpoint defers the scrub", async () => {
+    const marker = "zebraquartzcheckpoint";
+    const search = new RecordSearch(db);
+    add("busy", marker);
+    expect((await search.search(marker)).map(({ recordId }) => recordId)).toEqual(["busy"]);
+    trash.put("busy", "me");
+
+    const truncate = "PRAGMA wal_checkpoint(TRUNCATE)";
+    const prepare = db.sqlite.prepare.bind(db.sqlite);
+    const checkpoint = prepare(truncate);
+    // A competing checkpoint returns BUSY before SQLite can report the WAL frame counts.
+    const get = vi.spyOn(checkpoint, "get").mockReturnValueOnce({ busy: 1, log: -1, checkpointed: -1 });
+    const statement = vi.spyOn(db.sqlite, "prepare").mockImplementation((sql) => sql === truncate ? checkpoint : prepare(sql));
+    try {
+      expect(trash.empty(trash.list().through)).toEqual({ removed: 1, filesLeft: 0 });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(pendingRow()).toEqual({ generation: 1 });
+      expect(inRawBytes(marker)).toBe(true);
+      expect(await search.search(marker)).toEqual([]);
+
+      expect(trash.empty(trash.list().through)).toEqual({ removed: 0, filesLeft: 0 });
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(scrubRow()).toEqual({ generation: 1, pending: 0 });
+      expect(inRawBytes(marker)).toBe(false);
+    } finally {
+      statement.mockRestore();
+      get.mockRestore();
+    }
   });
 
   it("scrubs with a held reader when a text-only capture is cleaned, and keeps the retry mark", async () => {
