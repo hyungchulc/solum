@@ -107,7 +107,7 @@ describe('freezing the screen to draw on it', () => {
     expect(button('Undo').disabled).toBe(false)
     expect(button('Ask about this part').disabled).toBe(false)
     // ⌘Z takes the mark back, a second one has nothing to take.
-    fireEvent.keyDown(window, { key: 'z', metaKey: true })
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     await waitFor(() => expect(button('Undo').disabled).toBe(true))
     expect(screen.queryByText(/^Marked:/)).toBeNull()
     drag('Arrow', [100, 100], [500, 300])

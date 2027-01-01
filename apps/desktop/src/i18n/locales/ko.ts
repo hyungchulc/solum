@@ -7500,4 +7500,5 @@ export const ko = {
   "Drawing tools": "그리기 도구",
   "Ask about this part": "이 부분에 대해 묻기",
   "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.": "묻고 싶은 부분을 동그랗게 두르거나 그 위에 그리세요. 키보드로는 화살표 키로 상자를 옮기고, Shift와 함께 쓰면 크기를 바꾸며, Enter로 표시합니다.",
+  "Undo the last mark on the frozen screen": "얼린 화면의 마지막 표시를 되돌립니다.",
 } satisfies Record<MessageKey, string>

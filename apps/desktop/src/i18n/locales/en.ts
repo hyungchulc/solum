@@ -7498,5 +7498,6 @@ export const en = {
   "Drawing tools": "Drawing tools",
   "Ask about this part": "Ask about this part",
   "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.": "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.",
+  "Undo the last mark on the frozen screen": "Undo the last mark on the frozen screen",
 } as const
 export type MessageKey = keyof typeof en

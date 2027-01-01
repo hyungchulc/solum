@@ -69,6 +69,7 @@ export const shortcuts = {
   moveBox: { place: 'timeline', does: 'Move the box while you draw on a picture', keys: ['Left', 'Right', 'Up', 'Down'] },
   sizeBox: { place: 'timeline', does: 'Change the size of the box', keys: ['Shift+Left', 'Shift+Right', 'Shift+Up', 'Shift+Down'] },
   useMarked: { place: 'timeline', does: 'Ask about the marked part', keys: ['Enter'] },
+  undoMark: { place: 'timeline', does: 'Undo the last mark on the frozen screen', keys: ['CommandOrControl+Z'] },
   bold: { place: 'notes', does: 'Bold', keys: ['CommandOrControl+B'], either: true },
   italic: { place: 'notes', does: 'Italic', keys: ['CommandOrControl+I'], either: true },
   code: { place: 'notes', does: 'Code', keys: ['CommandOrControl+E'], either: true },

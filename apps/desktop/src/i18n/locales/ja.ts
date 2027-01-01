@@ -7500,4 +7500,5 @@ export const ja = {
   "Drawing tools": "描画ツール",
   "Ask about this part": "この部分について質問",
   "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.": "質問したい部分を囲むか、その上に描きます。キーボードでは、矢印キーで枠を移動し、Shift を押しながらで大きさを変え、Enter で印を付けます。",
+  "Undo the last mark on the frozen screen": "固定した画面の最後の印を元に戻します。",
 } satisfies Record<MessageKey, string>

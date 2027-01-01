@@ -7,6 +7,7 @@ import {
 } from '../../../../packages/core/src/capture/screenFreeze'
 import type { PictureOutsideChoice } from '../../../../packages/core/src/types'
 import { isImeEvent } from '../commandPalette'
+import { pressed } from '../shortcuts'
 import { useI18n, type MessageKey } from '../i18n'
 import { SCREEN_SETTINGS } from '../devicePermissions'
 import { nudge, pointInPicture, smoothPath, cutOut, type Mark } from '../timelineDraw'
@@ -15,7 +16,7 @@ import type { Identity } from './AssistantIdentity'
 import { TimelineConversation } from './TimelineConversation'
 
 /**
- * Freezing the screen for a moment and drawing on it (#954, Slice 3).
+ * Freezing the screen for a moment and drawing on it (issue 954, Slice 3).
  *
  * The overlay takes one picture of the screen from solumd (`POST /api/capture/freeze`, which also works while
  * recording is off) and shows it under a pen, a circle, an arrow and a highlighter. Undo (⌘Z) takes back the last
@@ -217,7 +218,7 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
       if (event.defaultPrevented || isImeEvent(event)) return
       const target = event.target instanceof Element ? event.target : undefined
       const typing = !!target?.closest('input,textarea,select,[contenteditable]')
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+      if (pressed(event, 'undoMark')) {
         if (typing) return
         event.preventDefault(); event.stopPropagation()
         if (!event.repeat) undoNow.current()
