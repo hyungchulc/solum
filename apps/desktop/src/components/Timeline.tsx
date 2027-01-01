@@ -307,6 +307,10 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   useEffect(()=>setDrawing(false),[current?.id,shown])
   const atNewest = !newer && index === frames.length - 1
   useEffect(() => { if (workspaceKey && current) noteTimelineMoment(workspaceKey, atNewest ? undefined : { id: current.id, time: current.at }) }, [workspaceKey, current?.id, current?.at, atNewest])
+  const hasFrame = !!current
+  useLayoutEffect(() => {
+    if (hasFrame && strip.current?.clientWidth) setWidth(strip.current.clientWidth)
+  }, [hasFrame])
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
 
   const goToCapture = useCallback(({ id, at, spoken }: Moment) => goTo(at, found => {
@@ -375,7 +379,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       const target=event.target
       if(event.ctrlKey||event.metaKey)return
       if(nativeOverlay && target instanceof Element && !element.contains(target)
-        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-text-panel,.timeline-lookup,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
+        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-text-panel,.timeline-empty,.timeline-lookup,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
@@ -416,8 +420,12 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   const foundMoment=(hit:RecordSearchHit)=>{
     if(current)beforeSearch.current=heard??{id:current.id,at:current.at}
     setPanels(all=>all.filter(one=>one!=='conversation'))
-    strip.current?.focus()
+    focusTimeline()
     goToCapture(momentOf(hit))
+  }
+  const focusTimeline = () => {
+    const control = current ? strip.current : dialog.current?.querySelector<HTMLButtonElement>('[data-timeline-close]')
+    control?.focus()
   }
   const back=()=>{
     if(drawing){setDrawing(false);return}
@@ -426,7 +434,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       beforeSearch.current=undefined
       goToCapture(previous)
     }else if(panels.length){
-      if(panels.at(-1)==='conversation')strip.current?.focus()
+      if(panels.at(-1)==='conversation')focusTimeline()
       setPanels(all=>all.slice(0,-1))
     }else tryClose()
   }
@@ -486,6 +494,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   const captureWords = (status: CaptureStatus) => t(status.why === 'permission' ? NEEDS_PERMISSION : status.why === 'preparing' ? PREPARING : CAPTURE_WORDS[status.state])
   const hasChat = panels.includes('conversation'), hasSaid = panels.includes('said'), hasText = panels.includes('text')
   const chatHere = !!(workspaceKey && onExpandHome)
+  const findMoment = <button type="button" className="btn" aria-pressed={hasChat} aria-label={t('Find a moment')} title={t('Find a moment')+' ('+fixedKey('timelineSearch')+')'} onClick={() => togglePanel('conversation')}><Search aria-hidden="true"/></button>
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); back() }}>
     {/* The picture lies over the whole window, in the place and the size the screen had. Everything else lies over it and takes no room from it. */}
@@ -510,12 +519,15 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
     </div>
     <div className="timeline-header">
       <h2 className="sr-only">{t('Timeline')}</h2>
-      {captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
+      {current && captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
       <span className="timeline-tools">
-        <button type="button" className="icon" aria-label={t('Zoom out')} title={t('Zoom out')} disabled={!canZoom || atRest} onClick={() => changeZoom(-1)}><ZoomOut/></button>
-        <span className="timeline-zoom-level" aria-hidden="true">{Math.round(view.zoom * 100)}%</span>
-        <button type="button" className="icon" aria-label={t('Zoom in')} title={t('Zoom in')} disabled={!canZoom || view.zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => changeZoom(1)}><ZoomIn/></button>
-        <button type="button" className="icon" aria-label={t('Actual size')} title={t('Actual size')} disabled={!canZoom || atRest} onClick={() => setView(PICTURE_AT_REST)}><Scan/></button>
+        {!current && place && findMoment}
+        {current && <>
+          <button type="button" className="icon" aria-label={t('Zoom out')} title={t('Zoom out')} disabled={!canZoom || atRest} onClick={() => changeZoom(-1)}><ZoomOut/></button>
+          <span className="timeline-zoom-level" aria-hidden="true">{Math.round(view.zoom * 100)}%</span>
+          <button type="button" className="icon" aria-label={t('Zoom in')} title={t('Zoom in')} disabled={!canZoom || view.zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => changeZoom(1)}><ZoomIn/></button>
+          <button type="button" className="icon" aria-label={t('Actual size')} title={t('Actual size')} disabled={!canZoom || atRest} onClick={() => setView(PICTURE_AT_REST)}><Scan/></button>
+        </>}
         <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
       </span>
     </div>
@@ -535,10 +547,10 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
         takeMark={takeMark} drawing={drawing} onDraw={setDrawing}
         moment={display&&{id:display.id,text:!!display.text.trim(),picture:shown===display.id,name:[time.format(display.at),display.app].filter(Boolean).join(' · ')}}/>:hasChat&&<TimelineSearch go={foundMoment}/>}
     </div>
-    <div className="timeline-dock">
+    <div className="timeline-dock" hidden={!current}>
       <div className="timeline-dock-bar">
         <span className="timeline-panels">
-          <button type="button" className="btn" aria-pressed={hasChat} aria-label={t('Find a moment')} title={t('Find a moment')+' ('+fixedKey('timelineSearch')+')'} onClick={() => togglePanel('conversation')}><Search aria-hidden="true"/></button>
+          {findMoment}
           <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
           <button type="button" className="btn" aria-pressed={hasText} onClick={() => togglePanel('text')}><ScanText aria-hidden="true"/>{t('Text on this screen')}</button>
         </span>

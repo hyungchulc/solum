@@ -331,9 +331,15 @@ describe('Timeline', () => {
   it('is empty without captures', async () => {
     all = []; await show()
     expect(screen.getByRole('heading', { name: 'No captures yet' })).toBeTruthy()
-    expect(strip().tabIndex).toBe(-1)
-    expect(document.activeElement).toBe(screen.getByRole('button',{name:'Close'}))
-    key('ArrowLeft', true); fireEvent.click(screen.getAllByRole('button', { name: '30 s' })[0]!)
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(screen.queryByRole('button', { name: '30 s' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Zoom in' })).toBeNull()
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(close)
   })
 
   it('holds only a part of a long history', () => {

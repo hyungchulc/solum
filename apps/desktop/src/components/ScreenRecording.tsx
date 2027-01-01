@@ -125,7 +125,7 @@ function RecordingSetup({ busy, start, error }: { busy: boolean; start: () => vo
   return <>
     <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(value => !value)}>{t('Set up screen recording')}</button>
     {open && <>
-      <p>{t(RECORDING)}</p>
+      <p className="recording-disclosure">{t(RECORDING)}</p>
       <button type="button" className="btn primary" disabled={busy} onClick={start}>{t('Record the screen')}</button>
     </>}
     {error && <p role="alert">{error}</p>}
