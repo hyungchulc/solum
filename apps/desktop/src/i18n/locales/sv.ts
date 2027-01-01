@@ -2,6 +2,11 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Model settings": "Modellinställningar",
+  "Install and manage AI programs on this computer.": "Installera och hantera AI-program på den här datorn.",
+  "Publisher unverified": "Utgivaren är inte verifierad",
+  "Program details": "Programinformation",
+  "Installed \u00b7 Sign-in not checked": "Installerat · Inloggning ej kontrollerad",
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum kunde inte registrera kortkommandot för {name}. Det kan redan användas av en annan app.",
   "System & App Protection Override": "Förbigå skydd för system och appar",
   "Device Control and Data Access": "Enhetsstyrning och dataåtkomst",
