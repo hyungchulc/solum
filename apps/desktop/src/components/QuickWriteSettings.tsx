@@ -75,7 +75,7 @@ function Here({ settings: { general }, busy, status, quickAskShortcut, change, o
 /** What the Mac lets it do. Asked again when the user comes back from System Settings. */
 function Permissions() {
   const { t } = useI18n()
-  const [access, setAccess] = useState<QuickWriteAccess>(), [microphone, setMicrophone] = useState<PermissionState>('unknown'), [problem, setProblem] = useState('')
+  const [access, setAccess] = useState<QuickWriteAccess>(), [microphone, setMicrophone] = useState<PermissionState>('unknown'), [problem, setProblem] = useState(''), [speechPane, setSpeechPane] = useState(false)
   const permission = quickWritePermission(access)
   const [accessProblem, setAccessProblem] = useState(false)
   useEffect(() => {
@@ -92,7 +92,7 @@ function Permissions() {
     setAccessProblem(false)
     if (!await nativeQuickWrite.settings('accessibility').catch(() => false)) setAccessProblem(true)
   }
-  const open = (pane: 'microphone') => { setProblem(''); nativeQuickWrite.settings(pane).catch(failure => setProblem(errorMessage(failure))) }
+  const open = (pane: 'microphone' | 'speech') => { setProblem(''); setSpeechPane(false); nativeQuickWrite.settings(pane).catch(failure => setProblem(errorMessage(failure))) }
   const pill = (state: PermissionState) => <StatusPill tone={state === 'granted' ? 'success' : state === 'denied' ? 'warning' : 'neutral'}>{t(STATES[state])}</StatusPill>
   return <>
     <Row label={t(permission.name)} hint={[t('To see what is selected and to insert text. Without it, a text is copied for you to paste.'), permission.steps && t(permission.steps)].filter(Boolean).join(' ')}>
@@ -101,8 +101,9 @@ function Permissions() {
       {accessProblem && <span role="alert" className="muted">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</span>}
     </Row>
     <Row label={t('Microphone')} hint={t('Only while you hold or have pressed a shortcut. “Type instead” needs none. Language and speech recognition are the ones of voice input.')}>{pill(microphone)}<button type="button" className="btn" onClick={() => open('microphone')}>{t('Open System Settings')}</button>
-      <button type="button" className="btn" onClick={() => { setProblem(''); requestSpeechPermission().then(answer => { if (answer === 'denied' || answer === 'restricted') setProblem(t('Speech recognition is switched off for Solum. Switch it on in System Settings, and try again.')) }, failure => setProblem(errorMessage(failure))) }}>{t('Allow speech recognition')}</button>
-      {problem && <span role="alert" className="muted">{problem}</span>}</Row>
+      <button type="button" className="btn" onClick={() => { setProblem(''); setSpeechPane(false); requestSpeechPermission().then(answer => { if (answer === 'denied' || answer === 'restricted') { setProblem(t('Speech recognition is switched off for Solum. Switch it on in System Settings, and try again.')); setSpeechPane(true) } }, failure => setProblem(errorMessage(failure))) }}>{t('Allow speech recognition')}</button>
+      {problem && <span role="alert" className="muted">{problem}</span>}
+      {problem && speechPane && <button type="button" className="btn" onClick={() => open('speech')}>{t('Open System Settings')}</button>}</Row>
   </>
 }
 

@@ -307,10 +307,7 @@ fn may_ask(method: &str, path: &str) -> bool {
             | ("POST", "/api/speech" | "/api/speech/language")
     )
 }
-/// The microphone of its window, which has no focus: only from a press of the user until it is over.
-fn may_listen(label: &str, window: &str, working: bool, local: bool) -> bool {
-    label == LABEL && window == LABEL && working && local
-}
+/// The microphone of its window belongs to `media_permissions.rs`, as for every window of Solum.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -720,9 +717,6 @@ mod mac {
     }
     pub fn allows(method: &str, path: &str) -> bool {
         may_ask(method, path)
-    }
-    pub fn listens(label: &str, window: &str, local: bool) -> bool {
-        may_listen(label, window, state().working, local)
     }
 
     fn own_window(window: &WebviewWindow) -> Result<(), String> {
@@ -1313,7 +1307,7 @@ mod tests {
         assert_eq!(plain(&"a".repeat(MOST_INSERTED + 1)), None);
     }
     #[test]
-    fn its_window_asks_for_little_and_listens_only_while_it_works() {
+    fn its_window_asks_for_little() {
         for (method, path) in [
             ("GET", "/api/quick-write"),
             ("POST", "/api/quick-write"),
@@ -1331,15 +1325,6 @@ mod tests {
             ("POST", "/api/chat"),
         ] {
             assert!(!may_ask(method, path), "{method} {path}");
-        }
-        assert!(may_listen(LABEL, LABEL, true, true));
-        for (label, window, working, local) in [
-            ("main", LABEL, true, true),
-            (LABEL, "main", true, true),
-            (LABEL, LABEL, false, true),
-            (LABEL, LABEL, true, false),
-        ] {
-            assert!(!may_listen(label, window, working, local));
         }
     }
     #[test]

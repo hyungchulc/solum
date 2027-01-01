@@ -6,6 +6,7 @@ import type { Api, SolumSettings } from './api'
 import { QuickWriteSettings } from './components/QuickWriteSettings'
 import { initializeI18n } from './i18n'
 import { isNativeQuickWrite, nativeQuickWrite, quickWriteAccessibility, useQuickWriteShortcuts, type QuickWriteStatus } from './nativeQuickWrite'
+import { requestSpeechPermission } from './speechPermission'
 import { WorkspaceApi } from './workspace'
 
 /** What the Mac app would get. */
@@ -33,8 +34,8 @@ it('only says that it is for the Mac app where it is not there', () => {
 it('is one switch until it is on, and nothing asks for a permission before a press', async () => {
   show(); expect(screen.getAllByRole('switch').map(item => [item.getAttribute('aria-label'), item.getAttribute('aria-checked')])).toEqual([['Quick write', 'false']])
   fireEvent.click(screen.getByRole('switch')); expect(change).toHaveBeenCalledExactlyOnceWith('quickWrite', true)
-  cleanup(); invoke.mockImplementation(async command => command === 'quick_write_accessibility' ? { scope: 'none', pane: 'override' } : true); show({ quickWrite: true })
-  await screen.findByText('Not allowed'); expect(invoke.mock.calls.map(([command]) => command)).toEqual(['quick_write_accessibility'])
+  cleanup(); invoke.mockImplementation(async command => command === 'quick_write_accessibility' ? { scope: 'none', pane: 'override' } : command === 'microphone_permission' ? 'granted' : true); show({ quickWrite: true })
+  await screen.findByText('Not allowed'); expect(invoke.mock.calls.map(([command]) => command)).toEqual(['quick_write_accessibility', 'microphone_permission'])
   screen.getByText('System & App Protection Override')
   screen.getByText(/add it with “\+”.*Choose Apps.*Override System Protections/)
   fireEvent.click(screen.getAllByRole('button', { name: 'Open System Settings' })[0]!); await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('quick_write_settings', { pane: 'accessibility' }))
@@ -43,6 +44,16 @@ it('is one switch until it is on, and nothing asks for a permission before a pre
   expect(screen.queryByText(/Choose Apps/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Open the list' })); expect(openApps).toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('Look at the text first'), { target: { value: 'long' } }); expect(change).toHaveBeenLastCalledWith('quickWritePreview', 'long')
+})
+
+it('names speech recognition and opens its settings page when only that is refused', async () => {
+  invoke.mockImplementation(async command => command === 'microphone_permission' ? 'granted' : command === 'quick_write_accessibility' ? false : true)
+  vi.mocked(requestSpeechPermission).mockResolvedValueOnce('denied')
+  show({ quickWrite: true }); await screen.findByText('Allowed')
+  fireEvent.click(screen.getByRole('button', { name: 'Allow speech recognition' }))
+  await screen.findByText('Speech recognition is switched off for Solum. Switch it on in System Settings, and try again.')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open System Settings' }).at(-1)!)
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('quick_write_settings', { pane: 'speech' }))
 })
 
 it.each([['accessibility', 'Accessibility'], ['control', 'Device Control and Data Access']])('explains the older %s pane', async (pane, name) => {

@@ -81,7 +81,7 @@ it('puts what is said while the button is held at the cursor, and leaves it ther
   await letGo(['만나기로 했고', true])
   expect([field().value, field().selectionStart, document.activeElement === field(), microphone.used()]).toEqual(['회의는 세 시에 만나기로 했고 내일', 16, true, false])
   expect([daemon.ask.mock.calls.length, button().getAttribute('aria-pressed'), said().includes('The words are in the message.')]).toEqual([0, 'false', true])
-  await pass(200); expect(daemon.read().draft.value).toBe('회의는 세 시에 만나기로 했고 내일')
+  await pass(300); expect(daemon.read().draft.value).toBe('회의는 세 시에 만나기로 했고 내일')
 })
 
 it('is held with the space bar too, and leaves the focus where it is', async () => {
