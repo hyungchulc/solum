@@ -2,6 +2,22 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Memory graph": "记忆图谱",
+  "Showing {count} of {total} pages": "显示 {count} 页，共 {total} 页",
+  "Reset zoom": "重置缩放",
+  "Open page {title}": "打开页面“{title}”",
+  "Open the link from {from} to {to}": "打开从“{from}”到“{to}”的链接",
+  "Page links ({count})": "页面链接（{count}）",
+  "Only some links fit in the graph. Open a page to see its connections.": "图谱只显示部分链接。打开页面可查看关联。",
+  "No links between these pages.": "这些页面之间没有链接。",
+  "Open a page to see its connections.": "打开页面可查看关联。",
+  "Start with Today to add your first page.": "选择“今天”即可添加第一个页面。",
+  "Search the graph": "搜索图谱",
+  "Expand graph": "展开图谱",
+  "Center on this page": "将此页面居中",
+  "Layer and folder paths": "层级和文件夹路径",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "拖动即可平移。使用方向键选择页面，按 Enter 键打开。",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "每个点代表当前记忆中的一个页面。虚线表示 Forest 的层级结构，实线表示页面链接。选择一个点可查看相连的页面，选择标题可阅读页面。可按层级、文件夹、标题或路径筛选。在记忆设置中切换系统。",
   "Workspace summary": "工作区摘要",
   "Dashboard summary": "仪表盘摘要",
   "Memory Forest proposals": "Memory Forest 提议",
