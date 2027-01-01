@@ -4266,6 +4266,7 @@ export const en = {
   "The last step was cut off, so some more can be there.": "The last step was cut off, so some more can be there.",
   "Solum forgot what it kept. In the forest stay: {count} messages. Only you can take them out, by hand, in the files of their days. Each line there names its conversation.": "Solum forgot what it kept. In the forest stay: {count} messages. Only you can take them out, by hand, in the files of their days. Each line there names its conversation.",
   "Taken back. Nothing had gone into the forest.": "Taken back. Nothing had gone into the forest.",
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.",
   "A connected Agent Memory Forest gets the messages themselves instead, and you can read all of them before that.": "A connected Agent Memory Forest gets the messages themselves instead, and you can read all of them before that.",
   "This sign-in was ended.": "This sign-in was ended.",
   "What the server says about signing in is for another address, so Solum does not use it.": "What the server says about signing in is for another address, so Solum does not use it.",

@@ -57,9 +57,14 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
     {(failure||error) && <p role="alert">{failure||error}</p>}
     <section className="card space-y-4">
       <p className="muted">{t('These rules go to a model with every message, before your text. Rules for one model win over rules for every model. Nothing can replace the rules of Solum itself.')}</p>
-      <SegmentedControl label={t('Rules for')} value={scope} disabled={!!busy} onChange={choose} options={scopes.map(option)}/>
+      <div className="rules-scopes">
+        <SegmentedControl label={t('Rules for')} value={scope} disabled={!!busy} onChange={choose} options={scopes.map(option)}/>
+      </div>
       <p className="muted">{t('Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.')}</p>
-      <SegmentedControl label={t('Rules for a kind of message')} value={scope} disabled={!!busy} onChange={choose} options={RULE_TASKS.map(([of])=>option(of))}/>
+      <div className="rules-scopes">
+        <SegmentedControl label={t('Rules for a kind of message')} value={scope} disabled={!!busy} onChange={choose} options={RULE_TASKS.map(([of])=>option(of))}/>
+      </div>
+      <p className="rules-builtin">{t("Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.")}</p>
       <label>{t('Rules for {model}',{model:name(scope)})}
         <textarea className="field" rows={10} maxLength={MAX_RULES_LENGTH} disabled={!rules||!!busy} value={text} onChange={e=>edit(e.target.value)} placeholder={t('For example: Answer briefly. Use metric units.')}/></label>
       <div className="flex flex-wrap items-center gap-2">
