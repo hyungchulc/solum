@@ -192,17 +192,20 @@ describe('the first screen', () => {
     expect(inspector.hidden).toBe(true); expect(toggle()).toBeNull()
   })
 
-  it('sends with Enter and goes on in the whole chat', async () => {
+  it('keeps the answer floating until the user explicitly expands the same conversation', async () => {
     await open()
     fireEvent.click(launcher()!)
     fireEvent.change(field(), { target: { value: 'Hello' } })
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(false))
     fireEvent.keyDown(field(), { key: 'Enter' })
+    const answer = await screen.findByText('Answer')
+    expect(document.getElementById('chat-beside')!.contains(answer)).toBe(true)
+    expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeTruthy()
+    expect(launcher()!.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the whole chat' }))
     await screen.findByRole('heading', { name: 'Home', level: 1 })
-    expect(await screen.findByText('Answer')).toBeTruthy()
+    expect(screen.getByText('Answer')).toBe(answer)
     expect(home.ask).toHaveBeenCalledOnce()
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Dashboard' }))
-    expect(launcher()).toBeTruthy()
   })
 
   it('says over what today has that a calendar has stopped, and its notice leads to the card', async () => {
