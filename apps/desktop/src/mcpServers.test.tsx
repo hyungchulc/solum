@@ -138,7 +138,7 @@ it('offers a sign-in for more rights, and none while the server is off',async()=
   expect((card.getByRole('button',{name:'Sign out'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
-const data = {settings:{privacy:{homeWebSearch:false,homeLocalOnly:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
+const data = {settings:{models:{autoTaskProposals:false},privacy:{homeWebSearch:false,homeLocalOnly:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
 const home = (extra:object={}) => <WorkspaceApi value={{...api,homeConversation:globalApi.homeConversation,saveHomeDraft:globalApi.saveHomeDraft} as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
 const toolNote = () => screen.getByText(/^Claude chooses tools from what you write/)
 const write = async(text:string) => { await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false));fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }

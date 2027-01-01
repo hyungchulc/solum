@@ -4,7 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages, shortWords, standingAlone } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { isIncognito } from "../incognito/session.js";
-import { SPOKEN_CAPTURE } from "../timeline/captureWindow.js";
+import { SAVED_MOMENT_HITS_SCHEMA } from "../capture/momentMigration.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 import { catchUp, leftToIndex } from "./indexing.js";
 import { headingOf, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS saved_search_hits (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS saved_search_hits_record ON saved_search_hits(record_id);
 `;
+
+/** When a moment happened, in milliseconds. A time without a zone is local time, as it is everywhere in the app. */
+export const MOMENT_MS = `unixepoch(m.at, CASE WHEN substr(m.at, 11) GLOB '*[-+Zz]*' THEN '+0 days' ELSE 'utc' END, 'subsec') * 1000`;
 
 /** When something happened. */
 export const HAPPENED = "COALESCE(r.start_at, r.due_at, r.created_at)";
@@ -86,6 +89,8 @@ export interface SavedSearch {
 export interface Readable { clause: string; values: Record<string, SQLInputValue> }
 
 type Row = Record<string, unknown>;
+/** A match of the index: which one, how well, and when it happened (in milliseconds). */
+type Found = { id: string; score: number; at: number };
 
 const matching = (wanted: readonly string[]) => wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
 const exactly = (words: readonly string[]) => words.flatMap(standingAlone).map((term) => `"${term}"`).join(" OR ");
@@ -98,7 +103,7 @@ const toSaved = (row: Row): SavedSearch => ({
   hitCount: row.hit_count as number,
 });
 
-const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
+const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) + (SELECT COUNT(*) FROM saved_moment_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
 function conditions({ type, captures, app, since, until, meeting, state }: RecordSearchFilters) {
   const clauses: string[] = [];
@@ -122,10 +127,29 @@ function conditions({ type, captures, app, since, until, meeting, state }: Recor
   return { clauses, params };
 }
 
+/** What a moment has to match: it is its own store, with no status, priority, due date or tags (#957). */
+function momentConditions({ type, app, since, until, state, meeting }: RecordSearchFilters) {
+  const clauses: string[] = [];
+  const params: SQLInputValue[] = [];
+  if (type !== undefined && type !== "capture" || meeting) clauses.push("0");
+  // A moment is never finished or open work: it is a moment.
+  if (state === "finished") clauses.push("0");
+  if (app !== undefined) {
+    clauses.push("lower(m.app_name) IN (lower(?), lower(?))");
+    params.push(app.normalize("NFC"), app.normalize("NFD"));
+  }
+  const from = since && toMillis(since), untilMs = until && toMillis(until, true);
+  if (from) { clauses.push(`${MOMENT_MS} >= ?`); params.push(from); }
+  if (untilMs) { clauses.push(`${MOMENT_MS} <= ?`); params.push(untilMs); }
+  return { clauses, params };
+}
+
 /** Ranked search over One DB, such as imported screen captures, and the searches the user ran before. */
 export class RecordSearch {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(HISTORY);
+    // The hits of a moment in a saved search are kept beside those of a record (#957).
+    db.sqlite.exec(SAVED_MOMENT_HITS_SCHEMA);
     if (!searchIndexNeedsBuild(db.sqlite)) return;
     db.transaction(() => {
       // Another process may have built it meanwhile.
@@ -157,36 +181,54 @@ export class RecordSearch {
     return { hits: this.ranked(query, options, indexing > 0), ...(indexing && { indexing }) };
   }
 
+  /** One search over what it asks for: records, moments by their type, or both when no type is chosen (#957). */
+  private bestOf(match: string, filters: RecordSearchFilters, limit: number, partly: boolean, short?: readonly string[]): Found[] {
+    const records = filters.type === "capture" ? [] : this.best(match, filters, limit, partly, short, "records");
+    // Moments are found by a search without a type too, unless captures are left out; with type "capture" only they are searched.
+    const moments = filters.type === "capture" || filters.type === undefined && filters.captures !== false
+      ? this.best(match, filters, limit, partly, short, "moments") : [];
+    if (!moments.length) return records;
+    if (!records.length) return moments;
+    // The same order as one list would have: score, then the later one, then its id.
+    return [...records, ...moments].sort((a, b) => b.score - a.score || b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, Math.max(0, Math.floor(limit)));
+  }
+
   /** `partly` leaves out the records that have changed since they were indexed. The index still has the words that they had before. */
   private ranked(query: string, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number }, partly: boolean): RecordSearchHit[] {
-    const short = shortWords(query), found = this.best(matching(queryTerms(query)), filters, limit, partly);
-    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit, partly, short));
+    const short = shortWords(query), found = this.bestOf(matching(queryTerms(query)), filters, limit, partly);
+    const chosen = found.length || !short.length ? found : this.bestOf(exactly(short), filters, limit, partly, short);
+    return this.describe(query, chosen.map((one) => [one.id, one.score] as const));
   }
 
   /** With `short` only records that really have one of those words. The index cannot tell the "시" of "6시" from another one. */
-  private best(match: string, filters: RecordSearchFilters, limit: number, partly: boolean, short?: readonly string[]) {
-    const { clauses, params } = conditions(filters);
+  private best(match: string, filters: RecordSearchFilters, limit: number, partly: boolean, short: readonly string[] | undefined, source: "records" | "moments"): Found[] {
+    // Captures are moments, kept outside records (#957): the search reads them from their own store.
+    const moments = source === "moments";
+    const { clauses, params } = moments ? momentConditions(filters) : conditions(filters);
     // Asked once for all of them, because a common word can be in most of what is there.
     const changed = "f.rowid NOT IN (SELECT d.doc FROM search_pending p CROSS JOIN search_docs d ON d.record_id = p.record_id)";
     if (short) {
-      clauses.push("has_word(?, r.title || char(10) || r.body || char(10) || r.tags || char(10) || COALESCE(json_extract(r.properties, '$.appName'), ''))");
+      clauses.push(moments
+        ? "has_word(?, m.title || char(10) || m.body || char(10) || char(10) || COALESCE(m.app_name, ''))"
+        : "has_word(?, r.title || char(10) || r.body || char(10) || r.tags || char(10) || COALESCE(json_extract(r.properties, '$.appName'), ''))");
       params.push(short.join(""));
     }
     const most = Math.max(0, Math.floor(limit));
     // A common word can be in nearly every record. Only those that score at least as well as the last one that fits are read and put in
     // the order of their time, because reading all of them takes longer than the search itself.
-    const recordsOf = (doc: string) => `JOIN search_docs d ON d.doc = ${doc} JOIN records r ON r.id = d.record_id`;
+    const table = moments ? "moments m" : "records r", idOf = moments ? "m.id" : "r.id", happened = moments ? MOMENT_MS : HAPPENED_MS;
+    const ofDoc = (doc: string) => `JOIN search_docs d ON d.doc = ${doc} JOIN ${table} ON ${idOf} = d.record_id`;
     return this.db.sqlite
       .prepare(
         `WITH matched AS MATERIALIZED (
            SELECT f.rowid AS doc, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score FROM search_index f
-           ${clauses.length ? recordsOf("f.rowid") : ""} WHERE ${["search_index MATCH ?", ...(partly ? [changed] : []), ...clauses].join(" AND ")})
-         SELECT r.id, f.score FROM matched f ${recordsOf("f.doc")}
+           ${ofDoc("f.rowid")} WHERE ${["search_index MATCH ?", ...(partly ? [changed] : []), ...clauses].join(" AND ")})
+         SELECT ${idOf} AS id, f.score, ${happened} AS at FROM matched f ${ofDoc("f.doc")}
          WHERE f.score >= COALESCE((SELECT score FROM matched ORDER BY score DESC LIMIT 1 OFFSET ?), f.score)
-         ORDER BY f.score DESC, ${HAPPENED_MS} DESC, r.id LIMIT ?`,
+         ORDER BY f.score DESC, ${happened} DESC, ${idOf} LIMIT ?`,
       )
       .all(match, ...params, most - 1, most)
-      .map((row) => [row.id as string, row.score as number] as const);
+      .map((row): Found => ({ id: row.id as string, score: row.score as number, at: Number(row.at ?? 0) }));
   }
 
   /**
@@ -212,14 +254,26 @@ export class RecordSearch {
     return { hits: this.describe(query, ranked.slice(0, Math.max(0, Math.floor(limit))).map(({ page, score }) => [page.id, score] as const)), held };
   }
 
-  /** Records from a period without any words to look for, spread evenly over it, oldest first. */
+  /** Records (and moments, unless left out or another type is asked for) from a period without words, spread evenly, oldest first. */
   browse(filters: RecordSearchFilters, limit = 50): RecordSearchHit[] {
-    const { clauses, params } = conditions(filters);
     const count = Math.max(1, Math.floor(limit));
+    const parts: string[] = [], params: SQLInputValue[] = [];
+    if (filters.type !== "capture") {
+      const { clauses, params: values } = conditions({ ...filters, captures: false });
+      parts.push(`SELECT r.id AS id, ${HAPPENED_MS} AS at FROM records r ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}`);
+      params.push(...values);
+    }
+    // Moments are their own group and their own store (#957); a search without a type and without captures: false finds both.
+    if (filters.type === "capture" || filters.type === undefined && filters.captures !== false) {
+      const { clauses, params: values } = momentConditions(filters);
+      parts.push(`SELECT m.id AS id, ${MOMENT_MS} AS at FROM moments m ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}`);
+      params.push(...values);
+    }
+    if (!parts.length) return [];
     const found = this.db.sqlite
       .prepare(
-        `SELECT id FROM (SELECT r.id, ${HAPPENED_MS} AS at, ROW_NUMBER() OVER (ORDER BY ${HAPPENED_MS}, r.id) - 1 AS place, COUNT(*) OVER () AS total
-           FROM records r ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""})
+        `SELECT id FROM (SELECT all_rows.id AS id, all_rows.at AS at, ROW_NUMBER() OVER (ORDER BY all_rows.at, all_rows.id) - 1 AS place, COUNT(*) OVER () AS total
+           FROM (${parts.join(" UNION ALL ")}) AS all_rows)
          WHERE place = 0 OR total <= ${count} OR place * ${count} / total > (place - 1) * ${count} / total ORDER BY place`,
       )
       .all(...params);
@@ -236,9 +290,13 @@ export class RecordSearch {
       sqlite.prepare("DELETE FROM saved_searches WHERE query = ? AND filters = ?").run(query, kept);
       const id = randomUUID();
       sqlite.prepare("INSERT INTO saved_searches (id, query, filters, searched_at) VALUES (?, ?, ?, ?)").run(id, query, kept, new Date().toISOString());
-      // A record may have been deleted between the search and this.
+      // A record may have been deleted between the search and this; a moment is kept in its own table.
       const add = sqlite.prepare("INSERT INTO saved_search_hits SELECT ?, ?, id, ? FROM records WHERE id = ?");
-      for (const [position, { recordId, score }] of hits.entries()) add.run(id, position, score, recordId);
+      const addMoment = sqlite.prepare("INSERT OR IGNORE INTO saved_moment_hits (search_id, position, moment_id, score) SELECT ?, ?, id, ? FROM moments WHERE id = ?");
+      for (const [position, { recordId, score }] of hits.entries()) {
+        add.run(id, position, score, recordId);
+        addMoment.run(id, position, score, recordId);
+      }
       sqlite
         .prepare("DELETE FROM saved_searches WHERE rowid NOT IN (SELECT rowid FROM saved_searches ORDER BY rowid DESC LIMIT ?)")
         .run(HISTORY_LIMIT);
@@ -251,14 +309,14 @@ export class RecordSearch {
     return this.db.sqlite.prepare(`${SAVED} ORDER BY s.rowid DESC`).all().map(toSaved);
   }
 
-  /** What a saved search found then, without searching again. Records that were deleted since are left out. */
+  /** What a saved search found then, without searching again. Records and moments that were deleted since are left out. */
   reopen(id: string): { search: SavedSearch; hits: RecordSearchHit[] } | null {
     const row = this.db.sqlite.prepare(`${SAVED} WHERE s.id = ?`).get(id);
     if (!row) return null;
     const found = this.db.sqlite
-      .prepare("SELECT record_id, score FROM saved_search_hits WHERE search_id = ? ORDER BY position")
+      .prepare("SELECT record_id AS id, position, score FROM saved_search_hits WHERE search_id = ?1 UNION ALL SELECT moment_id AS id, position, score FROM saved_moment_hits WHERE search_id = ?1 ORDER BY position")
       .all(id)
-      .map((hit) => [hit.record_id as string, hit.score as number] as const);
+      .map((hit) => [hit.id as string, hit.score as number] as const);
     return { search: toSaved(row), hits: this.describe(row.query as string, found) };
   }
 
@@ -271,12 +329,16 @@ export class RecordSearch {
   }
 
   private describe(query: string, found: readonly (readonly [string, number])[]): RecordSearchHit[] {
-    const select = this.db.sqlite.prepare(
+    const selectRecord = this.db.sqlite.prepare(
       `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats,
-         r.type = 'capture' AND ${SPOKEN_CAPTURE} AS spoken FROM records r WHERE r.id = ?`,
+         0 AS spoken FROM records r WHERE r.id = ?`,
+    );
+    // A moment has its own columns and no tags, status or due date (#957); a transcript is a line of what was said.
+    const selectMoment = this.db.sqlite.prepare(
+      `SELECT id, 'capture' AS type, title, body, at, app_name AS app, NULL AS repeats, kind = 'transcript' AS spoken FROM moments WHERE id = ?`,
     );
     return found.flatMap(([id, score]) => {
-      const row = select.get(id);
+      const row = selectRecord.get(id) ?? selectMoment.get(id);
       if (!row) return [];
       const [best] = rankPages(query, [{ path: "", title: "", content: row.body as string }]);
       const text = (row.body as string).normalize("NFC").split(/\r?\n/)[best?.line ?? 0]!;

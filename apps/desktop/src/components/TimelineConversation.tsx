@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type KeyboardEvent as ReactKeyboardEvent,type RefObject} from 'react'
+import {createPortal} from 'react-dom'
 import {nativeQuickAsk} from '../nativeQuickAsk'
 import {useOverlaySearch} from './TimelineSearch'
 import {ArrowUp,ArrowUpRight,Paperclip,Pencil,X} from 'lucide-react'
@@ -24,7 +25,8 @@ import {useMyTools} from './ChatTools'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
 import type {SourceDoor} from './ContextSources'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
-import {ChatAnswer} from './ChatAnswer'
+import {ChatAnswer,answerText} from './ChatAnswer'
+import {MarkAnswerCard} from './MarkAnswerCard'
 import {errorMessage} from './ui'
 import {ContextMenuArea} from '../contextMenu'
 import {messageMenuItems,quoted,taskFromText} from '../contextMenus'
@@ -85,7 +87,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const same=model===requestedModel
   // No per-window privacy switch. An already-private draft or the workspace
   // policy remains private; never lower privacy for this submission.
-  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,needsYes,
+  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,localCards:!conflict,needsYes,
     more:accepted=>({...(model?helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined):{}),...(quickAsk&&{quick:true})}),failed:()=>mine.look(),
     // Before the request, because the window can be gone when it is answered.
     before:()=>{
@@ -150,6 +152,10 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // Only a press takes a moment along, and only the one that is on the screen then. It is a file of the draft from there on.
   // With a part that was marked, it is two, and they take the place of what was taken of this moment before.
   const [taken,setTaken]=useState<Record<string,string[]>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
+  /** The marked part the answer beside the picture belongs to (issue 954), and the question that was asked about it. */
+  const [beside,setBeside]=useState<{mark:Mark;momentId:string;files:string[];asked?:{base:number;activeAt?:string;seq:number;private:boolean;question:string}}>(),[besideClosed,setBesideClosed]=useState(false)
+  const askSeq=useRef(0)
+  useEffect(()=>{setBeside(undefined);setBesideClosed(false)},[moment?.id])
   const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]?.[0]??'')
   const field=useRef<HTMLTextAreaElement>(null),drawButton=useRef<HTMLButtonElement>(null),marked=useRef(false)
   const [options,setOptions]=useState(false)
@@ -170,19 +176,26 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   },[visible,ready])
   const ask=()=>{
     if(launching.current||pending||sending||canonical.composing.current)return
+    // Remember that this question is about the marked part when its files are still attached (issue 954).
+    const ids=draft.attachmentIds
+    setBeside(now=>now&&{...now,asked:now.files.length>0&&now.files.every(file=>ids.includes(file))?{base:turnCount(snapshot),activeAt:snapshot?.active?.id,seq:++askSeq.current,private:!!draft.privateMode||!!snapshot?.privateMode,question:draft.value.trim()}:undefined})
     if(!why){search.dismiss();setOptions(false)}
     void send()
   }
   const take=async(mark?:Mark)=>{
     if(!moment||has&&!mark||!ready||conflict||sending)return false
     const {id}=moment,before=taken[id]??[]
-    return action(async()=>{
+    let markedFiles:string[]=[]
+    const done=await action(async()=>{
       const {attachment,picture}=await api.homeMoment(id,...(mark?[mark]:[])),files=[attachment,...(picture?[picture]:[])],ids=files.map(file=>file.id)
+      markedFiles=ids
       setTaken(all=>({...all,[id]:ids}));setAdded(all=>[...all,...files])
       editDraft(now=>({attachmentIds:[...new Set([...now.attachmentIds.filter(file=>!mark||!before.includes(file)),...ids])],
         ...(mark&&!now.value.trim()&&{value:t('Explain the part that I marked.'),...(localOnly&&{onDevice:true})})}))
       marked.current=!!mark
     })
+    if(done&&mark){setBeside({mark,momentId:id,files:markedFiles});setBesideClosed(false)}
+    return done
   }
   useEffect(()=>{if(takeMark)takeMark.current=take;return()=>{if(takeMark)takeMark.current=undefined}})
   // On to the question, which cannot have the focus while the files are added.
@@ -281,9 +294,25 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {saving&&<span role="status" className="sr-only">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}
     </form>
+  // The answer to the marked part, beside the mark on the picture (issue 954). It shows only while this window is still looking at that moment and the question was sent with that mark.
+  const markAsked=beside&&moment&&beside.momentId===moment.id&&!besideClosed&&!drawing?beside.asked:undefined
+  // Only the answer to this question belongs beside the mark; a turn that was already running or that another window asked does not.
+  const answersMark=(message:string)=>!!markAsked&&message.trim()===markAsked.question
+  const activeForMark=markAsked&&snapshot?.active&&snapshot.active.id!==markAsked.activeAt&&answersMark(snapshot.active.message)?snapshot.active:undefined
+  const finished=markAsked&&turnCount(snapshot)>markAsked.base?(currentExchange??snapshot?.turns.at(-1)):undefined
+  const finishedForMark=finished&&answersMark(finished.message)?finished:undefined
+  const pictureHost=markAsked&&(activeForMark||finishedForMark)&&typeof document!=='undefined'?document.querySelector('.timeline-picture'):null
+  const activePartial=activeForMark?(live.partial??activeForMark.partial??''):''
+  const activeStatus=activeForMark?(activeForMark.phase==='waiting'?t('Waiting for your approval'):activeForMark.phase==='cancelling'?t('Stopping…'):activeForMark.phase==='interrupted'?t('Interrupted'):activePartial?t('Answering…'):t('Thinking…')):undefined
+  const privateMark=!!markAsked&&(markAsked.private||!!snapshot?.privateMode||!!activeForMark?.privateMode||!!finishedForMark?.privateMode)
+  const besideCard=!pictureHost||!beside||!markAsked?null
+    :activeForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={activeForMark.message} text={activePartial} running={activeForMark.phase!=='interrupted'} incomplete={activeForMark.phase==='interrupted'} status={activeStatus} modelName={activeForMark.modelId?friendly(activeForMark.modelId):undefined} identity={identity} nextDisabled allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
+    :finishedForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={finishedForMark.message} text={answerText(finishedForMark,t,locale)} incomplete={!!finishedForMark.unfinished} modelName={finishedForMark.modelUsed?friendly(finishedForMark.modelUsed):undefined} identity={identity} nextDisabled={!ready||pending||sending||conflict} allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
+    :null
   return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(snapshot?.active||currentExchange||snapshot?.queue.length||next.items.length)||undefined} aria-label={t('Home')}>
     {compose}
     {search.results}
     {exchange}
+    {besideCard&&pictureHost&&createPortal(besideCard,pictureHost)}
   </section>
 }

@@ -261,7 +261,9 @@ describe("an export of everything", () => {
     expect(text(out, linked)).toBe("jpg");
 
     expect(json(out, "data/records.json").find((row: any) => row.id === "a")).toMatchObject({ title: "Title a", tags: ["work"], properties: { mood: "good" }, provenance: "user_direct" });
-    expect(json(out, "data/records.json")).toHaveLength(4);
+    // The capture is a moment of its own store (#957), in data/moments.json, not a record of One DB.
+    expect(json(out, "data/records.json")).toHaveLength(3);
+    expect(json(out, "data/moments.json")).toMatchObject([{ id: "c", title: "Title c", body: "on the screen", kind: "frame" }]);
     expect(json(out, "data/record-links.json")).toMatchObject([{ partId: "a", wholeId: "b" }]);
     expect(json(out, "data/record-history.json")).toMatchObject([{ recordId: "b", action: "bookmark", before: {} }, { recordId: "a", action: "edit", before: { tags: [] } }]);
     expect(json(out, "data/trash.json")).toMatchObject([{ deletedBy: "me", record: { id: "t", body: "deleted", tags: [] }, attachments: [{ name: "old.txt", file: "files/trash/Title t/old.txt" }], changes: [{ action: "trash" }] }]);

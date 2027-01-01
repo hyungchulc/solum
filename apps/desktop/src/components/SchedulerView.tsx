@@ -123,11 +123,6 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
           })}</tbody>
         </table>{!builtIn.length && <EmptyState icon={<Moon/>} title={t('A little more time for you')} description={t('Your scheduled routines will appear here.')}/>}</div>
       </section>
-      <Disclosure title={t('Evaluation & maintenance details')} onOpen={open => { if (open) setShowReports(true) }}>
-        {showReports && <>
-          <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))} openChat={(id,turn)=>setChat({id,turn})}/>
-          <BenchmarkHistory runs={runs}/>
-        </>}
       <div className="grid gap-4 lg:grid-cols-3">
         {highlights.map(({type,title,Icon,metrics})=>{
           const job = jobs.find(j=>j.type===type)
@@ -153,6 +148,11 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
           </section>
         })}
       </div>
+      <Disclosure title={t('Evaluation & maintenance details')} onOpen={open => { if (open) setShowReports(true) }}>
+        {showReports && <div className="space-y-4">
+          <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))} openChat={(id,turn)=>setChat({id,turn})}/>
+          <BenchmarkHistory runs={runs}/>
+        </div>}
       </Disclosure>
       <Disclosure title={t('Recent run logs')}>
         <div className="table-wrap">{runs.length ? <table>

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type FreezeOutcome, type OneDb, type NativeCaptureContext, type NativeCaptureSample } from "@solum/core";
+import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type FreezeOutcome, type OneDb, type NativeCaptureContext, type NativeCaptureFrame, type NativeCaptureSample } from "@solum/core";
 import type { TrustedHelper } from "./nativeSpeechOwner.js";
 
 export type CaptureChild = ChildProcessByStdio<Writable, Readable, null>;
@@ -38,6 +38,8 @@ export interface NativeCapturePort {
 /**
  * The one helper that looks at the screen, over the pipes that solumd made for it. No route, port or other program gets to them. For each
  * picture the helper first says which window is in front, the writer answers for exactly that one, and only then macOS is asked for pixels.
+ * The helper sends the picture as soon as the pixels are there, and the text later: the picture is stored at once, the text when it was
+ * read. Anything that says no to the text removes the whole capture, its picture too.
  */
 export class NativeCaptureOwner implements NativeCapturePort {
   permitted: boolean | undefined;
@@ -49,6 +51,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private kept = false;
   /** The screen context that a freeze prepared, to check again when the helper asks for the grant. */
   private frozenContext?: Packet;
+  /** The picture that a freeze received first, held in memory only until its text arrives; nothing is stored. */
+  private frozenFrame?: NativeCaptureFrame;
+  /** Why a frozen picture was turned down, kept so the answer names the closed reason. */
+  private frozenRefusal?: "excluded" | "secure";
+  /** Whether the capture under way got its picture already, before its text. */
+  private framed = false;
   private readonly writer: NativeCaptureWriter;
   private pending?: {
     id: number; type: string; resolve: (result: Packet | undefined) => void; timer?: ReturnType<typeof setTimeout>;
@@ -89,31 +97,49 @@ export class NativeCaptureOwner implements NativeCapturePort {
     if (skipSecure && context.secureFieldActive === true) return { state: "refused", reason: "secure" };
     const grant = { checked: false, allowed: false };
     this.frozenContext = context;
-    let final: Packet | undefined;
+    this.frozenFrame = undefined;
+    this.frozenRefusal = undefined;
+    let final: Packet | undefined, kept: { frame?: NativeCaptureFrame; refusal?: "excluded" | "secure" } = {};
     try {
       final = await this.exchange("capture", { privacy, fresh: true }, CAPTURE_MS, grant);
+      kept = this.takeFrozen();
     } finally {
       this.frozenContext = undefined;
+      this.frozenFrame = undefined;
+      this.frozenRefusal = undefined;
     }
-    if (!final) return allowed() === false ? { state: "refused", reason: "permission", permission: "missing" } : { state: "refused", reason: "helper" };
+    if (!final) {
+      if (kept.refusal) return { state: "refused", reason: kept.refusal };
+      return allowed() === false ? { state: "refused", reason: "permission", permission: "missing" } : { state: "refused", reason: "helper" };
+    }
     if (final.permitted !== true) return { state: "refused", reason: "permission", permission: "missing" };
     if (!grant.allowed) return { state: "refused", reason: "excluded" };
+    if (kept.refusal) return { state: "refused", reason: kept.refusal };
     const sample = sampleOf(final.sample);
-    if (!sample?.picture) return { state: "refused", reason: "excluded" };
+    if (!sample) return { state: "refused", reason: "excluded" };
+    // The picture comes first as `frame`, which is kept in memory only (there is no ticket, so nothing is stored). A helper
+    // that could not send it that way carries it on the terminal `sample`, as it does for a stored capture.
+    const picture = kept.frame?.picture ?? sample.picture;
+    if (!picture) return { state: "refused", reason: "excluded" };
     const taken = packet(sample.context) ?? context;
     if (skipSecure && taken.secureFieldActive === true) return { state: "refused", reason: "secure" };
     const active = packet(taken.activeApp);
+    const capturedAt = kept.frame?.capturedAt ?? sample.capturedAt;
     return {
       state: "frozen",
-      at: typeof sample.capturedAt === "string" && Number.isFinite(Date.parse(sample.capturedAt)) ? sample.capturedAt : new Date().toISOString(),
+      at: typeof capturedAt === "string" && Number.isFinite(Date.parse(capturedAt)) ? capturedAt : new Date().toISOString(),
       app: typeof active?.name === "string" ? active.name : "",
       title: typeof taken.windowTitle === "string" ? taken.windowTitle : "",
       text: typeof sample.text === "string" ? sample.text : "",
-      picture: sample.picture.toString("base64"),
+      picture: picture.toString("base64"),
     };
   }
 
   private authorized(): boolean { try { return this.stillAuthorized() === true; } catch { return false; } }
+  /** Takes what a finished freeze kept in memory, and lets go of it. */
+  private takeFrozen(): { frame?: NativeCaptureFrame; refusal?: "excluded" | "secure" } {
+    return { frame: this.frozenFrame, refusal: this.frozenRefusal };
+  }
   /** The context the helper asks the grant for is the very window and inventory that the freeze prepared. */
   private sameFrozenContext(context: Packet): boolean {
     const prepared = this.frozenContext;
@@ -164,7 +190,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
     if (!this.alive || this.busy || !this.authorized() || !this.writer.arm()) return "skipped";
     this.busy = true;
     const epoch = this.epoch, fresh = !this.kept;
-    this.kept = false;
+    this.kept = false; this.framed = false;
     let ticket: string | null = null;
     const allowed = (answer: Packet | undefined): answer is Packet => {
       if (this.epoch !== epoch || !answer) return false;
@@ -182,7 +208,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
       if (final.unchanged === true) { this.kept = true; return "unchanged"; }
       const sample = sampleOf(final.sample);
       if (!sample) return "skipped";
-      this.kept = !!this.writer.commit(ticket, sample);
+      // A picture came first: the text joins the capture that is stored already, or the whole capture is dropped.
+      if (this.framed) {
+        this.kept = !!this.writer.attachText(ticket, sample);
+      } else {
+        this.kept = !!this.writer.commit(ticket, sample);
+      }
       return this.kept ? "stored" : "skipped";
     } catch {
       // Such as a full disk. The next try begins with a new helper.
@@ -220,6 +251,25 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private handle(value: Packet): boolean {
     const { pending } = this;
     if (!pending || value.id !== pending.id || typeof value.permitted !== "boolean") return false;
+    if (value.type === "frame") {
+      const { grant } = pending;
+      // The picture comes only after the daemon's yes to exactly this screen, and at most once. Its checks are the writer's.
+      if (pending.type !== "capture" || !grant || !grant.checked || !grant.allowed) return false;
+      const frame = frameOf(value.frame);
+      if (!frame) return false;
+      if (!grant.ticket) {
+        // A freeze has no ticket, so the writer is not given anything: the picture stays in memory for this one answer,
+        // after the same check of the screen and of the password field that the writer makes for a stored capture.
+        if (this.frozenFrame || this.frozenRefusal) return false;
+        if (!this.sameFrozenContext(frame.context as unknown as Packet)) return false;
+        if (getSettings(this.db).privacy.skipSecureFields && frame.context.secureFieldActive === true) { this.frozenRefusal = "secure"; return true; }
+        this.frozenFrame = frame;
+        return true;
+      }
+      this.framed = true;
+      try { this.writer.commitPicture(grant.ticket, frame); } catch { return false; }
+      return true;
+    }
     if (value.type === "revalidate") {
       const { grant } = pending;
       if (pending.type !== "capture" || !grant || grant.checked || !packet(value.context)) return false;
@@ -247,6 +297,15 @@ function sampleOf(value: unknown): NativeCaptureSample | undefined {
   const { context, text, capturedAt, picture } = sample;
   if (picture !== undefined && (typeof picture !== "string" || picture.length > Math.ceil(MAX_CAPTURE_PICTURE_BYTES / 3) * 4)) return undefined;
   return { context, text, capturedAt, ...(picture !== undefined && { picture: Buffer.from(picture as string, "base64") }) } as NativeCaptureSample;
+}
+
+/** One picture that came before its text, in Base64, as one line of the wire. */
+function frameOf(value: unknown): NativeCaptureFrame | undefined {
+  const frame = packet(value);
+  if (!frame || !packet(frame.context) || typeof frame.capturedAt !== "string" || typeof frame.picture !== "string") return undefined;
+  const { context, capturedAt, picture } = frame;
+  if (picture.length === 0 || picture.length > Math.ceil(MAX_CAPTURE_PICTURE_BYTES / 3) * 4) return undefined;
+  return { context: context as unknown as NativeCaptureContext, capturedAt, picture: Buffer.from(picture, "base64") };
 }
 
 /** Exactly the file of the app, looked at again before each start. It gets no key, no folder of the workspace and no search path of the user. */

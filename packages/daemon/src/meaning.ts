@@ -66,9 +66,11 @@ export async function withMeaningRecords(ctx: SolumContext, query: string, filte
   const typical = similarities.length > 2 ? similarities[Math.floor((similarities.length - 1) / 2)]! : 0;
   const best = similarities.at(-1) ?? 0;
   const from = Math.min(typical, best - 0.1);
-  const get = ctx.db.sqlite.prepare("SELECT id, type, title, body, properties, start_at, due_at, created_at FROM records WHERE id = ?");
+  const getRecord = ctx.db.sqlite.prepare("SELECT id, type, title, body, properties, start_at, due_at, created_at FROM records WHERE id = ?");
+  // A capture is a moment, in its own store (#957), with the same fields as a record for what is answered from it.
+  const getMoment = ctx.db.sqlite.prepare("SELECT id, 'capture' AS type, title, body, properties, at AS start_at, NULL AS due_at, created_at FROM moments WHERE id = ?");
   for (const { recordId, similarity, line, start, end } of found) {
-    const row = get.get(recordId) as { id: string; type: string; title: string; body: string; properties: string; start_at: string | null; due_at: string | null; created_at: string } | undefined;
+    const row = (getRecord.get(recordId) ?? getMoment.get(recordId)) as { id: string; type: string; title: string; body: string; properties: string; start_at: string | null; due_at: string | null; created_at: string } | undefined;
     if (!row) continue;
     const relative = best > from ? Math.max(0, Math.min(1, (similarity - from) / (best - from))) : 1;
     let app: string | undefined;

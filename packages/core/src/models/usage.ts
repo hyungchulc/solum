@@ -81,6 +81,33 @@ const hit = (value: unknown) => (typeof value === "string" ? { limit: JSON.parse
 export const INCOGNITO_USE = "incognito";
 const INCOGNITO_REASON = "Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.";
 
+/** Read-only even on a new workspace. Unlike opening a UsageLog for writing, a preview cannot create or upgrade tables. */
+export function readUsageTotals(db: OneDb, since: Date, until: Date, byDay: boolean) {
+  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_usage'").get()) return [];
+  const group = byDay ? "day, model" : "model", order = byDay ? "day, calls DESC, model" : "calls DESC, model";
+  return db.sqlite
+    .prepare(
+      `SELECT model, date(at, 'localtime') day, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
+         SUM(output_tokens) output, SUM(usage_source = 'estimated') estimated, SUM(usage_source = 'unknown') unknown,
+         SUM(cost_usd) cost, SUM(cost_usd IS NULL) without_cost
+       FROM model_usage WHERE at >= ? AND at <= ? GROUP BY ${group} ORDER BY ${order}`,
+    )
+    .all(since.toISOString(), until.toISOString())
+    .map((row: Row) => ({
+      day: row.day as string,
+      model: row.model as string,
+      calls: row.calls as number,
+      failures: row.failures as number,
+      inputTokens: row.input as number,
+      cachedInputTokens: row.cached as number,
+      outputTokens: row.output as number,
+      estimatedCalls: row.estimated as number,
+      unknownCalls: row.unknown as number,
+      ...cost(row.cost),
+      callsWithoutCost: row.without_cost as number,
+    }));
+}
+
 /** Every call to a model, also one that failed or was stopped, kept in One DB. It holds no message text. */
 export class UsageLog {
   constructor(private readonly db: OneDb) {
@@ -132,36 +159,12 @@ export class UsageLog {
 
   /** From `since` up to and including `until`. */
   totals(since: Date, until = new Date()): ModelUsageTotal[] {
-    return this.sum("model", "calls DESC, model", since, until).map(({ day: _, ...total }) => total);
+    return readUsageTotals(this.db, since, until, false).map(({ day: _, ...total }) => total);
   }
 
   /** The same for each local day, oldest first. Days without a call are left out. */
   daily(since: Date, until = new Date()): (ModelUsageTotal & { date: string })[] {
-    return this.sum("day, model", "day, calls DESC, model", since, until).map(({ day, ...total }) => ({ date: day, ...total }));
-  }
-
-  private sum(group: string, order: string, since: Date, until: Date) {
-    return this.db.sqlite
-      .prepare(
-        `SELECT model, date(at, 'localtime') day, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
-           SUM(output_tokens) output, SUM(usage_source = 'estimated') estimated, SUM(usage_source = 'unknown') unknown,
-           SUM(cost_usd) cost, SUM(cost_usd IS NULL) without_cost
-         FROM model_usage WHERE at >= ? AND at <= ? GROUP BY ${group} ORDER BY ${order}`,
-      )
-      .all(since.toISOString(), until.toISOString())
-      .map((row: Row) => ({
-        day: row.day as string,
-        model: row.model as string,
-        calls: row.calls as number,
-        failures: row.failures as number,
-        inputTokens: row.input as number,
-        cachedInputTokens: row.cached as number,
-        outputTokens: row.output as number,
-        estimatedCalls: row.estimated as number,
-        unknownCalls: row.unknown as number,
-        ...cost(row.cost),
-        callsWithoutCost: row.without_cost as number,
-      }));
+    return readUsageTotals(this.db, since, until, true).map(({ day, ...total }) => ({ date: day, ...total }));
   }
 
   /** Historical proof that a provider answered or reported a limit, not a current authentication check. */

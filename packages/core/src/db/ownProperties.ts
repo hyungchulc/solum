@@ -13,7 +13,7 @@ export const OWN_PROPERTIES = [
   "agent", "answer", "app", "appName", "apple_notes_created", "apple_notes_folder", "apple_notes_id", "apple_notes_modified", "attachments_not_copied",
   "bundleId", "calendar", "calendarEvent", "calendarTask", "capturedAt", "demo", "device", "job", "kind", "link", "meetingAt", "meetingTodo",
   "memoryIndexed", "missingRecordingMs", "nativeMemoryIndexes", "plugin", "pluginFile", "pluginKey", "repriseFile", "repriseFrame", "repriseMovie",
-  "repriseSeen", "repriseSourceHash", "secretsRemoved", "soundRemovedAt", "source", "sourceId", "taskAdmissionId", "taskExecutionTarget", "taskMissing", "timeZone", "url",
+  "repriseSeen", "repriseSourceHash", "secretsRemoved", "soundRemovedAt", "source", "sourceId", "starCleared", "taskAdmissionId", "taskExecutionTarget", "taskMissing", "timeZone", "url",
 ] as const;
 export type OwnProperty = (typeof OWN_PROPERTIES)[number];
 
@@ -36,7 +36,7 @@ const MEETING: readonly OwnProperty[] = ["meetingTodo", "meetingAt"];
 const PLUGIN: readonly OwnProperty[] = ["plugin", "pluginFile", "pluginKey"];
 const CAPTURE: readonly OwnProperty[] = [
   "app", "appName", "bundleId", "capturedAt", "kind", "memoryIndexed", "missingRecordingMs", "nativeMemoryIndexes", "repriseFile", "repriseFrame",
-  "repriseMovie", "repriseSeen", "repriseSourceHash", "secretsRemoved", "soundRemovedAt", "source", "sourceId", "url",
+  "repriseMovie", "repriseSeen", "repriseSourceHash", "secretsRemoved", "soundRemovedAt", "source", "sourceId", "starCleared", "url",
 ];
 const IMPORTED: readonly OwnProperty[] = ["apple_notes_created", "apple_notes_folder", "apple_notes_id", "apple_notes_modified", "attachments_not_copied"];
 

@@ -5,6 +5,8 @@ import type {LookPlace,ToolStep} from '../../../../packages/core/src/models/chat
 import {useI18n,type SupportedLocale,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
+import {languageOfMessage} from '../../../../packages/core/src/languages'
+import {TASK_AUTHORIZED,TASK_PROPOSED} from '../../../../packages/core/src/models/taskMessages'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {HOME_CHANGE_TEXTS} from '../../../../packages/core/src/models/homeChanges'
 import {HOME_WIDGET_TEXTS} from '../../../../packages/core/src/models/homeWidgets'
@@ -43,8 +45,19 @@ const homeText=({reply,tools}:Pick<ConversationTurn,'reply'|'tools'>)=>{
   const change=tools?.find(step=>step.change)?.change
   return change?HOME_CHANGE_TEXTS[change.made==='create'?'created':'edited']:tools?.some(step=>step.tool==='change_record')||reply===HOME_CHANGE_TEXTS.notHere?Object.values(HOME_CHANGE_TEXTS).slice(2).find(text=>text===reply):undefined
 }
+type AnswerWords=Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>&{message?:string}
+function taskText({message,reply,tools}:AnswerWords,locale:SupportedLocale) {
+  if(!message)return
+  const receipt=tools?.find(step=>step.server==='Solum'&&step.tool==='plan_task'&&step.outcome==='answered'&&step.text===reply&&step.taskProposal)?.taskProposal
+  if(!receipt?.runId||!receipt.recordId||receipt.state!=='admitted')return
+  const words=receipt.start==='running'&&receipt.authorization?.source==='home_full_access'?TASK_AUTHORIZED
+    :receipt.start==='not_started'&&!receipt.authorization?TASK_PROPOSED:undefined
+  if(words&&Object.values(words).includes(reply))return words[languageOfMessage(message,locale)]
+}
 /** What of an answer is shown, and read aloud. */
-export const answerText=(answer:Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>{
+export const answerText=(answer:AnswerWords,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>{
+  const task=taskText(answer,locale)
+  if(task)return task
   const own=homeText(answer)
   return own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
   :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
@@ -76,7 +89,7 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:Where[];failed:Where[];w
   return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
-type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
+type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays,menu}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
@@ -97,6 +110,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const contextMenu=useContextMenu(()=>menu?menu(text):[])
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
+  const localCard=answer.modelUsed==='solum-local'&&answer.tools?.some(step=>step.server==='Solum'&&step.tool==='plan_widget')
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
   const connected=answer.tools?.flatMap(step=>step.sources??[])??[]
   const count=connected.length+(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
@@ -113,11 +127,11 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   connected.forEach(({label})=>add(label))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
+  const tools=answer.tools?.filter(step=>!step.taskProposal&&!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article ref={contextMenu.ref} onContextMenu={contextMenu.onContextMenu} className="message-assistant chat-answer">
-    <AnswerHeader identity={identity} model={nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
+    <AnswerHeader identity={identity} model={localCard?t('Dashboard'):nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
     {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}

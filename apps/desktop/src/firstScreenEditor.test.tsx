@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -241,6 +243,27 @@ it('makes a card wider and smaller at its corner, with the pointer, the arrow ke
   await menuPress('Usage', 'Larger'); expect(cardOf('Usage').style.gridColumn).toBe('span 3')
   await openMenu('Usage'); await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Smaller' })) })
   expect(cardOf('Usage').style.gridColumn).toBe('span 2')
+})
+
+it('keeps an example badge and due date whole when its card is narrow, with the title giving way first', async () => {
+  data.records = [{ id: 't1', type: 'task', title: 'A very long example task title that will not fit in one column', body: '', status: 'in_progress', priority: 'medium', tags: [], properties: { demo: true }, provenance: 'tool_output', attachments: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', dueAt: '2026-12-29' }] as never
+  try {
+    await show()
+    const tasks = within(cardOf('Tasks'))
+    const row = tasks.getByRole('button', { name: /A very long example task/ })
+    const badge = within(row).getByText('Example')
+    const due = within(row).getByText(/Dec 29/)
+    expect(badge.className).toContain('example-badge')
+    expect(due.className).toContain('first-meta')
+    expect(row.querySelector('.first-row-main')).toBeTruthy()
+    const css = readFileSync(join(import.meta.dirname, 'index.css'), 'utf8')
+    // The card is a query container, its rows wrap, and the badge and date never shrink or clip.
+    expect(css).toMatch(/\.first-card \{[^}]*container: first-card \/ inline-size/)
+    expect(css).toMatch(/\.first-list button \{[^}]*flex-wrap: wrap/)
+    expect(css).toMatch(/\.example-badge \{[^}]*flex: none/)
+    expect(css).toMatch(/\.first-meta \{[^}]*flex: none/)
+    expect(css).toMatch(/@container first-card \(max-width: 190px\)/)
+  } finally { data.records = [] }
 })
 
 it('keeps the order of the narrow two-column width apart from the wide one', async () => {

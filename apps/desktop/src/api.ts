@@ -51,6 +51,7 @@ import type {
 import type { WidgetSpec, PictureOutsideChoice } from '../../../packages/core/src/types'
 import type { PictureConsentAnswer } from '../../../packages/core/src/capture/annotationCropDelivery'
 import type { FreezeAnswer as FreezeScreenAnswer } from '../../../packages/core/src/capture/screenFreeze'
+import type { WidgetMatch } from '../../../packages/core/src/widgets/match'
 import type { WidgetValues } from '../../../packages/core/src/widgets/values'
 import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
 import type { MadeWidget } from '../../../packages/core/src/widgets/store'
@@ -663,7 +664,8 @@ export const api = {
   /** Those that are hidden come without what they show. */
   widgets: async(hidden:string[]=[]) => (await request<{widgets:SavedWidget[]}>('widgets'+(hidden.length?'?hidden='+hidden.map(id).join(','):''))).widgets,
   /** Saves nothing. With `before`, it also says in what the first goes beyond that. */
-  lookAtWidget: (widget:WidgetSpec,before?:WidgetSpec) => post<{values:WidgetValues;adds?:WidgetAddition[]}>('widgets/look',{widget,...(before&&{before})}),
+  lookAtWidget: (widget:WidgetSpec,before?:WidgetSpec,about?:string) => post<{values:WidgetValues;adds?:WidgetAddition[];match?:WidgetMatch}>('widgets/look',{widget,...(before&&{before}),...(about&&{about})}),
+  showWidgetCard: (card:string,widget:WidgetSpec,saved?:MadeWidget) => request<{layout:unknown}>('layouts/dashboard?show='+id(card),'PUT',{widget,...(saved&&{widgetId:saved.id,seen:saved.updatedAt})},undefined,ASKED),
   addWidget: (made:{widget:WidgetSpec;id?:string;wish?:string;createdAt?:string;chat?:boolean}) => post<SavedWidget>('widgets',made),
   /** `seen` is when it was changed last. `agreed`: the user has seen what it shows or does more. */
   changeWidget: (made:string,change:{widget:WidgetSpec;wish?:string;seen:string;agreed?:boolean;chat?:boolean}) => request<SavedWidget>('widgets/'+id(made),'PUT',change),
@@ -937,7 +939,8 @@ export const api = {
   homeConversation: (part?:ChatPart,signal?:AbortSignal) => request<HomeConversationState>('home/conversation'+(part?'?'+new URLSearchParams(Object.entries(part).flatMap(([name,value]):[string,string][]=>value===undefined?[]:[[name,String(value)]])):''),'GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
-  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;/** Asked from the small Quick Ask window: its answer gets no personal touch (#952). */quick?:boolean;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  previewTaskAccess: (signal?:AbortSignal) => request<{available:false}|{available:true;scopeDigest:string;maxWorkers:number;budget:{maxTokens:number;maxCostMicros:number};recipients:{model:string;place:{at:'provider';name:string}}[]}>('task-runs/access','GET',undefined,signal,ASKED),
+  askHome: (body:{message:string;taskAccess?:{scopeDigest:string;acceptsSoftBudget:true};modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;/** Asked from the small Quick Ask window: its answer gets no personal touch (#952). */quick?:boolean;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
   /** All three are refused with 409 once the message has gone out. */
   changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
   takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),
