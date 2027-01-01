@@ -146,23 +146,50 @@ describe('the first screen', () => {
     expect(card('Tasks').getByRole('button', { name: 'Call back' })).toBeTruthy()
   })
 
-  it('opens the one chat beside it, with the draft of Home, and gives the focus back', async () => {
+  it('floats the same Home conversation over the mounted dashboard, retaining scroll, model, draft and focus', async () => {
     await open()
+    const dashboard = document.querySelector<HTMLElement>('.first-screen')!
+    const initialCards = [...dashboard.querySelectorAll('[data-card-id]')]
+    dashboard.scrollTop = 167
+    expect(dashboard.contains(launcher())).toBe(false)
     expect(screen.queryByRole('textbox', { name: 'Message Solum' })).toBeNull()
     fireEvent.click(launcher()!)
     await waitFor(() => expect(document.activeElement).toBe(field()))
     expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeTruthy()
+    expect(launcher()!.getAttribute('aria-expanded')).toBe('true')
+    expect(document.querySelector('.first-screen')).toBe(dashboard)
+    expect([...dashboard.querySelectorAll('[data-card-id]')]).toEqual(initialCards)
+    expect(dashboard.scrollTop).toBe(167)
+    const model = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Chat model' })
+    fireEvent.change(model, { target: { value: 'auto' } })
+    await waitFor(() => expect(model.value).toBe('auto'))
     fireEvent.change(field(), { target: { value: 'Half a thought' } })
     const element = field()
     fireEvent.keyDown(field(), { key: 'Escape', isComposing: true })
-    expect(launcher()).toBeNull()
+    expect(launcher()!.getAttribute('aria-expanded')).toBe('true')
     fireEvent.keyDown(field(), { key: 'Escape' })
     await waitFor(() => expect(document.activeElement).toBe(launcher()))
+    expect(launcher()!.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(launcher()!)
+    expect(dashboard.scrollTop).toBe(167)
+    expect(field()).toBe(element)
     fireEvent.click(screen.getByRole('button', { name: 'Open the whole chat' }))
     await screen.findByRole('heading', { name: 'Home', level: 1 })
     expect(field()).toBe(element)
     expect(field().value).toBe('Half a thought')
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Chat model' }).value).toBe('auto')
+  })
+
+  it('reserves the workspace inspector for Home and still opens a dashboard task in One DB', async () => {
+    data.settings.appearance.inspectorDefaultOpen = true
+    await open()
+    const inspector = document.getElementById('workspace-inspector')!
+    const toggle = () => screen.queryByRole('button', { name: 'Toggle inspector' })
+    expect(inspector.hidden).toBe(true); expect(toggle()).toBeNull()
+    fireEvent.click(card('Tasks').getByRole('button', { name: 'Write the letter' }))
+    const editor = await screen.findByRole('dialog')
+    expect(within(editor).getByDisplayValue('Write the letter')).toBeTruthy()
+    expect(inspector.hidden).toBe(true); expect(toggle()).toBeNull()
   })
 
   it('sends with Enter and goes on in the whole chat', async () => {
