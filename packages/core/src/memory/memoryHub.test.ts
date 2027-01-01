@@ -436,9 +436,18 @@ describe("MemoryForestAdapter", () => {
   });
 
   it("saves a page under every name that the disk takes, and says so when a name is too long", async () => {
-    // Windows counts letters, and the other systems count bytes.
-    const windows = process.platform === "win32", most = "가".repeat(windows ? 252 : 84), path = `04-stm/${most}.md`;
-    expect(windows ? `${most}.md`.length : Buffer.byteLength(`${most}.md`)).toBe(255);
+    // APFS and NTFS count UTF-16 units. Other volumes can cap a component at 255 UTF-8 bytes even on macOS.
+    let units = process.platform === "win32";
+    if (process.platform === "darwin") {
+      try { statSync(file("가".repeat(85) + ".md")); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENAMETOOLONG") throw error;
+        units = code === "ENOENT";
+      }
+    }
+    const most = "가".repeat(units ? 252 : 84), path = `04-stm/${most}.md`;
+    expect(units ? `${most}.md`.length : Buffer.byteLength(`${most}.md`)).toBe(255);
     await propose(forest, path, "stm", "# 긴 이름\n");
     await propose(forest, path, "stm", "- added\n");
     expect(readFileSync(file(path), "utf8")).toBe("# 긴 이름\n- added\n");
