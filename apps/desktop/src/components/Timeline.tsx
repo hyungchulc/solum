@@ -5,7 +5,7 @@ import {TimelineConversation} from './TimelineConversation'
 import { TimelineSearch } from './TimelineSearch'
 import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { Bookmark, ChevronLeft, ChevronRight, MessageSquareQuote, MessagesSquare, Scan, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Bookmark, ChevronLeft, ChevronRight, MessageSquareQuote, Search, Scan, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react'
 import {
   appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type SpacePause, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
@@ -265,7 +265,11 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   useEffect(()=>{setDrawing(false);setView(PICTURE_AT_REST)},[current?.id])
   /** Only a capture with a picture can be made larger: one with only its text has nothing to look at. */
   const canZoom = !!current?.picture && shown === current.id
-  /** The conversation stands on the right; the two panels of the capture stand on the left, one of them at a time. */
+  const beforeSearch=useRef<Moment>(undefined)
+  const showSearch=()=>{
+    setPanels(all=>[...all.filter(one=>one!=='conversation'),'conversation'])
+    dialog.current?.querySelector<HTMLElement>('.timeline-conversation-panel textarea,.timeline-conversation-panel input')?.focus()
+  }
   const togglePanel=(name:TimelinePanel)=>setPanels(all=>all.includes(name)?all.filter(one=>one!==name):name==='conversation'?[...all,name]:[...all.filter(one=>one==='conversation'),name])
   /** Where the picture lies and how large it is at its actual size, as the screen shows it now. */
   const viewBounds=(zoom:number)=>{
@@ -295,7 +299,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
     const again = () => goTo(frame.at, found => ({ index: nearestFrame(found, frame.at) }))
     return [
       { id: 'copy-text', label: t('Copy text'), disabled: !frame.text.trim(), run: () => { void copyText(frame.text) } },
-      { id: 'ask', label: t('Ask about this'), disabled: !frame.text.trim() || !takeMark.current, run: () => { void takeMark.current?.().then(taken => { if (taken) document.querySelector<HTMLTextAreaElement>('[data-timeline-conversation] textarea')?.focus() }) } },
+      { id: 'ask', label: t('Ask about this'), disabled: !frame.text.trim() || !takeMark.current, run: () => { void takeMark.current?.().then(taken => { if (taken) showSearch() }) } },
       { id: 'delete', label: t('Delete'), run: () => { void api.remove(frame.id).then(again, error => setProblem({ error, again })) } },
     ]
   })
@@ -303,6 +307,10 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   useEffect(()=>setDrawing(false),[current?.id,shown])
   const atNewest = !newer && index === frames.length - 1
   useEffect(() => { if (workspaceKey && current) noteTimelineMoment(workspaceKey, atNewest ? undefined : { id: current.id, time: current.at }) }, [workspaceKey, current?.id, current?.at, atNewest])
+  const hasFrame = !!current
+  useLayoutEffect(() => {
+    if (hasFrame && strip.current?.clientWidth) setWidth(strip.current.clientWidth)
+  }, [hasFrame])
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
 
   const goToCapture = useCallback(({ id, at, spoken }: Moment) => goTo(at, found => {
@@ -371,7 +379,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       const target=event.target
       if(event.ctrlKey||event.metaKey)return
       if(nativeOverlay && target instanceof Element && !element.contains(target)
-        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-text-panel,.timeline-lookup,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
+        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-text-panel,.timeline-empty,.timeline-lookup,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
@@ -409,14 +417,39 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
     const near = items.filter(item => item.kind === 'frame').sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0]
     if (near && Math.abs(near.x - x) <= SIZES.step / 2) select(() => near.index)
   }
+  const foundMoment=(hit:RecordSearchHit)=>{
+    if(current)beforeSearch.current=heard??{id:current.id,at:current.at}
+    setPanels(all=>all.filter(one=>one!=='conversation'))
+    focusTimeline()
+    goToCapture(momentOf(hit))
+  }
+  const focusTimeline = () => {
+    const control = current ? strip.current : dialog.current?.querySelector<HTMLButtonElement>('[data-timeline-close]')
+    control?.focus()
+  }
+  const back=()=>{
+    if(drawing){setDrawing(false);return}
+    const previous=beforeSearch.current
+    if(previous&&!panels.includes('conversation')){
+      beforeSearch.current=undefined
+      goToCapture(previous)
+    }else if(panels.length){
+      if(panels.at(-1)==='conversation')focusTimeline()
+      setPanels(all=>all.slice(0,-1))
+    }else tryClose()
+  }
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
-    if (drawing && pressed(event, 'close')) { event.preventDefault(); event.stopPropagation(); setDrawing(false); return }
+    if (pressed(event,'timelineSearch')) {
+      event.preventDefault();event.stopPropagation()
+      if(!event.repeat)showSearch()
+      return
+    }
     if (pressed(event, 'close')) {
       event.preventDefault(); event.stopPropagation()
       // A panel over the picture closes first, and the Timeline last.
-      if (!event.repeat) { if (panels.length) setPanels(all => all.slice(0, -1)); else tryClose() }
+      if (!event.repeat) back()
       return
     }
     if (localShortcut && matchesShortcut(event.nativeEvent,shortcut,isApplePlatform())) { event.preventDefault(); event.stopPropagation(); if(!event.repeat)tryClose(); return }
@@ -461,8 +494,10 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   const captureWords = (status: CaptureStatus) => t(status.why === 'permission' ? NEEDS_PERMISSION : status.why === 'preparing' ? PREPARING : CAPTURE_WORDS[status.state])
   const hasChat = panels.includes('conversation'), hasSaid = panels.includes('said'), hasText = panels.includes('text')
   const chatHere = !!(workspaceKey && onExpandHome)
+  const spokenControl = <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
+  const findMoment = <button type="button" className="btn" aria-pressed={hasChat} aria-label={t('Find a moment')} title={t('Find a moment')+' ('+fixedKey('timelineSearch')+')'} onClick={() => togglePanel('conversation')}><Search aria-hidden="true"/></button>
 
-  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); if (drawing) setDrawing(false); else if (panels.length) setPanels(all => all.slice(0, -1)); else tryClose() }}>
+  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); back() }}>
     {/* The picture lies over the whole window, in the place and the size the screen had. Everything else lies over it and takes no room from it. */}
     <div ref={stage} className="timeline-stage" data-has-picture={current ? '' : undefined} data-timeline-pan={zoomed ? '' : undefined}
       role={zoomed ? 'group' : undefined} tabIndex={zoomed ? 0 : undefined} aria-label={zoomed ? t('Move the picture while zoomed') : undefined}
@@ -474,18 +509,27 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
               {display.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
               {openRecord&&<button type="button" className="btn" onClick={() => openRecord(display.id)}>{t('Open the record')}</button>}</figcaption>}
           </figure>
-          : place ? <div className="timeline-empty"><h3>{t(capture ? 'Nothing is captured yet' : 'No captures')}</h3><p>{t(capture ? 'What Solum captures from the screen appears here in the order of its time.' : 'Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p>{capture && <RecordingOffer settingsLink={!nativeOverlay} stored={goToNewest}/>}</div>
+          : place ? <div className="timeline-empty">
+              <h3>{t(capture ? 'No captures yet' : 'No captures')}</h3>
+              {capture
+                ? <RecordingOffer settingsLink={!nativeOverlay} stored={goToNewest}/>
+                : <p>{t('Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p>}
+            </div>
           : null}
       </div>
     </div>
     <div className="timeline-header">
       <h2 className="sr-only">{t('Timeline')}</h2>
-      {captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
+      {current && captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
       <span className="timeline-tools">
-        <button type="button" className="icon" aria-label={t('Zoom out')} title={t('Zoom out')} disabled={!canZoom || atRest} onClick={() => changeZoom(-1)}><ZoomOut/></button>
-        <span className="timeline-zoom-level" aria-hidden="true">{Math.round(view.zoom * 100)}%</span>
-        <button type="button" className="icon" aria-label={t('Zoom in')} title={t('Zoom in')} disabled={!canZoom || view.zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => changeZoom(1)}><ZoomIn/></button>
-        <button type="button" className="icon" aria-label={t('Actual size')} title={t('Actual size')} disabled={!canZoom || atRest} onClick={() => setView(PICTURE_AT_REST)}><Scan/></button>
+        {!current && heard && spokenControl}
+        {!current && place && findMoment}
+        {current && <>
+          <button type="button" className="icon" aria-label={t('Zoom out')} title={t('Zoom out')} disabled={!canZoom || atRest} onClick={() => changeZoom(-1)}><ZoomOut/></button>
+          <span className="timeline-zoom-level" aria-hidden="true">{Math.round(view.zoom * 100)}%</span>
+          <button type="button" className="icon" aria-label={t('Zoom in')} title={t('Zoom in')} disabled={!canZoom || view.zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => changeZoom(1)}><ZoomIn/></button>
+          <button type="button" className="icon" aria-label={t('Actual size')} title={t('Actual size')} disabled={!canZoom || atRest} onClick={() => setView(PICTURE_AT_REST)}><Scan/></button>
+        </>}
         <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
       </span>
     </div>
@@ -499,17 +543,17 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       <h3>{t('Text on this screen')}</h3>
       {display?.text.trim() ? <div className="timeline-text">{display.text}</div> : <p className="muted">{t('No text')}</p>}
     </section>}
-    {chatHere&&<div className="timeline-conversation-panel" data-timeline-panel hidden={!hasChat}>
-      <TimelineConversation workspaceKey={workspaceKey!} onExpandHome={onExpandHome!} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} pictureChoice={pictureChoice}
+    <div className="timeline-conversation-panel" data-timeline-panel hidden={!hasChat}>
+      {chatHere?<TimelineConversation workspaceKey={workspaceKey!} onExpandHome={onExpandHome!} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} pictureChoice={pictureChoice}
+        visible={hasChat} go={foundMoment} openRecord={nativeOverlay?undefined:openRecord} openSource={door}
         takeMark={takeMark} drawing={drawing} onDraw={setDrawing}
-        moment={display&&{id:display.id,text:!!display.text.trim(),picture:shown===display.id,name:[time.format(display.at),display.app].filter(Boolean).join(' · ')}}/>
-    </div>}
-    <div className="timeline-dock">
+        moment={display&&{id:display.id,text:!!display.text.trim(),picture:shown===display.id,name:[time.format(display.at),display.app].filter(Boolean).join(' · ')}}/>:hasChat&&<TimelineSearch go={foundMoment}/>}
+    </div>
+    <div className="timeline-dock" hidden={!current}>
       <div className="timeline-dock-bar">
-        <TimelineSearch go={hit => goToCapture(momentOf(hit))}/>
         <span className="timeline-panels">
-          {chatHere&&<button type="button" className="btn" aria-pressed={hasChat} onClick={() => togglePanel('conversation')}><MessagesSquare aria-hidden="true"/>{t('Conversation')}</button>}
-          <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
+          {findMoment}
+          {spokenControl}
           <button type="button" className="btn" aria-pressed={hasText} onClick={() => togglePanel('text')}><ScanText aria-hidden="true"/>{t('Text on this screen')}</button>
         </span>
         <span className="timeline-tools">

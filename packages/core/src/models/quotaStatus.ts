@@ -59,7 +59,8 @@ export function codexQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[
 export function agyQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[] {
   const root = obj(value);
   if (root.status !== "SUCCESS") return [];
-  const groups = array(obj(obj(root.command).data).groups), result: QuotaRow[] = [];
+  const raw = obj(obj(root.command).data).groups, groups = array(raw), result: QuotaRow[] = [];
+  if (Array.isArray(raw) && raw.length !== groups.length) odd();
   for (const item of groups) {
     const group = obj(item), name = groupName(group.description);
     if (!name) { odd(); continue; }
@@ -71,9 +72,12 @@ export function agyQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[] 
       if (seen.has(window)) { odd(); rows.length = 0; break; }
       seen.add(window);
       const reset = typeof x.reset_time === "string" && /(?:Z|[+-]\d\d:\d\d)$/.test(x.reset_time) ? Date.parse(x.reset_time) : NaN;
-      rows.push(reading("agy", window, 100 - x.remaining_fraction * 100, reset, now, name));
+      const row = reading("agy", window, 100 - x.remaining_fraction * 100, reset, now, name);
+      if (x.reset_time != null && x.reset_time !== "" && (!Number.isFinite(reset) || window === "five_hour" && !row.resetsAt)) odd();
+      rows.push(row);
     }
-    if (!result.some(x => x.group === name)) result.push(...rows);
+    if (!rows.length || result.some(x => x.group === name)) odd();
+    else result.push(...rows);
   }
   return result;
 }
