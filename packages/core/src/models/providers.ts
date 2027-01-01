@@ -833,12 +833,16 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   if (grokCommand) {
     grokEvidence = await cachedGrok(path) ?? await probeGrok(path, signal);
     if (!grokEvidence || grokEvidence.family === "unknown") throw grokCompatibilityError(command === "cursor-agent" ? "Grok Build" : "Grok CLI", "unknown");
-    if (grokEvidence.family !== "grok") {
+    if (grokEvidence.family !== "grok" || command === "cursor-agent" && grokEvidence.flavor !== "build") {
       // An old Cursor CLI under the name cursor-agent gets nothing, as before (#941).
-      if (command === "cursor-agent") throw Object.assign(new ModelError("This cursor-agent is the old Cursor CLI. Solum sends nothing to it: no documented way was found to run it locked down, without your plugins and hooks."), { unsent: true as const });
+      if (command === "cursor-agent" && grokEvidence.family === "cursor") throw Object.assign(new ModelError("This cursor-agent is the old Cursor CLI. Solum sends nothing to it: no documented way was found to run it locked down, without your plugins and hooks."), { unsent: true as const });
       throw Object.assign(new ModelError(OTHER), { unsent: true as const });
     }
     if (grokEvidence.status !== "compatible") throw grokCompatibilityError(grokEvidence.flavor === "build" ? "Grok Build" : "Grok CLI", grokEvidence.status, grokEvidence.missingLacks);
+    if (request.model) {
+      const choices = await providerCatalog(command, true, account?.id ?? `${command}@${OWN_LOGIN}`);
+      if (!choices.some(choice => choice.model === request.model)) throw Object.assign(told(ModelError, "The selected model is no longer in the provider catalog. No request was sent."), { unsent: true as const });
+    }
   }
   if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||command==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
@@ -871,6 +875,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     }
     for (const [name, text] of Object.entries(tools ? provider.tools?.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
     if(metadata&&(await catalogIdentity(path))?.key!==metadata.key)throw Object.assign(told(ModelError,"The model executable changed after catalog verification. No request was sent."),{unsent:true as const});
+    if (grokEvidence && (await grokIdentity(path))?.key !== grokEvidence.identity.key)
+      throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
     // From here to the start nothing waits, so one that was stopped by now, or by the check itself, never starts.
     signal.throwIfAborted();
     if (account && !accountIsThere(account)) throw Object.assign(told(ModelError, "The account that is to answer is not on this computer any more. Choose another one in the settings, under Models."), { unsent: true as const });
@@ -894,7 +900,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const insertAt = grokCommand ? 0 : 1;
     const args = base.toSpliced(insertAt, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
-    const grokAuth = grokCommand ? grokLoginPath(account?.env ?? process.env, account?.home) : undefined;
+    const grokAuth = grokCommand ? grokLoginPath(account?.env ?? process.env, account?.home ?? grokEvidence?.identity.profile) : undefined;
     const runEnv = grokCommand ? grokEnvironment(account?.env ?? process.env, grokHome!, grokAuth)
       : raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env);
     let seen = 0, wrote = 0, guardSeen = 0;
@@ -903,7 +909,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     let outcome: { code: number | null; stderr: string } | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       stdout = ""; seen = 0; wrote = 0; guardSeen = 0;
-      outcome = await runProgram(path, args, {
+      if (attempt && grokEvidence && (await grokIdentity(path))?.key !== grokEvidence.identity.key)
+        throw told(ModelError, "The model executable changed after catalog verification. No request was sent.");
+      outcome = await runProgram(grokEvidence?.identity.executable ?? path, args, {
         cwd, env: runEnv, input: provider.input(request), signal,
         read: (chunk) => {
           wrote += chunk.length;
@@ -1341,10 +1349,11 @@ async function checkGrokSignIn(modelId: "grok" | "cursor-agent", path: string | 
 }): Promise<SignInCheck> {
   if (!path) return { signedIn: null, note: await goneProgram(modelId) ? GONE : `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs), combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const evidence = await probeGrok(path, combined);
+  const baseEnv = exactly?.env ?? process.env;
+  const evidence = await probeGrok(path, combined, baseEnv);
   const label = evidence?.family === "grok" ? evidence.flavor === "build" ? "Grok Build" : "Grok CLI"
     : modelId === "cursor-agent" ? "Grok Build" : "Grok CLI";
-  if (modelId === "cursor-agent" && evidence && evidence.family !== "grok")
+  if (modelId === "cursor-agent" && evidence && evidence.flavor !== "build")
     return { signedIn: null, note: evidence.family === "cursor" ? "This cursor-agent is the old Cursor CLI. Solum sends nothing to it." : "cursor-agent did not say that it is Grok Build. Solum sends nothing to it." };
   const status = evidence?.status ?? "unknown";
   const compatibility: Pick<SignInCheck, "compatibility" | "compatibilityNote"> = {
@@ -1352,7 +1361,7 @@ async function checkGrokSignIn(modelId: "grok" | "cursor-agent", path: string | 
   };
   if (!evidence || evidence.family !== "grok" || status === "unknown" || combined.aborted)
     return { signedIn: null, note: `${label}'s account status could not be checked. Solum did not start sign-in.`, ...compatibility };
-  if ((await grokIdentity(path))?.key !== evidence.identity.key)
+  if ((await grokIdentity(path, baseEnv))?.key !== evidence.identity.key)
     return { signedIn: null, note: `${label}'s account status could not be checked. Solum did not start sign-in.`, compatibility: "unchecked", compatibilityNote: inEnglish(grokCompatibilityText(label, "unchecked")) };
   const build = evidence.flavor === "build";
   // 2.x has whoami --format json; 1.x begins its models listing with the sign-in. Either known way is enough.
@@ -1361,8 +1370,7 @@ async function checkGrokSignIn(modelId: "grok" | "cursor-agent", path: string | 
   if (!method) return { signedIn: null, note: inEnglish(grokCompatibilityText(label, evidence.missingLacks ? "incompatible" : "unknown", evidence.missingLacks)), ...compatibility };
   const home = await mkdtemp(join(tmpdir(), "solum-grok-status-"));
   try {
-    const baseEnv = exactly?.env ?? process.env;
-    const env = grokEnvironment(baseEnv, home, grokLoginPath(baseEnv));
+    const env = grokEnvironment(baseEnv, home, grokLoginPath(baseEnv, evidence.identity.profile));
     const args = method === "whoami" ? ["whoami", "--format", "json"] : ["models"];
     const stdout = await new Promise<string>((resolve) => {
       const child = startProgram(evidence.identity.executable, args, {
@@ -1378,7 +1386,7 @@ async function checkGrokSignIn(modelId: "grok" | "cursor-agent", path: string | 
       child.on("close", (code) => over(combined.aborted || code === null ? "" : text));
       // Windows throws at once when the file is no program.
     }).catch(() => "");
-    if ((await grokIdentity(path))?.key !== evidence.identity.key)
+    if ((await grokIdentity(path, baseEnv))?.key !== evidence.identity.key)
       return { signedIn: null, note: `${label}'s account status could not be checked. Solum did not start sign-in.`, compatibility: "unchecked", compatibilityNote: inEnglish(grokCompatibilityText(label, "unchecked")) };
     const known = signedInFromGrok(method === "whoami" ? "build" : "cli", stdout);
     if (known === true) return { signedIn: true, note: `${label} is signed in.`, ...compatibility };
@@ -1392,7 +1400,7 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
   exactly?: { program: string; env: NodeJS.ProcessEnv };
 } = {}): Promise<SignInCheck | null> {
   if (accountRun(modelId)) return accountSignIn(modelId, { signal, timeoutMs });
-  modelId = withoutAccount(modelId);
+  modelId = providerOfChoice(modelId);
   const grokPath = exactly?.program ?? await findExecutable(modelId);
   if (modelId === "grok" || modelId === "cursor-agent") return checkGrokSignIn(modelId, grokPath, { signal, timeoutMs, exactly });
   const { cli } = runnerOf(modelId) ?? {};
@@ -1471,7 +1479,11 @@ export function ollamaPlace(models: readonly ModelProviderInfo[]): "absent" | "t
   return !found.length ? "absent" : found.some(({ kind }) => kind !== "local") ? "ollama-cloud" : "this-computer";
 }
 
-export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
+export async function detectAvailableModels({ includeOllama = true, checkGrok = false }: {
+  includeOllama?: boolean;
+  /** After Setup only. Inspect the local version and controls without a login or prompt. */
+  checkGrok?: boolean;
+} = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).filter(([id]) => id !== OPENCODE).map(([id, { name }]) => ({ id, name, why: undefined as string | undefined })),
     ...Object.entries(UNSUPPORTED).map(([id, { name, why }]) => ({ id, name, why: why as string | undefined })),
@@ -1479,31 +1491,24 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
   const clis = commands.map(async ({ id, name, why }): Promise<ModelProviderInfo> => {
     const executable=await findExecutable(id),found=executable!==undefined,said=executable?await programSaid(executable):undefined;
     const absent=!found&&await goneProgram(id)?GONE:"Command unavailable on PATH.";
-    if (id === "cursor-agent" && found) {
-      const evidence = await cachedGrok(executable!);
-      const version = said?.version ?? evidence?.version ?? null;
-      if (said?.is === "grok" || evidence?.family === "grok") {
-        const name = programName("grok", version), compatibility = evidence?.status ?? "unchecked";
-        return { id, name, kind: "cli", command: id, installed: true, available: evidence?.status === "compatible", compatibility,
-          ...(evidence?.status === "incompatible" && evidence.missingLacks && { compatibilityMissing: evidence.missingLacks }),
-          note: inEnglish(grokCompatibilityText(name, compatibility, evidence?.missingLacks)),
-          ...(evidence?.status === "compatible" && { efforts: evidence.effort ? effortsOf(id) : [], takesModel: false }) };
+    if (executable && (id === "grok" || id === "cursor-agent")) {
+      const evidence = await cachedGrok(executable) ?? (checkGrok ? await probeGrok(executable) : undefined);
+      const family = evidence?.family ?? said?.is, version = evidence ? evidence.version : said?.version;
+      if (isOther(id, { is: family ?? "unknown", version: version ?? null })) return { id, name: id, kind: "cli", command: id, installed: true, available: false, note: OTHER };
+      if (id === "cursor-agent" && family !== "grok") {
+        const oldCursor = family === "cursor";
+        return { id, name: oldCursor ? "Cursor CLI" : id, kind: "cli", command: id, installed: true, available: false,
+          note: oldCursor ? CURSOR_UNSUPPORTED_WHY : family ? UNASKED.unknown : UNASKED.unseen };
       }
-      const oldCursor = said?.is === "cursor" || evidence?.family === "cursor";
-      return { id, name: oldCursor ? "Cursor CLI" : id, kind: "cli", command: id, installed: true, available: false,
-        note: oldCursor ? CURSOR_UNSUPPORTED_WHY : said ? UNASKED.unknown : evidence?.family === "unknown" ? UNASKED.unknown : UNASKED.unseen };
+      const product = family === "unknown" ? id : programName("grok", version), compatibility = evidence?.status ?? "unchecked";
+      const available = evidence?.family === "grok" && compatibility === "compatible";
+      return { id, name: product, kind: "cli", command: id, installed: true, available, compatibility,
+        ...(evidence?.missingLacks && { compatibilityMissing: evidence.missingLacks }),
+        note: inEnglish(grokCompatibilityText(product, compatibility, evidence?.missingLacks)),
+        ...(available && { efforts: evidence.effort ? effortsOf(id) : [], takesModel: false }) };
     }
     if(isOther(id,said))return {id,name,kind:"cli",command:id,installed:true,available:false,note:OTHER};
-    if(id==="grok"){
-      const evidence=executable?await cachedGrok(executable):undefined;
-      const compatibility=found?evidence?.status??"unchecked":undefined;
-      const name = evidence?.family==="grok" && evidence.flavor==="build" ? "Grok Build" : "Grok CLI";
-      return {id,name,kind:"cli",command:id,installed:found,available:found&&evidence?.family==="grok"&&evidence.status==="compatible",
-        ...(compatibility&&{compatibility}),
-        ...(evidence?.status==="incompatible"&&evidence.missingLacks&&{compatibilityMissing:evidence.missingLacks}),
-        note:compatibility?inEnglish(grokCompatibilityText(name,compatibility,evidence?.missingLacks)):absent,
-        ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
-    }
+    if (id === "grok" || id === "cursor-agent") return { id, name: id === "cursor-agent" ? "Cursor CLI" : name, kind: "cli", command: id, installed: false, available: false, note: absent };
     return {
       id, name, kind: "cli", command: id, available: found && !why,
       note: !found ? absent
