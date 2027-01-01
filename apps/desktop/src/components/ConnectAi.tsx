@@ -14,9 +14,9 @@ const isBusy = (state?: AiInstallState | null) => !!state && !['installed', 'don
 const accounts: Record<AiInstallState['id'], MessageKey> = {
   claude: 'You sign in with your Claude account. The free plan does not include Claude Code.',
   codex: 'You sign in with your ChatGPT account.',
-  agy: 'It is what Solum calls Gemini. You sign in with your Google account.',
+  agy: 'You sign in with your Google account.',
   opencode: 'Its free models need no account.',
-  grok: 'Solum sends nothing to it yet.',
+  grok: 'You sign in with your xAI account.',
   'cursor-agent': 'Solum sends nothing to it yet. Its page can lead to Grok Build now, which can have the same command.',
 }
 

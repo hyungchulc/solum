@@ -70,10 +70,10 @@ describe("the accounts of AI programs", () => {
     installPrograms(bin, { grok: true });
     for (const name of ["agy", "opencode"]) runnable(join(bin, name), `#!${process.execPath}\nprocess.exit(9)\n`);
     const { data } = await call("GET", "/api/ai-accounts");
-    expect(data.programs.map(({ program, asked, installed }: Record<string, unknown>) => [program, asked, installed])).toEqual([["claude", true, true], ["codex", true, true], ["grok", false, true]]);
+    expect(data.programs.map(({ program, asked, installed }: Record<string, unknown>) => [program, asked, installed])).toEqual([["claude", true, true], ["codex", true, true], ["grok", true, true]]);
     expect(data.oneLogin.map(({ program, why }: { program: string; why: { key: string } }) => [program, why.key.slice(0, 27)])).toEqual([["agy", "{product} keeps one login f"], ["opencode", "Solum asks {product} only f"]]);
     const work = await add("Work", undefined, "grok");
-    expect((await call("POST", "/api/ai-accounts/choice", { account: work })).status).toBe(400);
+    expect((await call("POST", "/api/ai-accounts/choice", { account: work })).status).toBe(200);
     expect((await call("POST", "/api/ai-accounts", { program: "agy", name: "Work" })).status).toBe(400);
     expect((await call("DELETE", at(work))).data).toMatchObject({ signedOut: true });
     expect(starts().map(({ program, args }) => [program, ...args])).toEqual([["grok", "--help"], ["grok", "logout"]]);

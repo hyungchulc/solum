@@ -70,8 +70,8 @@ it("takes out everything that Solum has added, as it was shown, and leaves each 
   const { entries, digest } = await list();
   expect(short(entries)).toEqual([
     ["docs", "Claude Code", at.claude, true], ["notes", "Claude Code", at.claude, true], ["docs", "Codex", at.codex, true], ["notes", "Codex", at.codex, true], ["docs", "Cursor", at.cursor, true], ["notes", "Cursor", at.cursor, true],
-    ["docs", "Grok", at.grok, true], ["docs", "Gemini CLI", at.gemini, true], ["docs", "OpenCode", at.opencode, true],
-    ["notes", "Codex,Cursor,Grok,Gemini CLI,OpenCode", ".agents/skills/notes", true], ["notes", "Claude Code,Cursor,Grok,OpenCode", ".claude/skills/notes", true],
+    ["docs", "Grok CLI", at.grok, true], ["docs", "Gemini CLI", at.gemini, true], ["docs", "OpenCode", at.opencode, true],
+    ["notes", "Codex,Cursor,Grok CLI,Gemini CLI,OpenCode", ".agents/skills/notes", true], ["notes", "Claude Code,Cursor,Grok CLI,OpenCode", ".claude/skills/notes", true],
   ]);
   expect(entries[0]!.commands).toEqual(["claude mcp remove --scope user docs"]);
   // Only a look so far.
@@ -135,12 +135,12 @@ it("leaves what somebody else has changed or put there, and says so", async () =
   put(file("gemini"), '{ "mcpServers": { "docs": { "httpUrl": "https://docs.example/mcp" } } }');
   put(join(home, ".claude/skills/notes/SKILL.md"), "mine now");
   const { entries, digest } = await list(), left = entries.filter(({ goes }) => !goes);
-  expect(short(left)).toEqual([["docs", "Codex", at.codex, false], ["docs", "Cursor", at.cursor, false], ["notes", "Claude Code,Cursor,Grok,OpenCode", ".claude/skills/notes", false]]);
+  expect(short(left)).toEqual([["docs", "Codex", at.codex, false], ["docs", "Cursor", at.cursor, false], ["notes", "Claude Code,Cursor,Grok CLI,OpenCode", ".claude/skills/notes", false]]);
   expect(why(left)).toEqual(["Somebody else has changed it there, so it stays.", "It is not there any more.", "Somebody else has changed it there, so it stays."]);
   // What stands there now can have a secret in it, so nothing of it is sent.
   expect(JSON.stringify(entries)).not.toContain("other.example");
   const { taken } = (await takeOut(digest)).data;
-  expect(done(taken)).toEqual([["docs", "Claude Code", true], ["docs", "Grok", true], ["notes", "Codex,Cursor,Grok,Gemini CLI,OpenCode", true]]);
+  expect(done(taken)).toEqual([["docs", "Claude Code", true], ["docs", "Grok CLI", true], ["notes", "Codex,Cursor,Grok CLI,Gemini CLI,OpenCode", true]]);
   expect([read("codex").includes("other.example"), read("gemini").includes("docs"), readFileSync(join(home, ".claude/skills/notes/SKILL.md"), "utf8"), read("grok")]).toEqual([true, true, "mine now", ""]);
   // They are still named.
   expect(short((await list()).entries)).toEqual(short(left));
@@ -162,7 +162,7 @@ it("names each file that it cannot use, destroys none, and does the others", asy
   expect(of("Codex")).toMatch(/does not understand line \d+ of .*config\.toml, so it changes nothing there/);
   expect(of("Cursor")).toMatch(/does not understand line 1 of .*mcp\.json/);
   expect(of("Gemini CLI")).toBe("It is not there any more.");
-  expect(of("Grok")).toMatch(/That file is not the one that Grok uses now, so it stays as it is/);
+  expect(of("Grok CLI")).toMatch(/That file is not the one that Grok CLI uses now, so it stays as it is/);
   expect(of("OpenCode")).toMatch(/is a link that leads nowhere/);
   expect(of("Claude Code")).toBe("Solum does not find the command claude, which has to make this change.");
   expect((await takeOut(digest)).status).toBe(400);
@@ -192,7 +192,7 @@ it("says for each one what has failed in the middle, and goes on with the rest a
   const { taken } = (await takeOut((await list()).digest)).data;
   expect(done(taken)).toEqual([
     ["docs", "Claude Code", "The command of the CLI has failed: busy"], ["notes", "Claude Code", true], ["docs", "Codex", CHANGED(file("codex"))], ["notes", "Codex", CHANGED(file("codex"))],
-    ["docs", "Grok", true], ["notes", "Codex,Cursor,Grok,Gemini CLI,OpenCode", true],
+    ["docs", "Grok CLI", true], ["notes", "Codex,Cursor,Grok CLI,Gemini CLI,OpenCode", true],
   ]);
   expect(read("codex")).toContain("# theirs");
   claude();
@@ -206,7 +206,7 @@ it.skipIf(process.getuid?.() === 0)("leaves a file and a folder that are read-on
   await install("docs", ["codex", "grok"]);
   chmodSync(file("codex"), 0o400);
   const { taken } = (await takeOut((await list()).digest)).data;
-  expect(done(taken)).toEqual([["docs", "Codex", `Solum could not write ${file("codex")}: ${process.platform === "win32" ? "EPERM" : "EACCES"}`], ["docs", "Grok", true]]);
+  expect(done(taken)).toEqual([["docs", "Codex", `Solum could not write ${file("codex")}: ${process.platform === "win32" ? "EPERM" : "EACCES"}`], ["docs", "Grok CLI", true]]);
   expect(read("codex")).toContain("[mcp_servers.docs]");
 });
 
