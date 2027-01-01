@@ -5,7 +5,7 @@ import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapter
 import { MODEL_TASKS } from "../models/routing.js";
 import { APPLE_MODEL } from "../models/modelsHere.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
-import { AGENT_ASK_WAITS, DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
+import { AGENT_ASK_WAITS, DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isDefaultSetting, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
 import type { ModelRole, RoleSettings, SettingsSection, SolumSettings, Tier } from "../types.js";
 
 /** Of what this workspace has now and what the backup has, the one that allows less. */
@@ -239,6 +239,9 @@ export const RESTORED: {
     "examples.prompt": "back",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
     "incognito.session": "now",
+    // The line that says what an older workspace took over from the defaults of today (#939): a note of Solum about a cleanup this
+    // workspace has done, so the note of the backup does not keep it from being done here again.
+    "settings.firstDayDefaults": "now",
   },
   tables: {
     settings: "narrower",
@@ -424,18 +427,23 @@ function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
 
   const set = (key: string, text: string) => setText(sqlite, key, text);
   const remove = (key: string) => sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+  // A restore leaves no row for a setting that has the value of a new workspace: that value is no choice (#939).
+  const isSettingDefault = (key: string, text: string) => {
+    try { return isDefaultSetting(key, JSON.parse(text)); } catch { return false; }
+  };
+  const write = (key: string, text: string) => writes.push(() => isSettingDefault(key, text) ? remove(key) : set(key, text));
   const kept: string[] = [];
   for (const [path, rule] of [...RULES, ...Object.entries(RESTORED.keys)].filter(([, rule]) => rule === "now")) {
     const text = now.rows.get(path);
-    writes.push(() => text === undefined ? remove(path) : set(path, text));
+    writes.push(() => text === undefined || isSettingDefault(path, text) ? remove(path) : set(path, text));
   }
   for (const [path, rule] of RULES) {
     if (typeof rule === "object") {
       const changed = backup.unreadable.has(path) || !same(next.get(path), backup.values.get(path));
       if (changed) kept.push(path);
       // One under an old name is written too, because that name goes.
-      if (changed || backup.moved.has(path)) writes.push(() => set(path, JSON.stringify(next.get(path))));
-    } else if (rule === "back" && backup.moved.has(path) && !backup.unreadable.has(path)) writes.push(() => set(path, JSON.stringify(backup.values.get(path))));
+      if (changed || backup.moved.has(path)) write(path, JSON.stringify(next.get(path)));
+    } else if (rule === "back" && backup.moved.has(path) && !backup.unreadable.has(path)) write(path, JSON.stringify(backup.values.get(path)));
   }
   // One that this Solum does not know, such as from a newer one, stays as it is here. Without it, that one would start from what it allows at first.
   // What an old name said is under the new ones by now.
