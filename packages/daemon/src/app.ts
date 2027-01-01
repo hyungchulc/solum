@@ -20,7 +20,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -391,6 +391,9 @@ export async function createSolumContext(
       if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
     }
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
+    // Older workspaces that never chose what their first build put in get today's defaults, one time (#939). Before the old
+    // names are moved, while the rows of the whole-section table still have the time the migration gave them.
+    moveFirstDayDefaults(db);
     moveOldSettings(db);
     rememberChoice(db);
     // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
@@ -1086,6 +1089,8 @@ async function bootstrap({ ctx, query }: RouteCall) {
   ]);
   const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
+  // What an older workspace took over from today's defaults, said once (#939).
+  const defaultsNotice = firstDayDefaultsNotice(ctx.db);
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
@@ -1109,6 +1114,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
     capture: captureStatus(ctx),
     settings: getSettings(ctx.db),
+    ...(defaultsNotice && { defaultsNotice }),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
     computer: { ...computerAbilities(process.platform, process.env), ...(ctx.localSpeech && process.platform !== "darwin" && { speech: ctx.localSpeech.current() }) },
@@ -2705,13 +2711,32 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   return { settings };
 }
 
+/** Answers the line about the defaults of today (#939): take one over, keep the old one, or close it. */
+async function answerSettingsDefaults({ ctx, body }: RouteCall) {
+  const answered = answerFirstDayDefaults(ctx.db, body);
+  if (answered.changed) {
+    if (answered.settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
+    forgetVectors(ctx, answered.settings);
+    new SentLog(ctx.db).tidy();
+    ctx.chatQueue.settle();
+    await ctx.followSettings();
+    kickMeaning(ctx, true);
+    void ctx.keepAwake?.look();
+  }
+  return { settings: answered.settings, ...(answered.notice && { defaultsNotice: answered.notice }) };
+}
+
 function changeExclusions({ ctx, body }: RouteCall) {
   const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
-  updateSettings(ctx.db, { privacy: {
+  const checked = validateSettingsPatch({ privacy: {
     excludeApps: rules.excludeApps,
     excludeNotificationApps: rules.excludeNotifications?.apps,
     excludeNotificationKeywords: rules.excludeNotifications?.keywords,
-  } } satisfies SettingsPatch);
+  } });
+  // A page that saves all three lists leaves no row for the ones that still have the default (#939).
+  const current = getSettings(ctx.db).privacy, fields = checked.privacy as Record<string, unknown>;
+  const changed = Object.fromEntries(Object.entries(fields).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(current[field as keyof typeof current])));
+  if (Object.keys(changed).length) updateSettings(ctx.db, { privacy: changed } as SettingsPatch);
   // A word or app excluded now takes the vectors made of it out of the index without waiting for the next search.
   kickMeaning(ctx, true);
   return { exclusionRules: exclusionRules(ctx.db) };
@@ -4484,6 +4509,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
+  route("POST", "/api/settings/first-day-defaults", answerSettingsDefaults),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),

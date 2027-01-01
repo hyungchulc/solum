@@ -251,6 +251,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "memory.disconnected",
   // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
   "models.learnsCleared",
+  // That an older workspace took out the defaults of its first day once, and what the line about it still asks: a note of Solum about its own work (#939).
+  "settings.firstDayDefaults",
   // Which file on this computer is used for each AI program. It says nothing on another one.
   PROGRAMS_KEY,
 ]);

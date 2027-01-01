@@ -17,6 +17,7 @@ import { OpenReport, Part } from './components/Part'
 import { Dialogs, Pages } from './components/Parts'
 import { KeptWords } from './components/KeptWords'
 import { ExampleNotice } from './components/Examples'
+import { DefaultsNotice } from './components/DefaultsNotice'
 import { diskText, WorkspaceFacts } from './components/WorkspaceFacts'
 import { LayoutDashboard, Maximize2, X } from 'lucide-react'
 import { FirstScreen } from './components/FirstScreen'
@@ -104,7 +105,9 @@ export default function App() {
   const [settingsPlace,setSettingsPlace] = useState<string>()
   useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
   const loaded = useRef(false)
-  const [page,setPage] = useState<Page>('Dashboard')
+  // Undefined until the settings are read: neither Home nor the Dashboard is drawn before the workspace says which one is first (#939).
+  const [page,setPage] = useState<Page | undefined>(undefined)
+  /** The chat of Home beside the first screen. It is the same one, only in another place. */
   const [chatBeside,setChatBeside] = useState(false)
   const chatButton = useRef<HTMLButtonElement>(null)
   const [timelineDraftNotice,setTimelineDraftNotice] = useState<'unsynced'|'expired'>()
@@ -686,6 +689,11 @@ export default function App() {
     setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
     setSettingsTab(histories?'memory':undefined)
   }}/></WorkspaceApi>
+  // The settings are here, and the first page is still being set: the window keeps its empty frame, not Home (#939).
+  if (page === undefined) return <main className="loading-screen" data-tauri-drag-region>
+    <Mark width={40}/>
+    <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>
+  </main>
   const modelId = picked || defaultModel
   const View = page==='Dashboard' || page==='Search' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
@@ -716,7 +724,7 @@ export default function App() {
       } else await paletteActions.openRecord(place.id)
     } catch (failure) { setCommandError(errorMessage(failure)) }
   }
-  const searchAll = (query = '') => { if (page!=='Search') setBeforeSearch(page); setSearchWords({query}); showView('Search',!!query) }
+  const searchAll = (query = '') => { if (page && page!=='Search') setBeforeSearch(page); setSearchWords({query}); showView('Search',!!query) }
   /** In this window, as for a source of an answer. */
   const showMoment = (moment: Moment) => { setCommandError('');timelineNow.current = true;setTimeline(true);setTimelineStart(moment) }
   toggleMeeting.current = () => {
@@ -884,6 +892,7 @@ export default function App() {
           {data.capture?.supported && data.capture.state !== 'off' && <CaptureNotice key={data.workspaceKey} first={data.capture} openSettings={openCaptureSettings}/>}
           <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('general')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
+          <DefaultsNotice data={data} refresh={refresh} openSettings={(tab, place)=>{ setSettingsPlace(place); setSettingsTab(tab) }}/>
           <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
             if(to==='Import'){setSettingsTab('advanced');return}
             if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
