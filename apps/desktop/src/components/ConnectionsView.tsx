@@ -119,7 +119,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       </section>
       <CalendarAccounts made={mac}/>
       <GoogleAccountsPanel key={data.workspaceKey} workspaceKey={data.workspaceKey} managed={managed}/>
-      <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
+      <RegisteredMemoryCatalog refresh={refresh} memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       {!appleApps?<section className="space-y-3"><h2>{t('Apple apps')}</h2><p className="muted">{t('Solum can use Notes, Contacts and Mail of Apple only on a Mac.')}</p></section>:<>
       <AppleConnections openCalendars={openCalendars}/>
       <AppleNotes key={'notes'+data.workspaceKey} refresh={refresh}/>

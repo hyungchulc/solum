@@ -538,8 +538,11 @@ describe('command palette in the app', () => {
     fireEvent.click(options().find(option => option.textContent?.includes('LLM Wiki'))!)
     expect(swap).not.toHaveBeenCalled()
     const confirm = await screen.findByRole('alertdialog')
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Switch' }))
-    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', 'w'))
+    const button = within(confirm).getByRole('button', { name: 'Switch' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    fireEvent.click(within(confirm).getByRole('checkbox'))
+    fireEvent.click(button)
+    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', { instance: 'w', replace: 'f' }))
   })
 
   it('stores nothing of a workspace', async () => {
@@ -711,7 +714,10 @@ describe('command palette in the app', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(swap).not.toHaveBeenCalled()
     fireEvent.keyDown(input(), { key: 'Enter' })
-    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', 'two'))
+    expect(swap).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('checkbox'))
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', { instance: 'two', replace: 'two' }))
   })
 
   it('does not carry a pending memory-switch confirmation into a replacement workspace', async () => {

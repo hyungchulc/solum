@@ -201,8 +201,8 @@ it("lists each chat of a messenger, and takes back only the one that was shown",
 
 it("takes back folders, a plugin in use, a chat, a forest, the models and the backup job by their own switches", async () => {
   mkdirSync(join(dir, "wiki")); mkdirSync(join(dir, "forest")); plugin();
-  await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: join(dir, "wiki") }); await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: join(dir, "forest") });
-  expect((await call("POST", "/api/memory/plugins", { dirPath: join(dir, "plugin") })).status).toBe(200); await call("POST", "/api/memory/switch", { kind: "custom:notes" });
+  await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "llm-wiki", dirPath: join(dir, "wiki") }); await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: join(dir, "forest") });
+  expect((await call("POST", "/api/memory/plugins", { replace: ctx.memoryHub.instance(), dirPath: join(dir, "plugin") })).status).toBe(200); await call("POST", "/api/memory/switch", { kind: "custom:notes" });
   const files = readFileSync(join(dir, "wiki", "index.md"), "utf8"), since = Date.now() - 5000;
   ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', 'c1', 'yes', 1, ?, '', '', ?, '[]')").run(since, JSON.stringify({ id: "1", name: "Family", people: ["kim"] }));
   ctx.db.setSetting("memory.forestAgent", { dir: join(dir, "forest"), real: join(dir, "forest"), record: "", key: "k", id: "solum", name: "Solum", main: false, conversations: "asked", keeper: "nobody", began: 0, after: 0 });
@@ -218,7 +218,7 @@ it("takes back folders, a plugin in use, a chat, a forest, the models and the ba
 
   const settings = getSettings(ctx.db);
   expect([settings.memory.activeSystem, settings.models.defaultProvider, settings.models.routingMode, settings.privacy.gateStrictness, settings.connections.mcpServerEnabled]).toEqual(["memory-forest", "solum-local", "manual", "strict", false]);
-  expect([ctx.memoryHub.activeKind, ctx.memoryHub.kinds, ctx.memoryHub.getAdapter("memory-forest").rootDir, ctx.memoryHub.getAdapter("llm-wiki").rootDir]).toEqual(["memory-forest", ["memory-forest", "llm-wiki"], join(ctx.workspaceDir, "memory-forest"), join(ctx.workspaceDir, "llm-wiki")]);
+  expect([ctx.memoryHub.activeKind, ctx.memoryHub.kinds, ctx.memoryHub.active.rootDir]).toEqual(["memory-forest", ["memory-forest"], join(ctx.workspaceDir, "memory-forest")]);
   expect([ctx.forest.info(), ctx.channels.status("telegram").enabled, (await ctx.scheduler.getJob("backup"))!.enabled]).toEqual([undefined, false, false]);
   expect(readFileSync(join(dir, "wiki", "index.md"), "utf8")).toBe(files);
   // After another start nothing is back, and the record says nothing new.
@@ -240,12 +240,13 @@ it("shows the backups that the nightly run makes, and takes them back there, too
 
 it("takes a folder away from another program on the workspace, too, from its next request on", async () => {
   mkdirSync(join(dir, "wiki"));
-  await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: join(dir, "wiki") });
+  await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "llm-wiki", dirPath: join(dir, "wiki") });
   const agent = await createSolumContext({ workspaceDir: ctx.workspaceDir });
   try {
     expect(agent.memoryHub.active.rootDir).toBe(join(dir, "wiki"));
     await revoke((await only("folder")).id); await agent.followSettings();
     expect(agent.memoryHub.active.rootDir).toBe(join(ctx.workspaceDir, "llm-wiki"));
+    expect(agent.memoryHub.unavailableDir()).toBe(join(ctx.workspaceDir, "llm-wiki"));
   } finally { agent.db.close(); }
 });
 
@@ -318,12 +319,12 @@ it("says what could not be taken back, and takes back the rest", async () => {
 
 it("lets no yes for good through that another window gives while everything is taken back", async () => {
   serve(); installClaude("send"); mkdirSync(join(dir, "wiki"));
-  await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: join(dir, "wiki") });
+  await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "llm-wiki", dirPath: join(dir, "wiki") });
   const mail = await add(); await allow(mail, "send", "ask");
   const { waiting } = await ask(), ids = (await list()).permissions.map(({ id }) => id);
   // The folder takes a moment, and the yes comes in the middle of it.
-  let go = () => {}; const held = new Promise<void>((resolve) => { go = resolve; }), leave = ctx.memoryHub.leaveFolder.bind(ctx.memoryHub);
-  const spy = vi.spyOn(ctx.memoryHub, "leaveFolder").mockImplementation(async (...args) => { await held; await leave(...args); });
+  let go = () => {}; const held = new Promise<void>((resolve) => { go = resolve; }), leave = ctx.memoryHub.markUnavailable.bind(ctx.memoryHub);
+  const spy = vi.spyOn(ctx.memoryHub, "markUnavailable").mockImplementation(async (...args) => { await leave(...args); await held; });
   const folderFirst = [...ids].sort((a, b) => Number(b.startsWith("folder")) - Number(a.startsWith("folder"))), all = revoke(...folderFirst);
   await vi.waitFor(() => expect(spy).toHaveBeenCalled());
   const yes = call("POST", `/api/chat/calls/${waiting.id}`, { approved: true, always: true, warned: true });

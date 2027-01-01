@@ -90,7 +90,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### Memory
 
-- **Choose a memory in Setup or Connections → Memory.** Connect a system, then choose **Switch** to use it. Connections keeps all choices visible. The Memory workspace shows the active one. Switching leaves pages and pending changes with each system.
+- **Choose a memory in Setup or Connections → Memory.** Each workspace connects to one memory at a time. Connections lists the other options. To change memories, review what will happen, check the box and choose **Replace memory**. Pages and pending changes stay where they are.
   - **Memory Forest** uses hierarchical Markdown (`01-xltm` to `05-daily`), with an approval queue for writes to upper layers.
   - **LLM Wiki**: an interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`).
   - **SQLite** stores pages in one local database in your workspace. It needs no account.

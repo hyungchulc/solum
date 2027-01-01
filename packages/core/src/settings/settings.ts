@@ -436,7 +436,8 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   db.transaction(() => {
     const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
     for (const path of paths) {
-      if (!section || path !== "general.onboardingCompleted") remove.run(path);
+      // Resetting preferences must not reconnect a different memory.
+      if (path !== "memory.activeSystem" && (!section || path !== "general.onboardingCompleted")) remove.run(path);
     }
     endAgentAsks(db, paths);
   });

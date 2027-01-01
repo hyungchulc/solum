@@ -528,6 +528,10 @@ const llmFixture = (): Bootstrap => {
 }
 const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})
+const acceptReplacement=async()=>{
+  fireEvent.click(screen.getByRole('checkbox',{name:/New notes and searches/}))
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Replace memory'})))
+}
 const openMemoryManagement = () => { const details=screen.getByText('Memory folders, plugins and migration').closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));return details }
 beforeEach(() => {
   vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
@@ -832,8 +836,9 @@ describe('desktop workflow preservation', () => {
     expect(switchMemory).not.toHaveBeenCalled()
     openMemoryManagement()
     const wiki=screen.getByRole('heading',{name:'LLM Wiki'}).closest('article')!
-    fireEvent.click(within(wiki).getByRole('button',{name:'Switch'}))
-    await waitFor(()=>expect(switchMemory).toHaveBeenCalledWith('llm-wiki', undefined))
+    fireEvent.click(within(wiki).getByRole('button',{name:'Connect LLM Wiki'}))
+    await acceptReplacement()
+    await waitFor(()=>expect(switchMemory).toHaveBeenCalledWith('llm-wiki', undefined, undefined))
     settings.unmount()
     render(h(MemoryView,{data:{...data,activeMemorySystem:'llm-wiki'},refresh}))
     expect(screen.queryByText('Memory Forest')).toBeNull();expect(screen.queryByText('/memory/wiki')).toBeNull();expect(screen.getByText('All caught up')).toBeTruthy()
@@ -1560,8 +1565,9 @@ describe('redesign regression cases', () => {
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/other' } })
     expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/mail' } }); await click('Add'); await click('Run and add')
-    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined, 'seen')
-    expect(screen.getByRole('status').textContent).toBe('Mail is ready. Switch to it when you want to use it.')
+    await acceptReplacement()
+    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined, 'seen', undefined)
+    expect(screen.getByRole('status').textContent).toBe('Connected Mail.')
     fireEvent.change(screen.getByLabelText('Copy to'), { target: { value: 'custom:notes' } }); await click('Copy pages')
     expect(preview).toHaveBeenCalledExactlyOnceWith('memory-forest', 'custom:notes')
     expect(screen.getByRole('group', { name: 'What copying would do' }).textContent).toContain('From Memory Forest to My notes. New pages: 3. There already with the same text: 2.')
@@ -1587,7 +1593,8 @@ describe('redesign regression cases', () => {
     expect(screen.getByText('/b')).toBeTruthy()
     refresh.mockClear()
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Load again' })[0]) })
-    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a', undefined)
+    await acceptReplacement()
+    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a', undefined, undefined)
     expect(screen.getByRole('alert').textContent).toBe('Nothing was run.')
     expect(refresh).toHaveBeenCalledOnce()
   })
@@ -1771,8 +1778,13 @@ describe('redesign regression cases', () => {
     expect(document.activeElement).toBe(choice);expect(update).not.toHaveBeenCalled();expect(switchMemory).not.toHaveBeenCalled()
     expect(choice.value).toBe('custom:notes')
     fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}))
-    await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith({memory:{activeSystem:'custom:notes'}}))
     expect(switchMemory).not.toHaveBeenCalled()
+    switchMemory.mockResolvedValue({} as never)
+    fireEvent.change(choice,{target:{value:'llm-wiki'}})
+    fireEvent.click(screen.getByRole('checkbox',{name:/New notes and searches/}))
+    fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}))
+    await waitFor(()=>expect(switchMemory).toHaveBeenCalledExactlyOnceWith('llm-wiki',undefined,undefined))
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('gives the system notification a number and nothing else that a notice has', () => {
@@ -1900,12 +1912,13 @@ describe('runtime localization', () => {
       vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mail',name:'Mail',digest:'seen',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Add'})))
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Run and add'})))
-      expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
+      await acceptReplacement()
+      expect(screen.getByRole('status').textContent).toBe('Connected My English Notes.')
       act(()=>initializeI18n().setPreference('ko'))
-      expect(screen.getByRole('status').textContent).toBe('My English Notes을(를) 사용할 수 있습니다. 쓰려면 전환하세요.')
+      expect(screen.getByRole('status').textContent).toBe('My English Notes을(를) 연결했습니다.')
       act(()=>initializeI18n().setPreference('en'))
-      expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
-      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined,'seen')
+      expect(screen.getByRole('status').textContent).toBe('Connected My English Notes.')
+      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined,'seen',undefined)
     } finally { act(()=>initializeI18n().setPreference('en')) }
   })
 

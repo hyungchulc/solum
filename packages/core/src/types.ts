@@ -320,6 +320,8 @@ export interface MemoryAbout {
 }
 
 export interface MemoryAdapterStatus {
+  /** False for a catalog entry. Its pages and proposals have not been read. */
+  connected?: boolean;
   kind: MemorySystemKind;
   /** Set for a memory plugin. */
   name?: string;

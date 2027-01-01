@@ -96,9 +96,10 @@ describe("settings", () => {
   it("resets one section or everything, and leaves Solum's own notes alone", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": "/notes" });
     updateSettings(db, { appearance: { theme: "dark" }, memory: { activeSystem: "llm-wiki" } });
-    expect(resetSettings(db, "memory")).toEqual({ ...defaults, appearance: { ...defaults.appearance, theme: "dark" } });
-    expect(resetSettings(db)).toEqual(defaults);
-    expect(storedKeys()).toEqual(["memory.connectedDirs"]);
+    const retained = { ...defaults, memory: { ...defaults.memory, activeSystem: "llm-wiki" } };
+    expect(resetSettings(db, "memory")).toEqual({ ...retained, appearance: { ...defaults.appearance, theme: "dark" } });
+    expect(resetSettings(db)).toEqual(retained);
+    expect(storedKeys()).toEqual(["memory.activeSystem", "memory.connectedDirs"]);
   });
 
   it("does not ask for Setup again after the General tab is reset", () => {
