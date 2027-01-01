@@ -145,7 +145,9 @@ describe("records", () => {
     expect(records.map(({ id }) => id).sort()).toEqual(["new", "newest", "note", "part", "star", "todo", "whole"]);
     expect(captures).toEqual({ total: 8, listed: 6 });
     expect(records.find(({ id }) => id === "part")).toEqual(db.getRecord("part"));
-    expect([db.countRecords(), db.countRecords({ captures: false }), db.countRecords({ ids: ["star", "note", "gone"] })]).toEqual([9, 1, 2]);
+    // One DB counts no capture of the screen (#957); they are counted or listed only when asked for by them.
+    expect([db.countRecords(), db.countRecords({ captures: false }), db.countRecords({ ids: ["star", "note", "gone"] }), db.countRecords({ captures: true }), db.countRecords({ type: "capture" })]).toEqual([1, 1, 2, 9, 8]);
+    expect(db.listRecords().map(({ id }) => id)).toEqual(["note"]);
   });
 
   it("filters by type, status, tag and search", () => {

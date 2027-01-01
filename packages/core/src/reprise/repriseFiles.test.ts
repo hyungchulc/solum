@@ -125,7 +125,7 @@ it("brings pictures, bookmarks and addresses, each file once", async () => {
 
   const report = await run({ rules: strict });
   expect(report).toMatchObject({ imported: 0, pictures: 1, inMovies: 1, bytes: 5000, errors: [expect.stringContaining("missing")] });
-  const record = db.listRecords().find(({ title }) => title === "Page a")!;
+  const record = db.listRecords({ captures: true }).find(({ title }) => title === "Page a")!;
   expect(record).toMatchObject({ type: "capture", properties: { url: "https://example.com/plan" }, bookmarkedAt: expect.any(String) });
   const [file] = db.listAttachments(record.id);
   expect(file).toMatchObject({ name: "a.heic", mimeType: "image/heic", kind: "image", sizeBytes: 5000 });
@@ -148,7 +148,7 @@ it("brings a meeting as one of Solum, with its recording, times, speakers and su
   library(rows);
   // One that an earlier version of Solum has brought as a capture becomes the meeting. It is also older than captures are kept.
   await run({}, false);
-  const { id } = db.listRecords().find(({ title }) => title === "Weekly")!;
+  const { id } = db.listRecords({ captures: true }).find(({ title }) => title === "Weekly")!;
   const report = await run({ notBefore: new Date("2100-01-01") });
   expect(report).toMatchObject({ recordings: 1, bytes: 9000, errors: [] });
   const record = db.getRecord(id)!;
@@ -163,7 +163,7 @@ it("brings a meeting as one of Solum, with its recording, times, speakers and su
 it("turns a meeting that came as a capture into an event, unless the user has changed it", async () => {
   library(`INSERT INTO moments VALUES ('m', 1900000000, 'Meetings', '', 'Weekly', 'Hello all', '', '', NULL, NULL, 0, 'meeting', 0, NULL, 1, NULL, NULL);`);
   await run({}, false);
-  const { id, properties } = db.listRecords().find(({ title }) => title === "Weekly")!;
+  const { id, properties } = db.listRecords({ captures: true }).find(({ title }) => title === "Weekly")!;
   const old = (body: string) => db.updateOwnRecord(id, { type: "capture", body, properties: { ...properties, kind: "transcript", repriseSourceHash: hash } });
   const { createHash } = await import("node:crypto");
   const hash = createHash("sha256").update(JSON.stringify(["Weekly", "Hello all", "2030-03-17T17:46:40.000Z", "Meetings", undefined])).digest("hex");
@@ -332,7 +332,7 @@ it("brings the address, the bookmark and the end to what an earlier import broug
     INSERT INTO moments VALUES ('m', 1900000000, 'Meetings', '', 'Weekly', 'Hello all', '', '', NULL, NULL, 0, 'meeting', 0, NULL, 1, NULL, ${seconds});`;
   library(rows("https://a.example/", 1, 60));
   await run({}, false);
-  const find = (title: string) => db.listRecords().find((record) => record.title === title)!;
+  const find = (title: string) => db.listRecords({ captures: true }).find((record) => record.title === title)!;
   // As the version before has left it.
   const { id, properties: { url: _, repriseSeen: __, ...properties } } = find("Page a");
   db.updateOwnRecord(id, { properties: { ...properties, mine: 1 } });
@@ -373,7 +373,7 @@ it("brings the thumbnail of a screen whose picture is in a movie of old screens,
   // The movies themselves are not read, so the folder has no archive.
   const report = await run();
   expect(report).toMatchObject({ imported: 4, pictures: 2, inMovies: 2, bytes: 4100, errors: [expect.stringContaining("missing")] });
-  const find = (title: string) => db.listRecords().find((record) => record.title === title)!;
+  const find = (title: string) => db.listRecords({ captures: true }).find((record) => record.title === title)!;
   expect(find("Page t1")).toMatchObject({ type: "capture", properties: { repriseMovie: { path: "archive/2026-12-01/m.mp4", offset: 2 } } });
   const [first] = db.listAttachments(find("Page t1").id);
   expect(first).toMatchObject({ name: "t1-thumb.heic", mimeType: "image/heic", kind: "image", sizeBytes: 3200 });
@@ -400,7 +400,7 @@ it("gives a record that an earlier import brought without a picture its thumbnai
   library(archived("old", "archive/2026-11-30/a.mp4", 4, "captures/old-thumb.heic"));
   // Only the text came, at the end of the import that is still in it.
   expect(await run({}, false)).toMatchObject({ imported: 1, errors: [] });
-  const before = db.listRecords()[0]!;
+  const before = db.listRecords({ captures: true })[0]!;
   // What a version before this one stored: no place of the frame, and no picture.
   const { repriseMovie: _, ...properties } = before.properties;
   db.updateOwnRecord(before.id, { properties: { ...properties, mine: 1 } });

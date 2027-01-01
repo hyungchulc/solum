@@ -19,7 +19,7 @@ beforeEach(() => {
 afterEach(() => { owner?.close(); owner = undefined; other.close(); db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 const start = async () => { owner?.close(); owner = new NativeCaptureOwner(db, helper.launch, () => mayCapture(db)); return owner.open(); };
 async function nothingStored() {
-  expect([db.listRecords(), await new RecordSearch(db).search("nightjar"), db.listAttachments()]).toEqual([[], [], []]);
+  expect([db.listRecords({ captures: true }), await new RecordSearch(db).search("nightjar"), db.listAttachments()]).toEqual([[], [], []]);
   expect(readdirSync(join(root, "workspace"))).not.toContain("uploads");
 }
 
@@ -28,7 +28,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
   it("stores the picture and the text of the window that was allowed, for the Timeline and the search", async () => {
     expect(await start()).toBe(true);
     expect([await owner!.capture(), helper.log()]).toEqual(["stored", ["start", "prepare", "pixels"]]);
-    const [record] = db.listRecords();
+    const [record] = db.listRecords({ captures: true });
     expect(record).toMatchObject({ type: "capture", provenance: "ocr", body: "synthetic nightjar 예산안", properties: { source: "solum-native-screen" }, attachments: [{ mimeType: "image/jpeg", sizeBytes: PICTURE.length }] });
     expect(readFileSync(join(root, "workspace", record!.attachments[0]!.relativePath))).toEqual(PICTURE);
     expect(await new RecordSearch(db).search("예산안")).toMatchObject([{ recordId: record!.id }]);
@@ -76,7 +76,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     await start();
     expect(await owner!.capture()).toBe("stored");
     updateSettings(db, { privacy: { skipSecureFields: true } });
-    expect([await owner!.capture(), db.listRecords().length]).toEqual(["skipped", 1]);
+    expect([await owner!.capture(), db.listRecords({ captures: true }).length]).toEqual(["skipped", 1]);
   });
 
   it.each(["ungranted", "lost", "other-window", "dead", "noise", "secure-later"] as const)("believes no helper that is %s", async (fault) => {
@@ -94,7 +94,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     updateSettings(db, { privacy: { excludeNotificationKeywords: [] } });
     expect([await owner!.capture(), await owner!.capture(), await owner!.capture()]).toEqual(["stored", "unchanged", "unchanged"]);
     helper.put({ still: false }); expect(await owner!.capture()).toBe("stored");
-    expect(db.listRecords()).toHaveLength(2);
+    expect(db.listRecords({ captures: true })).toHaveLength(2);
   });
 
   it.runIf(process.platform === "linux")("leaves no other program that solumd starts a way to the helper", async () => {
@@ -117,6 +117,6 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     const binary = process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE!;
     owner = new NativeCaptureOwner(db, () => spawn(binary, ["--synthetic-owned-capture-test"], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" } }), () => mayCapture(db));
     expect([await owner.open(), await owner.capture()]).toEqual([true, "stored"]);
-    expect(await new RecordSearch(db).search("nightjar")).toMatchObject([{ recordId: db.listRecords()[0]!.id }]);
+    expect(await new RecordSearch(db).search("nightjar")).toMatchObject([{ recordId: db.listRecords({ captures: true })[0]!.id }]);
   }, 30_000);
 });

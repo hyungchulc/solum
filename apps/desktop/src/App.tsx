@@ -725,8 +725,14 @@ export default function App() {
       // An older capture is not among the records that the app holds.
       const record = data.records.find(item=>item.id===id) ?? (await here.recordsOf([id])).records[0]
       if (!record) throw new Error(t('This record is no longer there.'))
+      // A capture of the screen is a moment (issue 957): a link to it opens the Timeline at its place, not a form of One DB.
+      if (record.type === 'capture') {
+        showMoment(momentOf({ recordId: record.id, type: 'capture', title: record.title, at: record.startAt ?? record.createdAt, excerpt: '', inText: false, score: 0 }))
+        return
+      }
       setOneDbIntent({kind:'record',record}); showView('One DB')
     },
+    openMoment: hit => showMoment(momentOf(hit)),
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     quickCapture: openCapture,
     timeline: () => showTimeline(true),

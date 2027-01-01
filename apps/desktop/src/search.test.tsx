@@ -160,18 +160,27 @@ describe('Search',()=>{
     expect(api.search).not.toHaveBeenCalled()
     expect(ask).not.toHaveBeenCalled()
   })
-  it('also opens and marks an older capture, which the app does not hold',async()=>{
+  it('also opens and marks an older capture, which the app does not hold, at its moment in the timeline',async()=>{
     const old=(more={})=>record('old','A page',{type:'capture',body:'All of the page',...more})
-    vi.mocked(api.searchRecords).mockResolvedValue({hits:[hit('a','Budget'),{...hit('old','A page'),type:'capture'},hit('gone','Deleted')]})
+    const capture={...hit('old','A page'),type:'capture' as const}
+    vi.mocked(api.searchRecords).mockResolvedValue({hits:[hit('a','Budget'),capture,hit('gone','Deleted')]})
     const recordsOf=vi.spyOn(api,'recordsOf').mockResolvedValue({records:[old()]}),mark=vi.spyOn(api,'bookmark').mockResolvedValue({record:old()})
-    const data=fixture(),view=await open({data});type('page');fireEvent.click(button('Search'))
+    const openCapture=vi.fn(),data=fixture(),view=await open({data,openCapture});type('page');fireEvent.click(button('Search'))
     await waitFor(()=>expect((button('A page') as HTMLButtonElement).disabled).toBe(false))
     expect([recordsOf.mock.calls,(button('Deleted') as HTMLButtonElement).disabled]).toEqual([[[['old','gone']]],true])
+    await waitFor(()=>expect(button('Bookmark A page')).toBeTruthy())
     fireEvent.click(button('Bookmark A page'));await waitFor(()=>expect(refresh).toHaveBeenCalled());expect(mark).toHaveBeenCalledWith('old',true)
-    // With the star, it is among the records.
-    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible/>)
+    // The moment is its own group, and opens in the timeline, not in a form of One DB (#957).
+    expect(within(screen.getByRole('region',{name:'Moments'})).getByRole('button',{name:'A page'})).toBeTruthy()
+    fireEvent.click(button('A page'));expect(openCapture).toHaveBeenLastCalledWith(capture)
+    expect(screen.queryByRole('dialog',{name:'Edit record'})).toBeNull()
+    // With the star, it is among the bookmarks, and opens at its moment too.
+    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible openCapture={openCapture}/>)
     await waitFor(()=>expect(recordsOf).toHaveBeenLastCalledWith(['gone']))
-    fireEvent.click(button('A page'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
+    fireEvent.click(button('Close results'))
+    const bookmarks=screen.getByRole('heading',{name:'Bookmarks'}).closest('section')!
+    fireEvent.click(within(bookmarks).getByRole('button',{name:/^A page/}))
+    expect(openCapture).toHaveBeenLastCalledWith(expect.objectContaining({recordId:'old',type:'capture'}))
   })
   it('shows a found capture at its moment in the timeline, and says when there may be more than it shows',async()=>{
     const openCapture=vi.fn(),capture={...hit('old','A page'),type:'capture' as const,at:'2026-12-20T10:00:00Z'}

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronL
 import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { useApi } from '../workspace'
 import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, VIEW_MODES, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
-import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
+import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
 import { RecordGallery } from './RecordGallery'
@@ -116,7 +116,9 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
   const [dashboard,setDashboard]=useState(false)
   const mode:Mode=dashboard?'Dashboard':view.mode
   const [uploadRecord,setUploadRecord]=useState('')
-  const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
+  /** One DB holds no capture of the screen (issue 957): those are moments, seen in the Timeline and found by the search. */
+  const oneDb=data.records.filter(record=>record.type!=='capture')
+  const uploadTarget=oneDb.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [shown,setShown]=useState(PAGE)
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [renaming,setRenaming]=useState<OneDbRecord>()
@@ -128,11 +130,11 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
   const overAt=useRef('')
   const skipOpen=useRef(false)
   const stopListen=useRef<(()=>void)|undefined>(undefined)
-  const dropNow=useRef({records:data.records,group:view.group,workspace:data.workspaceKey,mode,values:[] as string[],moveTo:(record:OneDbRecord,value:string)=>{}})
+  const dropNow=useRef({records:oneDb,group:view.group,workspace:data.workspaceKey,mode,values:[] as string[],moveTo:(record:OneDbRecord,value:string)=>{}})
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
   const {sort}=view
-  const records=applyView(data.records,view),rows=records.slice(0,shown)
+  const records=applyView(oneDb,view),rows=records.slice(0,shown)
   /** The menu of a record on a right click: Open, Copy link, Rename, Move to trash. */
   const recordMenu=(record:OneDbRecord)=>()=>[
     {id:'open',label:t('Open'),run:()=>setEditing(record)},
@@ -145,7 +147,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
   const filtering=!!view.text.trim()||!!view.type||view.bookmarked||!!hiddenFilters(view)
   /** Like a property, it has a column while it is asked for. */
   const bySource=!!view.source||sort?.field==='source'
-  const parts=partsOf(data.records)
+  const parts=partsOf(oneDb)
   const properties=[...new Set([...view.properties.map(({name})=>name),...(sort&&sortName(sort.field)?[sortName(sort.field)!]:[])])]
   useEffect(()=>{
     if(!intent) return
@@ -167,7 +169,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
     // atomically at the database, instead of overwriting an unseen move.
     void run(record.id,()=>api.update(record.id,{[group]:value},{[group]:record[group]}))
   }
-  dropNow.current={records:data.records,group:view.group,workspace:data.workspaceKey,mode,values,moveTo}
+  dropNow.current={records:oneDb,group:view.group,workspace:data.workspaceKey,mode,values,moveTo}
   const nameOf=(value:string)=>t((board.names as Record<string,MessageKey>)[value])
   const columnUnder=(x:number,y:number)=>document.elementFromPoint?.(x,y)?.closest('[data-board-column]')?.getAttribute('data-board-column')??''
   const markOver=(value:string)=>{if(overAt.current===value) return; overAt.current=value; setOver(value)}
@@ -250,7 +252,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
         })}/>
         {mode!=='Dashboard'&&<span className="muted">{uploads.pending?t('Uploading…'):t('Records: {count}',{count:records.length})+' · '+t('Drop files onto a record')}</span>}
       </div>
-      {mode!=='Dashboard'&&<ViewBar view={view} change={change} saved={data.savedViews} current={saved} busy={!!busy} run={run} records={data.records} open={(next?:SavedView)=>{setSavedId(next?.id);setView(next?.view??{...DEFAULT_VIEW,mode:view.mode})}}/>}
+      {mode!=='Dashboard'&&<ViewBar view={view} change={change} saved={data.savedViews} current={saved} busy={!!busy} run={run} records={oneDb} open={(next?:SavedView)=>{setSavedId(next?.id);setView(next?.view??{...DEFAULT_VIEW,mode:view.mode})}}/>}
       {mode!=='Dashboard'&&<div className="flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-40"><Search className="absolute left-3 top-2 text-tertiary"/>
           <input className="field pl-9" type="search" aria-label={t('Search records')} placeholder={t('Search records…')} maxLength={200} value={view.text} onChange={e=>change({text:e.target.value})}/>
@@ -263,13 +265,12 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
       <div className="upload-bar" {...(uploadTarget?uploads.dropProps(uploadTarget):{onDragOver:(e:DragEvent)=>e.preventDefault(),onDrop:(e:DragEvent)=>e.preventDefault()})}>
         <Paperclip/><span>{t(uploads.pending?'Uploading…':'Attach files or folders')}</span>
         <select className="field upload-target" aria-label={t('Upload destination record')} value={uploadTarget} onChange={e=>setUploadRecord(e.target.value)} disabled={!!uploads.pending}>
-          <option value="">{t('Choose a record…')}</option>{[...data.records.filter(({id})=>id===uploadTarget&&!rows.some(record=>record.id===id)),...rows].map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
+          <option value="">{t('Choose a record…')}</option>{[...oneDb.filter(({id})=>id===uploadTarget&&!rows.some(record=>record.id===id)),...rows].map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
         </select>
         <label className={'btn '+(!uploadTarget||uploads.pending?'upload-disabled':'')}>{t('Choose files')}<input className="sr-only" type="file" multiple aria-label={t('Upload files to One DB')} disabled={!uploadTarget||!!uploads.pending}
           onChange={e=>{void uploads.add(Array.from(e.target.files??[]),uploadTarget);e.target.value=''}}/></label>
         {uploadTarget&&<span className="upload-hint">{t('Or drop them here')}</span>}
       </div>
-      {mode!=='Dashboard'&&data.captures.listed<data.captures.total&&(!view.type||view.type==='capture')&&<p className="muted">{t('Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.',{total:formatNumber(locale,data.captures.total)})}</p>}
       {mode!=='Dashboard'&&<StoppedCalendars records={records} always={mode==='Calendar'} fresh={data}/>}
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap one-db-table" role="region" aria-label={t('Table')} tabIndex={0}><table><thead><tr>
@@ -310,7 +311,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
           {items.length>shown&&<button className="btn" aria-label={t('Show more')+': '+nameOf(value)} onClick={more}>{t('Show more')}</button>}
         </section>
       })}</div>}
-      {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing} refresh={refresh}/></div>}
+      {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={oneDb} onRecordSelect={setEditing} refresh={refresh}/></div>}
     </div>
     {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} close={()=>setEditing(undefined)}/>}
     {renaming&&<RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={()=>setRenaming(undefined)} save={name=>void renameRecord(name)}/>}

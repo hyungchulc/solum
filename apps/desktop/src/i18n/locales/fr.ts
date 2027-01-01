@@ -2379,6 +2379,7 @@ export const fr: LoadedTexts = {
   "No captures": "Aucune capture",
   "Loading the timeline…": "Chargement de la chronologie…",
   "Captured moments": "Moments capturés",
+  "Moments": "Moments",
   "{time} without captures": "{time} sans capture",
   "What was said": "Ce qui a été dit",
   "There is no transcript of this moment.": "Il n’y a pas de transcription de ce moment.",

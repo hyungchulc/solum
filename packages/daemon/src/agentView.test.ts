@@ -89,13 +89,15 @@ describe("records", () => {
   it("lists and opens them without what is kept back, and counts nothing of it", async () => {
     const all = await tool("db_query");
     expect(words(all)).not.toMatch(LEAK);
-    expect(ids(all.records).filter((id) => !id!.includes("-")).sort()).toEqual(["free", "note", "section"]);
-    expect([all.total, all.keptBack]).toEqual([ctx.db.countRecords() - 5, true]);
+    // One DB has no capture of the screen (#957): the moments are read by db_search and the tools of the Timeline.
+    expect(ids(all.records).filter((id) => !id!.includes("-")).sort()).toEqual(["note", "section"]);
+    expect([all.total, all.keptBack]).toEqual([ctx.db.countRecords() - 3, true]);
     const texts = Object.fromEntries(all.records.map(({ id, body }: { id: string; body: string }) => [id, body]));
     expect(texts.note).toBe(`Pack.\n\n${KEPT_BACK}\n\n\n\nCall Ana.`);
     // A heading stands for all that is under it.
     expect(texts.section).toBe(`# Codes\n\n${KEPT_BACK}\n\n\n\n\n\n\n\n## Other\n\nFree.`);
-    expect(await tool("db_query", { type: "capture", limit: 1 })).toMatchObject({ records: [{ id: "free" }], total: 1, keptBack: true });
+    expect(await tool("db_query", { type: "capture", limit: 1 })).toEqual({ records: [], total: 0 });
+    expect(ids((await tool("db_search", { query: "Nothing here" })).hits)).toEqual(["free"]);
     const opened = await tool("db_get_record", { ids: ["note", "titled", "tagged", "place", "shot", "bank", "free", "gone"] });
     expect([ids(opened.records), opened.missing, opened.keptBack]).toEqual([["note", "free"], ["gone"], true]);
     expect(words(opened)).not.toMatch(LEAK);
@@ -126,9 +128,11 @@ describe("records", () => {
   it("counts by what the user excludes now", async () => {
     updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: [], excludeApps: [] } });
     const open = await tool("db_query", { search: "4711" });
-    expect([open.total, "keptBack" in open]).toEqual([7, false]);
+    expect([open.total, "keptBack" in open]).toEqual([5, false]);
     updateSettings(ctx.db, { privacy: { excludeApps: ["Notes"], excludeNotificationKeywords: [] } });
-    expect(ids((await tool("db_query", { type: "capture" })).records)).toEqual(["bank"]);
+    expect(ids((await tool("db_search", { query: "Balance" })).hits)).toEqual(["bank"]);
+    updateSettings(ctx.db, { privacy: { excludeApps: ["Heronbank"], excludeNotificationKeywords: [] } });
+    expect(await tool("db_search", { query: "Balance" })).toEqual({ hits: [] });
   });
 });
 
@@ -156,7 +160,7 @@ describe("the timeline", () => {
     // The word can be before the first line of a part.
     const later = await tool("timeline_lines", { from: at(5, 5), id: "s3" });
     expect(later.lines[0]).toMatchObject({ id: "s3", text: KEPT_BACK });
-    expect(ids((await tool("db_query", { type: "capture" })).records).sort()).toEqual(["s1", "s4", "s6"]);
+    expect((await tool("db_query", { type: "capture" })).records).toEqual([]);
     expect((await tool("db_get_record", { ids: ["s3"] })).records).toEqual([]);
     expect(await tool("db_search", { query: "4711" })).toEqual({ hits: [] });
   });

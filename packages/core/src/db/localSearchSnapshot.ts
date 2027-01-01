@@ -8,7 +8,10 @@ export interface LocalSearchSnapshot {
   workspaceKey:string;
   query:string;
   filters:RecordSearchFilters;
+  /** One DB records. Captures of the screen are not among them. */
   records:RecordSearchHit[];
+  /** Moments of the Timeline found by the same words, a group of their own so that they push no record out (#957). */
+  moments?:RecordSearchHit[];
   memory:{system?:MemorySystemKind;instance?:string;hits:MemorySearchHit[];skipped:boolean;problem?:boolean};
   recordProblem?:boolean;
   /** Why the search by meaning answered by words only, when the user turned it on. */

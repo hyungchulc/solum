@@ -195,7 +195,7 @@ describe("views", () => {
     add("screen", { type: "capture", provenance: "ocr", properties: { source: "solum-native-screen", appName: "Notes" } });
     add("old", { type: "capture", provenance: "ocr", properties: { source: "reprise" } });
     add("file", { type: "note", provenance: "file" });
-    const made = Object.fromEntries(db.listRecords().map((record) => [record.title, Object.values(madeBy(record)).join(" · ")]));
+    const made = Object.fromEntries(db.listRecords({ captures: true }).map((record) => [record.title, Object.values(madeBy(record)).join(" · ")]));
     expect(made).toEqual({
       "From the phone": "device · iPhone", mine: "you", named: "you", home: "chat", event: "calendar · Work", listed: "calendar · Errands", ticked: "you", page: "other", agent: "agent · codex", plugin: "plugin · weather",
       sample: "example", screen: "screen · Notes", old: "import · Reprise", file: "import",
@@ -205,9 +205,31 @@ describe("views", () => {
     expect([order.slice(0, 3).sort(), order[3], order.at(-1)]).toEqual([["mine", "named", "ticked"], "home", "page"]);
   });
 
+  it("keeps ten thousand moments out of every view, so that five notes and three tasks are the eight records there (#957)", () => {
+    for (let i = 0; i < 5; i++) add(`note-${i}`, { type: "note", title: `Note ${i}` });
+    for (let i = 0; i < 3; i++) add(`task-${i}`, { type: "task", title: `Task ${i}` });
+    const moment = (i: number) => ({ id: `m${i}`, type: "capture", title: "Window", body: "", status: "inbox", priority: "medium", tags: [], properties: {}, provenance: "ocr", attachments: [], createdAt: "2030-01-01T00:00:00Z", updatedAt: "2030-01-01T00:00:00Z" });
+    const records = [...db.listRecords({ captures: true }), ...Array.from({ length: 10_000 }, (_, i) => moment(i))] as Parameters<typeof applyView>[0];
+    for (const view of [DEFAULT_VIEW, { ...DEFAULT_VIEW, mode: "Calendar" as const }, { ...DEFAULT_VIEW, mode: "Board" as const, group: "type" as const }]) {
+      const shown = applyView(records, view);
+      expect(shown).toHaveLength(8);
+      expect(shown.map(({ title }) => title).sort()).toEqual(["Note 0", "Note 1", "Note 2", "Note 3", "Note 4", "Task 0", "Task 1", "Task 2"]);
+    }
+  });
+
   it("reads a view from before there was a choice of who made a record", () => {
     const { source: _, ...old } = DEFAULT_VIEW;
     expect(parseView({ ...old, mode: "Board" })).toEqual({ ...DEFAULT_VIEW, mode: "Board" });
+  });
+
+  it("shows no capture of the screen in any One DB view, and reads a saved type filter for it as no filter (#957)", () => {
+    add("note", { type: "note" }); add("task", { type: "task" });
+    add("screen", { type: "capture", provenance: "ocr", startAt: "2030-01-10T09:00:00.000Z", properties: { appName: "Notes" } });
+    for (const view of [DEFAULT_VIEW, { ...DEFAULT_VIEW, mode: "Board" as const, group: "type" as const }]) {
+      expect(applyView(db.listRecords({ captures: true }), view).map(({ title }) => title).sort()).toEqual(["note", "task"]);
+    }
+    expect(parseView({ ...DEFAULT_VIEW, type: "capture" })).toEqual(DEFAULT_VIEW);
+    expect(applyView(db.listRecords({ captures: true }), parseView({ ...DEFAULT_VIEW, type: "capture" })).map(({ title }) => title).sort()).toEqual(["note", "task"]);
   });
 
   it("keeps a view with a name, also after a restart", () => {
