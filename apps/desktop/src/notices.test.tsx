@@ -575,3 +575,19 @@ it('says how full the disk is and what has stopped, with what Solum uses only on
   fireEvent.click(button('Open the settings for it')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Storage'); expect(see).toHaveBeenCalledExactlyOnceWith(['disk:true'])
 })
+
+it('announces one permission interruption only once and opens its settings',async()=>{
+  const notice:Notice={id:'capture:1',at,seen:false,kind:'capture_delayed',permission:true}
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[{...notice,seen:true}],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>);await settle()
+  get.mockResolvedValue({notices:[notice],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>);await settle()
+  expect(screen.getByRole('status').textContent).toContain('Recording needs your permission')
+  fireEvent.click(button('Close'))
+  await act(async()=>{await vi.advanceTimersByTimeAsync(61_000)})
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button(/^Notices/))
+  fireEvent.click(button('Open the settings for it'));await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Capture')
+})

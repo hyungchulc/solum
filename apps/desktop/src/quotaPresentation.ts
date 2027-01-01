@@ -34,7 +34,6 @@ export function quotaGroupName(locale:SupportedLocale,name:string):string {
 /** What stands where a number would. A limit that is used up is a number, so it is none of these. */
 export const withoutQuota=(status?:QuotaStatus):MessageKey=>status?.signedIn===false?'Not signed in':status?.failed?'The check failed':'No quota reported'
 
-/** The command cursor-agent can also lead to Grok Build, which has a sign-in and a limit apart from those of grok. An account of a program that
+/** The name that the program has everywhere, also when cursor-agent is Grok Build. An account of a program that
  * Solum asks nothing else is no model, so its name comes with its usage. */
-export const quotaName=(models:Bootstrap['models'],id:string,status:QuotaStatus|undefined,t:(key:MessageKey,params?:Record<string,string|number>)=>string):string=>status?.grokBuild?'Grok Build (cursor-agent)'
-  :status?.name&&!models.some(model=>model.id===id)?`${countedName(models,withoutAccount(id),t)} (${status.name})`:countedName(models,id,t)
+export const quotaName=(models:Bootstrap['models'],id:string,status:QuotaStatus|undefined,t:(key:MessageKey,params?:Record<string,string|number>)=>string):string=>status?.name&&!models.some(model=>model.id===id)?`${countedName(models,withoutAccount(id),t)} (${status.name})`:countedName(models,id,t)

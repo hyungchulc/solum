@@ -27,7 +27,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); delete (document as Partial<Document>).elementFromPoint })
 
-const show = async () => { render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}} chat={null}/>); await act(async () => {}) }
+const show = async () => { render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}} chooseMemory={() => {}}/>); await act(async () => {}) }
 const cards = () => [...document.querySelectorAll<HTMLElement>('[data-card-id]')]
 const shown = () => cards().map(card => card.getAttribute('aria-label'))
 const cardOf = (name: string) => cards().find(card => card.getAttribute('aria-label') === name)!
@@ -151,6 +151,74 @@ it('moves a card where it is by its heading, puts it back on Esc, and saves only
   const order = shown(); cleanup(); await show(); expect(shown()).toEqual(order)
 })
 
+it.each([
+  ['title', '.first-card-name'],
+  ['header gap', 'h3'],
+  ['body label', '.first-clock time'],
+  ['background', ''],
+])('persists the preview when Today moves down from its %s', async (_, selector) => {
+  await show(); layCards()
+  const today = cardOf('Today'), start = selector ? today.querySelector(selector)! : today
+  const surface = document.querySelector('.first-screen')!
+  surface.setAttribute('tabindex', '-1')
+  await act(async () => {
+    const down = Object.assign(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, buttons: 1, clientX: 10, clientY: 150 }), { pointerType: 'mouse', pointerId: 1 })
+    expect(fireEvent(start, down)).toBe(false)
+    expect(fireEvent(start, new Event('selectstart', { bubbles: true, cancelable: true }))).toBe(false)
+    pointer('move', window, 10, 310)
+  })
+  const preview = shown()
+  expect(preview.slice(0, 4)).toEqual(['What Solum is doing', 'Tasks', 'Today', 'Notices'])
+  expect(fireEvent(start, new Event('selectstart', { bubbles: true, cancelable: true }))).toBe(false)
+  await act(async () => { pointer('up', window, 10, 310) })
+  expect(shown()).toEqual(preview)
+  expect(fireEvent(start, new Event('selectstart', { bubbles: true, cancelable: true }))).toBe(true)
+  cleanup(); await show(); expect(shown()).toEqual(preview)
+})
+
+it.each([0, 1])('recognizes a released button only if the initial mask reported it (%i)', async buttons => {
+  await show(); layCards()
+  const start = cardOf('Today').querySelector('.first-clock')!
+  await act(async () => {
+    pointer('down', start, 10, 150, { buttons })
+    pointer('move', window, 10, 310, { buttons: 0 })
+    pointer('up', window, 10, 310)
+  })
+  expect(shown().indexOf('Today')).toBe(buttons === 0 ? 2 : 1)
+  expect(api.saveDashboardLayout).toHaveBeenCalledTimes(buttons === 0 ? 1 : 0)
+})
+
+it('cancels a body drag on pointer cancellation, returning to its original slot, or leaving the page', async () => {
+  await show(); layCards()
+  const start = cardOf('Today').querySelector('.first-clock')!
+  const begin = async () => { await act(async () => { pointer('down', start, 10, 150); pointer('move', window, 10, 310) }); expect(shown()).not.toEqual(START) }
+  await begin()
+  await act(async () => { pointer('cancel', window, 10, 310); pointer('up', window, 10, 310) })
+  expect(shown()).toEqual(START)
+  await begin()
+  await act(async () => { pointer('move', window, 10, 150); pointer('up', window, 10, 150) })
+  expect(shown()).toEqual(START)
+  await begin(); cleanup(); pointer('up', window, 10, 310)
+  expect(api.saveDashboardLayout).not.toHaveBeenCalled()
+})
+
+it('preserves card controls, modified text selection, touch scrolling and secondary clicks', async () => {
+  await show(); layCards()
+  const today = cardOf('Today'), body = today.querySelector('.first-clock')!
+  const field = document.createElement('input'), link = document.createElement('a'), editable = document.createElement('span')
+  link.href = '#fixture'; editable.setAttribute('contenteditable', 'true')
+  today.append(field, link, editable)
+  const controls = [field, link, editable, within(today).getByRole('button', { name: 'Connect a calendar' })]
+  await act(async () => {
+    for (const control of controls) { pointer('down', control, 10, 150); pointer('move', window, 10, 310); pointer('up', window, 10, 310) }
+    for (const options of [{ shiftKey: true }, { altKey: true }, { pointerType: 'touch' }, { pointerType: 'pen' }, { button: 2 }]) {
+      pointer('down', body, 10, 150, options); pointer('move', window, 10, 310, options); pointer('up', window, 10, 310, options)
+    }
+  })
+  expect(shown()).toEqual(START); expect(api.saveDashboardLayout).not.toHaveBeenCalled()
+  await openMenu('Today'); expect(screen.getByRole('menuitem', { name: 'Move Today up' })).toBeTruthy()
+})
+
 it('places a card before or after the one it is over', () => {
   const boxes = [{ id: 'a', left: 0, top: 0, right: 100, bottom: 100 }, { id: 'b', left: 0, top: 110, right: 100, bottom: 210 }, { id: 'c', left: 0, top: 220, right: 100, bottom: 320 }]
   expect(droppedOrder(['a', 'b', 'c'], 'c', 50, 20, boxes)).toEqual(['c', 'a', 'b'])
@@ -186,5 +254,6 @@ it('keeps the order of the narrow two-column width apart from the wide one', asy
   const saved = stored as DashboardLayout
   expect(saved.cards.map(card => card.id)).toEqual(START.map((_, index) => createDefaultDashboardLayout().cards[index]!.id))
   expect(saved.narrowOrder).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset' }).disabled).toBe(false)
   expect(orderedDashboardCards(saved, 'narrow').findIndex(card => card.kind === 'usage')).toBe(5)
 })

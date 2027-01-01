@@ -235,7 +235,7 @@ function Add({state,installed}:{state:ExtensionsState; installed:(changed:Change
 }
 
 /** One list for every CLI on this computer, of servers and of skills. */
-export function ExtensionsSection({chatChanged}:{chatChanged:()=>void}) {
+export function ExtensionsSection({chatChanged}:{chatChanged?:()=>void}={}) {
   const {t} = useI18n(), [kind,setKind] = useState<'servers'|'skills'>('servers'), title = useRef<HTMLHeadingElement>(null), focus = (options?:FocusOptions) => title.current?.focus(options)
   return <section className="space-y-3">
     <h2 ref={title} tabIndex={-1} className="outline-none">{t('Extensions')}</h2>
@@ -244,7 +244,7 @@ export function ExtensionsSection({chatChanged}:{chatChanged:()=>void}) {
   </section>
 }
 
-function ServersPanel({chatChanged,focus}:{chatChanged:()=>void; focus:(options?:FocusOptions)=>void}) {
+function ServersPanel({chatChanged,focus}:{chatChanged?:()=>void; focus:(options?:FocusOptions)=>void}) {
   const api = useApi(), {t} = useI18n(), said = useSaid()
   const [state,setState] = useState<ExtensionsState>(), [failed,setFailed] = useState(''), [tab,setTab] = useState<'installed'|'add'>('installed')
   const [wanted,setWanted] = useState<ExtensionRequest>(), [results,setResults] = useState<ExtensionResult[]>([]), {busy,error,run} = useAction()
@@ -258,7 +258,7 @@ function ServersPanel({chatChanged,focus}:{chatChanged:()=>void; focus:(options?
     window.addEventListener('focus',read)
     return ()=>{ here = false;window.removeEventListener('focus',read) }
   },[api])
-  const done = ({results,state}:Changed) => close(()=>{ setState(state);setResults(results);setWanted(undefined);setTab('installed'); if (results.some(({target})=>target==='solum')) chatChanged() })
+  const done = ({results,state}:Changed) => close(()=>{ setState(state);setResults(results);setWanted(undefined);setTab('installed'); if (results.some(({target})=>target==='solum')) chatChanged?.() })
   const changed = (next:ExtensionsState) => close(()=>{ setState(next);setResults([]) },{preventScroll:true})
   const choose = (change:Partial<ExtensionsState['choices']>) => run('choose',async()=>setState((await api.chooseClis(change)).state))
   const here = state?.clis.filter(({here})=>here) ?? []

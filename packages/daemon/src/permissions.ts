@@ -8,6 +8,7 @@ import {
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { InputError, type Input } from "./validate.js";
+import { disconnected } from "./memoryConnection.js";
 
 const UI_ACTOR = "desktop_ui";
 const MEMORY_NAMES: Record<string, string> = { "memory-forest": "Memory Forest", "llm-wiki": "LLM Wiki" };
@@ -97,8 +98,8 @@ const placeId = (kind: "folder" | "plugin", id: string, dir: string) => `${kind}
 const dirs = ({ db }: SolumContext, key: string) => Object.entries(db.getSetting<Record<string, string>>(key) ?? {});
 
 function memory(ctx: SolumContext): Found[] {
-  const { memoryHub, forest } = ctx, { activeSystem } = getSettings(ctx.db).memory, info = forest.info();
-  const place = (kind: MemorySystemKind, dir: string) => ({ place: placeOfSource(dir), inUse: activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
+  const { memoryHub, forest } = ctx, { activeSystem } = getSettings(ctx.db).memory, info = forest.registration();
+  const place = (kind: MemorySystemKind, dir: string) => ({ place: placeOfSource(dir), inUse: !disconnected(ctx.db) && activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
   return [
     ...dirs(ctx, CONNECTED_DIRS_KEY).map(([kind, dir]): Found => ({ id: placeId("folder", kind, dir), kind: "folder", name: MEMORY_NAMES[kind] ?? kind, level: "on", ...place(kind as MemorySystemKind, dir) })),
     ...dirs(ctx, PLUGIN_DIRS_KEY).map(([id, dir]): Found => ({ id: placeId("plugin", id, dir), kind: "plugin", name: id, level: "on", ...place(`custom:${id}`, dir) })),
@@ -207,22 +208,27 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
     if (dir === undefined || placeOfSource(dir) !== item.place || placeId(plugin ? "plugin" : "folder", id, dir) !== item.id) return false;
     if (plugin) db.setSetting(MEMORY_PLUGINS_KEY, others);
     else db.setSetting(MEMORY_DIRS_KEY, others);
+    if (getSettings(db).memory.activeSystem === (plugin ? `custom:${id}` : id)) {
+      db.setSetting("memory.disconnected", true);
+      if (plugin) updateSettings(db, { memory: { activeSystem: "memory-forest" } });
+    }
     return dir;
   });
   if (!gone) return;
   if (!plugin) {
     // Its chats went to the forest in this folder, as when another folder is connected.
-    const agent = forest.info();
+    const agent = forest.registration();
     if (id === "memory-forest" && agent && path.resolve(agent.dir) === path.resolve(item.place!)) forest.leave();
-    // One that the user connects meanwhile is newer than this.
-    await memoryHub.leaveFolder(id as MemorySystemKind, forest.begin());
+    if (memoryHub.activeKind === id) {
+      forest.begin();
+      await memoryHub.markUnavailable(id as MemorySystemKind, path.join(db.workspaceDir, id));
+    }
     return;
   }
   const kind = `custom:${id}` as const;
   noLongerInHome(db, id);
   forest.begin();
-  if (getSettings(db).memory.activeSystem === kind) updateSettings(db, { memory: { activeSystem: "memory-forest" } });
-  if (memoryHub.activeKind === kind) await memoryHub.switchSystem("memory-forest");
+  if (memoryHub.activeKind === kind) await memoryHub.markUnavailable("memory-forest", path.join(db.workspaceDir, "memory-forest"));
   if (memoryHub.kinds.includes(kind)) memoryHub.removePlugin(kind);
   await forgetMem0Server(db.workspaceDir, gone);
 }
@@ -252,7 +258,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   forest: ({ forest, memoryHub }) => {
     forest.leave();
     // What the app shows was read as its agent.
-    if (!memoryHub.unavailableDir("memory-forest")) memoryHub.registerAdapter(memoryHub.getAdapter("memory-forest"));
+    if (memoryHub.activeKind === "memory-forest" && !memoryHub.unavailableDir()) memoryHub.renewInstance();
   },
   cli: ({ db }, { id }) => new CliPermissionStore(db).setPreset(id.slice("cli:".length) as CliPermissionCli, "manual"),
   models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),

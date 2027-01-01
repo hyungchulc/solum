@@ -111,8 +111,14 @@ export class MemoryHub {
     private readonly workspaceDir: string,
     activeKind: MemorySystemKind = "memory-forest",
     private readonly onAudit?: MemoryAudit,
+    /** A workspace only exposes one adapter. Explicit copies have a separate, short-lived hub. */
+    private readonly single = false,
   ) {
     this.selected = activeKind;
+    if (single) {
+      if (!isPluginKind(activeKind)) this.registerAdapter(this.builtIn(activeKind));
+      return;
+    }
     this.registerAdapter(this.builtIn("memory-forest"));
     this.registerAdapter(this.builtIn("llm-wiki"));
   }
@@ -123,9 +129,17 @@ export class MemoryHub {
 
   registerAdapter(adapter: MemoryAdapter) {
     const kind = adapter.kind;
+    if (this.single) {
+      this.selected = kind;
+      this.adapters.clear();
+      this.instances.clear();
+      this.away.clear();
+      this.gated.clear();
+      for (const id of this.plugins.keys()) if (id !== kind) this.plugins.delete(id);
+    }
     // A plugin stays behind a gate that is checked at every call, so an adapter that a caller took before safe mode
     // was turned on still cannot run the plugin's code.
-    this.adapters.set(kind, isPluginKind(kind) ? this.gatedPlugin(kind, adapter) : adapter);
+    this.adapters.set(kind, this.single || isPluginKind(kind) ? this.gatedAdapter(kind, adapter) : adapter);
     this.instances.set(kind, randomUUID());
     this.away.delete(kind);
     this.gated.delete(kind);
@@ -143,12 +157,12 @@ export class MemoryHub {
     return gated;
   }
 
-  /** A plugin's adapter whose every call goes to the stand-in while safe mode is on, and to the plugin otherwise. */
-  private gatedPlugin(kind: MemorySystemKind, adapter: MemoryAdapter): MemoryAdapter {
-    const live = () => (isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : adapter);
+  /** Held methods expire with their connection. In safe mode a plugin can only reach the stand-in. */
+  private gatedAdapter(kind: MemorySystemKind, adapter: MemoryAdapter): MemoryAdapter {
+    const live = () => (isPluginKind(kind) && isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : adapter);
     const registered = new Proxy(adapter, {
-      get: (target, key) => {
-        const current: unknown = Reflect.get(live(), key);
+      get: (_target, key) => {
+        const origin = live(), current: unknown = Reflect.get(origin, key);
         if (typeof current !== "function") return current;
         // A method taken before safe mode was turned on (`const read = held.read`) gets this wrapper, not a method
         // already bound to the plugin: the target (plugin or stand-in) is chosen when it is called.
@@ -156,7 +170,7 @@ export class MemoryHub {
           // A reference held across a disconnect must not keep using the old server and credential.
           if (this.adapters.get(kind) !== registered) throw new Error("The memory connection changed. Try again.");
           const chosen = live();
-          const value: unknown = Reflect.get(chosen, key);
+          const value: unknown = chosen === origin ? current : Reflect.get(chosen, key);
           if (typeof value !== "function") throw new TypeError(`${String(key)} is not a function`);
           return value.apply(chosen, args);
         };
@@ -176,7 +190,7 @@ export class MemoryHub {
   getAdapter(kind: MemorySystemKind) {
     const adapter = this.adapters.get(kind);
     if (!adapter) throw new Error("Unknown memory system: " + kind);
-    // A plugin's adapter (see gatedPlugin) checks safe mode at every call; its registration and the selection stay,
+    // A plugin's adapter (see gatedAdapter) checks safe mode at every call; its registration and the selection stay,
     // so leaving safe mode brings the same plugin back without loading it again.
     return adapter;
   }
@@ -197,6 +211,12 @@ export class MemoryHub {
     return adapter.status();
   }
 
+  /** Rotate the identity after a change to the permissions on the current folder. */
+  renewInstance() {
+    this.instances.set(this.activeKind, randomUUID());
+    this.count++;
+  }
+
   /** The connected folder of a system, while it cannot be reached. */
   unavailableDir(kind: MemorySystemKind = this.activeKind) { return this.away.get(kind); }
 
@@ -208,6 +228,19 @@ export class MemoryHub {
 
   /** For a connected folder that cannot be reached, until useFolder succeeds. */
   async markUnavailable(kind: MemorySystemKind, dirPath: string) {
+    if (this.single) {
+      // An unavailable external folder must never reveal the other memory in the workspace.
+      const refuse = async (): Promise<never> => { throw unreachable(dirPath); };
+      this.registerAdapter({
+        kind, rootDir: dirPath, init: async () => {},
+        status: async () => ({ kind, rootDir: dirPath, unavailableDir: dirPath, fileCount: 0, pendingProposals: 0, currentRevision: "" }),
+        listProposals: async () => [], search: async () => [], timeline: async () => [],
+        read: refuse, proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse,
+        rollback: refuse, exportEntries: refuse, importEntries: refuse,
+      });
+      this.away.set(kind, dirPath);
+      return;
+    }
     const adapter = isPluginKind(kind) ? this.pluginAdapter(kind, pluginId(kind), nothing, dirPath) : this.builtIn(kind);
     await adapter.init();
     this.registerAdapter(whileAway(adapter, dirPath));
@@ -230,14 +263,15 @@ export class MemoryHub {
   /** Plugins whose code ran in this process (they may have timers of their own that gating cannot stop), removed or not. */
   pluginsLoaded(): MemorySystemKind[] { return [...this.loaded]; }
 
-  /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
-  async usePlugin(pluginDir: string, beforeRegister?: (kind: MemorySystemKind) => void): Promise<MemorySystemKind> {
+  /** Runs the plugin only after checking its identity. A failed replacement leaves the previous adapter in place. */
+  async usePlugin(pluginDir: string, beforeRegister?: (kind: MemorySystemKind) => void, expected?: MemorySystemKind): Promise<MemorySystemKind> {
     // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const { id, name, main, mainPath, folder, keeps, outside } = await readManifest(pluginDir);
     // Checked again after the awaited read: safe mode can be turned on while the manifest is being read.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const kind = `custom:${id}` as const;
+    if (expected && expected !== kind) throw new Error("The memory plugin id changed.");
     const connection = mem0Connection(pluginDir);
     if (connection && (id !== "mem0" || main !== "index.mjs")) throw new Error("Unexpected Mem0 plugin.");
     const server = connection ? await readMem0Server(this.workspaceDir, connection) : undefined;
@@ -252,6 +286,11 @@ export class MemoryHub {
     const adapter = this.pluginAdapter(kind, name, store, pluginDir, { keeps, outside });
     await adapter.init();
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    if (this.single && beforeRegister) {
+      const status = await adapter.status();
+      if (status.problem !== undefined) throw new Error(status.problem);
+      if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    }
     beforeRegister?.(kind);
     this.plugins.set(kind, pluginDir);
     this.registerAdapter(adapter);
@@ -268,6 +307,16 @@ export class MemoryHub {
     this.plugins.delete(kind);
     this.instances.delete(kind);
     this.count++;
+  }
+
+  async activateFolder(kind: MemorySystemKind, dir: string | undefined, options: AgentForestOptions, beforeRegister: () => void) {
+    const adapter = dir ? await this.openExisting(kind, resolve(dir), options) : this.builtIn(kind);
+    await adapter.init();
+    const status = await adapter.status();
+    if (status.problem !== undefined) throw new Error(status.problem);
+    beforeRegister();
+    this.registerAdapter(adapter);
+    return status;
   }
 
   /**

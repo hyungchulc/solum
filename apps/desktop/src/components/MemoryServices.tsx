@@ -12,18 +12,19 @@ export const memoryServices = [
   {kind:'custom:mem0',name:'Mem0',Icon:Server,description:'Experimental. Use your own Mem0 server. Its embedding model may charge for pages and searches.'},
   {kind:'custom:one-file',name:'SQLite',Icon:Database,description:'Keep pages in one local database in this workspace. No account or service fees.'},
 ] as const
-export type RegisterMemory = (job:()=>ReturnType<Api['addMemoryPlugin']>)=>Promise<boolean>
+export type MemoryJob = (replace?:string)=>ReturnType<Api['addMemoryPlugin']>
+export type RegisterMemory = (job:MemoryJob,name:string,place?:string)=>Promise<boolean>
 type Props = {busy:boolean;register:RegisterMemory}
 
 export function MemoryServiceAction({service,busy,register}:Props & {service:typeof memoryServices[number]}) {
   const api=useApi(), {t}=useI18n(), [open,setOpen]=useState(false)
   const connect=()=>{
     if(service.kind==='custom:mem0'){setOpen(true);return}
-    void register(async()=>{
+    void register(async replace=>{
       const plugin=await api.lookAtMemoryPlugin(ONE_FILE_PLUGIN)
       if(plugin.id!=='one-file'||plugin.replaces!==undefined)throw new Error(t('This memory was connected again meanwhile. Look at it once more, then switch.'))
-      return api.addMemoryPlugin(ONE_FILE_PLUGIN,undefined,plugin.digest)
-    })
+      return api.addMemoryPlugin(ONE_FILE_PLUGIN,undefined,plugin.digest,replace)
+    },service.name)
   }
   if(!open)return <button type="button" className="btn" disabled={busy} aria-label={t('Connect {name}',{name:service.name})} onClick={connect}>{t('Connect')}</button>
   return <form className="basis-full space-y-3" aria-label={t('Connect {name}',{name:service.name})} autoComplete="off" onSubmit={event=>{
@@ -32,7 +33,7 @@ export function MemoryServiceAction({service,busy,register}:Props & {service:typ
     if(!fields.has('consent'))return
     const address=String(fields.get('address')).trim(),user=String(fields.get('user')).trim(),key=String(fields.get('key'))
     form.querySelector<HTMLInputElement>('input[name="key"]')!.value=''
-    void register(()=>api.connectMem0({address,user,key,consent:true})).then(ok=>{if(ok)setOpen(false)})
+    void register(replace=>api.connectMem0({address,user,key,consent:true},replace),service.name,address).then(ok=>{if(ok)setOpen(false)})
   }}>
     <p>{t('Use HTTPS or a server on this computer. Hosted Mem0 uses a different API.')} <GuideLink file="memory-mem0.md"/></p>
     <label className="block">{t('Address of the server')}<input className="field" type="url" name="address" placeholder={mem0AddressExample} required maxLength={2048} spellCheck={false} disabled={busy}/></label>

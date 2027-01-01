@@ -82,7 +82,7 @@ export const INSTALLERS = {
   },
   // https://x.ai/cli/install.sh
   grok: {
-    product: "Grok CLI", maker: "xAI", page: "https://docs.x.ai/build/overview", unasked: true,
+    product: "Grok CLI", maker: "xAI", page: "https://docs.x.ai/build/overview",
     release: { url: "https://x.ai/cli", layout: "xai", team: "5Y6N3AJ54S", identifier: "xai-grok-pager", darwin: 20 },
   },
   // A folder of scripts and programs, of which only some are signed, and no address that names the newest one. So its maker's page has to do.

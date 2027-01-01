@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowRightLeft,BookOpen,FolderOpen,Plug,RefreshCw,Trash2,Trees} from 'lucide-react'
 import type {MemoryCopyPreview,MemoryPluginLook,MemorySystemKind} from '../api'
 import {includedIn,MARKDOWN_PLUGIN,placeOfSource} from '../../../../packages/core/src/pluginSource'
+import {memoryLocation,useMemoryReview} from './MemoryChoice'
 import {MemoryServices} from './MemoryServices'
 import {useApi} from '../workspace'
 import {useI18n,type MessageKey} from '../i18n'
@@ -13,7 +14,7 @@ type Notice = {key: MessageKey; params: Record<string,string|number>}
 
 const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
 /** Adding a plugin runs its code, so that takes a second step which says so. Before it, Solum only reads what the plugin says of itself. */
-export function AddPlugin({busy,add,mode}:{busy:boolean; add:(dirPath:string,digest:string)=>Promise<boolean>;mode?:'markdown'|'custom'}) {
+export function AddPlugin({busy,add,mode}:{busy:boolean; add:(dirPath:string,digest:string,name:string)=>Promise<boolean>;mode?:'markdown'|'custom'}) {
   const api=useApi(),{t} = useI18n()
   const [path,setPath] = useState('')
   const [asked,setAsked] = useState<{path:string;plugin:MemoryPluginLook}>()
@@ -30,7 +31,7 @@ export function AddPlugin({busy,add,mode}:{busy:boolean; add:(dirPath:string,dig
       {asked.plugin.replaces!==undefined&&<p>{t('It takes the place of the plugin with the same name in {folder}.',{folder:placeOfSource(asked.plugin.replaces)})}</p>}
       <MemoryAbout about={asked.plugin.about} label={t('What {name} can do',{name:asked.plugin.name})}/>
       <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>setAsked(undefined)}>{t('Cancel')}</button>
-        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked.path,asked.plugin.digest)) {setPath('');setNotes('')} setAsked(undefined)}}>{t('Run and add')}</button></div>
+        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked.path,asked.plugin.digest,asked.plugin.name)) {setPath('');setNotes('')} setAsked(undefined)}}>{t('Run and add')}</button></div>
     </div>
   return <>
   {included.map(({source,id,name})=>{const mine=!!asked&&includedIn(asked.path)?.name===includedIn(source)?.name;return <form key={id} className="card space-y-3" aria-label={name} onSubmit={e=>{e.preventDefault();look(`${source}#${notes.trim()}`)}}>
@@ -59,7 +60,7 @@ export function AddPlugin({busy,add,mode}:{busy:boolean; add:(dirPath:string,dig
 export function MemoryManagement({data,refresh}:ViewProps) {
   const api=useApi(),{t}=useI18n()
   const {activeMemorySystem:active,memoryStatuses} = data
-  const current = memoryStatuses.find(s=>s.kind===active)
+  const current = memoryStatuses.find(s=>s.kind===active&&s.connected!==false)
   const names = Object.fromEntries(memoryStatuses.map(({kind,name})=>[kind,name??memoryNames[kind]])) as Record<MemorySystemKind,string>
   const nameOf = (kind:MemorySystemKind) => names[kind]??memoryNames[kind]
   // solumd copies neither from nor to a memory that is out of reach.
@@ -76,30 +77,33 @@ export function MemoryManagement({data,refresh}:ViewProps) {
   const [removing,setRemoving] = useState<MemorySystemKind>()
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{setMessage(undefined);setMessage(await action()??undefined)})
-  const addPlugin = (dirPath:string,reload?:MemorySystemKind,digest?:string) => act('plugin',async()=>{
-    const {kind,status} = await api.addMemoryPlugin(dirPath,reload,digest).catch(async e=>{
+  const {request,review}=useMemoryReview(current,memoryStatuses,!!busy)
+  const addPlugin = (dirPath:string,reload?:MemorySystemKind,digest?:string,name?:string) => request(name??(reload?nameOf(reload):t('Memory')),placeOfSource(dirPath),replace=>act('plugin',async()=>{
+    const {kind,status} = await api.addMemoryPlugin(dirPath,reload,digest,replace).catch(async e=>{
       // The folder may have changed in another window, so show where it is now.
       if (reload) await refresh()
       throw e
     })
-    return {key:'{name} is ready. Switch to it when you want to use it.',params:{name:status.name??memoryNames[kind]}}
-  })
+    return {key:'Connected {name}.',params:{name:status.name??memoryNames[kind]}}
+  }))
 
   return <div className="space-y-3">
       <Disclosure title={t('Memory folders, plugins and migration')}>
-        <p className="muted">{t('Only one memory is in use at a time. The others stay as they are, with what waits there for your yes, and you can switch back.')}</p>
-        <MemoryServices memoryStatuses={memoryStatuses} busy={!!busy} register={job=>act('plugin',async()=>{await job()})}/>
+        <p className="muted">{t('Only the connected memory receives new notes and searches.')}</p>
+        {review}
+        <fieldset disabled={!!review} className="space-y-3">
+        <MemoryServices memoryStatuses={memoryStatuses} busy={!!busy} register={(job,name,place)=>request(name,place,replace=>act('plugin',async()=>{await job(replace)}))}/>
         <div className="memory-management-grid">
           {memoryStatuses.map(({kind,instance,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,problem,pluginDir,about})=>{
-            const selected = kind===active, name = nameOf(kind)
+            const selected = kind===current?.kind, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
             return <article key={kind} className="card space-y-4 memory-system-card" data-active-memory={selected||undefined}>
               <div className="flex items-center gap-2 flex-wrap">
                 <Icon className="text-accent"/><h2>{name}</h2>{readOnly && <span className="chip">{t('Read only')}</span>}
                 {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
-                  <button className="btn ml-auto py-1" disabled={!!busy||!!problem||!!unavailableDir} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind,instance)})}>{t('Switch')}</button>}
+                  <button className="btn ml-auto py-1" aria-label={t('Connect {name}',{name})} disabled={!!busy||!!problem||!!unavailableDir} onClick={()=>void request(name,memoryLocation(memoryStatuses.find(s=>s.kind===kind)!),replace=>act(kind,async()=>{await api.switchMemory(kind,instance,replace)}))}>{t('Connect')}</button>}
               </div>
-              {!unavailableDir&&!problem && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
+              {selected&&!unavailableDir&&!problem && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
               {(problem||unavailableDir)&&<p role="alert">{t('{name} is out of reach.',{name})} {problem??t('Its folder {folder} cannot be opened.',{folder:placeOfSource(unavailableDir!)})}</p>}
               <Disclosure title={t('What {name} can do',{name})}><MemoryAbout about={about} label={t('What {name} can do',{name})}/></Disclosure>
               <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir&&placeOfSource(pluginDir) : unavailableDir??rootDir}</p>
@@ -117,19 +121,20 @@ export function MemoryManagement({data,refresh}:ViewProps) {
                 e.preventDefault()
                 const form = e.currentTarget
                 const path = String(new FormData(form).get('path')).trim()
-                if (path) void act('connect',async()=>{
-                  await api.connect(kind,path)
+                if (path) void request(name,path,replace=>act('connect',async()=>{
+                  await api.connect(kind,path,replace)
                   form.reset()
                   return {key:'Connected {name}.',params:{name}}
-                })
+                }))
               }}>
                 <input className="field" name="path" aria-label={t('Existing folder of {name}',{name})} required placeholder={t('Absolute folder path')}/>
                 <button className="btn" disabled={!!busy} title={t('Connect and activate this folder')}><FolderOpen/>{t('Connect')}</button>
               </form>}
             </article>
           })}
-          <AddPlugin busy={!!busy} add={(dirPath,digest)=>addPlugin(dirPath,undefined,digest)}/>
+          <AddPlugin busy={!!busy} add={(dirPath,digest,name)=>addPlugin(dirPath,undefined,digest,name)}/>
         </div>
+        </fieldset>
         {!!targets.length && <div className="flex flex-wrap gap-3 items-center mt-4">
           <p className="muted flex-1 min-w-52">{t('Migration copies the pages of {name} and leaves it active.',{name:nameOf(active)})}</p>
           <label className="flex items-center gap-2">{t('Copy to')}<select className="field w-auto!" value={destination??''} disabled={!!busy} onChange={e=>setPicked(e.target.value as MemorySystemKind)}>
@@ -153,7 +158,7 @@ export function MemoryManagement({data,refresh}:ViewProps) {
             })}>{t(busy==='migrate'?'Copying…':'Copy now')}</button></div>
         </div>}
       </Disclosure>
-      {active==='memory-forest'&&<ForestPanel refresh={refresh}/>}
+      {current?.kind==='memory-forest'&&<ForestPanel key={current.instance} current={current} refresh={refresh}/>}
       {error&&<p role="alert">{error}</p>}
       {message&&<p role="status" className="text-accent">{t(message.key,message.params)}</p>}
   </div>

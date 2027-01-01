@@ -61,8 +61,8 @@ it("reaches every CLI with the fewest folders, and says which CLIs read each", a
   install("claude", "codex", "cursor", "grok", "gemini", "antigravity", "opencode");
   const { folders } = await skills.state();
   expect(folders).toEqual([
-    { id: "agents", path: at("agents"), clis: ["Codex", "Cursor", "Grok", "Gemini CLI", "Antigravity", "OpenCode"], chosen: true },
-    { id: "claude", path: at("claude"), clis: ["Claude Code", "Cursor", "Grok", "OpenCode"], chosen: true },
+    { id: "agents", path: at("agents"), clis: ["Codex", "Cursor", "Grok CLI", "Gemini CLI", "Antigravity CLI", "OpenCode"], chosen: true },
+    { id: "claude", path: at("claude"), clis: ["Claude Code", "Cursor", "Grok CLI", "OpenCode"], chosen: true },
   ]);
 });
 

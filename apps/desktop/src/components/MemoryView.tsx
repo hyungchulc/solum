@@ -44,6 +44,10 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryVie
     const notice=await action();if(notice&&activeScope.current.token===token)setMessage({token,notice})
   })
 
+  if(current?.connected===false)return <div className="page memory-view">
+    <p>{t('Choose a memory in Connections.')}</p>
+    {openSettings&&<button type="button" className="btn" onClick={openSettings}><Settings2/>{t('Memory settings')}</button>}
+  </div>
   return <>
     <div className="page memory-view">
       <div className="memory-main">

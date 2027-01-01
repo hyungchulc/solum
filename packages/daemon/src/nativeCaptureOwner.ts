@@ -27,6 +27,8 @@ export interface NativeCapturePort {
   open(): Promise<boolean | undefined>;
   /** Lets macOS ask the user. */
   ask(): Promise<boolean | undefined>;
+  /** Prepare OCR without a real picture or a grant. */
+  warm(): Promise<boolean | undefined>;
   capture(): Promise<CaptureOutcome>;
   close(): void;
 }
@@ -45,7 +47,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private kept = false;
   private readonly writer: NativeCaptureWriter;
   private pending?: {
-    id: number; type: string; resolve: (result: Packet | undefined) => void; timer: ReturnType<typeof setTimeout>;
+    id: number; type: string; resolve: (result: Packet | undefined) => void; timer?: ReturnType<typeof setTimeout>;
     grant?: { ticket: string; checked: boolean; allowed: boolean };
   };
   private input: Buffer[] = [];
@@ -69,6 +71,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
     return this.permission("status");
   }
   ask(): Promise<boolean | undefined> { return this.permission("ask"); }
+  async warm(): Promise<boolean | undefined> {
+    if (!this.alive || !this.authorized() || !this.permitted) return undefined;
+    // Vision may take several minutes on the first run. No ticket or private data is held here.
+    const answer = await this.exchange("warm", {});
+    return this.permitted = answer?.permitted as boolean | undefined;
+  }
   private async permission(type: "status" | "ask"): Promise<boolean | undefined> {
     const answer = await this.exchange(type, {}, STATUS_MS);
     return this.permitted = answer?.permitted as boolean | undefined;
@@ -120,12 +128,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
     }
   }
 
-  private exchange(type: string, fields: Packet, ms: number, grant?: { ticket: string; checked: boolean; allowed: boolean }): Promise<Packet | undefined> {
+  private exchange(type: string, fields: Packet, ms?: number, grant?: { ticket: string; checked: boolean; allowed: boolean }): Promise<Packet | undefined> {
     if (!this.child || this.pending) return Promise.resolve(undefined);
     const id = ++this.serial;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.close(), ms);
-      timer.unref();
+      const timer = ms === undefined ? undefined : setTimeout(() => this.close(), ms);
+      timer?.unref();
       this.pending = { id, type, resolve, timer, grant };
       this.child!.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n");
     });
@@ -156,7 +164,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
       this.child!.stdin.write(JSON.stringify({ type: "grant", id: pending.id, allowed: grant.allowed }) + "\n");
       return true;
     }
-    if (value.type !== { status: "status", ask: "asked", prepare: "prepared", capture: "sample" }[pending.type]) return false;
+    if (value.type !== { status: "status", ask: "asked", warm: "ready", prepare: "prepared", capture: "sample" }[pending.type]) return false;
     // It may decline before any pixels, but nothing of the screen comes without a yes to exactly this window.
     if (pending.type === "capture" && (value.sample != null || value.unchanged === true) && !pending.grant?.allowed) return false;
     clearTimeout(pending.timer); this.pending = undefined; pending.resolve(value);

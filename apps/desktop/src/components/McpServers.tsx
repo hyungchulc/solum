@@ -181,7 +181,7 @@ function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(ser
 }
 
 /** The servers whose tools a model may use in the chat. */
-export function McpServersSection() {
+export function McpServersSection({serverId}:{serverId?:string}={}) {
   const api = useApi(), {t} = useI18n()
   const [servers,setServers] = useState<McpServerInfo[]>(), [error,setError] = useState('')
   useEffect(()=>{
@@ -194,8 +194,8 @@ export function McpServersSection() {
     <p className="muted">{t('Add an MCP server, like the one of another agent, and choose which of its tools a model may use for you in the chat. Every tool is off at first.')}</p>
     {error && <p role="alert">{error}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
-      {servers?.map(server=><ServerCard key={server.id} server={server} changed={next=>setServers(list=>list?.map(item=>item.id===next.id?next:item))} removed={()=>setServers(list=>list?.filter(({id})=>id!==server.id))}/>)}
-      <AddServer added={server=>setServers(list=>[...list??[],server])}/>
+      {servers?.filter(server=>!serverId||server.id===serverId).map(server=><ServerCard key={server.id} server={server} changed={next=>setServers(list=>list?.map(item=>item.id===next.id?next:item))} removed={()=>setServers(list=>list?.filter(({id})=>id!==server.id))}/>)}
+      {!serverId && <AddServer added={server=>setServers(list=>[...list??[],server])}/>}
     </div>
   </section>
 }

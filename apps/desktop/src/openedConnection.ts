@@ -9,6 +9,7 @@ const FOR_MS = 30_000
 
 export const openedConnection = {
   get: () => opened,
+  current: () => Date.now()-at <= FOR_MS ? opened : undefined,
   set(next: Opened | undefined) { opened = next; at = Date.now(); for (const listener of listeners) listener() },
   watch(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, saysNotReached } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, placeOf, saysNotReached } from "./providers.js";
 import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
 import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
@@ -30,18 +30,47 @@ function install(command: string, script = "") {
     const fs = require("node:fs");
     const input = fs.readFileSync(0, "utf8");
     fs.writeFileSync(${JSON.stringify(join(dir, "call.json"))},
-      JSON.stringify({ args: process.argv.slice(2), input, cwd: process.cwd(), files: fs.readdirSync("."),
+      JSON.stringify({ args: process.argv.slice(2), input, cwd: process.cwd(), files: fs.readdirSync("."), env: process.env,
         system: fs.existsSync("instructions.txt") && fs.readFileSync("instructions.txt", "utf8") }));
     ${script}`);
   runnable(join(dir, command));
 }
 
-const grokHelp = ["Options:", ...["--no-auto-update", "--no-memory", "--prompt-file", "--output-format",
-  "--verbatim", "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
-  "--max-turns", "--sandbox", "--permission-mode","--effort"].map(flag => "  " + flag), "", "Commands:", "  whoami  Show account status"].join("\n");
-function installGrok(script: string, help = grokHelp) {
-  install("grok", `if (process.argv[2] === "--help") { console.log(${JSON.stringify(help)}); process.exit(0); } ${script}`);
+/** The real shape of the top-level help of Grok CLI 1.x and Grok Build 2.x: 12 of the 13 old declarations, without the hidden --no-auto-update. */
+const grokHelpCli = `Usage: grok [OPTIONS] [PROMPT] [COMMAND]
+
+Commands:
+  login     Sign in
+  logout    Sign out
+  models    List available models
+  agent     Run as an agent
+
+Options:
+      --no-memory                 Disable cross-session memory
+      --prompt-file <PATH>        Single-turn prompt from a file
+      --output-format <FORMAT>    Output format [possible values: plain, json, streaming-json, streaming-messages-json]
+      --verbatim                  Send prompt exactly as given
+      --tools <TOOLS>             Built-in tools to allow
+      --disallowed-tools <TOOLS>  Built-in tools to remove
+      --deny <RULE>               Permission deny rule
+      --no-subagents              Disable subagent spawning
+      --no-plan                   Disable plan mode
+      --disable-web-search        Disable web search
+      --max-turns <N>             Maximum number of agentic turns
+      --sandbox <PROFILE>         Sandbox profile
+      --permission-mode <MODE>    Permission mode
+      --effort <LEVEL>            Reasoning effort
+      --model <MODEL>             Model to use
+  -h, --help                      Print help`;
+const grokHelpBuild = grokHelpCli.replace("  models    List available models\n", "  models    List available models\n  whoami    Show who is signed in\n");
+const GROK_CLI_VERSION = "grok 1.0.122 (abc1234) [stable]";
+const GROK_BUILD_VERSION = "grok 2.0.31 (def5678, public 1.0.122) [unified]";
+function installGrok(script: string, { help = grokHelpCli, version = GROK_CLI_VERSION, command = "grok" } = {}) {
+  install(command, `if (process.argv[2] === "--help") { console.log(${JSON.stringify(help)}); process.exit(0); }
+    if (process.argv[2] === "--version" || (process.argv[2] === "--no-auto-update" && process.argv[3] === "--version")) { console.log(${JSON.stringify(version)}); process.exit(0); }
+    ${script}`);
 }
+function grokStream(text: string) { return print({ type: "text", data: text }, { type: "end", stopReason: "end_turn", usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 3 } }); }
 const print = (...lines: unknown[]) => `console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))});`;
 const lastCall = () => JSON.parse(readFileSync(join(dir, "call.json"), "utf8"));
 const request = { system: "Be brief.", prompt: "What is Heron? $(touch pwned) `id`" };
@@ -103,16 +132,21 @@ describe("checkSignIn", () => {
     writeFileSync(join(dir, "agy"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);`);
     runnable(join(dir, "agy"));
     expect((await checkSignIn("agy"))!.signedIn).toBe(true);
-    installGrok(`
-      const signed = process.argv.slice(2).join(" ") === "whoami --format json";
-      console.log(JSON.stringify({ isAuthenticated: signed, userEmail: "john@example.com" }));
-    `);
-    expect(await checkSignIn("grok")).toMatchObject({ signedIn: true, note: "Grok is signed in.",compatibility:"compatible" });
-    installGrok('console.log(JSON.stringify({ isAuthenticated: false, userEmail: "john@example.com" }));');
-    expect(await checkSignIn("grok")).toMatchObject({ signedIn: false, note: expect.stringContaining("grok") });
-    installGrok('console.log("Not logged in john@example.com");');
+    // Grok CLI 1.x has no whoami: its models listing begins with the sign-in. Only the yes or no is kept.
+    installGrok(`if (process.argv[2] === "models") console.log("You are logged in with user@example.com\\n\\nAvailable models:\\n  - grok-4.5");`);
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: true, note: "Grok CLI is signed in.", compatibility: "compatible" });
+    expect(JSON.stringify(await checkSignIn("grok"))).not.toContain("user@example.com");
+    installGrok(`if (process.argv[2] === "models") console.log("You are not authenticated. Run grok login.");`);
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: false, note: 'Grok CLI is not signed in. Run "grok login" in a terminal and sign in there.', compatibility: "compatible" });
+    installGrok(`if (process.argv[2] === "models") console.log("Not logged in john@example.com");`);
     expect(await checkSignIn("grok")).toMatchObject({ signedIn: null });
     expect(JSON.stringify(await checkSignIn("grok"))).not.toContain("john");
+    // Grok Build 2.x has whoami --format json, as its own program with its own sign-in.
+    installGrok(`if (process.argv[2] === "whoami") console.log(JSON.stringify({ isAuthenticated: true, userEmail: "john@example.com" }));`, { help: grokHelpBuild, version: GROK_BUILD_VERSION, command: "cursor-agent" });
+    expect(await checkSignIn("cursor-agent")).toMatchObject({ signedIn: true, note: "Grok Build is signed in.", compatibility: "compatible" });
+    expect(JSON.stringify(await checkSignIn("cursor-agent"))).not.toContain("john");
+    installGrok(`if (process.argv[2] === "whoami") console.log(JSON.stringify({ isAuthenticated: false, userEmail: "john@example.com" }));`, { help: grokHelpBuild, version: GROK_BUILD_VERSION, command: "cursor-agent" });
+    expect(await checkSignIn("cursor-agent")).toMatchObject({ signedIn: false, note: 'Grok Build is not signed in. Run "cursor-agent login" in a terminal and sign in there.', compatibility: "compatible" });
     writeFileSync(join(dir, "claude"), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);`);
     expect(await checkSignIn("claude", { timeoutMs: 300 })).toMatchObject({ signedIn: null });
     removeProgram(join(dir, "claude" + ending));
@@ -158,44 +192,89 @@ describe("askModel", () => {
     expect(args).toEqual(expect.arrayContaining(["--ignore-user-config", "--ephemeral", "features.shell_tool=false"]));
   });
 
-  it("does not create or send a prompt after compatible help and positive account status", async () => {
-    installGrok(`
-      if(process.argv[2]==="whoami"){console.log(JSON.stringify({isAuthenticated:true}));process.exit(0)}
-      fs.writeFileSync(${JSON.stringify(join(dir, "prompt.txt"))}, fs.readFileSync("prompt.txt", "utf8"));
-      throw Error("unexpected Grok dispatch");
-    `);
-    const checked=await checkSignIn("grok");
-    expect(checked).toMatchObject({compatibility:"compatible",signedIn:true});
-    expect(checked?.compatibilityNote).toContain("not verified an isolated account profile");
-    const call=lastCall();
-    await expect(askModel("grok", {...request,effort:"high"})).rejects.toMatchObject({unsent:true,message:expect.stringContaining("isolated account profile")});
-    expect(lastCall()).toEqual(call);
-    expect(existsSync(join(dir,"prompt.txt"))).toBe(false);
+  it("runs both Grok programs each with all tools off, its own home and its own name", async () => {
+    const home = join(dir, "home");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("GROK_HOME", join(home, ".grok"));
+    vi.stubEnv("GROK_AUTH_PATH", "");
+    vi.stubEnv("XAI_API_KEY", "xai-secret-value");
+    installGrok(`if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); } ${grokStream("A codename.")}`);
+    expect(await askModel("grok", { ...request, effort: "high" })).toEqual({
+      text: "A codename.", usage: { inputTokens: 12, cachedInputTokens: 2, outputTokens: 3 },
+    });
+    const cli = lastCall();
+    expect(cli.args).toEqual(expect.arrayContaining([
+      "--prompt-file", "prompt.txt", "--output-format", "streaming-json", "--verbatim", "--tools", "read_file", "--deny", "*",
+      "--max-turns", "1", "--sandbox", "read-only", "--permission-mode", "default", "--effort", "high", "--no-auto-update",
+    ]));
+    expect(cli.args[cli.args.indexOf("--disallowed-tools") + 1]).toContain("search_tool,use_tool");
+    expect(cli.args).not.toContain(request.prompt);
+    expect(cli.input).toBe("");
+    expect(cli.files).toEqual(["prompt.txt"]);
+    expect(cli.env.GROK_HOME).toContain("solum-grok-cli-");
+    expect(cli.env.GROK_HOME).not.toBe(join(home, ".grok"));
+    expect(cli.env.GROK_AUTH_PATH).toBe(join(home, ".grok", "auth.json"));
+    expect(cli.env.XAI_API_KEY).toBeUndefined();
+    for (const [name, value] of Object.entries({
+      GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1", GROK_SESSION_SEARCH: "0", GROK_SESSION_RECAP: "0",
+      GROK_TELEMETRY_ENABLED: "0", GROK_TELEMETRY_TRACE_UPLOAD: "0", GROK_TELEMETRY_MIXPANEL_ENABLED: "0", GROK_FEEDBACK_ENABLED: "0",
+      GROK_CURSOR_SKILLS_ENABLED: "0", GROK_CURSOR_RULES_ENABLED: "0", GROK_CURSOR_AGENTS_ENABLED: "0", GROK_CURSOR_MCPS_ENABLED: "0", GROK_CURSOR_HOOKS_ENABLED: "0",
+      GROK_CLAUDE_SKILLS_ENABLED: "0", GROK_CLAUDE_RULES_ENABLED: "0", GROK_CLAUDE_AGENTS_ENABLED: "0", GROK_CLAUDE_MCPS_ENABLED: "0", GROK_CLAUDE_HOOKS_ENABLED: "0",
+      GROK_SUBAGENTS: "0", GROK_WEB_FETCH: "0", GROK_WRITE_FILE: "0", GROK_SANDBOX: "read-only", GROK_AGENT_HOST_HOSTED_MCP: "0",
+    })) expect(cli.env[name], name).toBe(value);
+    // Grok Build 2.x is its own program, with its own home folder and name.
+    installGrok(`if (process.argv[2] === "whoami") { console.log(JSON.stringify({ isAuthenticated: true })); process.exit(0); } ${grokStream("From Grok Build.")}`, { help: grokHelpBuild, version: GROK_BUILD_VERSION, command: "cursor-agent" });
+    expect(await askModel("cursor-agent", request)).toMatchObject({ text: "From Grok Build." });
+    const build = lastCall();
+    expect(build.env.GROK_HOME).toContain("solum-grok-build-");
+    expect(build.env.GROK_HOME).not.toBe(cli.env.GROK_HOME);
+    expect(build.args[build.args.indexOf("--deny") + 1]).toBe("*");
+    expect(build.args).toContain("streaming-json");
+    expect(await placeOf("grok")).toEqual({ at: "provider", name: "Grok CLI" });
+    expect(await placeOf("cursor-agent")).toEqual({ at: "provider", name: "Grok Build" });
   });
 
-  it("keeps Grok named catalog and direct named dispatch closed after compatible help", async()=>{
-    const help=grokHelp.replace("  --effort","  --effort <level> (low, high, xhigh)\n  --model <MODEL> Model ID").replace("  whoami  Show account status","  whoami  Show account status\n  models  List available models");
-    installGrok(`if(process.argv[2]==="whoami"){console.log(JSON.stringify({isAuthenticated:true}));process.exit(0)}throw Error("unexpected catalog or prompt");`,help);
-    expect((await detectAvailableModels({includeOllama:false})).find(row=>row.id==="grok")?.available).toBe(false);
-    expect(await providerCatalog("grok",true)).toEqual([]);
-    expect(existsSync(join(dir,"call.json"))).toBe(false);
-    expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible",signedIn:true});
-    const call=lastCall();
-    expect(await providerCatalog("grok",true)).toEqual([]);
-    expect((await namedModelRows(await detectAvailableModels({includeOllama:false}),{includeAccountCatalogs:true})).filter(row=>row.provider==="grok")).toEqual([]);
-    expect(namedChoice("grok/grok-fixture/fast")).toBeUndefined();
-    await expect(askModel("grok/grok-fixture",{...request,effort:"xhigh"})).rejects.toMatchObject({unsent:true,message:expect.stringContaining("isolated account profile")});
-    expect(lastCall()).toEqual(call);
-    expect(parseGrokModels("  * grok-safe\n - grok-safe\n - grok-other\n - --bad\n - grok-x/path")).toEqual(["grok-other"]);
+  it("names in plain words what a Grok version cannot do when a switch is taken out", async () => {
+    const noTools = grokHelpCli.replace(/^.*--tools .*\n/m, "").replace(/^.*--deny .*\n/m, "");
+    installGrok('throw Error("no prompt allowed")', { help: noTools });
+    await expect(askModel("grok", request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This version of Grok CLI cannot switch its tools off. Update it, then check again.") });
+    expect(lastCall().args).not.toContain("--prompt-file");
+    expect(await checkSignIn("grok")).toMatchObject({ compatibility: "incompatible", compatibilityNote: expect.stringContaining("This version of Grok CLI cannot switch its tools off. Update it, then check again.") });
+    const noPrompt = grokHelpCli.replace(/^.*--prompt-file .*\n/m, "");
+    installGrok('throw Error("no prompt allowed")', { help: noPrompt });
+    await expect(askModel("grok", request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This version of Grok CLI cannot take its prompt from a file. Update it, then check again.") });
+    const noDeny = grokHelpBuild.replace(/^.*--deny .*\n/m, "");
+    installGrok('throw Error("no prompt allowed")', { help: noDeny, version: GROK_BUILD_VERSION, command: "cursor-agent" });
+    expect((await detectAvailableModels({ includeOllama: false })).find((row) => row.id === "cursor-agent")).toMatchObject({ available: false });
+    expect((await checkSignIn("cursor-agent"))?.compatibilityNote).toContain("This version of Grok Build cannot switch its tools off. Update it, then check again.");
   });
 
-  it("does not dispatch or start login on an incompatible Grok CLI", async () => {
-    const missing = grokHelp.replace("  --no-memory\n", "").replace("  --no-auto-update\n", "").replace("  whoami  Show account status", "  login  Sign in to Grok");
-    installGrok('throw Error("no prompt or login allowed")', missing);
-    await expect(askModel("grok", request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("have not been checked") });
-    expect(existsSync(join(dir,"call.json"))).toBe(false);
-    expect(await checkSignIn("grok")).toMatchObject({ signedIn: null, note: expect.stringContaining("did not start sign-in") });
-    expect(lastCall().args).toEqual(["--help"]);
+  it("stops a Grok run that calls a tool although all tools were taken away", async () => {
+    installGrok(`if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); }
+      console.log(JSON.stringify({ type: "tool_call", toolName: "read_file" }));
+      console.log(JSON.stringify({ type: "text", data: "Read it" }));`);
+    await expect(askModel("grok", request)).rejects.toThrow("It used a tool although it has none here");
+  });
+
+  it("tries a sandboxed Grok start once more when another run at the same moment blocks it", async () => {
+    const mark = join(dir, "attempts");
+    installGrok(`if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); }
+      const n = (fs.existsSync(${JSON.stringify(mark)}) ? Number(fs.readFileSync(${JSON.stringify(mark)}, "utf8")) : 0) + 1;
+      fs.writeFileSync(${JSON.stringify(mark)}, String(n));
+      if (n === 1) { console.log(JSON.stringify({ type: "error", message: "sandbox could not be applied" })); process.exit(1); }
+      ${grokStream("Second try.")}`);
+    expect(await askModel("grok", request)).toMatchObject({ text: "Second try." });
+    expect(readFileSync(mark, "utf8")).toBe("2");
+  });
+
+  it("still sends nothing to a cursor-agent that is the old Cursor CLI", async () => {
+    install("cursor-agent", `const a = process.argv.slice(2);
+      if (a[0] === "--version") { console.log("2026.10.21-3f7a9c1"); process.exit(0); }
+      if (a[0] === "--help") { console.log("Usage: cursor-agent"); process.exit(0); }
+      throw Error("unexpected dispatch");`);
+    await expect(askModel("cursor-agent", request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("Cursor CLI") });
+    expect(lastCall().args).not.toContain("--prompt-file");
+    expect(await checkSignIn("cursor-agent")).toMatchObject({ signedIn: null, note: expect.stringContaining("old Cursor CLI") });
   });
 
   it("runs Antigravity from its input, with tools denied, and records the usage it reports", async () => {
@@ -219,11 +298,11 @@ describe("askModel", () => {
   });
 
   it("passes on a failure that Grok or Antigravity reports", async () => {
-    installGrok('console.log(JSON.stringify({ type: "error", message: "Not signed in" })); process.exitCode = 1;');
-    await expect(askModel("grok", request)).rejects.toMatchObject({unsent:true});
+    installGrok(`if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); }\n      console.log(JSON.stringify({ type: "error", message: "Not signed in" })); process.exitCode = 1;`);
+    await expect(askModel("grok", request)).rejects.toThrow("Grok CLI: Not signed in");
     install("agy", print({ event: "result", result: { status: "ERROR", response: "", error: "authentication required" } }) + "process.exitCode = 1;");
-    await expect(askModel("agy", request)).rejects.toThrow("Gemini: authentication required");
-    await expect(askModel("grok", { ...request, web: true })).rejects.toMatchObject({unsent:true});
+    await expect(askModel("agy", request)).rejects.toThrow("Antigravity CLI: authentication required");
+    await expect(askModel("grok", { ...request, web: true })).rejects.toThrow("Choose Claude or Codex");
     await expect(askModel("agy", { ...request, web: true })).rejects.toThrow("Choose Claude or Codex");
   });
 
@@ -275,8 +354,7 @@ describe("askModel", () => {
   }, 10_000);
 
   it("refuses models it cannot run", async () => {
-    install("cursor-agent");
-    for (const id of ["cursor-agent", "constructor", "../claude", ""]) {
+    for (const id of ["constructor", "../claude", ""]) {
       await expect(askModel(id, request), id).rejects.toThrow("cannot run");
     }
     await expect(askModel("claude", request)).rejects.toThrow("claude command was not found");
@@ -295,50 +373,51 @@ describe("detectAvailableModels", () => {
     expect(notes).toMatchObject({ "cursor-agent": expect.stringContaining("does not ask it yet"), grok: expect.stringContaining("safety controls have not been checked"), agy: expect.stringContaining("agy command"), ollama: expect.stringContaining("not running") });    expect(existsSync(join(dir, "call.json"))).toBe(false);
   });
 
-  it("passive Grok inventory never runs a command, and explicit compatibility is independent of account status",async()=>{
-    const grok=async()=> (await detectAvailableModels({includeOllama:false})).find(model=>model.id==="grok")!;
-    installGrok('console.log(JSON.stringify({isAuthenticated:true,userEmail:"fixture@example.invalid"}))',grokHelp.replace("  --no-memory\n",""));
-    expect(await grok()).toMatchObject({installed:true,available:false,compatibility:"unchecked"});
-    expect(existsSync(join(dir,"call.json"))).toBe(false);
-    expect(await checkSignIn("grok")).toMatchObject({signedIn:true,compatibility:"incompatible"});
-    expect(await grok()).toMatchObject({installed:true,available:false,compatibility:"incompatible"});
-    expect(lastCall().args).toEqual(["whoami","--format","json"]);
-    // Replacing the executable invalidates the cached observation. This build has safety flags, but no account status.
-    installGrok('throw Error("must not start login")',grokHelp.replace("  whoami  Show account status","  login  Sign in"));
-    expect(await grok()).toMatchObject({available:false,compatibility:"unchecked"});
-    expect(await checkSignIn("grok")).toMatchObject({signedIn:null,compatibility:"compatible"});
-    expect(lastCall().args).toEqual(["--help"]);
-    expect(await grok()).toMatchObject({available:false,compatibility:"compatible"});
-    install("grok",'process.exit(5)');
-    expect(await checkSignIn("grok")).toMatchObject({signedIn:null,compatibility:"unknown"});
-    expect(await grok()).toMatchObject({available:false,compatibility:"unknown"});
+  it("passive Grok inventory never runs a command, and a compatible version becomes available", async () => {
+    const grok = async () => (await detectAvailableModels({ includeOllama: false })).find((model) => model.id === "grok")!;
+    const noTools = grokHelpCli.replace(/^.*--tools .*\n/m, "");
+    installGrok('if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); }', { help: noTools });
+    expect(await grok()).toMatchObject({ installed: true, available: false, compatibility: "unchecked", name: "Grok CLI" });
+    expect(existsSync(join(dir, "call.json"))).toBe(false);
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: true, compatibility: "incompatible" });
+    expect(await grok()).toMatchObject({ installed: true, available: false, compatibility: "incompatible", compatibilityMissing: "switch its tools off", note: expect.stringContaining("cannot switch its tools off") });
+    expect(lastCall().args).toEqual(["models"]);
+    // 1.x and 2.x with their real help, each signed in by its own status command.
+    installGrok('if (process.argv[2] === "models") console.log("You are logged in with user@example.com");');
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: true, compatibility: "compatible" });
+    expect(await grok()).toMatchObject({ available: true, compatibility: "compatible", name: "Grok CLI" });
+    installGrok('if (process.argv[2] === "whoami") console.log(JSON.stringify({ isAuthenticated: true }));', { help: grokHelpBuild, version: GROK_BUILD_VERSION, command: "cursor-agent" });
+    expect(await checkSignIn("cursor-agent")).toMatchObject({ signedIn: true, compatibility: "compatible" });
+    expect((await detectAvailableModels({ includeOllama: false })).find((model) => model.id === "cursor-agent")).toMatchObject({ available: true, compatibility: "compatible", name: "Grok Build" });
+    expect(await available()).toEqual(["solum-local", "grok", "cursor-agent"]);
   });
-  it("expires compatible evidence and rejects path replacement even when the prior executable was approved",async()=>{
-    const grok=async()=> (await detectAvailableModels({includeOllama:false})).find(model=>model.id==="grok")!;
-    installGrok('console.log(JSON.stringify({isAuthenticated:false}))');
-    const now=performance.now(),clock=vi.spyOn(performance,"now").mockReturnValue(now);
-    try{
-      expect(await checkSignIn("grok")).toMatchObject({signedIn:false,compatibility:"compatible"});
-      expect(await grok()).toMatchObject({available:false,compatibility:"compatible"});
-      clock.mockReturnValue(now+GROK_COMPATIBILITY_TTL_MS+1);
-      expect(await grok()).toMatchObject({available:false,compatibility:"unchecked"});
-      clock.mockReturnValue(now+GROK_COMPATIBILITY_TTL_MS+2);
-      expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible"});
-      renameSync(join(dir,"grok"),join(dir,"grok-old"));installGrok('throw Error("no prompt")',grokHelp.replace("  --no-auto-update\n",""));
-      expect(await grok()).toMatchObject({available:false,compatibility:"unchecked"});
-      const call=lastCall();
-      await expect(askModel("grok",request)).rejects.toMatchObject({unsent:true,message:expect.stringContaining("have not been checked")});
-      expect(lastCall()).toEqual(call);
-    }finally{clock.mockRestore();}
+  it("expires compatible evidence and rejects path replacement even when the prior executable was approved", async () => {
+    const grok = async () => (await detectAvailableModels({ includeOllama: false })).find((model) => model.id === "grok")!;
+    installGrok('if (process.argv[2] === "models") console.log("You are logged in with user@example.com");');
+    const now = performance.now(), clock = vi.spyOn(performance, "now").mockReturnValue(now);
+    try {
+      expect(await checkSignIn("grok")).toMatchObject({ signedIn: true, compatibility: "compatible" });
+      expect(await grok()).toMatchObject({ available: true, compatibility: "compatible" });
+      clock.mockReturnValue(now + GROK_COMPATIBILITY_TTL_MS + 1);
+      expect(await grok()).toMatchObject({ available: false, compatibility: "unchecked" });
+      clock.mockReturnValue(now + GROK_COMPATIBILITY_TTL_MS + 2);
+      expect(await checkSignIn("grok")).toMatchObject({ compatibility: "compatible" });
+      renameSync(join(dir, "grok"), join(dir, "grok-old"));
+      installGrok('throw Error("no prompt")', { help: grokHelpCli.replace(/^.*--tools .*\n/m, "") });
+      expect(await grok()).toMatchObject({ available: false, compatibility: "unchecked" });
+      await expect(askModel("grok", request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("cannot switch its tools off") });
+    } finally { clock.mockRestore(); }
   });
-  it("refuses a Grok executable replaced during its help probe before creating any prompt",async()=>{
-    const target=join(dir,"grok"+ending),replacement=runnable(join(dir,"new-grok"),`#!${process.execPath}\nthrow Error("unexpected launch");`);
-    install("grok",`if(process.argv[2]==="--help"){const fs=require("node:fs");fs.renameSync(${JSON.stringify(target)},${JSON.stringify(join(dir,"old-grok"))});fs.renameSync(${JSON.stringify(replacement)},${JSON.stringify(target)}); console.log(${JSON.stringify(grokHelp)});}else throw Error("unexpected prompt");`);
-    expect(await checkSignIn("grok")).toMatchObject({signedIn:null,compatibility:"unknown"});
+  it("refuses a Grok executable replaced during its help probe before creating any prompt", async () => {
+    const target = join(dir, "grok" + ending), replacement = runnable(join(dir, "new-grok"), `#!${process.execPath}\nthrow Error("unexpected launch");`);
+    install("grok", `if (process.argv[2] === "--version") { console.log(${JSON.stringify(GROK_CLI_VERSION)}); process.exit(0); }
+      if (process.argv[2] === "--help") { fs.renameSync(${JSON.stringify(target)}, ${JSON.stringify(join(dir, "old-grok"))}); fs.renameSync(${JSON.stringify(replacement)}, ${JSON.stringify(target)}); console.log(${JSON.stringify(grokHelpCli)}); process.exit(0); }
+      throw Error("unexpected prompt");`);
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: null, compatibility: "unknown" });
     expect(lastCall().args).toEqual(["--help"]);
-    await expect(askModel("grok",request)).rejects.toMatchObject({unsent:true});
-    expect(lastCall().args).toEqual(["--help"]);
-    expect((await detectAvailableModels({includeOllama:false})).find(model=>model.id==="grok")).toMatchObject({available:false,compatibility:"unchecked"});
+    await expect(askModel("grok", request)).rejects.toMatchObject({ unsent: true });
+    expect(lastCall().args).not.toContain("--prompt-file");
+    expect((await detectAvailableModels({ includeOllama: false })).find((model) => model.id === "grok")).toMatchObject({ available: false });
   });
   it("lists each Ollama model and says which ones leave this computer", async () => {
     install("ollama");

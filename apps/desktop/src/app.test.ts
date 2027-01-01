@@ -36,6 +36,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { ASKS } from './dueRuns'
 import { initializeI18n } from './i18n'
 
+import { ComputerHere } from './computer'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
@@ -528,6 +530,10 @@ const llmFixture = (): Bootstrap => {
 }
 const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})
+const acceptReplacement=async()=>{
+  fireEvent.click(screen.getByRole('checkbox',{name:/New notes and searches/}))
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Replace memory'})))
+}
 const openMemoryManagement = () => { const details=screen.getByText('Memory folders, plugins and migration').closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));return details }
 beforeEach(() => {
   vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
@@ -600,6 +606,21 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it.each(['notice', 'tray'])('opens the recording switch from a blocked capture %s', async source => {
+    const data = fixture()
+    data.capture = { supported: true, state: 'waiting', why: 'permission', permission: 'missing' }
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(data)
+    vi.spyOn(api, 'capture').mockResolvedValue(data.capture)
+    vi.spyOn(api, 'capturePermission').mockResolvedValue(data.capture)
+    render(h(App))
+    const settings = await screen.findByRole('button', { name: 'Open the settings for it' })
+    if (source === 'notice') fireEvent.click(settings)
+    else act(() => { window.dispatchEvent(new Event('solum:capture-settings')) })
+    const modal = within(await screen.findByRole('dialog', { name: 'Settings' }))
+    expect(document.activeElement).toBe(modal.getByRole('switch', { name: 'Record the screen' }))
+    expect(api.capturePermission).not.toHaveBeenCalledWith(true)
+  })
+
   it('opens Settings at the models of Ollama from Home, and at the tab the next time', async () => {
     const data=fixture()
     vi.spyOn(api,'bootstrap').mockResolvedValue({...data,settings:mergeSettings(data.settings,{models:{routingMode:'manual',defaultProvider:'ollama/gemma3:4b'}})})
@@ -832,8 +853,9 @@ describe('desktop workflow preservation', () => {
     expect(switchMemory).not.toHaveBeenCalled()
     openMemoryManagement()
     const wiki=screen.getByRole('heading',{name:'LLM Wiki'}).closest('article')!
-    fireEvent.click(within(wiki).getByRole('button',{name:'Switch'}))
-    await waitFor(()=>expect(switchMemory).toHaveBeenCalledWith('llm-wiki', undefined))
+    fireEvent.click(within(wiki).getByRole('button',{name:'Connect LLM Wiki'}))
+    await acceptReplacement()
+    await waitFor(()=>expect(switchMemory).toHaveBeenCalledWith('llm-wiki', undefined, undefined))
     settings.unmount()
     render(h(MemoryView,{data:{...data,activeMemorySystem:'llm-wiki'},refresh}))
     expect(screen.queryByText('Memory Forest')).toBeNull();expect(screen.queryByText('/memory/wiki')).toBeNull();expect(screen.getByText('All caught up')).toBeTruthy()
@@ -853,11 +875,89 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'Memory', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Reprise Import' })).toBeNull()
-    expect(screen.queryByText(/Reprise/)).toBeNull()
+    expect(screen.getByRole('searchbox',{name:'Search connections'})).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Calendar'})).toBeTruthy()
+    expect(screen.queryByRole('heading',{name:'Installed Models'})).toBeNull()
+    expect(screen.queryByRole('heading',{name:'Reprise Import'})).toBeNull()
+    expect(screen.getByRole('heading',{name:'Memory'})).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'External Agents'}))
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
     screen.getByText(/Its token gives access only to its own tasks/)
+  })
+
+  it('finds one calendar by its local names, reports account state, and opens settings without changing access', async () => {
+    const openModels=vi.fn(), add=vi.spyOn(api,'addCalendar'), sync=vi.spyOn(api,'syncCalendar')
+    vi.mocked(api.calendars).mockResolvedValue({accounts:[{id:'feed',kind:'ics',name:'Week',host:'example.com',enabled:true,running:false,calendars:[],taskLists:[],lastOk:'2026-05-10T12:00:00Z',problem:{signIn:true,error:'Sign in',at:'2026-05-11T10:00:00Z'}}]})
+    render(h(ConnectionsView,{data:fixture(),refresh,openModels}))
+    const filter=screen.getByRole('searchbox',{name:'Search connections'})
+    for(const word of ['calendar','일정','カレンダー']){
+      fireEvent.change(filter,{target:{value:word}})
+      expect(screen.getAllByRole('button',{name:'Calendar'})).toHaveLength(1)
+      expect(screen.queryByRole('button',{name:'Apple Contacts'})).toBeNull()
+    }
+    const calendar=within(screen.getByRole('article',{name:'Calendar'}))
+    await calendar.findByText('Sign-in needed')
+    calendar.getByText(/^Last read /)
+    fireEvent.click(calendar.getByRole('button'))
+    await screen.findByRole('article',{name:'Week'})
+    fireEvent.click(screen.getByRole('button',{name:'Connections'}))
+    expect((filter as HTMLInputElement).value).toBe('カレンダー')
+    fireEvent.change(filter,{target:{value:''}})
+    expect(screen.queryByText('Solum Local')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Models'}))
+    expect(openModels).toHaveBeenCalledOnce()
+    expect(add).not.toHaveBeenCalled()
+    expect(sync).not.toHaveBeenCalled()
+  })
+
+  it('lists each Mac service once and keeps Windows calendars and Google available without Apple-only controls', async () => {
+    const check=(system:string)=>render(h(ComputerHere,{value:computerAbilities(system)},h(ConnectionsView,{data:fixture(),refresh})))
+    const mac=check('darwin')
+    for(const name of ['Calendar','Apple Notes','Apple Contacts','Apple Mail','Location','Google Workspace']){
+      const [row,...duplicates]=screen.getAllByRole('article',{name})
+      expect(duplicates).toHaveLength(0)
+      expect(within(row!).getAllByRole('button')).toHaveLength(1)
+      expect(row!.querySelector('svg')).toBeTruthy()
+    }
+    await act(async()=>{})
+    mac.unmount()
+    const apple=vi.spyOn(api,'appleContacts');apple.mockClear()
+    check('win32')
+    for(const name of ['Apple Notes','Apple Contacts','Apple Mail','Location'])
+      expect(screen.queryByRole('button',{name})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Calendar'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Add a calendar'}))
+    screen.getByRole('radio',{name:'A Google account'})
+    screen.getByRole('radio',{name:'A calendar by its address'})
+    expect(screen.queryByRole('radio',{name:'Calendar and Reminders on this Mac'})).toBeNull()
+    expect(apple).not.toHaveBeenCalled()
+  })
+
+  it('opens only the chosen channel, retaining drafts through collapse, search and switching until leaving Connections', async () => {
+    const data=fixture(), base={protocol:'',available:true,configured:false,enabled:false,docsUrl:''}
+    data.channels=[{...base,id:'telegram',name:'Telegram'},{...base,id:'slack',name:'Slack'}]
+    const connect=vi.spyOn(api,'connectChannel'), look=vi.spyOn(api,'channelChats')
+    const page=render(h(ConnectionsView,{data,refresh}))
+    const toggle=(name:string)=>screen.getByRole('button',{name})
+    expect(['Telegram','Slack'].every(name=>toggle(name).getAttribute('aria-expanded')==='false')).toBe(true)
+    expect(screen.queryByLabelText('Token of the bot')).toBeNull()
+    fireEvent.click(toggle('Telegram'))
+    const token=screen.getByLabelText('Token of the bot') as HTMLInputElement
+    fireEvent.change(token,{target:{value:'draft'}})
+    fireEvent.click(toggle('Slack'))
+    expect(toggle('Telegram').getAttribute('aria-expanded')).toBe('false')
+    fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Telegram'}})
+    expect(screen.queryByRole('button',{name:'Slack'})).toBeNull()
+    fireEvent.click(toggle('Telegram'))
+    expect(token.value).toBe('draft')
+    fireEvent.click(toggle('Telegram'))
+    expect(screen.queryByRole('button',{name:'Find my chat'})).toBeNull()
+    expect(connect).not.toHaveBeenCalled();expect(look).not.toHaveBeenCalled()
+    page.unmount()
+    render(h(ConnectionsView,{data,refresh}))
+    expect(toggle('Telegram').getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle('Telegram'))
+    expect((screen.getByLabelText('Token of the bot') as HTMLInputElement).value).toBe('')
   })
 
   it('connects an iMessage chat only after the user confirms who is in it', async () => {
@@ -869,6 +969,7 @@ describe('desktop workflow preservation', () => {
     const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: imessage })
     const { rerender } = render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('iMessage')
     expect(screen.getAllByText('Not available yet.')).toHaveLength(1)
     const password = screen.getByLabelText('Password of BlueBubbles Server') as HTMLInputElement
     expect(password.type).toBe('password')
@@ -916,6 +1017,7 @@ describe('desktop workflow preservation', () => {
     const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: data.channels[0]! }), chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [{ id: 'c3', name: 'Family', people: ['a@example.com', 'b@example.com'] }] })
     const leave = vi.spyOn(api, 'leaveOtherChat').mockResolvedValue({ channel: data.channels[0]! }), update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: data.channels[0]! })
     const page = render(h(ConnectionsView, { data, refresh })), click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('iMessage')
     const hint = screen.getByRole('group', { name: 'Messages from alex@example.com' })
     within(hint).getByText('There are also messages from alex@example.com. Answer there too?')
     await click('No, not alex@example.com')
@@ -959,9 +1061,10 @@ describe('desktop workflow preservation', () => {
     const show = (all: typeof data.channels) => h(ConnectionsView, { data: { ...data, channels: all }, refresh })
     // With one of them alone, there is nothing to put together.
     const page = render(show(channels([phone, family], []))), click = async (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('iMessage')
     expect(screen.queryByRole('button', { name: /^Put together/ })).toBeNull()
     page.rerender(show(channels([phone, family], [bot])))
-    expect(screen.getAllByRole('button', { name: /^Put together/ }).map(item => item.getAttribute('aria-label'))).toEqual(['Put together with my other chats… +15550100', 'Put together with my other chats… Telegram'])
+    expect(screen.getAllByRole('button', { name: /^Put together/ }).map(item => item.getAttribute('aria-label'))).toEqual(['Put together with my other chats… +15550100'])
     const join = vi.spyOn(api, 'joinChats').mockResolvedValue({ channels: [] })
     await click('Put together with my other chats… +15550100')
     const card = screen.getByRole('group', { name: 'Are you alone in each of these chats?' }), yes = within(card).getByRole('button', { name: 'Yes, all of these are me' }) as HTMLButtonElement
@@ -988,6 +1091,7 @@ describe('desktop workflow preservation', () => {
     await act(async () => { fireEvent.click(screen.getAllByRole('switch', { name: /^Look in your records too/ })[0]!) })
     expect(read).toHaveBeenLastCalledWith('imessage', false, 'one')
     const part = vi.spyOn(api, 'partChat').mockResolvedValue({ channels: [] })
+    await click('Telegram')
     await click('Keep this chat apart again: Telegram')
     expect(part).toHaveBeenCalledExactlyOnceWith('two')
   })
@@ -998,6 +1102,7 @@ describe('desktop workflow preservation', () => {
     const chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [other] }), connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: data.channels[0]! })
     render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('Telegram')
     // Anybody can choose this name, so the number stands with it.
     screen.getByText('There are also messages from Owner @owner2 (9). Answer there too?')
     await click('Answer there too…')
@@ -1019,6 +1124,7 @@ describe('desktop workflow preservation', () => {
     const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: telegram })
     render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('Telegram')
     const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent
     const token = screen.getByLabelText('Token of the bot') as HTMLInputElement
     expect(token.type).toBe('password')
@@ -1042,6 +1148,7 @@ describe('desktop workflow preservation', () => {
       {id:'pickle',name:'Pickle',kind:'inbox',route:'scoped-inbox',status:'not-seen',connected:false,enabled:true,provenanceRequired:true,description:'Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.',configHint:'Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.'}
     ]
     render(h(ConnectionsView,{data,refresh}))
+    fireEvent.click(screen.getByRole('button',{name:'External Agents'}))
     expect(screen.getByText('ChatGPT Dots')).toBeTruthy()
     expect(screen.getByText('Grok Bot')).toBeTruthy()
     expect(screen.getByText('No check-in yet')).toBeTruthy()
@@ -1061,6 +1168,7 @@ describe('desktop workflow preservation', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(h(ConnectionsView, { data, refresh }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click('Slack')
     // Copying is not the same as sending the form.
     await click('Copy manifest')
     expect(screen.getByText('Copied')).toBeTruthy()
@@ -1093,6 +1201,7 @@ describe('desktop workflow preservation', () => {
   it('saves whether Grok Bot comes over the bridge, and shows what solumd says about it', async () => {
     const data = fixture(); data.agentServices = [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', description: '', configHint: '', connected: false, enabled: false, provenanceRequired: true }]
     const page = render(h(ConnectionsView, { data, refresh }))
+    fireEvent.click(screen.getByRole('button', {name:'External Agents'}))
     const bridge = () => screen.getByRole('switch', { name: 'Tailscale SSH VM Bridge' })
     expect([bridge().getAttribute('aria-checked'), screen.queryByText('ssh …')]).toEqual(['false', null])
     await act(async () => { fireEvent.click(bridge()) })
@@ -1112,6 +1221,7 @@ describe('desktop workflow preservation', () => {
       tools: [{ name: 'vm_health', description: 'Check the VM' }],
     } })
     render(h(ConnectionsView, { data: fixture(), refresh }))
+    fireEvent.click(screen.getByRole('button', {name:'External Agents'}))
     expect(screen.getByRole('heading', { name: 'Check an MCP server' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: ' /mcp-check ' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
@@ -1181,15 +1291,17 @@ describe('desktop workflow preservation', () => {
     first.unmount();expect(settings).not.toHaveBeenCalled()
     const second=open();edit()
     expect(settings).not.toHaveBeenCalled()
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,assistantName:'아리아',assistantIcon:'orbit'}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true,assistantName:'아리아',assistantIcon:'orbit'}})
     second.unmount()
     // Another settings window changed identity while setup was open; do not
     // overwrite it, or write completion / telemetry / any other choice.
     settings.mockClear();close.mockClear()
     const third=open();edit()
     fresh.settings.general.assistantName='Other window'
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Assistant identity changed while Setup was open. Setup was not saved.')
     expect(settings).not.toHaveBeenCalled();expect(close).not.toHaveBeenCalled()
@@ -1204,9 +1316,10 @@ describe('desktop workflow preservation', () => {
     const close=vi.fn()
     render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   const detected=(clis:{id:string;name:string;signedIn:boolean|null;runnable?:boolean;installed?:boolean}[],signInChecked:boolean)=>({connections:{
@@ -1220,7 +1333,9 @@ describe('desktop workflow preservation', () => {
     return data
   }
   const tile=(name:RegExp)=>screen.getByRole('radio',{name}) as HTMLInputElement
-  const next=()=>fireEvent.click(screen.getByRole('button',{name:'Next'})), done=()=>fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+  /** Finish setup settles for a moment after the last page appears, so that a second press on Next cannot finish it (issue 935). */
+  const settle=()=>waitFor(()=>expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false))
+  const next=()=>fireEvent.click(screen.getByRole('button',{name:'Next'})), done=async()=>{await settle();fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))}
   function first(data:ReturnType<typeof fixture>,clis:Parameters<typeof detected>[0],props:object={firstRun:true}){
     const after=structuredClone(data);after.settings.general.onboardingCompleted=true
     vi.spyOn(api,'bootstrap').mockResolvedValue(after)
@@ -1239,9 +1354,9 @@ describe('desktop workflow preservation', () => {
     expect(tile(/^Codex/).disabled).toBe(true)
     // Nothing is saved by the choice alone.
     expect(settings).not.toHaveBeenCalled()
-    next();done()
+    next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},models:{routingMode:'manual',defaultProvider:'claude'}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true},models:{routingMode:'manual',defaultProvider:'claude'}})
   })
 
   it('keeps an exact version that is the default, and shows its program as the chosen one', async () => {
@@ -1249,7 +1364,7 @@ describe('desktop workflow preservation', () => {
     data.homeModels=[...data.models,{...data.models[1],id:'claude/opus',name:'Claude Opus',provider:'claude',model:'opus'}]
     const {settings,close}=first(data,[],{defaultModel:'claude/opus'})
     expect(tile(/^Claude/).checked).toBe(true);expect(tile(/^Codex/).checked).toBe(false)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
@@ -1262,7 +1377,7 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('radio',{name:/^Auto/})).toBeNull()
     expect(screen.queryByRole('radio',{name:/^Quota/})).toBeNull()
     expect(tile(/^Claude/).checked).toBe(true)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto'}})
   })
@@ -1272,7 +1387,7 @@ describe('desktop workflow preservation', () => {
     const {settings,signIn,complete}=first(data,clis)
     let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
     signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
-    next();done()
+    next();await done()
     await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
     expect(settings).not.toHaveBeenCalled()
     answer(detected(clis,true))
@@ -1284,7 +1399,7 @@ describe('desktop workflow preservation', () => {
     const local=(...names:string[])=>{const data=unset('auto','claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
     const {settings,complete}=first(local('nomic-embed-text','qwen4'),[{id:'claude',name:'Claude',signedIn:false}])
     await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
-    next();done()
+    next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
     cleanup()
@@ -1302,7 +1417,7 @@ describe('desktop workflow preservation', () => {
     let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
     signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
     await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
-    fireEvent.click(tile(/^Claude/));next();done()
+    fireEvent.click(tile(/^Claude/));next();await done()
     await act(async()=>{await Promise.resolve()})
     expect(settings).not.toHaveBeenCalled()
     await act(async()=>{answer(detected(clis,true))})
@@ -1320,16 +1435,16 @@ describe('desktop workflow preservation', () => {
     await act(async()=>{answer(detected(clis,true))})
     expect(await screen.findByText('Signed in')).toBeTruthy()
     expect(tile(/^Solum Local/).checked).toBe(true)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(one.complete).toHaveBeenCalledOnce())
-    expect(one.settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(one.settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
     cleanup()
     const again=first(unset('claude'),clis,{})
     expect(await screen.findByText('Signed in')).toBeTruthy()
     expect(tile(/^Solum Local/).checked).toBe(true)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(again.close).toHaveBeenCalledOnce())
-    expect(again.settings).toHaveBeenLastCalledWith({general:{onboardingCompleted:true}})
+    expect(again.settings).toHaveBeenLastCalledWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('says so when no AI is signed in, and can look again', async () => {
@@ -1347,12 +1462,13 @@ describe('desktop workflow preservation', () => {
     const {settings,complete}=first(unset(),[])
     expect(screen.getByText('1 of 2')).toBeTruthy()
     next()
-    expect(screen.getByText('Memory system')).toBeTruthy()
+    expect(screen.getByRole('group', {name:'Choose one memory for this workspace.'})).toBeTruthy()
     for(const gone of ['Permissions','Screen Recording','Anonymous usage'])expect(screen.queryByText(gone)).toBeNull()
+    await settle()
     expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false)
-    done()
+    await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('saves what Solum filters when that was changed in Setup', async () => {
@@ -1360,7 +1476,7 @@ describe('desktop workflow preservation', () => {
     const {complete}=first(unset(),[])
     next()
     fireEvent.change(screen.getByLabelText('App name or bundle ID'),{target:{value:'Journal'}})
-    done()
+    await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({excludeApps:['Diary','Journal']}))
   })
@@ -1378,12 +1494,13 @@ describe('desktop workflow preservation', () => {
     const first = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(save).not.toHaveBeenCalled()
     expect(switched).not.toHaveBeenCalled()
     expect(settings).toHaveBeenCalledExactlyOnceWith({
-      general: { onboardingCompleted: true },
+      general: { onboardingCompleted: true, memoryChoiceOffered: true },
     })
     first.unmount()
     close.mockClear()
@@ -1392,6 +1509,7 @@ describe('desktop workflow preservation', () => {
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
     expect(settings).not.toHaveBeenCalled()
@@ -1413,9 +1531,10 @@ describe('desktop workflow preservation', () => {
     const close=vi.fn()
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('rejects a stale folder identity before any write', async () => {
@@ -1433,7 +1552,11 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api,'bootstrap').mockResolvedValue(changed)
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    vi.spyOn(api,'lookAtMemoryFolder').mockResolvedValue({is:'empty',pages:0,more:false,adds:[]})
     fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
+    fireEvent.click(screen.getByRole('button',{name:'Look at this folder'}))
+    fireEvent.click(await screen.findByRole('checkbox',{name:/New notes and searches/}))
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','The memory system changed while Setup was open. Setup was not saved.')
     expect(connect).not.toHaveBeenCalled()
@@ -1480,10 +1603,12 @@ describe('desktop workflow preservation', () => {
       fireEvent.click(screen.getByRole('button',{name:'Back'}));fireEvent.click(screen.getByRole('button',{name:'Next'}))
       expect(screen.queryByText(/SOLUM_WORKSPACE_DIR/)).toBeNull();expect(screen.getByText(/^The app always keeps its workspace in this folder\./)).toBeTruthy()
     }finally{vi.unstubAllEnvs();vi.unstubAllGlobals()}
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Setup completion could not be verified. Try again.')
     expect(screen.queryByRole('navigation')).toBeNull()
     verifyFails=false
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('heading',{name:'Home'})).toBeTruthy()
     expect(screen.queryByRole('dialog',{name:'Setup Wizard'})).toBeNull()
@@ -1560,8 +1685,9 @@ describe('redesign regression cases', () => {
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/other' } })
     expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/mail' } }); await click('Add'); await click('Run and add')
-    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined, 'seen')
-    expect(screen.getByRole('status').textContent).toBe('Mail is ready. Switch to it when you want to use it.')
+    await acceptReplacement()
+    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined, 'seen', undefined)
+    expect(screen.getByRole('status').textContent).toBe('Connected Mail.')
     fireEvent.change(screen.getByLabelText('Copy to'), { target: { value: 'custom:notes' } }); await click('Copy pages')
     expect(preview).toHaveBeenCalledExactlyOnceWith('memory-forest', 'custom:notes')
     expect(screen.getByRole('group', { name: 'What copying would do' }).textContent).toContain('From Memory Forest to My notes. New pages: 3. There already with the same text: 2.')
@@ -1587,7 +1713,8 @@ describe('redesign regression cases', () => {
     expect(screen.getByText('/b')).toBeTruthy()
     refresh.mockClear()
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Load again' })[0]) })
-    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a', undefined)
+    await acceptReplacement()
+    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a', undefined, undefined)
     expect(screen.getByRole('alert').textContent).toBe('Nothing was run.')
     expect(refresh).toHaveBeenCalledOnce()
   })
@@ -1771,8 +1898,13 @@ describe('redesign regression cases', () => {
     expect(document.activeElement).toBe(choice);expect(update).not.toHaveBeenCalled();expect(switchMemory).not.toHaveBeenCalled()
     expect(choice.value).toBe('custom:notes')
     fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}))
-    await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith({memory:{activeSystem:'custom:notes'}}))
     expect(switchMemory).not.toHaveBeenCalled()
+    switchMemory.mockResolvedValue({} as never)
+    fireEvent.change(choice,{target:{value:'llm-wiki'}})
+    fireEvent.click(screen.getByRole('checkbox',{name:/New notes and searches/}))
+    fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}))
+    await waitFor(()=>expect(switchMemory).toHaveBeenCalledExactlyOnceWith('llm-wiki',undefined,undefined))
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('gives the system notification a number and nothing else that a notice has', () => {
@@ -1900,12 +2032,13 @@ describe('runtime localization', () => {
       vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mail',name:'Mail',digest:'seen',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Add'})))
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Run and add'})))
-      expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
+      await acceptReplacement()
+      expect(screen.getByRole('status').textContent).toBe('Connected My English Notes.')
       act(()=>initializeI18n().setPreference('ko'))
-      expect(screen.getByRole('status').textContent).toBe('My English Notes을(를) 사용할 수 있습니다. 쓰려면 전환하세요.')
+      expect(screen.getByRole('status').textContent).toBe('My English Notes을(를) 연결했습니다.')
       act(()=>initializeI18n().setPreference('en'))
-      expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
-      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined,'seen')
+      expect(screen.getByRole('status').textContent).toBe('Connected My English Notes.')
+      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined,'seen',undefined)
     } finally { act(()=>initializeI18n().setPreference('en')) }
   })
 

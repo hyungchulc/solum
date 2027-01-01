@@ -284,7 +284,10 @@ describe('Settings window integration',()=>{
     expect([open('workspace-sidebar'),open('workspace-inspector')]).toEqual([false,false])
     fireEvent.click(screen.getByRole('button',{name:'Toggle sidebar'}));expect(open('workspace-sidebar')).toBe(true)
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button',{name:'Memory'}));expect(open('workspace-sidebar')).toBe(false)
-    set(1200);fireEvent.click(screen.getByRole('button',{name:'Toggle sidebar'}));fireEvent.click(screen.getByRole('button',{name:'Toggle inspector'}))
+    expect(screen.queryByRole('button',{name:'Toggle inspector'})).toBeNull()
+    set(1200);fireEvent.click(screen.getByRole('button',{name:'Toggle sidebar'}))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button',{name:'Home'}))
+    fireEvent.click(screen.getByRole('button',{name:'Toggle inspector'}));expect(open('workspace-inspector')).toBe(true)
     set(800);expect([open('workspace-sidebar'),open('workspace-inspector')]).toEqual([true,false])
     set(600);expect(open('workspace-sidebar')).toBe(false);expect(api.updateSettings).not.toHaveBeenCalled()
   })
@@ -647,7 +650,14 @@ describe('Settings window integration',()=>{
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
     stored.models.monthlyBudgetUsd=25
-    modal('memory');select('Active memory system','custom:notes');expect(stored.memory.activeSystem).toBe('memory-forest');fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}));await saved();select('Search method','keyword');await saved()
+    vi.spyOn(api,'switchMemory').mockImplementation(async kind=>{
+      stored.memory.activeSystem=kind
+      return {active:kind,status:fixture().memoryStatuses[2]}
+    })
+    modal('memory');select('Active memory system','custom:notes');expect(stored.memory.activeSystem).toBe('memory-forest')
+    fireEvent.click(screen.getByRole('checkbox',{name:/New notes and searches/}))
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Switch memory system'})))
+    select('Search method','keyword');await saved()
     tab('Connections');expect(screen.queryByText(/Reprise/)).toBeNull()
     fireEvent.click(screen.getByRole('switch',{name:'MCP server enabled'}));await saved()
     tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Unified scheduler enabled'}));await saved()

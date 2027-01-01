@@ -88,12 +88,12 @@ it("requires direct consent, refuses unsafe destinations and forgets a failed co
   expect(calls).toEqual([]);
 });
 
-it("registers separately from activation, restores the same connection and revokes its local secret", async () => {
+it("activates only Mem0, restores the same connection and revokes its local secret", async () => {
   const kind = "custom:mem0";
   expect(await connect()).toMatchObject({ status: 200, data: { kind, status: { fileCount: 0 } } });
   expect(calls).toContain("GET /memories");
   expect(calls.every(call => call.startsWith("GET "))).toBe(true);
-  expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+  expect(ctx.memoryHub.kinds).toEqual([kind]);
   const source = ctx.db.getSetting<{mem0:string}>(PLUGIN_DIRS_KEY)!.mem0;
   expect(source).toMatch(/^solum:memory-plugin-mem0#[a-f0-9]{32}$/);
   expect((await call("memory/plugins", { dirPath: source })).status).toBe(409);
@@ -110,7 +110,55 @@ it("registers separately from activation, restores the same connection and revok
   expect((await call("permissions/revoke", {items:[{id,revision}]})).status).toBe(200);
   expect(ctx.memoryHub.kinds).not.toContain(kind);
   expect(await saved()).toEqual([]);
-  expect((await connect()).status).toBe(200);
+  expect((await call("memory/mem0", { address, key, user: "fixture", consent: true, replace: ctx.memoryHub.instance() })).status).toBe(200);
+  expect((await call("memory/switch", { kind: "memory-forest", replace: ctx.memoryHub.instance() })).status).toBe(200);
   expect((await call("memory/plugins/mem0", undefined, "DELETE")).status).toBe(200);
   expect(await saved()).toEqual([]);
+});
+
+it("never contacts a dormant server from bootstrap, stale commands, or a restart", async () => {
+  const kind = "custom:mem0";
+  expect((await connect()).status).toBe(200);
+  const held = ctx.memoryHub.active, old = ctx.memoryHub.instance();
+  expect((await call("memory/switch", { kind: "llm-wiki" })).status).toBe(409);
+  expect((await call("memory/switch", { kind: "llm-wiki", replace: old })).status).toBe(200);
+  calls.length = 0;
+  expect(() => held.status()).toThrow("connection changed");
+  const refused = await call("memory/switch", { kind, replace: old });
+  expect(refused.status).toBe(409);
+  expect((await call("memory/switch", { kind, replace: ctx.memoryHub.instance() }, "POST", false)).status).toBe(403);
+  expect((await call("settings", { memory: { activeSystem: kind } }, "PATCH")).status).toBe(409);
+  await stop();
+  await start();
+  const { memoryStatuses } = (await call("bootstrap", undefined, "GET")).data;
+  expect(memoryStatuses.filter((entry: {connected:boolean}) => entry.connected)).toEqual([expect.objectContaining({ kind: "llm-wiki" })]);
+  expect(ctx.memoryHub.kinds).toEqual(["llm-wiki"]);
+  expect(calls).toEqual([]);
+  expect(await saved()).toHaveLength(1);
+  expect((await call("memory/switch", { kind, replace: ctx.memoryHub.instance() })).status).toBe(200);
+  expect(ctx.memoryHub.kinds).toEqual([kind]);
+  expect(calls).toContain("GET /memories");
+});
+
+it("remembers even an explicit default choice and repairs old profiles without treating setup alone as consent", async () => {
+  ctx.db.setSetting("general.onboardingCompleted", true);
+  ctx.db.setSetting("general.memoryChoiceOffered", false);
+  await stop();
+  await start();
+  const choices = async () => (await call("bootstrap", undefined, "GET")).data.memoryStatuses.filter((row: {connected:boolean}) => row.connected);
+  expect(await choices()).toEqual([]);
+  expect((await call("settings", { general: { memoryChoiceOffered: true } }, "PATCH")).status).toBe(200);
+  expect(await choices()).toEqual([]);
+  await stop();
+  await start();
+  expect(await choices()).toEqual([]);
+  expect((await call("memory/switch", { kind: "memory-forest", instance: ctx.memoryHub.instance() })).status).toBe(200);
+  expect(ctx.db.getSetting("memory.activeSystem")).toBe("memory-forest");
+  expect(ctx.db.getSetting("general.memoryChoiceOffered")).toBe(true);
+  expect(await choices()).toEqual([expect.objectContaining({ kind: "memory-forest" })]);
+  ctx.db.setSetting("general.memoryChoiceOffered", false);
+  await stop();
+  await start();
+  expect(ctx.db.getSetting("general.memoryChoiceOffered")).toBe(true);
+  expect(await choices()).toEqual([expect.objectContaining({ kind: "memory-forest" })]);
 });

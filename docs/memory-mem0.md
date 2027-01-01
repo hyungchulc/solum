@@ -16,8 +16,8 @@ The plugin itself never asks Mem0 to turn a page into facts, so the server's lan
 
 1. Run a [self-hosted Mem0 server](https://docs.mem0.ai/open-source/setup). Check its embedding model, costs and retention settings. For the first test, use a disposable user ID and sample pages.
 2. In **Connections → Memory**, choose **Connect** beside **Mem0**. Setup and Settings → Memory also have this option. Enter the address, Mem0 user ID and server API key if required. Remote servers require HTTPS. HTTP works only on the same computer.
-3. Review what is sent and check the consent box. **Connect Mem0** checks the server API and lists pages under the supplied user ID. It does not migrate pages or search your other memories.
-4. In Connections choose **Switch** beside Mem0 to use it. In Setup review the selected memory before finishing. Home search has its own permission in Settings → Memory.
+3. Review what is sent and check the consent box. Choose **Connect Mem0**. If a memory is already connected, review the change, check the box and choose **Replace memory**. In Setup, finish the wizard to apply your choice.
+4. Solum checks the server API and lists pages under the supplied user ID. Mem0 becomes the only connected memory. Existing notes and pending changes stay in the previous memory. Home search has its own permission in Settings → Memory.
 
 Solum keeps the server details and key together in its workspace credential store. The plugin registry has only an opaque identifier. You do not need to download a plugin or edit a configuration file. To change servers, switch to another memory first. In Connections open **Manage** beside Mem0, disconnect it, then connect again. Disconnecting removes the local credential and leaves server data in place. Reconnecting starts a separate local approval history so an earlier proposal cannot be applied on a different server.
 
@@ -41,7 +41,7 @@ You can still run a copy of the [example plugin](../examples/memory-plugin-mem0)
    ```
 
 4. [Check](memory-plugins.md#check-it) the copy. The check writes and deletes pages, so give it a `user` of its own in `server.json`, one that has no memories, and set the real one afterwards.
-5. [Add it and switch to it](memory-plugins.md#use-it). Its kind is `custom:mem0`.
+5. [Add it and confirm the connection](memory-plugins.md#use-it). Its kind is `custom:mem0`.
 
 | In `server.json` | What it is |
 |---|---|

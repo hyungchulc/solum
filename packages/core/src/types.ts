@@ -320,6 +320,8 @@ export interface MemoryAbout {
 }
 
 export interface MemoryAdapterStatus {
+  /** False for a catalog entry. Its pages and proposals have not been read. */
+  connected?: boolean;
   kind: MemorySystemKind;
   /** Set for a memory plugin. */
   name?: string;
@@ -510,9 +512,11 @@ export interface ModelProviderInfo {
   name: string;
   kind: "cli" | "local" | "api" | "builtin";
   available: boolean;
-  /** Installed executable and separate runtime-safety compatibility evidence (currently Grok). */
+  /** Installed executable and separate runtime-safety compatibility evidence (Grok CLI and Grok Build). */
   installed?: boolean;
   compatibility?: GrokCompatibility;
+  /** What the installed Grok version cannot do, when a required property is missing (#941). */
+  compatibilityMissing?: string;
   command?: string;
   /** Explicit named CLI choice, not an additional provider. */
   provider?: string;
@@ -774,6 +778,12 @@ export interface SolumSettings {
     quickWriteHistory: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
+    /**
+     * Whether the person has been given the choice of the memory: Setup's Workspace & Memory page was finished
+     * after #935, or the one-time line on the Dashboard about it was closed. A workspace set up with the old
+     * fault has false, and sees that line once.
+     */
+    memoryChoiceOffered: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;

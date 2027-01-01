@@ -31,7 +31,7 @@ The wire is one JSON object on a line, with at most 1 MB to the helper and 12 MB
 
 What is stored is a `capture` record (`source: solum-native-screen`, provenance `ocr`) with app, title, text and time, and a JPEG with every pixel of the display below the menu bar, made to fit at most 4 MB. It is an ordinary capture from then on: the Timeline, the search, bookmarks, exclusions, the days to keep, smaller old pictures, the storage view, deletion and backups treat it like one of an import. No memory page is made of it.
 
-The pause between two pictures is `connections.captureIntervalSec` (10 seconds unless changed). Without the permission, solumd looks again every 15 seconds. After a helper that failed, it waits 15 seconds, then twice as long each time, up to 5 minutes.
+The pause between two pictures is `connections.captureIntervalSec` (10 seconds unless changed). Without permission, solumd waits 30 seconds, then doubles the pause up to 5 minutes. A fresh permission check can wake it immediately. Once allowed, the helper prepares text recognition on a synthetic picture before requesting any window or pixels. This step holds no grant and has no picture timeout. The recording limits still apply to every real picture. After a helper that failed, it waits 15 seconds, then twice as long each time, up to 5 minutes.
 
 ## The permission of macOS
 
@@ -54,7 +54,7 @@ With a team (`SOLUM_CAPTURE_SIGNING_TEAM_ID` or, for one Mac, `SOLUM_CAPTURE_LOC
 ## Password fields
 
 - macOS, Safari and the common browsers switch on secure input for a password field, and everybody can ask for that without a permission (`IsSecureEventInputEnabled`). That is what the helper goes by.
-- If the user has given Solum the Accessibility permission for something else, the helper also asks for the role of the control in the focus, and reads neither its value nor its name. No answer within 0.15 seconds counts as a password field.
+- If Solum has Accessibility access, the helper checks the front app’s permission and asks for the focused control’s role and subrole, without reading its value or name. Each request has a 0.15 second timeout. When [only some apps are allowed](quick-write.md#permissions-of-macos), a denied app or missing focused control counts as unknown. A timeout, a change of app or an unreadable role also counts as unknown. The default password rule skips those captures.
 - `privacy.skipSecureFields` (on) leaves the whole capture out then. The helper and the writer both go by it. Only a number is kept (`capture.skippedSecureFields`).
 - An app that draws its own field and tells nobody is not noticed. An app that keeps secure input on all the time, such as Terminal with Secure Keyboard Entry, is never captured.
 

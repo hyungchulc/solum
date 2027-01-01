@@ -94,6 +94,8 @@ export const RESTORED: {
       defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
+      // The one-time line about the memory that Setup skipped is never brought back by a restore.
+      memoryChoiceOffered: "now",
     },
     appearance: {
       theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back", highContrast: "back", textSize: "back",
@@ -202,6 +204,8 @@ export const RESTORED: {
     "database.recovery": "now",
     // `restore.ts` has the code of these. The one of now, but a workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
     "backup.encryption": "narrower",
+    // A revoked memory must not be reactivated by restoring a backup.
+    "memory.disconnected": "now",
     // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
     // Closed, see `closeRestoredInbox`. The ports that a small program of this computer keeps are the ones it has now: they let nobody in, also after a restore.
@@ -218,6 +222,7 @@ export const RESTORED: {
     "appleLocation.connection": "narrower",
     // And for recording the screen.
     "capture.consent": "narrower",
+    "capture.interruptions": "now",
     // And for the program that turns recordings into text here: another computer can have another one at the same place.
     "speech.program": "narrower",
     // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.

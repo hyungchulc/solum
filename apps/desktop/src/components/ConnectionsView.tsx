@@ -1,12 +1,13 @@
+import { serverSummary, useConnectionSummaries, type ConnectionSummary } from '../connectionSummaries'
 import { GoogleAccountsPanel } from './GoogleAccountsPanel'
-import { useState, type FormEvent } from 'react'
-import { Monitor, Plug } from 'lucide-react'
-import { endpoint, type CalendarAccountInfo, type McpServerCheck } from '../api'
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { ArrowLeft, Blocks, CalendarDays, ChevronRight, ContactRound, Folder, Grid2X2, Mail, MapPin, Monitor, Network, NotebookText, Plug, Search, Smartphone, Wrench, type LucideIcon } from 'lucide-react'
+import { endpoint, type McpServerCheck } from '../api'
 import { openedConnection } from '../openedConnection'
 import { usesManagedDaemon } from '../daemonConnection'
 import { useApi } from '../workspace'
 import { useComputer } from '../computer'
-import { useI18n } from '../i18n'
+import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentAsks } from './AgentAsks'
@@ -24,7 +25,7 @@ import { ExtensionsSection } from './Extensions'
 import { LocalAgents } from './LocalAgents'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
-import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
+import { CopyText, Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function AgentBridgeConfig({data,refresh}:ViewProps) {
   const {t,locale} = useI18n(), api = useApi()
@@ -90,45 +91,9 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
   </article>
 }
 
-export function ConnectionsView({data,refresh}:ViewProps) {
-  const {agentServices,channels} = data
-  const {t,locale} = useI18n(), api = useApi()
-  // Extensions can add a server to the chat or take one out, and then that list is read again.
-  const [chat,setChat] = useState(0)
-  const managed=usesManagedDaemon(), {appleApps}=useComputer()
-  const [mac,setMac] = useState<CalendarAccountInfo>()
-  const openCalendars = async()=>{ const {account} = await api.addCalendar({kind:'mac'});setMac(account);openedConnection.set({source:'calendar',account:account.id}) }
-  return <>
-    <div className="page">
-      <section className="space-y-3">
-        <h2>{t('Installed Models')}</h2>
-        <div className="card divide-y">
-          {data.models.map(model=><article key={model.id} className="flex items-center gap-4 py-3">
-            <div className="icon-well !size-8 !mb-0"><Monitor/></div>
-            <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{said(model.note,NOTE_TEXTS,locale)}</p></div>
-            <StatusPill tone={model.available?'success':'neutral'}>{t(model.available?'Available':'Unavailable')}</StatusPill>
-          </article>)}
-          {!data.models.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Settings, Models to review your model configuration.')}/>}
-        </div>
-      </section>
-      <section className="space-y-3">
-        <h2>{t('Messaging Channels')}</h2>
-        <div className="grid md:grid-cols-2 gap-4 items-start">
-          {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
-        </div>
-      </section>
-      <CalendarAccounts made={mac}/>
-      <GoogleAccountsPanel key={data.workspaceKey} workspaceKey={data.workspaceKey} managed={managed}/>
-      <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
-      {!appleApps?<section className="space-y-3"><h2>{t('Apple apps')}</h2><p className="muted">{t('Solum can use Notes, Contacts and Mail of Apple only on a Mac.')}</p></section>:<>
-      <AppleConnections openCalendars={openCalendars}/>
-      <AppleNotes key={'notes'+data.workspaceKey} refresh={refresh}/>
-      <AppleContacts key={'contacts'+data.workspaceKey}/>
-      <AppleMail key={'mail'+data.workspaceKey} flag={data.settings.privacy.flagSuspiciousDirectives}/>
-      <AppleLocation key={'location'+data.workspaceKey}/>
-      </>}
-      <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
-      <McpServersSection key={chat}/>
+function ExternalAgents({data,refresh}:ViewProps) {
+  const {t,locale}=useI18n(), managed=usesManagedDaemon(), {agentServices}=data
+  return (
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         {data.settings.connections.mcpServerEnabled && data.settings.privacy.gateStrictness!=='strict' && <p className="muted">{t('An agent over MCP that wants to add a record, run a job or change how Solum looks waits for your yes now, also one that did so without a question before. The question is here, in Security and in the notices, for an hour, or for as long as you choose in Settings under Privacy & Security.')}</p>}
@@ -150,8 +115,138 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <p className="muted">{t('Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.')}</p>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
-      <PairedDevices/>
-      <AppPluginsSection refresh={refresh} records={data.records} flag={data.settings.privacy.flagSuspiciousDirectives}/>
-    </div>
-  </>
+  )
+}
+
+interface Entry {
+  id:string
+  name:string
+  description:string
+  icon:LucideIcon
+  keywords?:string
+  summary?:ConnectionSummary
+}
+const CONTACTS = ['contacts'] as const, MAIL = [] as const
+const normalize = (text:string)=>text.normalize('NFKC').toLocaleLowerCase().trim()
+
+type CatalogProps = ViewProps & {openModels?:()=>void}
+
+export function ConnectionsView(props:CatalogProps) {
+  return <ConnectionDirectory key={props.data.workspaceKey} {...props}/>
+}
+
+function ConnectionDirectory({data,refresh,openModels}:CatalogProps) {
+  const {t,locale}=useI18n()
+  const {appleApps}=useComputer(), managed=usesManagedDaemon()
+  const [query,setQuery]=useState(''), [detail,setDetail]=useState(''), [channelId,setChannel]=useState('')
+  const [memoryCount,setMemoryCount]=useState(0), [memoryMatches,setMemoryMatches]=useState(0)
+  const {summaries,servers}=useConnectionSummaries(!detail,appleApps,managed)
+  const wanted=useSyncExternalStore(openedConnection.watch,openedConnection.current)
+  const backButton=useRef<HTMLButtonElement>(null), opener=useRef<HTMLButtonElement|null>(null)
+  useEffect(()=>{
+    if(!wanted)return
+    if(wanted.source==='memory'){
+      opener.current=null
+      setQuery('');setDetail('');setChannel('')
+    }else if(wanted.source==='google'||wanted.source==='calendar'||wanted.source==='mcp'){
+      setDetail(wanted.source==='mcp'?'server:'+wanted.account:wanted.source)
+    }else if(data.channels.some(channel=>channel.id===wanted.source)){
+      setQuery('');setDetail('');setChannel(wanted.source)
+    }
+  },[wanted,data.channels])
+  useEffect(()=>{
+    if(detail)backButton.current?.focus()
+    else opener.current?.focus()
+  },[detail])
+
+  const entry=(id:string,name:MessageKey,description:MessageKey,icon:LucideIcon,keywords?:string):Entry=>({
+    id,name:t(name),description:t(description),icon,keywords,summary:summaries[id],
+  })
+  const groups:{name:MessageKey;entries:Entry[]}[]=[
+    {name:'Calendar and tasks',entries:[entry('calendar','Calendar','Read appointments and reminders, and choose where to save changes.',CalendarDays,'calendar calendars reminders 일정 달력 캘린더 カレンダー リマインダー CalDAV ICS Google Calendar Apple Calendar')]},
+    {name:'Work',entries:[entry('google','Google Workspace','Choose which Google accounts and apps Solum can use.',Grid2X2,'Gmail Drive Docs Sheets Slides Forms Google Tasks')]},
+    ...(appleApps?[
+      {name:'On this Mac' as const,entries:[
+        entry('contacts','Apple Contacts','Look up names, addresses and phone numbers on this Mac.',ContactRound),
+        entry('location','Location','Use this Mac’s location when you ask for it.',MapPin),
+      ]},
+      {name:'Mail and messages' as const,entries:[entry('mail','Apple Mail','Search selected mailboxes and prepare drafts in Mail.',Mail)]},
+      {name:'Files and notes' as const,entries:[entry('notes','Apple Notes','Find and import notes from the folders you choose.',NotebookText)]},
+    ]:[]),
+    {name:'Tools for developers',entries:[
+      ...servers.map((server):Entry=>({id:'server:'+server.id,name:server.name,description:t('Choose which tools your AI can use from this service.'),icon:Wrench,summary:serverSummary(server)})),
+      entry('mcp','Tools for the chat','Add a service and choose which tools your AI can use.',Plug),
+      entry('extensions','Extensions','Choose skills and tools for your AI programs.',Blocks),
+      entry('plugins','App plugins','Add importers, exporters and other features to Solum.',Folder),
+    ]},
+    {name:'Settings',entries:[
+      ...(openModels?[entry('models','Models','Manage AI programs and models in Settings.',Monitor)]:[]),
+      entry('agents','External Agents','Choose which agents can ask Solum for work.',Network),
+      entry('devices','Paired devices','Connect a phone or another computer to this workspace.',Smartphone),
+    ]},
+  ]
+  const text=normalize(query)
+  const matches=(...parts:string[])=>parts.some(part=>normalize(part).includes(text))
+  const connected=memoryCount+Object.values(summaries).filter(state=>state.connected).length+servers.filter(server=>serverSummary(server).connected).length+
+    data.channels.filter(channel=>channel.available && channel.configured && channel.enabled && !channel.problem).length
+  const groupMatches=(group:typeof groups[number])=>group.entries.filter(item=>matches(t(group.name),item.name,item.description,item.keywords??''))
+  const channelMatches=(channel:ViewProps['data']['channels'][number])=>matches(channel.name,channel.protocol,t('Messaging Channels'))
+  const summaryFor=(item:Entry):ConnectionSummary|undefined=>item.summary??(
+    ['calendar','google','notes','contacts','mail','location'].includes(item.id)?{connected:false,label:item.id==='google'&&!managed?'Unavailable':'Unknown'}:undefined)
+  const openEntry=(item:Entry,button:HTMLButtonElement)=>{
+    opener.current=button
+    if(item.id==='models'){openModels?.();return}
+    setDetail(item.id)
+  }
+  return <div className="page">
+    <div hidden={!!detail}><div className="space-y-6">
+      <div className="flex items-center gap-3 flex-wrap">
+        <label className="flex items-center gap-2 flex-1"><Search aria-hidden="true" className="shrink-0 text-accent"/><input className="field w-full" type="search" value={query} onChange={event=>setQuery(event.target.value)} aria-label={t('Search connections')} placeholder={t('Search connections')}/></label>
+        <span className="muted" role="status">{t('{count} connected',{count:connected})}</span>
+      </div>
+      {groups.filter(group=>group.name!=='Tools for developers'&&group.name!=='Settings').map(renderGroup)}
+      <section hidden={!data.channels.some(channelMatches)} className="space-y-3"><h2>{t('Messaging Channels')}</h2>
+        <div className="grid md:grid-cols-2 gap-3 items-start">{data.channels.map(channel=><div key={channel.id} hidden={!channelMatches(channel)}>
+          <ChannelCard channel={channel} data={data} refresh={refresh} expanded={channelId===channel.id} onExpand={on=>setChannel(on?channel.id:'')}/>
+        </div>)}</div>
+      </section>
+      <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem} {...{refresh,query,onConnectedCount:setMemoryCount,onMatchCount:setMemoryMatches}}/>
+      {groups.filter(group=>group.name==='Tools for developers'||group.name==='Settings').map(renderGroup)}
+      {!!text&&!memoryMatches&&!groups.some(group=>groupMatches(group).length)&&!data.channels.some(channelMatches)&&<p role="status">{t('No matching connections')}</p>}
+    </div></div>
+    {detail&&<>
+      <button type="button" className="btn justify-self-start" ref={backButton} onClick={()=>setDetail('')}><ArrowLeft aria-hidden="true"/>{t('Connections')}</button>
+      {detail==='calendar'&&<CalendarAccounts workspaceKey={data.workspaceKey}/>}
+      {detail==='google'&&<GoogleAccountsPanel workspaceKey={data.workspaceKey} managed={managed} inline/>}
+      {detail==='notes'&&appleApps&&<AppleNotes refresh={refresh}/>}
+      {detail==='contacts'&&appleApps&&<><AppleContacts/><Disclosure title={t('Permissions')}><AppleConnections services={CONTACTS}/></Disclosure></>}
+      {detail==='mail'&&appleApps&&<><AppleMail flag={data.settings.privacy.flagSuspiciousDirectives}/><Disclosure title={t('Permissions')}><AppleConnections services={MAIL} mail/></Disclosure></>}
+      {detail==='location'&&appleApps&&<AppleLocation/>}
+      {detail==='extensions'&&<ExtensionsSection/>}
+      {(detail==='mcp'||detail.startsWith('server:'))&&<McpServersSection key={detail} serverId={detail.startsWith('server:')?detail.slice(7):undefined}/>}
+      {detail==='plugins'&&<AppPluginsSection refresh={refresh} records={data.records} flag={data.settings.privacy.flagSuspiciousDirectives}/>}
+      {detail==='agents'&&<ExternalAgents data={data} refresh={refresh}/>}
+      {detail==='devices'&&<PairedDevices/>}
+    </>}
+  </div>
+
+  function renderGroup(group:typeof groups[number]){
+    const entries=groupMatches(group)
+    if(!entries.length)return null
+    return <section className="space-y-3" key={group.name}><h2>{t(group.name)}</h2>
+      <div className="grid md:grid-cols-2 gap-3 items-start">{entries.map(item=>{
+        const Icon=item.icon, status=summaryFor(item)
+        return <article key={item.id} aria-label={item.name}>
+          <button className="card w-full flex items-start gap-3 text-start" type="button" aria-label={item.name} onClick={event=>openEntry(item,event.currentTarget)}>
+            <Icon className="shrink-0 text-accent" aria-hidden="true"/><span className="min-w-0 flex-1 space-y-1">
+              <strong className="block break-words">{item.name}</strong><span className="muted block">{item.description}</span>
+              {status&&<span className="block"><StatusPill tone={status.label==='Connected'?'success':['Sign-in needed','Needs a look','Not allowed','Did not answer'].includes(status.label)?'warning':'neutral'}>{t(status.label==='Not connected'?'Connect':status.label)}</StatusPill></span>}
+              {status?.permission&&<span className="muted block">{t(status.permission)}</span>}
+              {status?.lastRead&&<span className="muted block">{t('Last read {time}',{time:stamp(status.lastRead,locale)})}</span>}
+            </span><ChevronRight aria-hidden="true" className="shrink-0"/>
+          </button>
+        </article>
+      })}</div>
+    </section>
+  }
 }

@@ -17,7 +17,12 @@ const data = (more: Partial<Bootstrap> = {}) => ({
   workspaceDir: '/w', workspaceKey: 'key', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: '' }], activeMemorySystem: 'memory-forest',
   memoryStatuses: [status('memory-forest', own), status('llm-wiki', own)], settings: structuredClone(DEFAULT_SOLUM_SETTINGS), exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, ...more,
 }) as unknown as Bootstrap
-const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })))
+/** Presses a button once it is there and can be pressed: Finish setup settles for a moment after the last page appears (#935). */
+const press = async (name: string) => {
+  await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name })))
+}
+const agree = () => fireEvent.click(screen.getByRole('checkbox', { name: /New notes and searches/ }))
 const says = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(item => item.textContent)
 
 beforeEach(() => {
@@ -69,9 +74,10 @@ it('shows in Setup what a folder is before it is connected, and picks the memory
   expect((screen.getByRole('radio', { name: /^LLM Wiki/ }) as HTMLInputElement).checked).toBe(true)
   expect(screen.getByRole('group', { name: 'What is in this folder' }).textContent).toContain('This is an LLM Wiki with 7 pages.Connecting it adds what is missing, and changes no page: log.md')
   expect(connect).not.toHaveBeenCalled()
+  agree()
   await press('Finish setup')
   await waitFor(() => expect(close).toHaveBeenCalledOnce())
-  expect(connect).toHaveBeenCalledExactlyOnceWith('llm-wiki', '/wiki')
+  expect(connect).toHaveBeenCalledExactlyOnceWith('llm-wiki', '/wiki', 'i-memory-forest')
 })
 
 it('says in Setup who does the night work where the memory is chosen, and that a connected forest is left alone', async () => {
@@ -85,9 +91,10 @@ it('says in Setup who does the night work where the memory is chosen, and that a
   screen.getByText('Solum only reads this folder and leaves it as it is. The night work there is done elsewhere.')
   expect(screen.queryByText('Solum’s nightly run does its night work on this memory.')).toBeNull()
   expect((screen.getByRole('radio', { name: /^Memory Forest/ }) as HTMLInputElement).checked).toBe(true)
+  agree()
   await press('Finish setup')
   await waitFor(() => expect(close).toHaveBeenCalledOnce())
-  expect(connect).toHaveBeenCalledExactlyOnceWith('memory-forest', '/studio')
+  expect(connect).toHaveBeenCalledExactlyOnceWith('memory-forest', '/studio', 'i-memory-forest')
 })
 
 it('adds a plugin in Setup only after what it says was shown, and begins with it when Setup ends', async () => {
@@ -95,18 +102,20 @@ it('adds a plugin in Setup only after what it says was shown, and begins with it
   vi.spyOn(api, 'lookAtMemoryPlugin').mockResolvedValue({ id: 'mem0', name: 'Mem0', digest: 'd', about: { ...mem0, search: 'unknown' } })
   const switched = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never), { close, change } = setup(data(), added)
   const add = vi.spyOn(api, 'addMemoryPlugin').mockImplementation(async () => { change(); return { kind: 'custom:mem0', status: added.memoryStatuses[2] } })
+  fireEvent.click(screen.getByText('More', {selector:'summary,summary *'}))
+  fireEvent.click(screen.getByRole('radio', { name: /^Add another memory/ }))
   fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/mem0' } })
   await press('Add')
   expect(says('What Mem0 can do')[0]).toBe('Search: known once it runs. Without one of its own, Solum searches it.')
   expect(add).not.toHaveBeenCalled()
   await press('Run and add')
-  expect(add).toHaveBeenCalledExactlyOnceWith('/mem0', undefined, 'd')
-  expect((screen.getByRole('radio', { name: /^Mem0/ }) as HTMLInputElement).checked).toBe(true)
-  // Added and picked, and still not in use.
-  expect(switched).not.toHaveBeenCalled()
+  expect(add).not.toHaveBeenCalled()
+  screen.getByText('Ready to connect when you finish setup.')
+  agree()
   await press('Finish setup')
   await waitFor(() => expect(close).toHaveBeenCalledOnce())
-  expect(switched).toHaveBeenCalledExactlyOnceWith('custom:mem0')
+  expect(add).toHaveBeenCalledExactlyOnceWith('/mem0', undefined, 'd', 'i-memory-forest')
+  expect(switched).not.toHaveBeenCalled()
 })
 
 it('shows no answer for a folder or a plugin that is not in the field any more', async () => {
@@ -135,11 +144,86 @@ it('uses a folder of notes with the plugin that comes with Solum, after one ques
   question.getByText(/^This plugin comes with Solum\. It runs with all the rights/); question.getByText('/Users/me/My notes'); question.getByText('It takes the place of the plugin with the same name in /old.')
   expect(add).not.toHaveBeenCalled()
   await press('Run and add')
-  expect(add).toHaveBeenCalledExactlyOnceWith('solum:memory-plugin-markdown#/Users/me/My notes', undefined, 'd')
+  expect(add).not.toHaveBeenCalled()
+  agree()
+  await press('Replace memory')
+  expect(add).toHaveBeenCalledExactlyOnceWith('solum:memory-plugin-markdown#/Users/me/My notes', undefined, 'd', 'i-memory-forest')
   expect(screen.queryByRole('group', { name: 'Run this plugin?' })).toBeNull()
   // Another folder of code is asked for in the other card, and never in this one.
   look.mockRejectedValueOnce(new Error('No such folder'))
   fireEvent.change(form.getByLabelText('Folder with your notes'), { target: { value: '/gone' } })
   await act(async () => { fireEvent.click(form.getByRole('button', { name: 'Add' })) })
   form.getByText('No such folder'); expect(screen.getAllByText('No such folder')).toHaveLength(1)
+})
+
+it('waits for the first choice, including the built-in default, and saves it only at Finish setup', async () => {
+  const initial = data()
+  initial.memoryStatuses = initial.memoryStatuses.map(status => ({ ...status, connected: false }))
+  const connect = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never)
+  const {close} = setup(initial)
+  expect(screen.queryByRole('radio', { checked: true })).toBeNull()
+  expect((screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('radio', { name: /^Memory Forest/ }))
+  expect(connect).not.toHaveBeenCalled()
+  expect(screen.queryByRole('checkbox', { name: /New notes and searches/ })).toBeNull()
+  await press('Finish setup')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(connect).toHaveBeenCalledExactlyOnceWith('memory-forest', 'i-memory-forest', undefined)
+})
+
+it('retries the remaining settings without connecting the same memory twice', async () => {
+  const initial = data(), saved = data({activeMemorySystem:'llm-wiki'})
+  saved.memoryStatuses = saved.memoryStatuses.map(row => ({...row,connected:row.kind==='llm-wiki',instance:'new-'+row.kind}))
+  const connect = vi.spyOn(api, 'switchMemory').mockResolvedValue({active:'llm-wiki', status:saved.memoryStatuses[1]!})
+  const {settings,close,change} = setup(initial,saved)
+  settings.mockRejectedValueOnce(new Error('Try again'))
+  fireEvent.click(screen.getByRole('radio', {name:/^LLM Wiki/}))
+  agree()
+  await press('Finish setup')
+  expect(close).not.toHaveBeenCalled()
+  change()
+  await press('Finish setup')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(settings).toHaveBeenCalledTimes(2)
+  expect(connect).toHaveBeenCalledOnce()
+})
+
+it('keeps the second page for a press that comes straight after Next, and draws Finish setup as its own button', async () => {
+  const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data().settings }), close = vi.fn()
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
+  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
+  const next = screen.getByRole('button', { name: 'Next' })
+  await act(async () => { fireEvent.click(next) })
+  // The element that was Next is gone instead of turning into Finish setup (without a key React keeps the one button; issue 935).
+  expect(next.isConnected).toBe(false)
+  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  // A second press that lands on Finish setup at once does nothing: it settles for a moment first (#935).
+  const finish = screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement
+  expect(finish.disabled).toBe(true)
+  await act(async () => { fireEvent.click(finish); fireEvent.click(finish) })
+  expect(settings).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
+  // An explicit press of its own finishes Setup, and records that the memory choice was offered.
+  await waitFor(() => expect(finish.disabled).toBe(false))
+  await act(async () => { fireEvent.click(finish) })
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(settings).toHaveBeenCalledExactlyOnceWith({ general: { onboardingCompleted: true, memoryChoiceOffered: true } })
+})
+
+it('opens on the second page when Setup is entered from the Dashboard for the memory choice', async () => {
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
+  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={vi.fn()} startAt="memory"/>)
+  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  expect(screen.getByText('2 of 2')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+})
+
+it('goes on to the second page when Enter is pressed in a field of the first page, and saves nothing', async () => {
+  const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data().settings }), close = vi.fn()
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
+  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
+  const tile = screen.getAllByRole('radio')[0]
+  tile.focus()
+  await act(async () => { fireEvent.keyDown(tile, { key: 'Enter' }) })
+  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  expect(settings).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
 })

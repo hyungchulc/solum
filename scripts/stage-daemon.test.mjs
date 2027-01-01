@@ -189,12 +189,13 @@ test('the plugins that come with Solum work in a staged app that has moved, and 
       const { preview }=await call('POST','app-plugins/preview',{dir:included[1].dir});
       assert.equal((await call('POST','app-plugins',preview)).plugin.included,true);
       imported=(await call('POST','app-plugins/csv-tasks/importers/tasks',{name:'a.csv',contentBase64:Buffer.from('title\nTea\n').toString('base64')})).preview.counts;
+      const current=async ()=>(await call('GET','bootstrap')).memoryStatuses.find(status=>status.connected).instance;
       const look=(await call('POST','memory/plugins/look',{dirPath:source})).plugin;
       assert.equal((await call('POST','memory/plugins',{dirPath:source,digest:look.digest})).kind,'custom:markdown-folder');
       const sqlite='solum:memory-plugin', store=(await call('POST','memory/plugins/look',{dirPath:sqlite})).plugin;
-      assert.equal((await call('POST','memory/plugins',{dirPath:sqlite,digest:store.digest})).kind,'custom:one-file');
-      await call('POST','memory/switch',{kind:'custom:one-file'});
-      await call('POST','memory/switch',{kind:'custom:markdown-folder'});
+      assert.equal((await call('POST','memory/plugins',{dirPath:sqlite,digest:store.digest,replace:await current()})).kind,'custom:one-file');
+      await call('POST','memory/switch',{replace:await current(),kind:'custom:one-file'});
+      await call('POST','memory/switch',{replace:await current(),kind:'custom:markdown-folder'});
     });
     assert.equal(imported.new,1);
     await rename(first,second);
@@ -202,7 +203,9 @@ test('the plugins that come with Solum work in a staged app that has moved, and 
       const { plugins }=await (await fetch(url+'/api/app-plugins')).json(), { memoryStatuses, activeMemorySystem }=await (await fetch(url+'/api/bootstrap')).json();
       assert.deepEqual(plugins.map(({id,enabled,included})=>[id,enabled,included]),[['csv-tasks',true,true]]);
       assert.equal(activeMemorySystem,'custom:markdown-folder');
-      assert.equal(memoryStatuses.find(({kind})=>kind==='custom:one-file').name,'SQLite');
+      const installed=memoryStatuses.find(({kind})=>kind==='custom:one-file');
+      assert.equal(installed.pluginDir,'solum:memory-plugin');
+      assert.equal(installed.connected,false);
       assert.equal(memoryStatuses.find(({kind})=>kind===activeMemorySystem).fileCount,1);
     });
     assert.deepEqual(await Promise.all((await files(join(second,beside))).map(async name=>[name,await readFile(join(second,beside,name),'utf8')])),before);

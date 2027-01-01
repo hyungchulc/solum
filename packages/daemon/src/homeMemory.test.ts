@@ -282,10 +282,10 @@ describe("a memory plugin (#741)", () => {
     const other = join(dir, "other");
     mkdirSync(other);
     for (const name of ["solum-memory.json", "index.mjs"]) writeFileSync(join(other, name), readFileSync(join(at, name)));
-    expect((await call("POST", "/api/memory/plugins", { dirPath: other })).status).toBe(200);
+    expect((await call("POST", "/api/memory/plugins", { replace: ctx.memoryHub.instance(), dirPath: other })).status).toBe(200);
     expect(yes()).toBe("");
     await allow();
-    await call("POST", "/api/memory/switch", { kind: "memory-forest" });
+    await call("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "memory-forest" });
     expect((await call("DELETE", "/api/memory/plugins/fixture")).status).toBe(200);
     expect(yes()).toBe("");
     expect((await call("PATCH", "/api/settings", { memory: { homePlugin: "memory-forest" } })).status).toBe(400);

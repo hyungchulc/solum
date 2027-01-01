@@ -44,7 +44,7 @@ describe('Setup without an AI', () => {
   const others = (installed: Record<string, boolean>) => {
     const more = (checked: boolean) => { const all = connections(checked); all.connections.clis.push(
       { id: 'opencode', name: 'OpenCode', command: 'opencode', installed: false, runnable: false, signedIn: null, note: '', install: { product: 'OpenCode', maker: 'Anomaly', page: 'https://example.com/opencode', from: 'registry.npmjs.org' } },
-      { id: 'grok', name: 'Grok', command: 'grok', installed: !!installed.grok, runnable: false, signedIn: checked ? false : null, note: '', install: { product: 'Grok CLI', maker: 'xAI', page: 'https://example.com/grok', from: 'x.ai', unasked: true } },
+      { id: 'grok', name: 'Grok CLI', command: 'grok', installed: !!installed.grok, runnable: false, signedIn: checked ? false : null, note: '', install: { product: 'Grok CLI', maker: 'xAI', page: 'https://example.com/grok', from: 'x.ai' } },
       { id: 'cursor-agent', name: 'Cursor', command: 'cursor-agent', installed: false, runnable: false, signedIn: null, note: '', install: { product: 'Cursor CLI', maker: 'Cursor', page: 'https://example.com/cursor', unasked: true } },
     ); if (installed.opencode) all.connections.clis = all.connections.clis.filter(cli => cli.id !== 'opencode'); return all }
     vi.spyOn(api, 'onboarding').mockImplementation(async () => more(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => more(true))
@@ -64,17 +64,14 @@ describe('Setup without an AI', () => {
     expect(signIn).not.toHaveBeenCalled()
   })
 
-  it('keeps those that Solum does not use yet apart, says so, and never chooses one', async () => {
+  it('keeps the old Cursor CLI that Solum does not use apart, says so, and never chooses one', async () => {
     const has: Record<string, boolean> = {}; others(has); open()
     fireEvent.click(await screen.findByText('Others that Solum does not use yet'))
-    expect(screen.getAllByText(/Solum sends nothing to it yet\./)).toHaveLength(2)
+    expect(screen.getAllByText(/Solum sends nothing to it yet\./)).toHaveLength(1)
     // Cursor's page is the page of Grok Build by now, so the button does not promise Cursor alone.
     expect(screen.getByText(/Its page can lead to Grok Build now/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Get Cursor CLI' }).getAttribute('href')).toBe('https://example.com/cursor')
-    fireEvent.click(button('Install Grok CLI')); await screen.findByText('Getting Grok CLI from xAI…'); has.grok = true
-    await goes({ id: 'grok', run: 'r', step: 'done', installed: true }, 'Grok CLI is installed.')
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Grok CLI$/ })).toBeNull())
-    expect(signIn).not.toHaveBeenCalled(); expect((screen.getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
   })
 
   it('installs one after a press on its name, goes on to the sign-in, and chooses it', async () => {
@@ -98,7 +95,7 @@ describe('Setup without an AI', () => {
     await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is ready.')
     await waitFor(() => expect(claude().checked).toBe(true))
     expect(screen.queryByRole('button', { name: 'Install Claude Code' })).toBeNull()
-    fireEvent.click(button('Next')); expect(button('Finish setup').disabled).toBe(false)
+    fireEvent.click(button('Next')); await waitFor(() => expect(button('Finish setup').disabled).toBe(false))
   })
 
   it('says why it did not work, and tries again', async () => {

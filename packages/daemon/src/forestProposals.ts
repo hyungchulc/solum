@@ -52,13 +52,15 @@ export function forestProposalsOf(db: OneDb): ForestProposals {
   return store;
 }
 
-/** The Memory Forest that the proposals belong to. Not the memory in use: the queue is the forest's own. */
+/** The Memory Forest that the proposals belong to. Pending decisions wait until that memory is connected again. */
 function forestAdapter(ctx: SolumContext): MemoryAdapter {
-  return ctx.memoryHub.getAdapter(FOREST_KIND);
+  reachableForest(ctx);
+  return ctx.memoryHub.active;
 }
 
 /** A connected Memory Forest folder that cannot be reached now refuses the request, as every other memory write does. */
 function reachableForest(ctx: SolumContext) {
+  if (ctx.memoryHub.activeKind !== FOREST_KIND) throw new HttpError(409, "Connect Memory Forest to review these proposals.");
   const dir = ctx.memoryHub.unavailableDir(FOREST_KIND);
   if (dir) throw new HttpError(409, `The connected Memory Forest folder cannot be reached: ${dir}. Make it available again or connect another one.`);
 }

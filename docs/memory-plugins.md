@@ -6,7 +6,9 @@ A memory plugin lets Solum keep its memory somewhere else, such as in a database
 
 **A plugin is a program.** Solum runs it with all the rights you have on this computer, so add only plugins you trust. Agents cannot add one.
 
-**Connections → Memory** lists built-in memories, bundled plugins and any plugins you add. **SQLite** connects immediately and keeps its pages in `memory-plugins/one-file/data/pages.db` in the workspace. **A folder of Markdown notes** asks which folder to use. **Mem0** asks for your server and consent. To review a separate plugin, choose **Add another memory**, enter the folder and review its permissions. **Switch** activates a connected memory. It leaves all other pages and pending changes where they are.
+**Connections → Memory** lists built-in memories, bundled plugins and any plugins you add. **SQLite** keeps its pages in `memory-plugins/one-file/data/pages.db` in the workspace. **A folder of Markdown notes** asks which folder to use. **Mem0** asks for your server and consent. To review a separate plugin, choose **Add another memory**, enter the folder and review its permissions. Each workspace connects to one memory. Before replacing it, check the current memory and the proposed destination, acknowledge the change and choose **Replace memory**. In Setup the selection takes effect when you finish.
+
+Solum remembers the choice across restarts. Other registered memories stay available without starting their plugins or checking their contents. Existing pages and pending changes stay with the original memory. Copying pages is a separate action.
 
 ## Make one
 
@@ -91,15 +93,17 @@ This tries your store with an empty temporary folder as `dataDir` and lists what
 
 ## Use it
 
-Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header with those POST requests; Solum refuses them otherwise. This local request guard is not a password.
+Adding, reloading or selecting a plugin runs its code. Send the `X-Solum-Request: 1` header with those POST requests.
+
+Read `memoryStatuses` from `GET /api/bootstrap`. If one entry has `connected: true`, get the user's confirmation before replacing it. Send that entry's `instance` as `replace` along with the request to connect, add or select a different memory. For `/api/memory/switch`, also send the destination's `instance` as `instance`. If the choice has changed, refresh and review it again.
 
 | Request | What it does |
 |---|---|
 | `POST /api/memory/plugins/look` with `{ "dirPath": "/path/to/your/plugin" }` | Answers with what the plugin says of itself, and a `digest` of its description and main file. Runs nothing. With that `digest`, the request below refuses when either has changed since. Files that the main file loads are not in it |
-| `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
+| `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds and connects it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
 | `POST /api/memory/switch` with `{ "kind": "custom:your-id" }` | Makes it the active memory |
 | `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it. `POST /api/memory/migrate/preview` with the same body says what that would do and gives a `digest`, with which only exactly that is copied |
-| `POST /api/memory/mem0` with `address`, `user`, optional `key` and `consent: true` | Checks the [self-hosted server](memory-mem0.md) and registers the bundled adapter. Requires the same request header and user consent |
+| `POST /api/memory/mem0` with `address`, `user`, optional `key` and `consent: true` | Checks the [self-hosted server](memory-mem0.md) and connects the bundled adapter. Requires the same request header and user consent |
 | `GET /api/memory/plugins` | Lists registrations and, in `included`, the bundled adapters that require a folder |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |
 

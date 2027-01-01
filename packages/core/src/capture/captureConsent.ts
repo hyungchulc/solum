@@ -27,7 +27,7 @@ export interface CaptureChoice {
 }
 
 /** Why nothing is recorded although it is switched on. */
-export type CaptureWait = "starting" | "permission" | "incognito" | "disk" | "helper" | "scope";
+export type CaptureWait = "starting" | "preparing" | "permission" | "incognito" | "disk" | "helper" | "scope";
 export interface CaptureStatus {
   /** Only the Mac app has the part that looks at the screen. */
   supported: boolean;

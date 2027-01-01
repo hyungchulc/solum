@@ -1,3 +1,5 @@
+import {Impact,memoryLocation,type Status} from './MemoryChoice'
+import {useAction} from './ui'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
@@ -97,20 +99,28 @@ export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general'
 
 /** Changing the active memory affects the workspace; a native select's arrow
  * keys must only choose a candidate, never persist the switch by themselves. */
-function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;save:(kind:MemorySystemKind)=>Promise<boolean>}) {
+function ActiveMemoryChoice({value,statuses,disabled,refresh}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;refresh:()=>void|Promise<void>}) {
+  const api=useApi(),{busy,run,error}=useAction(async()=>refresh())
+  const [agreed,setAgreed]=useState(false)
+  const current=statuses.find(status=>status.kind===value&&status.connected!==false)
+  const nameOf=(status:Status)=>status.name??memoryNames[status.kind]
   const {t}=useI18n()
   const identity=JSON.stringify(statuses.map(status=>[status.kind,status.instance,status.rootDir,status.pluginDir,status.problem,status.unavailableDir]))
   const [choice,setChoice]=useState({value,identity,picked:value})
   const picked=choice.value===value&&choice.identity===identity?choice.picked:value
-  const setPicked=(picked:MemorySystemKind)=>setChoice({value,identity,picked})
-  useEffect(()=>setChoice({value,identity,picked:value}),[value,identity])
+  const setPicked=(picked:MemorySystemKind)=>{setAgreed(false);setChoice({value,identity,picked})}
+  useEffect(()=>{setChoice({value,identity,picked:value});setAgreed(false)},[value,identity])
   const options=[...new Set([...statuses.map(status=>status.kind),value])]
   const selected=statuses.find(status=>status.kind===picked)
   return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
-    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled||!!busy} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
       {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
     </select>
-    <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
+    {current&&selected&&picked!==value&&<Impact current={current} to={nameOf(selected)} place={memoryLocation(selected)} checked={agreed} change={setAgreed}/>}
+    <button type="button" className="btn" disabled={disabled||!!busy||!!current&&(picked===value||!agreed)||!selected} onClick={()=>{
+      if(selected)void run('connect',()=>api.switchMemory(picked,selected.instance,current?.instance)).then(ok=>{if(!ok)setPicked(value)})
+    }}>{t(current?'Switch memory system':'Connect')}</button>
+    {error&&<p role="alert">{error}</p>}
   </Row>
 }
 function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
@@ -158,8 +168,8 @@ function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void
     {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
-      try { setResult(await api.signIn(model));if(model==="grok")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : model==='grok'?'Check compatibility and sign-in':'Check sign-in')}</button>
+      try { setResult(await api.signIn(model));if(model==="grok"||model==="cursor-agent")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+    }}>{t(busy ? 'Checking…' : model==='grok'||model==='cursor-agent'?'Check compatibility and sign-in':'Check sign-in')}</button>
   </>
 }
 function NativeNoticeSetting() {
@@ -528,7 +538,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli')).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli')).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&model.id!=="cursor-agent"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||((model.id==='grok'||model.id==='cursor-agent')&&model.installed&&(model.id!=='cursor-agent'||model.name==='Grok Build')) ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
           <Row label={<span className="program-name"><MarkOfModel id={model.id} name={model.name} size={18}/>{brandNameOf(model.id,model.name)}</span>} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>
@@ -589,7 +599,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </>
       case 'memory': return <>
         <Group title={t('Memory')}>
-          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
+          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} refresh={onData}/>
           {plugin&&<Row label={t('Let Home search this memory')} id="settings-memory-homePlugin" hint={t('{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.',{name:data.memoryStatuses.find(({kind})=>kind===plugin)?.name??plugin})}>
             <button id="settings-memory-homePlugin" type="button" role="switch" className="mac-switch" aria-label={t('Let Home search this memory')} aria-checked={settings.memory.homePlugin===plugin} disabled={busy} onClick={()=>void change('memory','homePlugin',settings.memory.homePlugin===plugin?'':plugin)}><span/></button>
           </Row>}
