@@ -81,7 +81,7 @@ export async function readDevicePermissions(): Promise<DevicePermission[]> {
     ]
   }
   const mac = isMac()
-  const microphone = mac ? 'unknown' : await microphoneState()
+  const microphone = await microphoneState()
   const rest: PermissionState = mac ? 'unknown' : 'not-here'
   return (['screen', 'microphone', 'speech', 'accessibility'] as const).map((id) => ({
     id,
