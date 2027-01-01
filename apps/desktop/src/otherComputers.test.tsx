@@ -227,7 +227,7 @@ describe('a key for every app', () => {
       expect(there(...switches)).toEqual(switches)
       screen.getByText(/including Ctrl\+Shift\+C, which copies in most terminals/)
       expect(screen.queryByText(/^This system has no key/)).toBeNull()
-      screen.getByText('Opens quick capture from any app.')
+      screen.getByText('Opens Quick note from any app.')
       cleanup(); await settle()
     }
   })
@@ -235,10 +235,10 @@ describe('a key for every app', () => {
     const invoke = native(), opened = () => invoke.mock.calls.filter(([name]) => name === 'open_quick_capture').length, press = async () => { act(() => { window.dispatchEvent(new Event('solum:tray-open-note')) }); await settle() }
     stored.general.onboardingCompleted = false; render(<App/>); await screen.findByRole('dialog', { name: 'Setup Wizard' }); await press(); expect(opened()).toBe(0); cleanup()
     stored.general.onboardingCompleted = true; await open(); await press(); expect(opened()).toBe(1)
-    expect(screen.queryByRole('dialog', { name: 'Quick capture' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Quick note' })).toBeNull()
     // Without its window, Solum itself takes the note.
     invoke.mockImplementation(async command => { if (command === 'open_quick_capture') throw new Error('no window') }); await press()
-    expect(screen.getByRole('dialog', { name: 'Quick capture' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Quick note' })).toBeTruthy()
   })
 })
 

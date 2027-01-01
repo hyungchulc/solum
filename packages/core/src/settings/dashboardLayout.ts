@@ -2,7 +2,7 @@
  * Landing dashboard layout and side chat panel state (#519), first pure core slice.
  *
  * The owner's landing screen is a live dashboard: what Solum is doing now, today's schedule, a One DB board, notices,
- * notes, connection state and usage, laid out as cards on a four-column grid. A bottom-left launcher opens the one
+ * notes, connection state and usage, laid out as cards on a four-column grid. A bottom-right launcher opens the one
  * continuous assistant conversation (#385) as a side panel beside the dashboard, and from there into the full chat
  * view. This module holds that screen's own state as one small, versioned value: the cards in their order (each with
  * its optional label, span and hidden flag) and the chat panel (collapsed, side or expanded, its clamped width, and
@@ -71,7 +71,7 @@ const DEFAULT_CARD_ORDER: readonly DashboardCardKind[] = [
 export const DASHBOARD_ANCHOR_KIND = "live-activity" as const satisfies DashboardCardKind;
 export const isDashboardAnchorCard = (card: Pick<DashboardCard, "kind">): boolean => card.kind === DASHBOARD_ANCHOR_KIND;
 
-/** What the side chat panel is: only the bottom-left launcher (`collapsed`), beside the dashboard (`side`) or the full chat view (`expanded`). */
+/** What the side chat panel is: only the bottom-right launcher (`collapsed`), beside the dashboard (`side`) or the full chat view (`expanded`). */
 export const CHAT_PANEL_MODES = ["collapsed", "side", "expanded"] as const;
 export type ChatPanelMode = typeof CHAT_PANEL_MODES[number];
 
@@ -112,12 +112,18 @@ export interface DashboardCard {
   widgetId?: string;
 }
 
+/** The two widths the dashboard lays its cards out at: four columns, and the two columns of a narrow window. */
+export const DASHBOARD_WIDTHS = ["wide", "narrow"] as const;
+export type DashboardWidth = typeof DASHBOARD_WIDTHS[number];
+
 export interface DashboardLayout {
   version: typeof DASHBOARD_LAYOUT_VERSION;
-  /** Cards in the order the dashboard shows them. */
+  /** Cards in the order the dashboard shows them at the wide (four-column) width. */
   cards: DashboardCard[];
-  /** The bottom-left chat launcher and side chat panel: an entrance to the single conversation, never a second one. */
+  /** The chat launcher and side chat panel: an entrance to the single conversation, never a second one. */
   chat: ChatPanelState;
+  /** Card ids in the order of the narrow (two-column) width, when that order differs from `cards`. Omitted when it is the same. */
+  narrowOrder?: string[];
 }
 
 /** What a restore did to a stored value. */
@@ -264,7 +270,7 @@ export function readChatPanelState(value: unknown, field = "chat"): ChatPanelSta
 
 /**
  * The default landing dashboard, fresh on each call: live activity first (what is running now), then today's
- * calendar, a One DB board, notices, notes, connections and usage. The chat panel starts collapsed to its bottom-left
+ * calendar, a One DB board, notices, notes, connections and usage. The chat panel starts collapsed to its bottom-right
  * launcher at the default width. This is also what a "Reset dashboard" action stores.
  */
 export function createDefaultDashboardLayout(): DashboardLayout {
@@ -298,7 +304,19 @@ export function readDashboardLayout(value: unknown): DashboardLayout {
     return card;
   });
   const chat = readChatPanelState(value.chat, "chat");
-  return { version: DASHBOARD_LAYOUT_VERSION, cards, chat };
+  let narrowOrder: string[] | undefined;
+  if (value.narrowOrder !== undefined) {
+    if (!Array.isArray(value.narrowOrder)) throw new TypeError("narrowOrder must be a list.");
+    const seen = new Set<string>(), order: string[] = [];
+    for (const raw of value.narrowOrder) {
+      if (typeof raw !== "string" || !ids.has(raw)) throw new TypeError("narrowOrder must name the cards on the dashboard.");
+      if (seen.has(raw)) throw new TypeError(`narrowOrder names "${raw}" more than once.`);
+      seen.add(raw); order.push(raw);
+    }
+    if (order.length !== cards.length) throw new TypeError("narrowOrder must name every card on the dashboard.");
+    if (order.some((id, index) => id !== cards[index]!.id)) narrowOrder = order;
+  }
+  return { version: DASHBOARD_LAYOUT_VERSION, cards, chat, ...(narrowOrder ? { narrowOrder } : {}) };
 }
 
 /** The layout as one line of JSON with the fields in a fixed order, so the same layout always writes the same. */
@@ -522,9 +540,24 @@ export function restoreDashboardLayout(value: unknown): DashboardRestore {
     cards.unshift({ id, kind: DASHBOARD_ANCHOR_KIND });
   }
 
+  let narrowOrder: string[] | undefined;
+  if (value.narrowOrder !== undefined) {
+    if (Array.isArray(value.narrowOrder)) {
+      const order: string[] = [];
+      for (const raw of value.narrowOrder) {
+        if (typeof raw === "string" && cardIds.has(raw) && !order.includes(raw)) order.push(raw);
+        else repaired = true;
+      }
+      for (const card of cards) if (!order.includes(card.id)) { order.push(card.id); repaired = true; }
+      if (order.some((id, index) => id !== cards[index]!.id)) narrowOrder = order;
+    } else {
+      repaired = true;
+    }
+  }
+
   const chat = restoreChatPanel(value.chat);
   if (chat.repaired) repaired = true;
-  const layout = readDashboardLayout({ version: DASHBOARD_LAYOUT_VERSION, cards, chat: chat.chat });
+  const layout = readDashboardLayout({ version: DASHBOARD_LAYOUT_VERSION, cards, chat: chat.chat, ...(narrowOrder ? { narrowOrder } : {}) });
   return { layout, usedDefault: false, repaired, ignored };
 }
 
@@ -561,6 +594,7 @@ export function addDashboardCard(layout: DashboardLayout, input: DashboardCardIn
   const card: DashboardCard = { id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}) };
   const at = Math.min(input.index ?? current.cards.length, current.cards.length);
   current.cards.splice(at, 0, card);
+  if (current.narrowOrder) current.narrowOrder.splice(Math.min(at, current.narrowOrder.length), 0, id);
   return readDashboardLayout(current);
 }
 
@@ -572,22 +606,23 @@ export function removeDashboardCard(layout: DashboardLayout, cardId: string): Da
   const card = current.cards[index]!;
   if (isDashboardAnchorCard(card)) throw new TypeError(`The ${dashboardCardKey(card)} card cannot be removed from the dashboard. Hide it instead.`);
   current.cards.splice(index, 1);
+  if (current.narrowOrder) current.narrowOrder = current.narrowOrder.filter((id) => id !== cardId);
   return readDashboardLayout(current);
 }
 
 /**
  * A layout that has a card of every kind, because a person hides a card and never removes one: a kind that a layout does not have is
- * one that a later version brought. It goes where it stands by default, ahead of the first card that comes later there. A layout with
- * nothing but live activity (the `minimal` preset) leaves the others out on purpose, so they come hidden. A full layout stays as it is.
+ * one that a later version brought. It goes at the end, so that nothing already arranged moves. A layout with nothing but live
+ * activity (the `minimal` preset) leaves the others out on purpose, so they come hidden. A full layout stays as it is.
  */
 export function completeDashboardLayout(layout: DashboardLayout): DashboardLayout {
   const current = readDashboardLayout(layout);
   const hidden = current.cards.every(isDashboardAnchorCard);
-  for (const [mine, kind] of DEFAULT_CARD_ORDER.entries()) {
+  for (const kind of DEFAULT_CARD_ORDER) {
     if (current.cards.length >= DASHBOARD_LIMITS.cards || current.cards.some((card) => card.kind === kind)) continue;
-    const at = current.cards.findIndex((card) => DEFAULT_CARD_ORDER.indexOf(card.kind) > mine);
     const id = derivedCardId(kind, new Set(current.cards.map((card) => card.id)));
-    current.cards.splice(at === -1 ? current.cards.length : at, 0, { id, kind, ...(hidden && { hidden }) });
+    current.cards.push({ id, kind, ...(hidden && { hidden }) });
+    if (current.narrowOrder) current.narrowOrder.push(id);
   }
   return readDashboardLayout(current);
 }
@@ -599,9 +634,12 @@ export function completeDashboardLayout(layout: DashboardLayout): DashboardLayou
 export function withWidgetCards(layout: DashboardLayout, widgetIds: readonly string[]): DashboardLayout {
   const current = readDashboardLayout(layout);
   current.cards = current.cards.filter((card) => card.kind !== "widget" || widgetIds.includes(card.widgetId!));
+  if (current.narrowOrder) current.narrowOrder = current.narrowOrder.filter((id) => current.cards.some((card) => card.id === id));
   for (const widgetId of widgetIds) {
     if (current.cards.length >= DASHBOARD_LIMITS.cards || current.cards.some((card) => card.widgetId === widgetId)) continue;
-    current.cards.push({ id: derivedCardId(dashboardCardKey({ kind: "widget", widgetId }), new Set(current.cards.map((card) => card.id))), kind: "widget", widgetId });
+    const id = derivedCardId(dashboardCardKey({ kind: "widget", widgetId }), new Set(current.cards.map((card) => card.id)));
+    current.cards.push({ id, kind: "widget", widgetId });
+    if (current.narrowOrder) current.narrowOrder.push(id);
   }
   return readDashboardLayout(current);
 }
@@ -640,14 +678,32 @@ export function renameDashboardCard(layout: DashboardLayout, cardId: string, lab
   return readDashboardLayout(current);
 }
 
-/** Moves a card to another position on the dashboard; the index is clamped to the list. */
-export function moveDashboardCard(layout: DashboardLayout, cardId: string, toIndex: number): DashboardLayout {
-  if (typeof toIndex !== "number" || !Number.isInteger(toIndex) || toIndex < 0) throw new TypeError("toIndex must be a whole number from 0.");
+/** The cards in the order of one width: the wide order of `cards`, or the narrow order when one is kept. */
+export function orderedDashboardCards(layout: DashboardLayout, width: DashboardWidth = "wide"): DashboardCard[] {
   const current = readDashboardLayout(layout);
-  const from = current.cards.findIndex((card) => card.id === cardId);
+  if (width !== "narrow" || !current.narrowOrder) return current.cards;
+  const byId = new Map(current.cards.map((card) => [card.id, card]));
+  return current.narrowOrder.map((id) => byId.get(id)!);
+}
+
+/** Moves a card to another position at one width; the index is clamped to the list. The other width keeps its own order. */
+export function moveDashboardCard(layout: DashboardLayout, cardId: string, toIndex: number, width: DashboardWidth = "wide"): DashboardLayout {
+  if (typeof toIndex !== "number" || !Number.isInteger(toIndex) || toIndex < 0) throw new TypeError("toIndex must be a whole number from 0.");
+  if (!(DASHBOARD_WIDTHS as readonly string[]).includes(width)) throw new TypeError(`width must be one of ${DASHBOARD_WIDTHS.join(", ")}.`);
+  const current = readDashboardLayout(layout);
+  const order = orderedDashboardCards(current, width).map((card) => card.id);
+  const from = order.indexOf(cardId);
   if (from === -1) return current;
-  const [card] = current.cards.splice(from, 1);
-  current.cards.splice(Math.min(toIndex, current.cards.length), 0, card!);
+  order.splice(from, 1);
+  order.splice(Math.min(toIndex, order.length), 0, cardId);
+  if (width === "wide") {
+    const byId = new Map(current.cards.map((card) => [card.id, card]));
+    current.cards = order.map((id) => byId.get(id)!);
+  } else if (order.every((id, index) => id === current.cards[index]!.id)) {
+    delete current.narrowOrder;
+  } else {
+    current.narrowOrder = order;
+  }
   return readDashboardLayout(current);
 }
 
@@ -685,7 +741,7 @@ export function openChatPanel(layout: DashboardLayout): DashboardLayout {
   return readDashboardLayout(current);
 }
 
-/** Collapses the chat panel to its bottom-left launcher, keeping the mode it was open in for the next open. */
+/** Collapses the chat panel to its bottom-right launcher, keeping the mode it was open in for the next open. */
 export function collapseChatPanel(layout: DashboardLayout): DashboardLayout {
   return setChatPanelMode(layout, "collapsed");
 }

@@ -60,7 +60,7 @@ describe('Setup without an AI', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Install OpenCode' }))
     await screen.findByText('Getting OpenCode from Anomaly…'); has.opencode = true
     await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is ready.')
-    await waitFor(() => expect((screen.getByRole('radio', { name: /^Two/ }) as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((screen.getByRole('radio', { name: /^OpenCode/ }) as HTMLInputElement).checked).toBe(true))
     expect(signIn).not.toHaveBeenCalled()
   })
 

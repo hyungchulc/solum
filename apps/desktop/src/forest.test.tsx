@@ -110,6 +110,36 @@ it('lets Solum keep the forest only as it was shown, and in place of another age
   expect(api.keepForest).toHaveBeenLastCalledWith('k2',undefined)
 })
 
+it('says that another agent keeps the forest from the setup answer, and takes it over only by a second yes',async()=>{
+  const other = {...agent,keeper:'other' as const}
+  await open({version:'1.0.0b6',agent:other,waiting:0,keeper:{self:false,other:true}})
+  screen.getByText('Another agent keeps this forest: it writes the daily record and files it.')
+  api.previewKeeper.mockResolvedValue({preview:{from:{id:'~other'},changes:['solum.json: keeper this'],digest:'k3'}})
+  await click('Let Solum keep it')
+  const shown = within(screen.getByRole('group',{name:'Let Solum keep it'})), yes = shown.getByRole('button',{name:'Let Solum keep it'}) as HTMLButtonElement
+  shown.getByText(/^Another agent keeps this forest now, and only one agent may\./); expect(yes.disabled).toBe(true)
+  fireEvent.click(shown.getByRole('checkbox',{name:'Yes, Solum takes this over from that agent.'}))
+  api.keepForest.mockResolvedValue({version:'1.0.0b6',agent:{...other,keeper:'this'},waiting:0,keeper:{name:'Solum',self:true}})
+  await act(async()=>{ fireEvent.click(yes) })
+  expect(api.keepForest).toHaveBeenCalledExactlyOnceWith('k3','~other')
+  screen.getByText(/^Solum keeps this forest\. Which passes run/)
+})
+
+it('names a daily record of yesterday from somebody else before Solum takes the forest over',async()=>{
+  await open({version:'1.0.0b6',agent,waiting:0})
+  api.previewKeeper.mockResolvedValue({preview:{from:{id:'~other'},recent:{day:'2026-12-31',by:'fern',when:'yesterday'},changes:['solum.json: keeper this'],digest:'k4'}})
+  await click('Let Solum keep it')
+  const shown = within(screen.getByRole('group',{name:'Let Solum keep it'})), yes = shown.getByRole('button',{name:'Let Solum keep it'}) as HTMLButtonElement
+  shown.getByText('The record of yesterday is there, and it is not from Solum. Somebody else seems to keep this forest.')
+  // The answer was "Nobody yet", so the record alone is why it asks.
+  expect(shown.queryByText(/^Another agent keeps this forest now/)).toBeNull()
+  expect(yes.disabled).toBe(true)
+  fireEvent.click(shown.getByRole('checkbox',{name:'Yes, Solum takes this over from that agent.'}))
+  api.keepForest.mockResolvedValue({version:'1.0.0b6',agent:{...agent,keeper:'this'},waiting:0,keeper:{name:'Solum',self:true}})
+  await act(async()=>{ fireEvent.click(yes) })
+  expect(api.keepForest).toHaveBeenCalledExactlyOnceWith('k4','~other')
+})
+
 it('lets the user mark chats only for a forest that takes the marked ones, and none that stays on this computer',async()=>{
   const chat = (id:string,extra:Partial<Conversation>={}):Conversation => ({id,title:id,pinned:false,onDevice:false,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...extra})
   api.conversations.mockResolvedValue({conversations:[chat('one'),chat('two',{forest:true}),chat('here',{onDevice:true})]})

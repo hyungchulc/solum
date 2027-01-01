@@ -10,6 +10,9 @@ import { layers } from './memoryLayers'
 import { DeletePage, KeptPages, PageVersions, type PutBack } from './MemoryVersions'
 import {ForestLayerMap,FolderBranches,memoryFolderTree,PageLinkMap,type ForestLayer} from './MemoryStructure'
 import { dayKey, errorMessage, shortDate } from './ui'
+import { ContextMenuArea, type ContextMenuItem } from '../contextMenu'
+import { copyText, withMemoryTitle } from '../contextMenus'
+import { RenameDialog } from './RenameDialog'
 
 const PART = 50
 const layerOrder = Object.keys(layers) as (keyof typeof layers)[]
@@ -75,6 +78,8 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const [error,setError] = useState('')
   const [history,setHistory] = useState<string[]>([])
   const [filter,setFilter] = useState('')
+  const [renaming, setRenaming] = useState<{ path: string; title: string }>()
+  const [renamingBusy, setRenamingBusy] = useState(false), [renamingError, setRenamingError] = useState('')
   const [selectedLayer,setSelectedLayer]=useState<ForestLayer>()
   const forest=memory.kind==='memory-forest'
   const [counts,setCounts] = useState<Partial<Record<string,number>>>({})
@@ -249,11 +254,55 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const day = shown&&/(?:^|\/)(\d{4}-\d\d-\d\d)\.md$/.exec(shown.path)?.[1]
   const parts = shown?.path.replace(/\.md$/,'').split('/')??[]
   const current = (path:string) => path===shown?.path?'page' as const:undefined
+  /** Changes the heading that names the page, with the text that is stored now. */
+  async function renamePage(name: string) {
+    const target = renaming
+    if (!target || renamingBusy) return
+    setRenamingBusy(true); setRenamingError('')
+    try {
+      const page = await same(await api.memoryPage(instance, target.path))
+      const content = withMemoryTitle(page.content, name)
+      if (content !== page.content) {
+        await api.saveMemoryPage({ instance, path: target.path, content, seen: page.seen })
+        if (shown?.path === target.path) void load(target.path)
+        await refresh()
+      }
+      setRenaming(undefined)
+    } catch (failure) { setRenamingError(failed(failure)) }
+    finally { setRenamingBusy(false) }
+  }
+  /** Moves a page to the trash of its memory, as the Delete button does, with its Undo. */
+  async function trashPage(path: string) {
+    if (busy.current) return
+    busy.current = true; setSaving(true); setError(''); setNotice(undefined)
+    try {
+      const page = await same(await api.memoryPage(instance, path))
+      const undo = await api.deleteMemoryPage({ instance, path, seen: page.seen })
+      setDraft(undefined); setDeleting(undefined); setComparing(undefined)
+      if (shown?.path === path) await load(path)
+      setNotice({ key: '“{title}” is deleted.', params: { title: page.title }, undo })
+      await refresh()
+    } catch (failure) { if (alive.current) setError(failed(failure)) }
+    finally { busy.current = false; if (alive.current) setSaving(false) }
+  }
+  /** The menu of a page in the list on a right click: Open, Copy link, Rename, Move to trash. */
+  const pageMenu = (path: string) => () => {
+    const title = list?.pages.find(item => item.path === path)?.title ?? nameOf(path)
+    const editing = !!draft && shown?.path === path
+    return [
+      { id: 'open', label: t('Open'), run: () => open(path) },
+      { id: 'copy-link', label: t('Copy link'), run: () => { void copyText(`[[${path.replace(/\.md$/, '')}]]`) } },
+      { id: 'rename', label: t('Rename'), disabled: readOnly || editing, run: () => { setRenamingError(''); setRenaming({ path, title }) } },
+      { id: 'trash', label: t('Move to trash'), disabled: readOnly || list?.versions !== 'kept' || editing, run: () => { void trashPage(path) } },
+    ] satisfies ContextMenuItem[]
+  }
 
   return <section ref={place} className="card memory-reader" aria-label={t('Memory pages')}>
     <div className="flex items-center justify-between gap-3 flex-wrap"><h2>{t('Memory pages')}</h2>
       <button className="btn" disabled={saving||!list} onClick={openToday}><CalendarDays/>{t('Today')}</button></div>
     {listError && <p role="alert">{listError}</p>}
+    {/* A page that was moved to the trash from the list, while no page is open, says so here with its Undo. */}
+    {notice && !shown && <div className="flex flex-wrap items-center gap-2"><p role="status" className="text-accent">{t(notice.key,notice.params)}</p>{notice.undo&&<button type="button" className="btn" disabled={saving} onClick={()=>void undo(notice.undo!)}><Undo2/>{t('Undo')}</button>}</div>}
     {others.map(other=><div key={other.instance} className="warning rounded-lg p-3 space-y-2" role="group" aria-label={t('Text that was not saved')}>
       <p>{other.saving?t('Saving…'):t('You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.',{path:other.path})}</p>
       <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
@@ -271,14 +320,14 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
           const count = counts[layer]??PART
           return <div key={layer}>
             <h3 className="memory-layer-name"><Folder/>{t(forest?layers[layer]:'Folders')}<span className="chip">{pages.length}</span></h3>
-            <FolderBranches tree={memoryFolderTree(pages,new Set(pages.slice(0,count).map(page=>page.path)),forest)} open={open} current={current}/>
+            <FolderBranches tree={memoryFolderTree(pages,new Set(pages.slice(0,count).map(page=>page.path)),forest)} open={open} current={current} menu={pageMenu}/>
             {pages.length>count && <button className="btn" onClick={()=>setCounts({...counts,[layer]:count+PART*4})}>{t('Show more')}</button>}
           </div>
         })}
         {(!selectedLayer||selectedLayer==='daily')&&!!list?.dailyNotes.length && <div className="border-t pt-3">
           <h3 className="memory-layer-name"><CalendarDays/>{t('Recent daily notes')}</h3>
-          <ul>{list.dailyNotes.slice(0,7).map(({date,path})=><li key={path}><button type="button" className="memory-page-item" aria-current={current(path)} onClick={()=>open(path)}>
-            <span className="tabular-nums me-auto">{date}</span><span className="muted">{shortDate(date,locale)}</span></button></li>)}</ul>
+          <ul>{list.dailyNotes.slice(0,7).map(({date,path})=><ContextMenuArea as="li" key={path} items={pageMenu(path)}><button type="button" className="memory-page-item" aria-current={current(path)} onClick={()=>open(path)}>
+            <span className="tabular-nums me-auto">{date}</span><span className="muted">{shortDate(date,locale)}</span></button></ContextMenuArea>)}</ul>
         </div>}
       </div>
 
@@ -339,5 +388,6 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       </aside>
     </div>
     {list?.versions==='kept'&&<KeptPages instance={instance} reading={memory} busy={saving||dirty} putBack={putBack} refresh={refresh}/>}
+    {renaming&&<RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={renamingBusy} error={renamingError} close={()=>setRenaming(undefined)} save={name=>void renamePage(name)}/>}
   </section>
 }

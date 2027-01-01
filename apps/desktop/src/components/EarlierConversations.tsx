@@ -74,6 +74,7 @@ function IntoForest({ preview: { forest, counts }, busy, make }: { preview: Hist
     <p>{t('The messages go into your Agent Memory Forest as they are, in the folder of {name} and a file for each day:', { name })} <span className="font-mono break-all">{dir}/{folder}</span></p>
     <p>{keeper.self ? t('Solum keeps this forest. Its next runs make pages from them, and the models that you have chosen for those runs read them then.')
       : keeper.name ? t('{name} keeps this forest and makes pages from them. The model that it runs on reads them then.', { name: keeper.name })
+      : keeper.other ? t('Another agent keeps this forest and makes pages from them. The model that it runs on reads them then.')
       : t('Nobody keeps this forest, so no pages come from them, and Solum shows only pages. Its agents find them with the search of the forest.')} {t('Every agent that may read the whole forest can read them, too.')}</p>
     <p className="muted">{t('A forest has no way to take a raw message out again, and nobody asks you about each one. So read them first.')}</p>
     {counts.owner ? <button type="button" className="btn primary" disabled={busy} onClick={make}>{t('Bring these messages into the forest: {count}', { count })}</button>

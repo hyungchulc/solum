@@ -49,7 +49,7 @@ function timed({ sqlite }: OneDb, event: TimedEvent, about: string, from: number
   const rows = sqlite.prepare(`SELECT id, title, ${column} AS moment, created_at, (SELECT MAX(at) FROM record_changes c WHERE c.record_id = r.id
         AND (c.action = 'restore' OR json_type(c.before, '$.${column}') IS NOT NULL OR json_type(c.before, '$.status') IS NOT NULL)) AS changed_at
       FROM records r WHERE type = ? AND status NOT IN ('done', 'archived') AND substr(${column}, 1, 10) BETWEEN ? AND ?
-        AND json_extract(properties, '$.demo') IS NULL AND COALESCE(json_extract(properties, '$.answer'), '') <> 'declined'`)
+        AND NOT (json_extract(r.properties, '$.demo') IS 1 AND r.created_at = r.updated_at) AND COALESCE(json_extract(r.properties, '$.answer'), '') <> 'declined'`)
     .all(event === "@task-due" ? "task" : "event", day(from - 2 * DAY), day(to + 2 * DAY)) as Record<string, string | null>[];
   return rows.flatMap((row) => {
     const moment = row.moment!, whole = moment.length === 10;

@@ -68,6 +68,7 @@ it('translates the notes about models, with their names as they are',async()=>{
   expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 메모가 전달됩니다.')).toBeTruthy()
   expect(screen.getByText('A note from a newer Solum.')).toBeTruthy()
   cleanup()
-  show([model('auto','None of the models Auto may ask is available.',false)])
+  // Which one answers? appears with two models that can answer; Auto is then the switch with its note.
+  show([model('auto','None of the models Auto may ask is available.',false), model('claude','Runs through the claude command.',true), model('codex','Runs through the codex command.',true)])
   expect(screen.getByText('자동 선택에 쓸 수 있는 모델이 없습니다.')).toBeTruthy()
 })

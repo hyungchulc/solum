@@ -112,14 +112,14 @@ it('adds a view, a record, a memory page, a job, a settings tab, a command and a
   expect([stored.sections[0]!.items.some(({ target }) => target.kind === 'link'), !!screen.getByText(/^An address begins with/)]).toEqual([false, true])
   fireEvent.change(address, { target: { value: 'https://example.com/board' } }); fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Team board' } })
   await act(async () => { fireEvent.keyDown(address, { key: 'Enter' }) }); await idle(); close()
-  expect(shown().slice(5, 12)).toEqual(['Work this week', 'Garden plan', 'Plans for 2027', 'Morning', 'Settings: Usage', 'Quick capture', 'Team board'])
+  expect(shown().slice(5, 12)).toEqual(['Work this week', 'Garden plan', 'Plans for 2027', 'Morning', 'Settings: Usage', 'Quick note', 'Team board'])
 
   const go = async (name: string) => { await act(async () => { fireEvent.click(within(nav()).getByRole('button', { name })) }) }
   await go('Work this week')
   expect(within(nav()).getAllByRole('button').filter(button => button.getAttribute('aria-current')).map(({ textContent }) => textContent)).toEqual(['Work this week'])
   await go('Plans for 2027'); expect(api.memoryPage).toHaveBeenCalledWith('one', 'plans/2027.md'); expect(await screen.findByText('The plan')).toBeTruthy()
   await go('Morning'); expect(screen.getByRole('heading', { level: 1, name: 'Scheduler' })).toBeTruthy()
-  await go('Quick capture'); expect(screen.getByRole('dialog', { name: 'Quick capture' })).toBeTruthy(); fireEvent.keyDown(screen.getByRole('dialog', { name: 'Quick capture' }).querySelector('textarea')!, { key: 'Escape' })
+  await go('Quick note'); expect(screen.getByRole('dialog', { name: 'Quick note' })).toBeTruthy(); fireEvent.keyDown(screen.getByRole('dialog', { name: 'Quick note' }).querySelector('textarea')!, { key: 'Escape' })
   await go('Settings: Usage'); expect(screen.getByRole('tab', { name: 'Usage', selected: true })).toBeTruthy(); close()
   await go('Garden plan'); expect(await screen.findByDisplayValue('Garden plan')).toBeTruthy()
   const link = within(nav()).getByRole<HTMLAnchorElement>('link', { name: 'Team board' })

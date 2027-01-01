@@ -154,7 +154,7 @@ export const isChoice = (path: string, value: unknown) => typeof value === "stri
 /** What each shortcut of the app is for. No two of them can be the same keys. */
 const SHORTCUTS = {
   "general.globalShortcut": { name: "globalShortcut", taken: "This is the shortcut of the timeline. Choose another one." },
-  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
+  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of Quick note. Choose another one." },
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },

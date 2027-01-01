@@ -32,6 +32,7 @@ import {
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
   liveThrough, type AnswerLive, chooseCapture, pauseCapture, AUDIO, chooseMeetings,
+  examplesState, seedExamples, removeExamples, undoRemoveExamples, keepExamples,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
@@ -280,23 +281,6 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 /** What the server answers for anything but status, backups and recovery while the owner has not chosen. */
 const RECOVERY_ONLY_MESSAGE = "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.";
 
-/** Never turn an older empty/missing database into a fictional workspace.
- * Only known startup scaffolding is allowed; a restore journal, previous
- * identity, memory folder, WAL/SHM or unknown entry makes it non-fresh. */
-async function freshDemoDirectory(workspaceDir:string):Promise<boolean>{
-  try{
-    for(const item of await readdir(workspaceDir,{withFileTypes:true})){
-      if(item.isFile()&&["daemon-ownership.sqlite","daemon-ownership.sqlite-journal"].includes(item.name))continue;
-      if(item.isDirectory()&&item.name==="recovery"){
-        const entries=await readdir(path.join(workspaceDir,item.name),{withFileTypes:true});
-        if(entries.every(entry=>entry.isFile()&&entry.name==="run.json"))continue;
-      }
-      return false;
-    }
-    return true;
-  }catch{return false;}
-}
-
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
@@ -306,7 +290,7 @@ export async function createSolumContext(
     /** Instead of what the disk says. */ readRoom?: ReadRoom;
     /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
-    /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
+    /** Explicit fixture opt-in for the examples; a workspace never gets them by itself. */ seedDemo?:boolean;
     /** How Calendar and Reminders of this Mac are asked. Only the Mac app gives it. */ mac?: MacProgram;
     /** Test seam: a build that offers device sync, whatever `DEVICE_SYNC` says. It is no yes to anything. */ deviceSync?: boolean;
     /** Test seam: another place for updates and another version than those of this build. */ updates?: { source: UpdateSource; fetcher: UpdateFetch; version?: string; platform?: string; package?: LinuxPackage };
@@ -320,9 +304,6 @@ export async function createSolumContext(
   if (!chosen) await chmod(workspaceDir, 0o700);
   // Refuse a network workspace before anything opens the database in WAL mode on it.
   const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
-  // Check before integrity/restore/DB initialization adds files. Only the
-  // daemon's current ownership and run marker may be present on a first run.
-  const freshForDemo=options.seedDemo===true||(options.seedDemo!==false&&await freshDemoDirectory(workspaceDir));
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   /** The folder of a damaged database that this start has replaced. */
   let damaged: string | undefined;
@@ -405,8 +386,8 @@ export async function createSolumContext(
     }
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
     moveOldSettings(db);
-    // An empty workspace after a damaged database stays empty: the notice tells the user why there is no data.
-    if (!storedRecovery && !restoredAtStartup && freshForDemo && (db.createdDatabase||options.seedDemo===true)) db.seedDemoDataIfEmpty();
+    // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
+    if (!storedRecovery && !restoredAtStartup && options.seedDemo === true) seedExamples(db);
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
@@ -1142,6 +1123,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     workspaceFilesystem: ctx.workspaceFilesystem,
     models,homeModels,
     ...bootstrapRecords(ctx.db, ctx.workspaceKey, query.recordsRevision),
+    examples: examplesState(ctx.db),
     savedViews: new SavedViews(ctx.db).list(),
     dashboards,
     evaluatedDashboards: evaluated,
@@ -4003,6 +3985,20 @@ const ROUTES: Route[] = [
     }),
   })),
   route("POST", "/api/records", createRecord),
+  // The examples of a new workspace: put in only when asked for, removed together with undo, kept once.
+  route("POST", "/api/examples", ({ ctx }) => ({ seeded: seedExamples(ctx.db), ...examplesState(ctx.db) })),
+  route("POST", "/api/examples/remove", async ({ ctx }) => {
+    authorizeUserAction(ctx, "delete_record", "examples");
+    const result = removeExamples(ctx.db);
+    if (result.undo) await ctx.db.finishScrub();
+    return { ...result, ...examplesState(ctx.db) };
+  }),
+  route("POST", "/api/examples/undo", ({ ctx, body }) => {
+    const restored = undoRemoveExamples(ctx.db, reqString(body, "token"));
+    if (restored === null) throw new HttpError(404, "There is no example removal to undo.");
+    return { restored, ...examplesState(ctx.db) };
+  }),
+  route("POST", "/api/examples/keep", ({ ctx }) => { keepExamples(ctx.db); return examplesState(ctx.db); }),
   route("PATCH", "/api/records/:id", updateRecord),
   route("POST", "/api/records/:id/skip", skipTask),
   route("DELETE", "/api/records/:id", deleteRecord),

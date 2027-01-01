@@ -73,6 +73,22 @@ it('shows in Setup what a folder is before it is connected, and picks the memory
   expect(connect).toHaveBeenCalledExactlyOnceWith('llm-wiki', '/wiki')
 })
 
+it('says in Setup who does the night work where the memory is chosen, and that a connected forest is left alone', async () => {
+  const look = vi.spyOn(api, 'lookAtMemoryFolder').mockResolvedValue({ is: 'agent-forest', pages: 12, more: false, adds: [], about: forest })
+  const connect = vi.spyOn(api, 'connect').mockResolvedValue({} as never), { close } = setup(data())
+  screen.getByText('Solum’s nightly run does its night work on this memory.')
+  const field = screen.getByLabelText('Connect an existing memory folder (optional)')
+  fireEvent.change(field, { target: { value: ' /studio ' } })
+  await press('Look at this folder')
+  expect(look).toHaveBeenLastCalledWith('/studio')
+  screen.getByText('Solum only reads this folder and leaves it as it is. The night work there is done elsewhere.')
+  expect(screen.queryByText('Solum’s nightly run does its night work on this memory.')).toBeNull()
+  expect((screen.getByRole('radio', { name: /^Memory Forest/ }) as HTMLInputElement).checked).toBe(true)
+  await press('Finish setup')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(connect).toHaveBeenCalledExactlyOnceWith('memory-forest', '/studio')
+})
+
 it('adds a plugin in Setup only after what it says was shown, and begins with it when Setup ends', async () => {
   const added = data({ memoryStatuses: [...data().memoryStatuses, status('custom:mem0', mem0, { name: 'Mem0', pluginDir: '/mem0' })] as never })
   vi.spyOn(api, 'lookAtMemoryPlugin').mockResolvedValue({ id: 'mem0', name: 'Mem0', digest: 'd', about: { ...mem0, search: 'unknown' } })
