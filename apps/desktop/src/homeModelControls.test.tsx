@@ -35,9 +35,9 @@ function Controls({initial='',defaultModel='auto',disabled=false,choices=models}
 describe('shared exact model selector',()=>{
   it('shows the effective provider directly and only verified model versions',()=>{
     render(<Controls defaultModel="codex"/>)
-    expect(select('Chat model').value).toBe('codex')
+    expect(select('Chat model').value).toBe('')
     expect(select('Chat model').textContent).not.toContain('Workspace default')
-    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['claude','codex','auto'])
+    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['','codex','claude','auto'])
     expect([...select('Model version').options].map(item=>item.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
     expect(screen.queryByRole('button',{name:'Fast mode'})).toBeNull()
     expect(screen.getByTestId('selection').textContent).toBe('{}')
@@ -79,18 +79,54 @@ describe('shared exact model selector',()=>{
 
   it('says which model comes from the settings, and where Fast mode is',()=>{
     render(<Controls defaultModel="codex"/>)
-    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex · Default')
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex CLI · Default')
     expect(select('Model version').getAttribute('aria-description')).toContain('Fast mode appears here')
+    fireEvent.change(select('Chat model'),{target:{value:'codex'}})
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"codex"}')
+    expect(select('Chat model').options[0].textContent).toBe('Use settings default')
     fireEvent.change(select('Model version'),{target:{value:'codex/fixture-one'}})
-    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex')
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex CLI')
     expect(select('Model version').getAttribute('aria-description')).toBeNull()
     // The same model as in the settings, but chosen here: it stays when the settings change.
     fireEvent.change(select('Model version'),{target:{value:''}})
-    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex')
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex CLI')
     fireEvent.change(select('Chat model'),{target:{value:''}})
-    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex · Default')
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex CLI · Default')
     fireEvent.change(select('Chat model'),{target:{value:'claude'}})
     expect(select('Model version').getAttribute('aria-description')).toBeNull()
+  })
+  it('uses the same labelled native groups and exact IDs across the model menus',()=>{
+    const entry=(id:string,name:string,kind:Entry['kind']='cli',available=true):Entry=>({id,name,kind,available,note:''})
+    const inventory=[...models,entry('opencode/ten','Model 10 (OpenCode)'),entry('auto_quota','Auto + Quota','builtin'),
+      entry('cursor-agent','Grok Build'),entry('ollama/remote','Remote (Ollama)','api'),entry('apple-intelligence','Apple Intelligence','local'),
+      {...entry('opencode/two','Model 2 (OpenCode)'),learns:true},entry('grok','Grok'),entry('quota','Quota','builtin'),
+      entry('ollama/bge-small','Embedding model','local'),entry('agy','Gemini'),entry('openai-api@fixture/model','Model (OpenAI API, Work)','api'),
+      entry('anthropic-api/disconnected','Gone (Anthropic API)','api',false),entry('a-disconnected-cli','Disconnected CLI','cli',false)].reverse()
+    const change=vi.fn()
+    render(<><Controls initial="codex" choices={inventory}/><ModelPicker models={inventory.filter(item=>!item.provider)}
+      label="Auxiliary model" picked="" defaultModel="codex" disabled={false} onChange={change}/></>)
+    const primary=select('Chat model'), auxiliary=select('Auxiliary model')
+    for(const picker of [primary,auxiliary]){
+      expect(picker.options[0].value).toBe('')
+      const sections=within(picker).getAllByRole('group')
+      expect(sections.map(group=>group.getAttribute('label'))).toEqual(['CLI','API','On this computer','Ollama','OpenCode','Routing mode'])
+      expect(sections.map(group=>within(group).getAllByRole('option').map(option=>[option.getAttribute('value'),option.textContent]))).toEqual([
+        [['codex','Codex CLI'],['claude','Claude CLI'],['agy','Antigravity CLI'],['grok','Grok CLI'],['cursor-agent','Grok Build']],
+        [['openai-api@fixture/model','Model (OpenAI API, Work)']],
+        [['apple-intelligence','Apple Intelligence']],
+        [['ollama/remote','Remote']],
+        [['opencode/two','Model 2 · May learn from what you send'],['opencode/ten','Model 10']],
+        [['auto','Auto'],['quota','Quota'],['auto_quota','Auto + Quota']],
+      ])
+      picker.focus()
+      expect(document.activeElement).toBe(picker)
+      expect(fireEvent.keyDown(picker,{key:'ArrowDown'})).toBe(true)
+    }
+    fireEvent.change(primary,{target:{value:'opencode/ten'}})
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"opencode/ten"}')
+    expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
+    fireEvent.change(auxiliary,{target:{value:'openai-api@fixture/model'}})
+    expect(change).toHaveBeenCalledExactlyOnceWith('openai-api@fixture/model')
   })
   it('does not claim that the provider has used Fast mode',()=>{
     const {rerender,container}=render(<ChatAnswer answer={homeTurnFixture('Q',{modelUsed:'codex/fixture-one/fast',context:['x']})} modelName={id=>id}/>)
@@ -100,7 +136,7 @@ describe('shared exact model selector',()=>{
   })
   it('sends nothing from the overlay to a model that may learn before the user has agreed, and keeps the draft',async()=>{
     const daemon=mockHome('key')
-    const free={id:'opencode/free-fixture',name:'Free Fixture',kind:'cli' as const,available:true,note:'',learns:true}
+    const free={id:'opencode/free-fixture',name:'Free Fixture (OpenCode)',kind:'cli' as const,available:true,note:'',learns:true}
     const read=vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'key',defaultModel:'codex',models:[...models,free]})
     const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}}/>)
     const page=open()
@@ -110,7 +146,7 @@ describe('shared exact model selector',()=>{
     // Chosen in Home before, and the terms have changed since.
     daemon.set({draft:{...daemon.read().draft,value:'Kept words',modelId:free.id}})
     const again=open()
-    expect(await screen.findByText(/Free Fixture may learn from what you send\. Choose it in Home first/)).toBeTruthy()
+    expect(await screen.findByText(/Free Fixture \(OpenCode\) may learn from what you send\. Choose it in Home first/)).toBeTruthy()
     expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.submit(screen.getByRole('textbox',{name:'Message Solum'}).closest('form')!)
     expect(daemon.ask).not.toHaveBeenCalled()
@@ -137,7 +173,7 @@ describe('shared exact model selector',()=>{
       agy('fixture-flash-low','Fixture Flash (Low)'),agy('fixture-flash-high','Fixture Flash (High)'),
       agy('fixture-single-xhigh','Fixture single'),agy('fixture-pro-fast','Fixture Fast'),agy('ordinary-model','Ordinary')]
     render(<Controls initial="agy" choices={choices}/>)
-    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['claude','codex','agy','auto',''])
+    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['','codex','claude','agy','auto'])
     fireEvent.change(select('Thinking'),{target:{value:'high'}})
     expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy","effort":"high"}')
     expect([...select('Model version').options].map(item=>[item.value,item.textContent])).toEqual([
@@ -219,7 +255,7 @@ describe('shared exact model selector',()=>{
     for(const surface of surfaces){
       const provider=surface.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
       await waitFor(()=>expect(provider.disabled).toBe(false))
-      expect(provider.selectedOptions[0].textContent).toBe('Codex · Default')
+      expect(provider.selectedOptions[0].textContent).toBe('Fixture One Fast · Default')
       expect((surface.getByRole('combobox',{name:'Model version'}) as HTMLSelectElement).value).toBe('codex/fixture-one')
       expect(surface.getByRole('button',{name:'Fast mode'}).getAttribute('aria-pressed')).toBe('true')
     }
@@ -233,7 +269,7 @@ describe('shared exact model selector',()=>{
     view.rerender(both(models.filter(row=>row.serviceTier!=='fast')))
     for(const surface of surfaces){
       expect(surface.getByText(/^The default model from Settings is not available now/)).toBeTruthy()
-      expect((surface.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).selectedOptions[0].textContent).toBe(DEFAULT+' · Unavailable')
+      expect((surface.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).selectedOptions[0].textContent).toBe(DEFAULT+' · Default · Unavailable')
     }
     expect((surfaces[0].getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)
     expect((surfaces[0].getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('Kept words')
@@ -243,7 +279,7 @@ describe('shared exact model selector',()=>{
     const picker=(every:Entry[])=><ModelPicker models={models.filter(row=>!row.provider)} every={every} label="Model" picked="" defaultModel="codex/fixture-one" disabled={false} onChange={()=>{}}/>
     const {rerender}=render(picker(models))
     expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: Fixture One',false])
-    expect([...select('Model').options].map(item=>item.value)).toEqual(['','claude','codex','solum-local','auto'])
+    expect([...select('Model').options].map(item=>item.value)).toEqual(['','solum-local','codex','claude','auto'])
     rerender(picker([]))
     expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: codex/fixture-one · Unavailable',true])
   })

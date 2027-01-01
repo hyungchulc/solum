@@ -492,7 +492,8 @@ describe('Settings window integration',()=>{
     expect(screen.getAllByText(learns)).toHaveLength(1)
     expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
     // And wherever else it can be chosen.
-    for (const name of ['Default provider','Main model']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
+    expect(within(screen.getByRole('combobox',{name:'Default provider'})).getByRole('option',{name:'Big Pickle · May learn from what you send'})).toBeTruthy()
+    expect(within(screen.getByRole('combobox',{name:'Main model'})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
     // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
     expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
@@ -509,7 +510,7 @@ describe('Settings window integration',()=>{
   it('says at every picker which model may learn from a message, also when it is the default',()=>{
     const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',available:true,learns:true,note:''}
     render(<ModelPicker models={[pickle]} label="Model" picked="" defaultModel={pickle.id} disabled={false} onChange={vi.fn()}/>)
-    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle (OpenCode) · May learn from what you send'])
+    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle · May learn from what you send'])
   })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
@@ -628,7 +629,7 @@ describe('Settings window integration',()=>{
       await open();stored.models.defaultProvider='codex'
       blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Codex · Default')
+      expect(shown()).toBe('Codex CLI · Default')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
       expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto · Default');expect(await send()).toBeUndefined()

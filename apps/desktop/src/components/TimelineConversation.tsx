@@ -66,7 +66,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // Only what the daemon said for this window: Home asks for the yes itself, and there it can be given.
   const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
   const needsYes=!!model&&unasked(model)
-  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
+  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id))
   // What the model gets of the marked part, as the choice in Settings stands now.
   const pictureNote: MessageKey = pictureChoice==='always' ? 'The model gets the text of the whole screen and where the marked part is. A model that can see pictures also gets the picture of the marked part, on this computer and outside it.'
     : pictureChoice==='text_only' ? 'The model gets only the text of the whole screen and where the marked part is. The picture of the marked part is not sent.'
@@ -203,7 +203,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {(drawing||withPart)&&<p className="muted">{t(pictureNote)}</p>}
       <textarea ref={field} {...canonical.composerEvents} className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!canonical.composing.current&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
       <div className="actions">
-        {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
+        {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} needsConsentInHome={unasked} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         <PrivateModeButton canonical={canonical} disabled={!ready||pending||sending||conflict}/>
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
         <button type="submit" className="btn primary" disabled={!!why||pending||sending||!draft.value.trim()} title={why&&t(why.key)}>{t('Ask')}</button>

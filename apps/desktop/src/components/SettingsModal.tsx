@@ -395,7 +395,6 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
   // Keep a previously selected version visible if its program or model has disappeared.
   const allModels = everyModel(data)
   const forDefault = allModels.filter(model => !model.account && isAnswerModel(model) && (model.available || model.id === settings.models.defaultProvider))
-    .map(model => ({ ...model, name: modelLabel(model.id, allModels, t) }))
   const defaultGone = hasModelSelection(settings.models.defaultProvider) && !availabilityOfChoice(forDefault, settings.models.defaultProvider)
   const currentChatName = currentChatModel && hasModelSelection(currentChatModel) && modelLabel(currentChatModel, allModels, t)
   const modelGroup = settings.models.routingMode === 'manual' ? settings.models.defaultProvider : settings.models.routingMode

@@ -11,8 +11,7 @@ import opencodeLight from '../assets/program-logos/opencode/opencode-logo-light.
 import opencodeDark from '../assets/program-logos/opencode/opencode-logo-dark.svg'
 
 /**
- * One catalogue for every program that Solum can show, so that Setup, Settings and every model picker use the same
- * name, the same logo and the same order (issue 946).
+ * One catalogue of program branding for Setup, Settings and their model pickers (issue 946).
  *
  * A logo is the maker's own file, used unchanged and only to name that maker's program; light and dark are two files of
  * the same mark. Where a maker does not allow it, `whyNoLogo` says why and the name stands alone. Source, date and rule
@@ -42,7 +41,7 @@ export interface ProgramBrand {
   /** The name that is shown everywhere. Product names are not translated. */
   name: string
   group: BrandGroup
-  /** The order inside the group, in Setup, in Settings and in every picker. */
+  /** The order inside the brand's group. */
   order: number
   logo?: BrandLogo
   /** Written reason when only the name is shown (it appears in docs/program-logos.md). */
@@ -123,13 +122,6 @@ export function brandOfModel(id: string, name?: string): BrandId | undefined {
 export const brandNameOf = (id: string, name?: string): string => {
   const found = brandOfModel(id, name)
   return found ? brand(found).name : name ?? id
-}
-
-/** The order of the catalogue. Unknown ids keep their place after the known ones, in the order they came in. */
-export function byBrand<T extends { id: string; name?: string }>(rows: readonly T[]): T[] {
-  const rank = (row: T) => { const found = brandOfModel(row.id, row.name); return found ? brand(found).order : 1000 }
-  return rows.map((row, index) => ({ row, index, rank: rank(row) }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index).map(({ row }) => row)
 }
 
 /**

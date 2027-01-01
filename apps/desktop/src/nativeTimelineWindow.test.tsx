@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {api} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
@@ -250,7 +250,7 @@ describe('protected native timeline window',()=>{
     expect(screen.getByRole('log').textContent).not.toContain('Gemini')
     expect(home.turns).toHaveLength(2)
     expect((model as HTMLSelectElement).value).toBe('claude')
-    expect((screen.getByRole('option',{name:'Grok CLI · Unavailable'}) as HTMLOptionElement).disabled).toBe(true)
+    expect(screen.queryByRole('option',{name:/Grok CLI/})).toBeNull()
     fireEvent.change(model,{target:{value:'codex'}})
     const effort=await screen.findByRole('combobox',{name:'Thinking'})
     fireEvent.change(effort,{target:{value:'high'}})
@@ -320,7 +320,7 @@ describe('protected native timeline window',()=>{
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(model.textContent).not.toContain('Cloud (Ollama)')
     expect(model.textContent).not.toContain('Claude')
-    expect(model.textContent).toContain('Test (Ollama)')
+    expect(within(within(model).getByRole('group',{name:'Ollama'})).getByRole('option',{name:'Test'})).toBeTruthy()
     fireEvent.change(input,{target:{value:'invented local question'}})
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))
