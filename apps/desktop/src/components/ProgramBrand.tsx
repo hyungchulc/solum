@@ -54,7 +54,7 @@ export const PROGRAM_BRANDS: readonly ProgramBrand[] = [
     whyNoLogo: "Anthropic's Trademark Guidelines allow its marks only as specifically permitted and in materials approved beforehand, and name marketing@anthropic.com for that approval; until it is given, only the name is used." },
   { id: 'codex', name: 'Codex', group: 'program', order: 2,
     logo: { light: openaiLight, dark: openaiDark, lightFile: 'OAI_OpenAI-Blossom_Black.svg', darkFile: 'OAI_OpenAI-Blossom_White.svg' } },
-  { id: 'antigravity', name: 'Antigravity', group: 'program', order: 3,
+  { id: 'antigravity', name: 'Antigravity CLI', group: 'program', order: 3,
     logo: { light: antigravityLight, dark: antigravityDark, lightFile: 'antigravity-symbol-one-color.svg', darkFile: 'antigravity-symbol-one-color-reverse.svg' } },
   { id: 'grok-cli', name: 'Grok CLI', group: 'program', order: 4,
     logo: { light: spacexsiLight, dark: spacexsiDark, lightFile: 'spacex-symbol-black.svg', darkFile: 'spacex-symbol-white.svg', scale: 1.28 } },
@@ -87,7 +87,7 @@ export const PROGRAM_ORDER: readonly BrandId[] = ['claude', 'codex', 'antigravit
 /** One program row of the model list (not an exact version, an account or a key). OpenCode models stand for OpenCode. */
 export const isProgramModelId = (id: string) => id === 'claude' || id === 'codex' || id === 'agy' || id === 'grok' || id === 'cursor-agent' || id === 'opencode' || id.startsWith('opencode/')
 /**
- * The program rows of a list, one for each program in the order of the catalogue. OpenCode is one program whatever
+ * The program rows of a list, one for each command in the order of the catalogue. OpenCode is one program whatever
  * models it offers: the chosen one, else the first that is available, else the first, stands for it.
  */
 export function programRowsByBrand<T extends { id: string; name?: string; available?: boolean }>(rows: readonly T[], chosen?: string): { brand: BrandId; row: T }[] {
@@ -95,7 +95,8 @@ export function programRowsByBrand<T extends { id: string; name?: string; availa
   for (const id of PROGRAM_ORDER) {
     const mine = rows.filter(row => isProgramModelId(row.id) && brandOfModel(row.id, row.name) === id)
     if (!mine.length) continue
-    out.push({ brand: id, row: id === 'opencode' ? mine.find(row => row.id === chosen) ?? mine.find(row => row.available) ?? mine[0]! : mine[0]! })
+    if (id === 'opencode') out.push({ brand: id, row: mine.find(row => row.id === chosen) ?? mine.find(row => row.available) ?? mine[0]! })
+    else for (const row of mine) out.push({ brand: id, row })
   }
   return out
 }
@@ -107,7 +108,7 @@ export function programRowsByBrand<T extends { id: string; name?: string; availa
 export function brandOfModel(id: string, name?: string): BrandId | undefined {
   const base = id.split(/[/@]/)[0] ?? id
   if (base === 'cursor-agent') return name === 'Grok Build' ? 'grok-build' : 'cursor-cli'
-  if (base === 'grok') return 'grok-cli'
+  if (base === 'grok') return name === 'Grok Build' ? 'grok-build' : 'grok-cli'
   if (base === 'claude') return 'claude'
   if (base === 'codex') return 'codex'
   if (base === 'agy') return 'antigravity'

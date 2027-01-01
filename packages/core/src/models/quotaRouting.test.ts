@@ -477,16 +477,18 @@ it("pins the actual named Auto choice across a selected conversation turn and ke
   expect(calls("claude")[1]).toContain("--effort high");
 });
 
-it("Auto never invokes Grok merely after explicit compatible help evidence",async()=>{
+it("Auto invokes Grok only after its compatibility and sign-in are checked",async()=>{
   models({routingMode:"auto",autoDifficulty:false,providerPriority:["grok","claude"]});
-  const help=["Options:",...["--no-auto-update","--no-memory","--prompt-file","--output-format","--verbatim","--tools","--disallowed-tools","--no-subagents","--no-plan","--disable-web-search","--max-turns","--sandbox","--permission-mode"].map(flag=>"  "+flag),"Commands:","  whoami  Read status"].join("\n");
-  install("grok",`if(args[0]==="--help")console.log(${JSON.stringify(help)});else if(args[0]==="whoami")say({isAuthenticated:true});else say({text:"From verified synthetic Grok"});`);
+  const help=`Usage: grok [OPTIONS] [PROMPT] [COMMAND]\n\nCommands:\n  login     Sign in\n  logout    Sign out\n  models    List available models\n  agent     Run as an agent\n\nOptions:\n      --no-memory                 Disable memory\n      --prompt-file <PATH>        Prompt from a file\n      --output-format <FORMAT>    Output format\n      --verbatim                  Verbatim prompt\n      --tools <TOOLS>             Tools to allow\n      --disallowed-tools <TOOLS>  Tools to remove\n      --deny <RULE>               Deny rule\n      --no-subagents              No subagents\n      --no-plan                   No plan\n      --disable-web-search        No web search\n      --max-turns <N>             Max turns\n      --sandbox <PROFILE>         Sandbox\n      --permission-mode <MODE>    Permission mode`;
+  install("grok",`if(args[0]==="--help"){console.log(${JSON.stringify(help)});process.exit(0);}
+    if(args[0]==="--version"||(args[0]==="--no-auto-update"&&args[1]==="--version")){console.log("grok 1.0.122 (abc) [stable]");process.exit(0);}
+    if(args[0]==="models"){console.log("You are logged in with user@example.com");process.exit(0);}
+    say({type:"text",data:"From verified synthetic Grok"});say({type:"end",stopReason:"end_turn",usage:{input_tokens:10,output_tokens:5}});`);
   const first=await chat({modelId:"auto"});
   expect(first.modelUsed).toBe("claude");expect(first.routing?.skipped[0]).toMatchObject({model:"grok",reason:expect.stringContaining("have not been checked")});
   expect(calls("grok")).toEqual([]);
   expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible",signedIn:true});
   const second=await chat({modelId:"auto"});
-  expect(second.modelUsed).toBe("claude");
-  expect(second.routing?.skipped[0]).toMatchObject({model:"grok",reason:expect.stringContaining("isolated account profile")});
-  expect(calls("grok")).toEqual(["--help","whoami --format json"]);
+  expect(second.modelUsed).toBe("grok");
+  expect(calls("grok").some((call)=>call.includes("--prompt-file"))).toBe(true);
 });

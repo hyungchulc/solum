@@ -46,7 +46,8 @@ beforeEach(() => {
   // So do the accounts of the programs, here for somebody who has only one.
   vi.spyOn(api,'aiAccounts').mockResolvedValue({programs:[],oneLogin:[]})
   vi.spyOn(api,'modelKeys').mockResolvedValue([])
-  // It asks each program of this computer for its version when the page of models is open.
+  vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:''},agents:[],inboxOpen:false,signInChecked:false}})
+  vi.spyOn(api,'onboardingSignIn').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:''},agents:[],inboxOpen:false,signInChecked:true}})
   vi.spyOn(api,'programs').mockResolvedValue([])
   // Settings → Models also reads the non-consuming metadata summary; keep this isolated fixture network-free.
   vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
@@ -251,7 +252,9 @@ it('keeps installed unchecked Grok disabled but offers a safe explicit compatibi
   expect(box('Fixture picker').options[0].disabled).toBe(true)
   expect(probe).not.toHaveBeenCalled()
   expect(screen.getByText(GROK_COMPATIBILITY_NOTES.unchecked)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'Check compatibility and sign-in'}))
+  const check=screen.getByRole<HTMLButtonElement>('button',{name:'Check compatibility and sign-in'})
+  await waitFor(()=>expect(check.disabled).toBe(false))
+  fireEvent.click(check)
   await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));expect(probe).toHaveBeenCalledExactlyOnceWith('grok')
   expect(screen.getByText(GROK_COMPATIBILITY_NOTES.compatible)).toBeTruthy()
   const ready={...data,models:[...fixture().models,{...grok,available:false,compatibility:'compatible' as const,note:GROK_COMPATIBILITY_NOTES.compatible}]}

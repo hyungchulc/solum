@@ -1,10 +1,10 @@
 // Native overlay policy adapted from Reprise MemoryOverlayController.swift
 // (MIT, Copyright (c) 2026 hyungchulc, ac7fc332). See docs/native-timeline.md.
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{c_char, c_void},
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -14,6 +14,7 @@ use tauri::{
 pub const LABEL: &str = "native-timeline";
 struct Presentation {
     next: AtomicU64,
+    shell: AtomicU64,
     current: AtomicU64,
     pending: AtomicU64,
     closing: AtomicU64,
@@ -25,6 +26,7 @@ impl Presentation {
     const fn new() -> Self {
         Self {
             next: AtomicU64::new(0),
+            shell: AtomicU64::new(0),
             current: AtomicU64::new(0),
             pending: AtomicU64::new(0),
             closing: AtomicU64::new(0),
@@ -33,6 +35,7 @@ impl Presentation {
             switch_to: AtomicU64::new(0),
         }
     }
+    #[cfg(test)]
     fn begin(&self) -> u64 {
         self.begin_mode(Mode::Timeline)
     }
@@ -45,6 +48,10 @@ impl Presentation {
         self.closing.store(0, Ordering::Release);
         self.notified.store(0, Ordering::Release);
         generation
+    }
+    fn opening(&self, shell: u64) -> Option<u64> {
+        let g = self.current.load(Ordering::Acquire);
+        (g != 0 && shell != 0 && self.shell.load(Ordering::Acquire) == shell).then_some(g)
     }
     fn owns(&self, g: u64) -> bool {
         g != 0 && self.current.load(Ordering::Acquire) == g
@@ -76,14 +83,6 @@ impl Presentation {
         let ticket = self.closing.load(Ordering::Acquire);
         self.closing(g, ticket).then_some(ticket)
     }
-    fn resume(&self, g: u64) -> bool {
-        let Some(ticket) = self.close_ticket(g) else {
-            return false;
-        };
-        self.closing
-            .compare_exchange(ticket, 0, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
     fn notify_once(&self, g: u64, ticket: u64) -> bool {
         self.closing(g, ticket) && self.notified.swap(ticket, Ordering::AcqRel) != ticket
     }
@@ -92,6 +91,20 @@ impl Presentation {
             Mode::QuickAsk
         } else {
             Mode::Timeline
+        }
+    }
+    fn toggle(&self, mode: Mode, pressed: Instant, shown: Option<Instant>) -> Toggle {
+        if self.current.load(Ordering::Acquire) == 0
+            || self.mode() != mode
+            || self.closing.load(Ordering::Acquire) != 0
+        {
+            Toggle::Open
+        } else if self.pending.load(Ordering::Acquire) != 0 || shown.is_none_or(|at| pressed <= at)
+        {
+            // A keypress can wait in the AppKit queue behind the first paint.
+            Toggle::Ignore
+        } else {
+            Toggle::Close
         }
     }
     fn switch(&self, mode: Mode) {
@@ -103,6 +116,10 @@ impl Presentation {
             2 => Some(Mode::QuickAsk),
             _ => None,
         }
+    }
+    fn discard_shell(&self) {
+        self.invalidate();
+        self.shell.store(0, Ordering::Release);
     }
     fn invalidate(&self) {
         self.next.fetch_add(1, Ordering::AcqRel);
@@ -119,8 +136,14 @@ enum Mode {
     Timeline = 1,
     QuickAsk = 2,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum Toggle {
+    Open,
+    Ignore,
+    Close,
+}
 static PRESENTATION: Presentation = Presentation::new();
-fn generation(window: &WebviewWindow) -> Option<u64> {
+fn shell(window: &WebviewWindow) -> Option<u64> {
     window
         .url()
         .ok()?
@@ -129,6 +152,12 @@ fn generation(window: &WebviewWindow) -> Option<u64> {
         .1
         .parse()
         .ok()
+}
+fn generation(window: &WebviewWindow) -> Option<u64> {
+    PRESENTATION.opening(shell(window)?)
+}
+pub fn current_opening(opening: Option<u64>) -> bool {
+    opening.is_some_and(|g| PRESENTATION.owns(g))
 }
 pub fn owns(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.owns(g))
@@ -176,7 +205,43 @@ fn background(theme: OverlayTheme) -> tauri::window::Color {
     }
 }
 
-thread_local! { static FOCUSED: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    static FOCUSED: Cell<bool> = const { Cell::new(false) };
+    static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static CLOSING_REASON: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static APP: RefCell<Option<tauri::AppHandle>> = const { RefCell::new(None) };
+}
+extern "C" {
+    fn solum_cover_timeline(window: *mut c_void, cover: bool) -> bool;
+    fn solum_watch_timeline_privacy(clear: extern "C" fn());
+}
+
+fn cover(window: &WebviewWindow, on: bool) -> Result<(), String> {
+    let ns = window.ns_window().map_err(|_| "Timeline unavailable")?;
+    if unsafe { solum_cover_timeline(ns, on) } {
+        Ok(())
+    } else {
+        Err("Timeline unavailable".into())
+    }
+}
+
+pub fn setup(app: &tauri::AppHandle) {
+    extern "C" fn clear() {
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow().as_ref() {
+                invalidate(app, "session");
+            }
+        });
+    }
+    APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
+    unsafe { solum_watch_timeline_privacy(clear) };
+}
+
+fn ignore_blur(shown: Option<Instant>, now: Instant) -> bool {
+    shown.is_none_or(|at| now.duration_since(at) < Duration::from_millis(500))
+}
+
 type Obj = *mut c_void;
 #[link(name = "objc")]
 extern "C" {
@@ -216,13 +281,14 @@ unsafe fn pid(app: Obj) -> i32 {
 }
 fn remember_previous() {
     PREVIOUS.with(|slot| unsafe {
-        let old = slot.replace(std::ptr::null_mut());
+        let app = frontmost();
+        // Switching between the two overlays must keep the previous external app.
+        if app.is_null() || pid(app) == std::process::id() as i32 {
+            return;
+        }
+        let old = slot.replace(objc_retain(app));
         if !old.is_null() {
             objc_release(old);
-        }
-        let app = frontmost();
-        if !app.is_null() && pid(app) != std::process::id() as i32 {
-            slot.set(objc_retain(app));
         }
     });
 }
@@ -309,20 +375,25 @@ pub async fn expand_timeline_home(
     app: tauri::AppHandle,
     window: WebviewWindow,
     workspace_key: String,
+    opening: u64,
+    max_gap_ms: u32,
 ) -> Result<(), String> {
-    if !owns(&window)
+    if !PRESENTATION.owns(opening)
+        || !presented(&window)
         || !window.is_visible().unwrap_or(false)
         || !crate::managed_daemon::trusted_window(&window)
         || !crate::managed_daemon::verify_timeline_workspace(&app, &workspace_key).await
     {
         return Err("Timeline unavailable".into());
     }
-    let opening = generation(&window).ok_or("Timeline unavailable")?;
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let result = (|| {
-            if !PRESENTATION.owns(opening) || !crate::managed_daemon::timeline_ready(&handle) {
+            if !PRESENTATION.owns(opening)
+                || !presented(&window)
+                || !crate::managed_daemon::timeline_ready(&handle)
+            {
                 return Err("Timeline unavailable".into());
             }
             let main = handle
@@ -332,7 +403,7 @@ pub async fn expand_timeline_home(
                 return Err("Timeline unavailable".into());
             }
             let _ = main.emit_to("main", "solum:timeline-draft-synced", ());
-            hide(&handle, false)?;
+            park(&handle, false, false, "expand", max_gap_ms)?;
             main.unminimize().map_err(|_| "Timeline unavailable")?;
             main.show().map_err(|_| "Timeline unavailable")?;
             main.set_focus().map_err(|_| "Timeline unavailable")?;
@@ -344,33 +415,68 @@ pub async fn expand_timeline_home(
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?
 }
+fn notice(app: &tauri::AppHandle, mode: Mode, timeout: bool) {
+    if let Some(main) = app
+        .get_webview_window("main")
+        .filter(crate::managed_daemon::trusted_window)
+    {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+        let _ = main.eval(format!(
+            "window.dispatchEvent(new CustomEvent('solum:timeline-failed',{{detail:{{quickAsk:{},timeout:{timeout}}}}}))",
+            mode == Mode::QuickAsk
+        ));
+    }
+}
+
 pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     show_mode(app, Mode::Timeline)
 }
+
 fn show_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
+    let result = open(app, mode, Instant::now());
+    if result.is_err() {
+        notice(app, mode, false);
+    }
+    result
+}
+
+fn open(app: &tauri::AppHandle, mode: Mode, started: Instant) -> Result<(), String> {
     if !crate::managed_daemon::timeline_ready(app) {
         return Err("Timeline unavailable".into());
     }
-    if let Some(existing) = app.get_webview_window(LABEL) {
-        if PRESENTATION.mode() != mode {
-            if preparing(&existing) {
-                return replace_mode(app, mode);
-            }
+    let existing = app.get_webview_window(LABEL);
+    if let Some(window) = &existing {
+        if closing(window) {
+            // Complete the bounded draft flush, then mount a fresh reader.
             PRESENTATION.switch(mode);
-            return request_close(app, false);
-        }
-        if preparing(&existing) {
             return Ok(());
         }
-        if generation(&existing).is_some_and(|g| PRESENTATION.resume(g)) {
-            let _ = PRESENTATION.take_switch();
-            remember_previous();
-            existing.show().map_err(|_| "Timeline unavailable")?;
+        if PRESENTATION.current.load(Ordering::Acquire) != 0 {
+            if PRESENTATION.mode() == mode {
+                return if preparing(window) {
+                    Ok(())
+                } else {
+                    window
+                        .set_focus()
+                        .map_err(|_| "Timeline unavailable".into())
+                };
+            }
+            if !preparing(window) {
+                PRESENTATION.switch(mode);
+                return request_close(app, false, "switch");
+            }
+            // A page which never reached ready might not yet have listeners.
+            // Defer the requested mode until this handshake completes.
+            PRESENTATION.switch(mode);
+            return Ok(());
         }
-        return existing
-            .set_focus()
-            .map_err(|_| "Timeline unavailable".into());
+        if shell(window) != Some(PRESENTATION.shell.load(Ordering::Acquire)) {
+            return Err("Timeline unavailable".into());
+        }
     }
+    STARTED.with(|slot| slot.set(Some(started)));
     let cursor = app.cursor_position().map_err(|_| "Timeline unavailable")?;
     let monitor = app
         .monitor_from_point(cursor.x, cursor.y)
@@ -389,9 +495,9 @@ fn show_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
         )
     };
     let opening = PRESENTATION.begin_mode(mode);
-    let path = format!(
-        "index.html?timeline=window&quickAsk={}&top={}&right={}&bottom={}&left={}&global={}&generation={}",
-        u8::from(mode==Mode::QuickAsk),
+    let query = format!(
+        "timeline=window&quickAsk={}&top={}&right={}&bottom={}&left={}&global={}&generation={}",
+        u8::from(mode == Mode::QuickAsk),
         insets[0],
         insets[1],
         insets[2],
@@ -410,12 +516,25 @@ fn show_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
     };
     FOCUSED.with(|v| v.set(false));
     let result = (|| -> Result<(), String> {
-        let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
-            .title(if mode == Mode::QuickAsk {
-                "Solum Quick Ask"
-            } else {
-                "Solum Timeline"
-            })
+        let title = if mode == Mode::QuickAsk {
+            "Solum Quick Ask"
+        } else {
+            "Solum Timeline"
+        };
+        let warm = existing.is_some();
+        let window = if let Some(window) = existing {
+            window
+                .set_title(title)
+                .map_err(|_| "Timeline unavailable")?;
+            window
+        } else {
+            PRESENTATION.shell.store(opening, Ordering::Release);
+            WebviewWindowBuilder::new(
+                app,
+                LABEL,
+                WebviewUrl::App(format!("index.html?{query}").into()),
+            )
+            .title(title)
             .decorations(false)
             .resizable(false)
             .always_on_top(true)
@@ -423,65 +542,113 @@ fn show_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
             .skip_taskbar(true)
             .content_protected(true)
             .background_color(background(initial))
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .visible(false)
             .focused(false)
             .build()
+            .map_err(|_| "Timeline unavailable")?
+        };
+        overlay_spaces(&window)?;
+        let (position, size) = if mode == Mode::QuickAsk {
+            compact_geometry(
+                monitor.work_area().position,
+                monitor.work_area().size,
+                monitor.scale_factor(),
+            )
+        } else {
+            (*monitor.position(), *monitor.size())
+        };
+        cover(&window, true)?;
+        window.set_size(size).map_err(|_| "Timeline unavailable")?;
+        window
+            .set_position(position)
             .map_err(|_| "Timeline unavailable")?;
-        let ready = (|| {
-            overlay_spaces(&window)?;
-            let (position, size) = if mode == Mode::QuickAsk {
-                compact_geometry(
-                    monitor.work_area().position,
-                    monitor.work_area().size,
-                    monitor.scale_factor(),
-                )
-            } else {
-                (*monitor.position(), *monitor.size())
-            };
-            window
-                .set_position(position)
-                .map_err(|_| "Timeline unavailable")?;
-            window.set_size(size).map_err(|_| "Timeline unavailable")?;
-            Ok::<(), String>(())
-        })();
-        if ready.is_err() {
-            let _ = window.destroy();
+        remember_previous();
+        window.show().map_err(|_| "Timeline unavailable")?;
+        window.set_focus().map_err(|_| "Timeline unavailable")?;
+        if warm {
+            // Only numeric geometry and flags assembled above enter this event.
+            window.eval(format!("window.dispatchEvent(new CustomEvent('solum:timeline-open',{{detail:'{query}'}}))"))
+                    .map_err(|_| "Timeline unavailable")?;
         }
-        ready
+        Ok::<(), String>(())
     })();
     if result.is_err() {
-        PRESENTATION.invalidate();
-        forget_previous(false);
+        invalidate(app, "open-error");
     } else {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
             let target = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 if PRESENTATION.preparing(opening) {
-                    let _ = hide(&target, false);
+                    let failed = PRESENTATION.take_switch().unwrap_or(mode);
+                    invalidate(&target, "timeout");
+                    notice(&target, failed, true);
                 }
             });
         });
     }
     result
 }
-pub fn hide(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
-    crate::quick_ask_apps::clear();
-    PRESENTATION.invalidate();
+
+fn log_close(reason: &str, max_gap_ms: u32) {
+    let reason = CLOSING_REASON.with(|slot| slot.take()).unwrap_or(reason);
+    let shown = SHOWN.with(|slot| slot.take());
+    if let Some(at) = STARTED.with(|slot| slot.take()) {
+        eprintln!(
+            "overlay {:?} close reason={reason} elapsed_ms={} visible_ms={} max_frame_gap_ms={max_gap_ms}",
+            PRESENTATION.mode(),
+            at.elapsed().as_millis(),
+            shown.map_or(0, |s| s.elapsed().as_millis())
+        );
+    }
+}
+
+pub fn invalidate(app: &tauri::AppHandle, reason: &str) {
+    log_close(reason, 0);
+    PRESENTATION.discard_shell();
     FOCUSED.with(|v| v.set(false));
+    crate::quick_ask_apps::clear();
     crate::managed_daemon::cancel_timeline(app);
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
-        forget_previous(restore);
-        if window.destroy().is_err() {
-            forget_previous(restore);
+        let _ = window.destroy();
+    }
+    forget_previous(false);
+}
+
+fn park(
+    app: &tauri::AppHandle,
+    restore: bool,
+    keep_draft: bool,
+    reason: &str,
+    max_gap_ms: u32,
+) -> Result<(), String> {
+    let opening = PRESENTATION.current.load(Ordering::Acquire);
+    if opening == 0 {
+        return Ok(());
+    }
+    log_close(reason, max_gap_ms);
+    PRESENTATION.invalidate();
+    FOCUSED.with(|v| v.set(false));
+    crate::quick_ask_apps::clear();
+    crate::managed_daemon::cancel_timeline(app);
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let park = format!(
+            "window.dispatchEvent(new CustomEvent('solum:timeline-park',{{detail:{{opening:{opening},keepDraft:{keep_draft}}}}}))"
+        );
+        if window.hide().is_err() || cover(&window, true).is_err() || window.eval(park).is_err() {
+            invalidate(app, "park-error");
             return Err("Timeline unavailable".into());
         }
     }
-    forget_previous(restore);
+    if reason != "switch" {
+        forget_previous(restore);
+    }
     Ok(())
 }
+
 fn notify_unsynced(app: &tauri::AppHandle, g: u64, ticket: u64) {
     if PRESENTATION.notify_once(g, ticket) {
         if let Some(main) = app
@@ -494,12 +661,20 @@ fn notify_unsynced(app: &tauri::AppHandle, g: u64, ticket: u64) {
 }
 /// Hide at once on focus loss or shortcut. The still-protected, owned
 /// webview has one bounded opportunity to flush only its canonical draft.
-fn request_close(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
+fn request_close(
+    app: &tauri::AppHandle,
+    restore: bool,
+    reason: &'static str,
+) -> Result<(), String> {
     let Some(window) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
+    if !owns(&window) {
+        return Ok(());
+    }
     if preparing(&window) {
-        return hide(app, restore);
+        invalidate(app, reason);
+        return Ok(());
     }
     let g = generation(&window).ok_or("Timeline unavailable")?;
     if closing(&window) {
@@ -509,25 +684,63 @@ fn request_close(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
     crate::quick_ask_apps::clear();
     FOCUSED.with(|v| v.set(false));
     if window.hide().is_err() {
-        let _ = hide(app, restore);
+        invalidate(app, "hide-error");
         return Err("Timeline unavailable".into());
     }
-    forget_previous(restore);
+    CLOSING_REASON.with(|slot| slot.set(Some(reason)));
+    if reason != "switch" {
+        forget_previous(restore);
+    }
     let _ = window.emit_to(LABEL, "solum:timeline-before-close", ticket);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let target = handle.clone();
-        let _ = handle.run_on_main_thread(move || notify_unsynced(&target, g, ticket));
-        tokio::time::sleep(Duration::from_secs(28)).await;
-        let target = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             if PRESENTATION.closing(g, ticket) {
-                let _ = target.emit_to("main", "solum:timeline-draft-expired", ());
-                let _ = hide(&target, false);
+                let _ = finish_close(&target, g, ticket, false, 0);
             }
         });
     });
+    Ok(())
+}
+
+fn finish_close(
+    app: &tauri::AppHandle,
+    g: u64,
+    ticket: u64,
+    flushed: bool,
+    max_gap_ms: u32,
+) -> Result<(), String> {
+    if !PRESENTATION.closing(g, ticket) {
+        return Ok(());
+    }
+    if flushed {
+        let _ = app.emit_to("main", "solum:timeline-draft-synced", ());
+    } else {
+        notify_unsynced(app, g, ticket);
+    }
+    let next = PRESENTATION.take_switch();
+    let reason = if next.is_some() { "switch" } else { "draft" };
+    park(app, false, !flushed, reason, max_gap_ms)?;
+    if let Some(mode) = next {
+        return show_mode(app, mode);
+    }
+    if !flushed {
+        // Only the unsaved draft, never the old page, can be recovered for 30s.
+        let fence = PRESENTATION.next.load(Ordering::Acquire);
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let target = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if PRESENTATION.next.load(Ordering::Acquire) == fence {
+                    let _ = target.emit_to("main", "solum:timeline-draft-expired", ());
+                    invalidate(&target, "draft-expired");
+                }
+            });
+        });
+    }
     Ok(())
 }
 #[tauri::command]
@@ -536,6 +749,7 @@ pub async fn finish_timeline_close(
     window: WebviewWindow,
     ticket: u64,
     flushed: bool,
+    max_gap_ms: u32,
 ) -> Result<(), String> {
     if !closing(&window) || !crate::managed_daemon::trusted_window(&window) {
         return Err("Timeline unavailable".into());
@@ -544,90 +758,33 @@ pub async fn finish_timeline_close(
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        // Reopening and closing again creates a different ticket. No old
-        // flush acknowledgment or timeout may destroy the new presentation.
-        if !PRESENTATION.closing(g, ticket) {
-            let _ = tx.send(Ok(()));
-            return;
-        }
-        let result = if flushed {
-            let _ = handle.emit_to("main", "solum:timeline-draft-synced", ());
-            let next = PRESENTATION.take_switch();
-            if let Some(mode) = next {
-                replace_mode(&handle, mode)
-            } else {
-                hide(&handle, false)
-            }
-        } else {
-            notify_unsynced(&handle, g, ticket);
-            Ok(())
-        };
-        let _ = tx.send(result);
+        let _ = tx.send(finish_close(&handle, g, ticket, flushed, max_gap_ms));
     })
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?
 }
-// Tauri can retain a destroying window until its event loop removes the label.
-// Wait only for that old label, never reopen after a newer presentation/close.
-fn replace_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
-    hide(app, false)?;
-    if app.get_webview_window(LABEL).is_none() {
-        return show_mode(app, mode);
-    }
-    let fence = PRESENTATION.next.load(Ordering::Acquire);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            if PRESENTATION.next.load(Ordering::Acquire) != fence {
-                return;
-            }
-            let target = handle.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            if handle
-                .run_on_main_thread(move || {
-                    let done = if PRESENTATION.next.load(Ordering::Acquire) != fence {
-                        true
-                    } else if target.get_webview_window(LABEL).is_none() {
-                        let _ = show_mode(&target, mode);
-                        true
-                    } else {
-                        false
-                    };
-                    let _ = tx.send(done);
-                })
-                .is_err()
-            {
-                return;
-            }
-            if rx.recv().unwrap_or(true) {
-                return;
-            }
-        }
-    });
-    Ok(())
-}
 pub fn close_after_app_launch(app: &tauri::AppHandle, g: u64) {
     if PRESENTATION.owns(g) && PRESENTATION.mode() == Mode::QuickAsk {
-        let _ = request_close(app, false);
+        let _ = request_close(app, false, "launch");
     }
 }
-pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
-    toggle_mode(app, Mode::Timeline)
+pub fn toggle(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
+    toggle_mode(app, Mode::Timeline, pressed)
 }
-pub fn toggle_quick_ask(app: &tauri::AppHandle) -> Result<(), String> {
-    toggle_mode(app, Mode::QuickAsk)
+pub fn toggle_quick_ask(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
+    toggle_mode(app, Mode::QuickAsk, pressed)
 }
-fn toggle_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(LABEL) {
-        if PRESENTATION.mode() != mode || closing(&window) {
-            show_mode(app, mode)
-        } else {
-            request_close(app, true)
-        }
-    } else {
-        show_mode(app, mode)
+fn toggle_mode(app: &tauri::AppHandle, mode: Mode, pressed: Instant) -> Result<(), String> {
+    match PRESENTATION.toggle(mode, pressed, SHOWN.with(Cell::get)) {
+        Toggle::Close => return request_close(app, true, "shortcut"),
+        Toggle::Ignore => return Ok(()),
+        Toggle::Open => {}
     }
+    let result = open(app, mode, pressed);
+    if result.is_err() {
+        notice(app, mode, false);
+    }
+    result
 }
 #[tauri::command]
 pub async fn open_timeline_overlay(
@@ -650,11 +807,14 @@ pub async fn ready_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
     theme: OverlayTheme,
+    opening: u64,
 ) -> Result<(), String> {
-    if !owns(&window) || !crate::managed_daemon::trusted_window(&window) {
+    if !PRESENTATION.owns(opening)
+        || !owns(&window)
+        || !crate::managed_daemon::trusted_window(&window)
+    {
         return Err("Timeline unavailable".into());
     }
-    let opening = generation(&window).ok_or("Timeline unavailable")?;
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -672,14 +832,25 @@ pub async fn ready_timeline_overlay(
             window
                 .set_background_color(Some(background(theme)))
                 .map_err(|_| "Timeline unavailable")?;
-            // Capture the actually frontmost application only when the themed content is ready to appear.
-            remember_previous();
-            window.show().map_err(|_| "Timeline unavailable")?;
-            window.set_focus().map_err(|_| "Timeline unavailable")?;
+            if let Some(mode) = PRESENTATION.take_switch() {
+                park(&handle, false, false, "switch", 0)?;
+                return show_mode(&handle, mode);
+            }
+            cover(&window, false)?;
+            SHOWN.with(|slot| slot.set(Some(Instant::now())));
+            if let Some(at) = STARTED.with(|slot| slot.get()) {
+                eprintln!(
+                    "overlay {:?} open warm={} first_paint_ms={}",
+                    PRESENTATION.mode(),
+                    PRESENTATION.shell.load(Ordering::Acquire) != opening,
+                    at.elapsed().as_millis()
+                );
+            }
             Ok::<(), String>(())
         })();
         if result.is_err() && PRESENTATION.owns(opening) {
-            let _ = hide(&handle, false);
+            invalidate(&handle, "ready-error");
+            notice(&handle, PRESENTATION.mode(), false);
         }
         let _ = tx.send(result);
     })
@@ -690,14 +861,25 @@ pub async fn ready_timeline_overlay(
 pub async fn close_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
+    opening: u64,
+    max_gap_ms: u32,
 ) -> Result<(), String> {
-    if window.label() != LABEL || !crate::managed_daemon::trusted_window(&window) {
+    if !PRESENTATION.owns(opening)
+        || window.label() != LABEL
+        || !crate::managed_daemon::trusted_window(&window)
+    {
         return Err("Timeline unavailable".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(hide(&handle, true));
+        let result = if PRESENTATION.owns(opening) && !closing(&window) {
+            let _ = handle.emit_to("main", "solum:timeline-draft-synced", ());
+            park(&handle, true, false, "dismiss", max_gap_ms)
+        } else {
+            Ok(())
+        };
+        let _ = tx.send(result);
     })
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?
@@ -724,24 +906,64 @@ fn compact_geometry(
     area: PhysicalSize<u32>,
     scale: f64,
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
-    let scale = if scale.is_finite() {
-        scale.max(1.0)
-    } else {
-        1.0
-    };
-    let width = ((680.0 * scale) as u32).min(area.width);
-    let height = ((440.0 * scale) as u32).min(area.height);
-    let x = i64::from(pos.x) + i64::from(area.width.saturating_sub(width)) / 2;
-    let y = i64::from(pos.y) + i64::from(area.height.saturating_sub(height)) / 5;
-    (
-        (
-            x.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-            y.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        )
-            .into(),
-        (width, height).into(),
-    )
+    let (origin, size, _) =
+        crate::quick_ask_size::geometry((pos.x, pos.y), (area.width, area.height), scale, 56);
+    (origin.into(), size.into())
 }
+
+fn can_resize_quick_ask(window: &WebviewWindow, generation: u64) -> bool {
+    PRESENTATION.owns(generation)
+        && PRESENTATION.mode() == Mode::QuickAsk
+        && owns(window)
+        && !closing(window)
+        && crate::managed_daemon::trusted_window(window)
+}
+
+// The content can finish loading before the window is shown. Fit it while
+// preparing too, but never let a measurement from an earlier opening win.
+#[tauri::command]
+pub async fn resize_quick_ask(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    generation: u64,
+    height: u32,
+) -> Result<u32, String> {
+    if height == 0 || !can_resize_quick_ask(&window, generation) {
+        return Err("Quick Ask unavailable".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            if !can_resize_quick_ask(&window, generation) {
+                return None;
+            }
+            let monitor = window.current_monitor().ok()??;
+            let area = monitor.work_area();
+            let (position, size, limit) = crate::quick_ask_size::geometry(
+                (area.position.x, area.position.y),
+                (area.size.width, area.size.height),
+                monitor.scale_factor(),
+                height,
+            );
+            let size = PhysicalSize::<u32>::from(size);
+            let position = PhysicalPosition::<i32>::from(position);
+            if window.inner_size().ok() != Some(size) {
+                window.set_size(size).ok()?;
+            }
+            if window.outer_position().ok() != Some(position) {
+                window.set_position(position).ok()?;
+            }
+            Some(limit)
+        })();
+        let _ = tx.send(result);
+    })
+    .map_err(|_| "Quick Ask unavailable")?;
+    rx.recv()
+        .ok()
+        .flatten()
+        .ok_or_else(|| "Quick Ask unavailable".into())
+}
+
 pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != LABEL {
         return;
@@ -749,11 +971,13 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     match event {
         tauri::WindowEvent::Focused(true) => FOCUSED.with(|v| v.set(true)),
         tauri::WindowEvent::Focused(false) if FOCUSED.with(|v| v.replace(false)) => {
-            let _ = request_close(window.app_handle(), false);
+            if !SHOWN.with(|slot| ignore_blur(slot.get(), Instant::now())) {
+                let _ = request_close(window.app_handle(), false, "blur");
+            }
         }
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = request_close(window.app_handle(), true);
+            let _ = request_close(window.app_handle(), true, "close");
         }
         tauri::WindowEvent::Destroyed => {
             // A late destruction event from an old generation must not cancel a replacement.
@@ -795,7 +1019,57 @@ mod tests {
         assert!(!state.owns(b));
     }
     #[test]
-    fn old_close_ticket_cannot_destroy_resumed_or_reclosed_overlay() {
+    fn a_second_press_during_open_does_not_dismiss_a_retained_shell() {
+        let state = Presentation::new();
+        let pressed = Instant::now();
+        let shown = pressed + Duration::from_millis(50);
+        let after = shown + Duration::from_millis(10);
+        let mut shell = 0;
+        let mut old = 0;
+        for i in 0..50 {
+            let mode = if i % 2 == 0 {
+                Mode::Timeline
+            } else {
+                Mode::QuickAsk
+            };
+            assert_eq!(state.toggle(mode, pressed, None), Toggle::Open);
+            let g = state.begin_mode(mode);
+            if i == 0 {
+                shell = g;
+                state.shell.store(shell, Ordering::Release);
+            }
+            assert_eq!(state.opening(shell), Some(g));
+            assert!(!state.owns(old));
+            assert!(!state.show(old));
+            assert_eq!(state.toggle(mode, pressed, None), Toggle::Ignore);
+            assert!(state.show(g));
+            assert_eq!(state.toggle(mode, pressed, Some(shown)), Toggle::Ignore);
+            assert_eq!(state.toggle(mode, after, Some(shown)), Toggle::Close);
+            assert!(state.start_close(g).is_some());
+            assert_eq!(state.toggle(mode, after, Some(shown)), Toggle::Open);
+            state.invalidate();
+            assert_eq!(state.opening(shell), None);
+            old = g;
+        }
+        state.discard_shell();
+        let next = state.begin();
+        assert_eq!(state.opening(shell), None);
+        state.shell.store(next, Ordering::Release);
+        assert_eq!(state.opening(shell), None);
+        assert_eq!(state.opening(next), Some(next));
+    }
+    #[test]
+    fn ignores_only_startup_blur_and_the_first_half_second_after_paint() {
+        let shown = Instant::now();
+        assert!(ignore_blur(None, shown));
+        assert!(ignore_blur(Some(shown), shown + Duration::from_millis(499)));
+        assert!(!ignore_blur(
+            Some(shown),
+            shown + Duration::from_millis(500)
+        ));
+    }
+    #[test]
+    fn old_close_ticket_cannot_destroy_a_new_opening() {
         let state = Presentation::new();
         let g = state.begin();
         assert!(state.start_close(g).is_none());
@@ -804,7 +1078,9 @@ mod tests {
         assert!(state.closing(g, first));
         assert!(state.notify_once(g, first));
         assert!(!state.notify_once(g, first));
-        assert!(state.resume(g));
+        state.invalidate();
+        let g = state.begin();
+        assert!(state.show(g));
         assert!(!state.closing(g, first));
         let second = state.start_close(g).unwrap();
         assert_ne!(first, second);
@@ -818,11 +1094,11 @@ mod tests {
     fn compact_window_fits_selected_work_area_and_switch_waits_on_ticket() {
         assert_eq!(
             compact_geometry((-1920, 48).into(), (1840, 1000).into(), 2.0),
-            ((-1680, 72).into(), (1360, 880).into())
+            ((-1680, 248).into(), (1360, 112).into())
         );
         assert_eq!(
             compact_geometry((0, 0).into(), (320, 280).into(), 1.0),
-            ((0, 0).into(), (320, 280).into())
+            ((0, 56).into(), (320, 56).into())
         );
         let state = Presentation::new();
         let old = state.begin_mode(Mode::Timeline);

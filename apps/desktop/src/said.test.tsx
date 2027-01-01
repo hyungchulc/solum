@@ -56,19 +56,19 @@ it('keeps what solumd sent in an error, and shows it in the language of the mome
 
 it('translates the notes about models, with their names as they are',async()=>{
   HTMLDialogElement.prototype.showModal ??= () => {}; HTMLDialogElement.prototype.close ??= () => {}
-  const model = (id:string,note:string,available=true) => ({id,name:id,kind:'cli',available,note})
+  const model = (id:string,note:string,available=true) => ({id,name:id,kind:id.startsWith('ollama/')?'local':'cli',available,note})
   const show = (models:unknown[]) => {
     vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false}})
-    render(<OnboardingModal data={{models,memoryStatuses:[],activeMemorySystem:'memory-forest',workspaceKey:'key',settings:{models:{routingMode:'auto',defaultProvider:'solum-local'},privacy:{telemetryAsked:false,telemetryShare:false}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}}} as unknown as Bootstrap} refresh={async()=>{}} defaultModel="auto" close={()=>{}}/>)
+    render(<OnboardingModal data={{models,memoryStatuses:[],activeMemorySystem:'memory-forest',workspaceKey:'key',settings:{models:{routingMode:'auto',defaultProvider:'solum-local',providerPriority:['ollama/local']},privacy:{telemetryAsked:false,telemetryShare:false}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}}} as unknown as Bootstrap} refresh={async()=>{}} defaultModel="auto" close={()=>{}}/>)
   }
-  show([model('auto','Picks for each message and says why. It may ask Claude, Runs on this computer. (Ollama).'),
+  show([{...model('ollama/local','Runs on this computer.'),name:'Local (Ollama)'},model('auto','Picks for each message and says why. It may ask Claude, Runs on this computer. (Ollama).'),
     model('claude','Runs through the claude command, with the account signed in there. It receives your message and matching notes.'),
     model('new','A note from a newer Solum.')])
-  expect(screen.getByText('메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: Claude, Runs on this computer. (Ollama).')).toBeTruthy()
+  expect(screen.getByText('메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: Local (Ollama).')).toBeTruthy()
   expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 메모가 전달됩니다.')).toBeTruthy()
   expect(screen.getByText('A note from a newer Solum.')).toBeTruthy()
   cleanup()
-  // Which one answers? appears with two models that can answer; Auto is then the switch with its note.
+  // A saved mode stays visible, but a notice supplied by unverified program inventory is not used.
   show([model('auto','None of the models Auto may ask is available.',false), model('claude','Runs through the claude command.',true), model('codex','Runs through the codex command.',true)])
-  expect(screen.getByText('자동 선택에 쓸 수 있는 모델이 없습니다.')).toBeTruthy()
+  expect(screen.queryByText('자동 선택에 쓸 수 있는 모델이 없습니다.')).toBeNull()
 })

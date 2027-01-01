@@ -1,6 +1,7 @@
 // What models of @solum/core offers, one folder to one file so two domains do not touch the same export list.
 export * from "./sentLog.js";
 export * from "./providers.js";
+export * from "./grokCompatibilityText.js";
 export * from "./liveAnswer.js";
 export * from "./quotaStatus.js";
 export * from "./ollamaInventory.js";
@@ -11,6 +12,7 @@ export * from "./speechProgram.js";
 export * from "./harness.js";
 export * from "./chatSources.js";
 export * from "./chatTools.js";
+export * from "./taskMessages.js";
 export { covers, recipientsOf, type ToolReach } from "./toolFit.js";
 export * from "./chatQueue.js";
 export * from "./homePolicy.js";

@@ -1,7 +1,9 @@
-import {useEffect,useRef,useState,type RefObject} from 'react'
-import {Paperclip,Pencil,X} from 'lucide-react'
+import {useEffect,useRef,useState,type KeyboardEvent as ReactKeyboardEvent,type RefObject} from 'react'
+import {nativeQuickAsk} from '../nativeQuickAsk'
+import {useOverlaySearch} from './TimelineSearch'
+import {ArrowUp,ArrowUpRight,Paperclip,Pencil,X} from 'lucide-react'
 import {useApi} from '../workspace'
-import type {AttachmentMeta,Bootstrap,Api} from '../api'
+import type {AttachmentMeta,Bootstrap,Api,RecordSearchHit} from '../api'
 import type {Mark} from '../timelineDraw'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {MODE_NAMES} from '../modelChoice'
@@ -16,6 +18,7 @@ import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n,type MessageKey} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
+import {beginTimelineClose, holdTimelineDraft, takeTimelineDraft, timelineGeneration} from '../timelinePresentation'
 import {AskedOn,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
 import {useMyTools} from './ChatTools'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
@@ -29,11 +32,14 @@ import {messageMenuItems,quoted,taskFromText} from '../contextMenus'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,visible=true,onClose,go,openRecord,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;visible?:boolean;onClose?:()=>void;go?:(hit:RecordSearchHit)=>void;openRecord?:(id:string)=>void;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
   const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
-  const currentExchange=useOverlayExchange(workspaceKey,snapshot)
+  const answer=useOverlayExchange(workspaceKey,snapshot)
+  const [dismissed,setDismissed]=useState<string>()
+  const exchangeId=answer&&JSON.stringify([snapshot?.conversation?.id,turnCount(snapshot),answer.createdAt])
+  const currentExchange=dismissed===exchangeId?undefined:answer
   const localOnly=policyLocalOnly||draft.onDevice
   const [inventory,setInventory]=useState<Awaited<ReturnType<Api['homeModelChoices']>>>()
   const [modelError,setModelError]=useState('')
@@ -79,7 +85,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const same=model===requestedModel
   // No per-window privacy switch. An already-private draft or the workspace
   // policy remains private; never lower privacy for this submission.
-  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,needsYes,
+  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,localCards:!conflict,needsYes,
     more:accepted=>({...(model?helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined):{}),...(quickAsk&&{quick:true})}),failed:()=>mine.look(),
     // Before the request, because the window can be gone when it is answered.
     before:()=>{
@@ -90,6 +96,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const operating=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const latest=useRef(canonical);latest.current=canonical
+  useEffect(() => {
+    if (!nativeOverlay || !ready || !timelineGeneration()) return
+    const saved = takeTimelineDraft(workspaceKey)
+    if (saved) latest.current.recoverDraft(saved)
+  }, [nativeOverlay, ready, workspaceKey])
   const syncBeforeClose=async()=>{
     const now=latest.current
     if(!now.ready)return true // no input was enabled yet
@@ -107,7 +118,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
       if(event.target instanceof Element&&event.target.closest('[data-timeline-search]'))return
-      if(!isImeEvent(event)&&pressed(event,'timelineHome')){
+      if(!latest.current.composing.current&&!isImeEvent(event)&&pressed(event,'timelineHome')){
         event.preventDefault();event.stopPropagation();if(!event.repeat)void expandNow.current()
       }
     }
@@ -120,7 +131,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     void import('@tauri-apps/api/event').then(({listen})=>listen<number>('solum:timeline-before-close',event=>{
       if(!live||!Number.isSafeInteger(event.payload)||event.payload<=0)return
       const ticket=event.payload
-      void guard.current().then(flushed=>{if(live)return nativeTimelineWindow.finishClose(ticket,flushed)}).catch(()=>{})
+      if (!beginTimelineClose(ticket)) return
+      const flush = guard.current()
+      const draft = latest.current.unsyncedDraft()
+      if (timelineGeneration() && draft) holdTimelineDraft(workspaceKey, draft)
+      void flush.then(flushed=>{if(live)return nativeTimelineWindow.finishClose(ticket,flushed)}).catch(()=>{})
     })).then(stop=>{if(live)dispose=stop;else stop()}).catch(()=>{})
     return()=>{live=false;dispose?.()}
   },[nativeOverlay])
@@ -137,6 +152,27 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const [taken,setTaken]=useState<Record<string,string[]>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
   const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]?.[0]??'')
   const field=useRef<HTMLTextAreaElement>(null),drawButton=useRef<HTMLButtonElement>(null),marked=useRef(false)
+  const [options,setOptions]=useState(false)
+  const launching=useRef(false)
+  const leaveFor=(open:(id:string)=>void|Promise<void>)=>async(id:string,signal:AbortSignal)=>{
+    if(launching.current||sending||pending||canonical.composing.current)return
+    launching.current=true
+    try{
+      if(await guard.current()&&alive.current&&!signal.aborted)await open(id)
+    }finally{launching.current=false}
+  }
+  const search=useOverlaySearch(visible&&!drawing?draft.value:'',{
+    go,openRecord:openRecord&&leaveFor(openRecord),launch:quickAsk&&nativeOverlay?leaveFor(nativeQuickAsk.launch):undefined
+  })
+  useEffect(()=>{
+    if(visible&&ready)field.current?.focus()
+    if(!visible)setOptions(false)
+  },[visible,ready])
+  const ask=()=>{
+    if(launching.current||pending||sending||canonical.composing.current)return
+    if(!why){search.dismiss();setOptions(false)}
+    void send()
+  }
   const take=async(mark?:Mark)=>{
     if(!moment||has&&!mark||!ready||conflict||sending)return false
     const {id}=moment,before=taken[id]??[]
@@ -173,7 +209,6 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const asked=useRef<string|undefined>(undefined);asked.current=snapshot&&newestAsked(snapshot)||asked.current
   const scroll=useChatScroll(true,asked.current,live.partial?snapshot?.active?.id+' '+live.partial.length:'')
   const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
-      {!ready&&<p role="status">{t('Loading…')}</p>}
       {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
         {!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
         <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
@@ -183,32 +218,72 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         deciding={deciding} decide={decision=>void decide(decision)} stopping={pending} cancel={()=>void action(()=>api.cancelHome(snapshot.active!.id))} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand} messageMenu={messageMenu}/></div>}
       <NextMessages next={next} nameOf={friendly}/>
     </div>
-  const compose=<form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>
+  const details=options||search.editing
+  const collapse=()=>{
+    setOptions(false);search.dismiss()
+    if(currentExchange)setDismissed(exchangeId)
+  }
+  const onKeyDown=(event:ReactKeyboardEvent<HTMLTextAreaElement>)=>{
+    if(canonical.composing.current||isImeEvent(event)){event.stopPropagation();return}
+    if(event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return
+    if(event.key==='Escape'&&!drawing&&(details||currentExchange)){
+      event.preventDefault();event.stopPropagation()
+      if(!event.repeat)collapse()
+    }else if(search.keyDown(event))return
+    else if(event.key==='Enter'){
+      event.preventDefault()
+      if(!event.repeat)ask()
+    }else if(event.key==='ArrowUp'&&!draft.value){
+      event.preventDefault()
+      if(!event.repeat)void expand()
+    }
+  }
+  const compose=<form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();ask()}}>
+      <div className="overlay-field">
+        <button type="button" className="icon" aria-label={identity?.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Options')} aria-expanded={details} title={[t('Options'),model&&friendly(model)].filter(Boolean).join(' · ')} onClick={()=>details?collapse():setOptions(true)}><AssistantAvatar icon={identity?.assistantIcon} size={20}/></button>
+        <textarea ref={field} {...canonical.composerEvents} rows={1} maxLength={16000} spellCheck={false}
+          aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')}
+          placeholder={go?t('Find a moment'):identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')}
+          disabled={!ready||pending||sending} value={draft.value} {...search.fieldProps}
+          onCompositionStart={()=>{canonical.composerEvents.onCompositionStart();search.dismiss()}}
+          onCompositionEnd={event=>{canonical.composerEvents.onCompositionEnd(event);search.change(event.currentTarget.value)}}
+          onChange={event=>{
+            const value=event.target.value
+            if(!canonical.composing.current)search.change(value)
+            if(!value.trim())setOptions(false)
+            if(currentExchange)setDismissed(exchangeId)
+            editDraft({value,...(localOnly&&{onDevice:true})})
+          }}
+          onKeyDown={onKeyDown}/>
+        {moment?.text&&!has&&<button type="button" className="icon" aria-label={t('Ask about this moment: {moment}',{moment:moment.name})} disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip aria-hidden="true"/></button>}
+        {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="icon" aria-label={t('Draw to ask')} aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil aria-hidden="true"/></button>}
+        <PrivateModeButton canonical={canonical} disabled={!ready||pending||sending||conflict}/>
+        {(!quickAsk||onClose)&&<button className="icon" type="button" aria-label={t('Home')} title={t('Continue in Home chat')+' ('+timelineHomeKeys()+')'} onClick={()=>void expand()}><ArrowUpRight aria-hidden="true"/></button>}
+        <button type="submit" className="icon primary" disabled={!!why||pending||sending||!draft.value.trim()} aria-label={t('Ask')} title={why?t(why.key):t('Ask')}><ArrowUp aria-hidden="true"/></button>
+        {onClose&&<button type="button" className="icon" aria-label={t('Close')} title={t('Close')} onClick={onClose}><X aria-hidden="true"/></button>}
+      </div>
+      {(drawing||withPart)&&<p className="muted">{t(pictureNote)}</p>}
       <KeptMessages next={next}/>
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
       {!!draft.attachmentIds.length&&<ul className="flex flex-wrap gap-1" aria-label={t('Files: {count}',{count:draft.attachmentIds.length})}>{draft.attachmentIds.map(id=><li key={id} className="chip"><span dir="auto">{fileNames(id)}</span>
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
-      {moment?.text&&!has&&<button type="button" className="btn justify-self-start" disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip size={14} aria-hidden="true"/>{t('Ask about this moment: {moment}',{moment:moment.name})}</button>}
-      {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="btn justify-self-start" aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil size={14} aria-hidden="true"/>{t('Draw to ask')}</button>}
-      {(drawing||withPart)&&<p className="muted">{t(pictureNote)}</p>}
-      <textarea ref={field} {...canonical.composerEvents} className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!canonical.composing.current&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
-      <div className="actions">
+      {details&&<div className="actions">
+        {!!draft.value.trim()&&<span role="status" className="muted"><kbd>↵</kbd> {search.selected?t('Open the result'):t('Ask')}</span>}
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
-        <PrivateModeButton canonical={canonical} disabled={!ready||pending||sending||conflict}/>
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
-        <button type="submit" className="btn primary" disabled={!!why||pending||sending||!draft.value.trim()} title={why&&t(why.key)}>{t('Ask')}</button>
-      </div>
+      </div>}
       <WhyNotSent why={why} tried={tried} words={!!draft.value.trim()}/>
       {snapshot?.privateMode!=='settings'&&<PrivateModeNote canonical={canonical}/>}
-      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
-      {model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
-      {(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
+      {(details||draft.value.trim())&&models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
+      {(details||draft.value.trim())&&model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
+      {details&&(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
-      {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
+      {saving&&<span role="status" className="sr-only">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}
     </form>
-  return <section className="timeline-conversation" data-timeline-conversation data-has-exchange={!!(snapshot?.active||currentExchange||snapshot?.queue.length||next.items.length)||undefined} aria-label={t('Home')}>
-    {!quickAsk&&<header className="timeline-conversation-header"><strong className="flex items-center gap-2"><AssistantAvatar icon={identity?.assistantIcon} size={20}/><span dir="auto">{identity?.assistantName||t('Home')}</span></strong><button className="btn" type="button" onClick={()=>void expand()}>{t('Home')} <kbd>{timelineHomeKeys()}</kbd></button></header>}
-    {quickAsk?<>{compose}{exchange}</>:<>{exchange}{compose}</>}
+  return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(snapshot?.active||currentExchange||snapshot?.queue.length||next.items.length)||undefined} aria-label={t('Home')}>
+    {compose}
+    {search.results}
+    {exchange}
   </section>
 }

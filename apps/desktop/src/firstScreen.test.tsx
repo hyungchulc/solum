@@ -21,6 +21,12 @@ const job = (id: string, enabled = true, type = 'own', lastStatus?: string) => (
 
 describe('what today has', () => {
   const today = (records: OneDbRecord[], jobs: Bootstrap['jobs'] = [], nextRuns = {}) => todayOf({ records, jobs, nextRuns }, at(12).getTime(), ({ name }) => name).map(({ title }) => title)
+  it('shows only agenda records, even when other records have dates and titles', () => {
+    const startAt = at(9).toISOString(), dueAt = at(10).toISOString()
+    const others = (['capture', 'artifact', 'note', 'project', 'dashboard'] as const).map(type => record(type, {type, startAt, dueAt}))
+    expect(today([...others, record('meeting', {startAt}), record('deadline', {type: 'task', dueAt})])).toEqual(['meeting', 'deadline'])
+    expect(today(others)).toEqual([])
+  })
   it('is by time, with what has none first', () => {
     expect(today([record('late', { startAt: at(18).toISOString() }), record('early', { startAt: at(9).toISOString() }), record('due', { type: 'task', dueAt: '2026-12-30' })])).toEqual(['due', 'early', 'late'])
   })

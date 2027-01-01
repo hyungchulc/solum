@@ -20,6 +20,7 @@ it("rejects any model-added authority, raw request, start grant, extra input, re
   const current=()=>true;
   for(const bad of [{...decision,request:"private"}, {...decision,approval:true},{...decision,payloadDigests:["fake"]},{...decision,tool:"start_task"},{...decision,maxConcurrent:3},
     {...decision,workers:[{...decision.workers[0],recipient:"unknown"}]},
+    {...decision,workers:[{...decision.workers[0],thinking:"max"}]},
     {...decision,workers:[{...decision.workers[0],inputs:[{kind:"record",id:"other"}]}]},
     {...decision,workers:[{...decision.workers[0],budget:{maxTokens:101,maxCostMicros:1000}}]},
     {...decision,workers:[{...decision.workers[0],dependsOn:["unknown"]}]},

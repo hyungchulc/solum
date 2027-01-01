@@ -44,13 +44,13 @@ describe('Setup without an AI', () => {
   const others = (installed: Record<string, boolean>) => {
     const more = (checked: boolean) => { const all = connections(checked); all.connections.clis.push(
       { id: 'opencode', name: 'OpenCode', command: 'opencode', installed: false, runnable: false, signedIn: null, note: '', install: { product: 'OpenCode', maker: 'Anomaly', page: 'https://example.com/opencode', from: 'registry.npmjs.org' } },
-      { id: 'grok', name: 'Grok', command: 'grok', installed: !!installed.grok, runnable: false, signedIn: checked ? false : null, note: '', install: { product: 'Grok CLI', maker: 'xAI', page: 'https://example.com/grok', from: 'x.ai', unasked: true } },
+      { id: 'grok', name: 'Grok CLI', command: 'grok', installed: !!installed.grok, runnable: false, signedIn: checked ? false : null, note: '', install: { product: 'Grok CLI', maker: 'xAI', page: 'https://example.com/grok', from: 'x.ai' } },
       { id: 'cursor-agent', name: 'Cursor', command: 'cursor-agent', installed: false, runnable: false, signedIn: null, note: '', install: { product: 'Cursor CLI', maker: 'Cursor', page: 'https://example.com/cursor', unasked: true } },
     ); if (installed.opencode) all.connections.clis = all.connections.clis.filter(cli => cli.id !== 'opencode'); return all }
     vi.spyOn(api, 'onboarding').mockImplementation(async () => more(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => more(true))
   }
 
-  it('chooses the first free model of OpenCode that needs no yes, and starts no sign-in for it', async () => {
+  it('offers a free OpenCode model without preselecting it or starting sign-in', async () => {
     const has: Record<string, boolean> = {}; others(has)
     const models = [{ id: 'opencode/one', name: 'One (OpenCode)', kind: 'cli', available: true, note: '', learns: true }, { id: 'opencode/two', name: 'Two (OpenCode)', kind: 'cli', available: true, note: '' }]
     const full = () => ({ ...data(), models: [...data().models, ...(has.opencode ? models : [])] }) as Bootstrap
@@ -59,22 +59,23 @@ describe('Setup without an AI', () => {
     const view = render(ui())
     fireEvent.click(await screen.findByRole('button', { name: 'Install OpenCode' }))
     await screen.findByText('Getting OpenCode from Anomaly…'); has.opencode = true
-    await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is ready.')
-    await waitFor(() => expect((screen.getByRole('radio', { name: /^OpenCode/ }) as HTMLInputElement).checked).toBe(true))
+    await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is installed.')
+    const model = await screen.findByRole<HTMLInputElement>('radio', { name: /^OpenCode/ })
+    await waitFor(() => expect(model.disabled).toBe(false))
+    expect(model.checked).toBe(false)
+    fireEvent.click(model)
+    expect(model.checked).toBe(true)
     expect(signIn).not.toHaveBeenCalled()
   })
 
-  it('keeps those that Solum does not use yet apart, says so, and never chooses one', async () => {
+  it('keeps the old Cursor CLI that Solum does not use apart, says so, and never chooses one', async () => {
     const has: Record<string, boolean> = {}; others(has); open()
     fireEvent.click(await screen.findByText('Others that Solum does not use yet'))
-    expect(screen.getAllByText(/Solum sends nothing to it yet\./)).toHaveLength(2)
+    expect(screen.getAllByText(/Solum sends nothing to it yet\./)).toHaveLength(1)
     // Cursor's page is the page of Grok Build by now, so the button does not promise Cursor alone.
     expect(screen.getByText(/Its page can lead to Grok Build now/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Get Cursor CLI' }).getAttribute('href')).toBe('https://example.com/cursor')
-    fireEvent.click(button('Install Grok CLI')); await screen.findByText('Getting Grok CLI from xAI…'); has.grok = true
-    await goes({ id: 'grok', run: 'r', step: 'done', installed: true }, 'Grok CLI is installed.')
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Grok CLI$/ })).toBeNull())
-    expect(signIn).not.toHaveBeenCalled(); expect((screen.getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
+    expect(signIn).not.toHaveBeenCalled(); expect(screen.queryByRole('radio', { checked: true })).toBeNull()
   })
 
   it('installs one after a press on its name, goes on to the sign-in, and chooses it', async () => {
@@ -177,7 +178,7 @@ describe('Setup without an AI', () => {
     const second = open(); fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Codex' })); second.unmount()
     expect(stop).toHaveBeenCalledTimes(1); await act(async () => { answer() }); expect(stop).toHaveBeenCalledTimes(2)
 
-    const third = open(); fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' })); await screen.findByText('Getting Claude Code from Anthropic…')
+    const third = open(); fireEvent.click(await screen.findByText('Add another AI')); fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' })); await screen.findByText('Getting Claude Code from Anthropic…')
     third.unmount(); await act(async () => { await vi.advanceTimersByTimeAsync(100) }); expect(stop).toHaveBeenCalledTimes(2)
 
     // One that was begun in Settings for another account.
@@ -211,13 +212,14 @@ describe('Setup without an AI', () => {
     expect(screen.queryByText('Claude Code is installed.')).toBeNull()
   })
 
-  it('goes on with one that was under way before', async () => {
+  it('resumes an installation as installed and leaves selection to a separate sign-in', async () => {
     now = { id: 'claude', run: 'r', step: 'install' }
     open()
     expect(await screen.findByText(/^Installing Claude Code/)).toBeTruthy()
     has.claude = { installed: true, signedIn: true }
-    await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is ready.')
-    await waitFor(() => expect(claude().checked).toBe(true))
+    await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is installed.')
+    await waitFor(() => expect(claude().disabled).toBe(false))
+    expect(claude().checked).toBe(false)
   })
 })
 

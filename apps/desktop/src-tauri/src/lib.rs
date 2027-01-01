@@ -51,6 +51,8 @@ mod onboarding_window;
 mod position;
 #[cfg(target_os = "macos")]
 mod quick_ask_apps;
+#[cfg(any(target_os = "macos", test))]
+mod quick_ask_size;
 // Its decisions are tested on every system.
 #[cfg(any(target_os = "macos", test))]
 mod quick_write;
@@ -221,6 +223,8 @@ pub fn run() {
         .manage(native_shortcuts::NativeShortcuts::default())
         .setup(|app| {
             native_shortcuts::setup(app)?;
+            #[cfg(target_os = "macos")]
+            native_timeline::setup(app.handle());
             #[cfg(target_os = "linux")]
             if let Some(instance) = instance {
                 let handle = app.handle().clone();
@@ -349,6 +353,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             native_timeline::open_quick_ask_overlay,
             #[cfg(target_os = "macos")]
+            native_timeline::resize_quick_ask,
+            #[cfg(target_os = "macos")]
             quick_ask_apps::quick_ask_apps,
             #[cfg(target_os = "macos")]
             quick_ask_apps::launch_quick_ask_app,
@@ -379,6 +385,8 @@ pub fn run() {
                 tray::shutdown(app);
                 #[cfg(target_os = "macos")]
                 quick_write::shutdown();
+                #[cfg(target_os = "macos")]
+                native_timeline::invalidate(app, "shutdown");
                 #[cfg(target_os = "linux")]
                 if let Some(instance) = app.try_state::<linux_instance::Instance>() {
                     instance.close();

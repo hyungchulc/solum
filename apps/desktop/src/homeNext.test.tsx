@@ -44,6 +44,14 @@ it('allows a local card request in Home when no model is available and leaves or
   await waitFor(()=>expect(daemon.ask.mock.calls.map(([{message}])=>message)).toEqual(['이번 주 모델별 사용량 카드 만들어 줘']))
 })
 
+it.each(['Timeline','Quick Ask'] as const)('allows a local card request in %s (TimelineConversation) when no model is available and leaves ordinary chat blocked',async place=>{
+  const daemon=mockHomeNext();render(view(place,true,[]));await ready()
+  fireEvent.change(field(),{target:{value:'Explain what a usage card does'}})
+  expect(sendOf(place).disabled).toBe(true)
+  await ask(place,'이번 주 모델별 사용량 카드 만들어 줘')
+  await waitFor(()=>expect(daemon.ask.mock.calls.map(([{message}])=>message)).toEqual(['이번 주 모델별 사용량 카드 만들어 줘']))
+})
+
 describe('Home after months',()=>{
   const turns=Array.from({length:230},(_,i)=>homeTurnFixture('Question '+(i+1),{id:i+1,reply:'Answer '+(i+1),onDevice:i===0}))
   it('draws only the end of the conversation, brings earlier messages when asked, keeps the place, and goes back to the end with a question of the user',async()=>{

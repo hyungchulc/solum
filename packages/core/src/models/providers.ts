@@ -18,12 +18,15 @@ import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } 
 import { ollamaCapabilities, parseOllamaTags } from "./ollamaInventory.js";
 import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
 import { accountIn, OWN_LOGIN, withoutAccount } from "./accountIds.js";
-import { accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
+import { codexDiagnostic, codexSearchArgs, codexSignedOut } from "./codexSearch.js";
+import { accountById, accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
 import { accountProblem, accountSignIn, forgetAccountCheck } from "./accountStatus.js";
-import {cachedGrok,grokIdentity,probeGrok,type GrokIdentity} from "./grokCompatibility.js";
+import {GROK_CONTROL_ENV,cachedGrok,grokArgsFor,grokEnvironment,grokIdentity,grokLoginPath,probeGrok,signedInFromGrok,type GrokEvidence} from "./grokCompatibility.js";
+import {grokCompatibilityText} from "./grokCompatibilityText.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
 import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
+import {programName} from "./programNames.js";
 import { APPLE_NAME, appleModels, runApple } from "./appleModel.js";
 import { APPLE_MODEL } from "./modelsHere.js";
 
@@ -197,6 +200,8 @@ interface CliProvider {
    * always. Missing for a program that is only waited for.
    */
   live?: { args?: string[]; extra?(event: Json): boolean; read(event: Json, written: Written): void };
+  /** An event that proves that the program did something it must not do here, such as call a tool. The run is stopped. */
+  guard?(event: Json): boolean;
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
   /** Whether the output ends with a result that the program itself calls final and successful. Then its exit code says nothing about the answer. */
@@ -284,6 +289,77 @@ const SEALED_KEEP = [
 /** For every start of Codex. It has no single switch for its tools. What a newer version adds still meets the read-only sandbox. */
 export const CODEX_OFF: readonly string[] = ["shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks", "multi_agent", "browser_use",
   "computer_use", "image_generation"].flatMap((feature) => ["-c", `features.${feature}=false`]);
+
+/** The arguments of both Grok programs. All tools are named, then taken away again, with a deny rule on top (#941). */
+export const GROK_TOOL_DENYLIST = "read_file,grep,list_dir,search_replace,run_terminal_cmd,web_search,web_fetch,todo_write,task,search_tool,use_tool,Agent";
+const GROK_ARGS: readonly string[] = [
+  "--no-auto-update", "--prompt-file", PROMPT_FILE, "--output-format", "streaming-json", "--verbatim",
+  "--tools", "read_file",
+  "--disallowed-tools", GROK_TOOL_DENYLIST,
+  "--deny", "*",
+  "--no-subagents", "--no-plan", "--no-memory", "--disable-web-search", "--max-turns", "1",
+  "--sandbox", "read-only", "--permission-mode", "default",
+];
+/** A tool event in any of the shapes that Grok can print, although it has no tool here. */
+const grokToolEvent = (event: Json): boolean => event.type === "tool_call" || event.type === "tool_call_update"
+  || (event.type === "assistant" && Array.isArray(event.message?.content) && event.message.content.some((part: Json) => part?.type === "tool_use"))
+  || (event.type === "user" && Array.isArray(event.message?.content) && event.message.content.some((part: Json) => part?.type === "tool_result"));
+/** A start under the sandbox can fail when another run starts at the same moment without one; one more try solves it. */
+const GROK_START_RACE = /sandbox|background service|another program|leader|Couldn[’']t (?:create|start) session/i;
+function grokCompatibilityError(name: string, status: GrokCompatibility, missing?: string) {
+  const text = grokCompatibilityText(name, status, missing);
+  return Object.assign(withText(new ModelError(inEnglish(text)), text), { unsent: true as const });
+}
+
+function grokParse(stdout: string): ModelAnswer | null {
+  const whole = parseJson(stdout.trim());
+  if (whole) {
+    if (whole.type === "error" && typeof whole.message === "string") throw new ModelError(whole.message);
+    if (grokToolEvent(whole)) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+    if (typeof whole.text === "string") {
+      const usage = grokUsage([whole]);
+      return { text: whole.text, ...(usage && { usage }) };
+    }
+  }
+  const events = eventsOf(stdout);
+  if (events.some(grokToolEvent)) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+  const error = events.findLast((event) => event.type === "error");
+  if (error) throw new ModelError(String(error.message ?? error.error ?? "Grok reported an error."));
+  const text = events.filter((event) => event.type === "text" && typeof event.data === "string").map((event) => String(event.data)).join("")
+    || (events.findLast((event) => typeof event.text === "string")?.text ?? "");
+  if (!text) return null;
+  const usage = grokUsage(events);
+  return { text, ...(usage && { usage }) };
+}
+function grokUsage(events: Json[]): ModelAnswer["usage"] {
+  const holder = events.findLast(({ usage }) => usage && typeof usage === "object");
+  const raw = holder?.usage;
+  const costUsd = events.findLast(({ total_cost_usd }) => typeof total_cost_usd === "number")?.total_cost_usd;
+  return raw && {
+    inputTokens: count(raw.input_tokens) + count(raw.cache_read_input_tokens) + count(raw.cache_creation_input_tokens),
+    cachedInputTokens: count(raw.cache_read_input_tokens),
+    outputTokens: count(raw.output_tokens),
+    ...(typeof costUsd === "number" && { costUsd }),
+  };
+}
+function grokProvider(name: string): CliProvider {
+  return {
+    name,
+    model: (model) => ["--model", model],
+    promptFile: true,
+    args: [...GROK_ARGS],
+    effort: (level) => ["--effort", level],
+    // Memory, search of old sessions, telemetry, updates and other programs' setup stay off by environment too.
+    lockEnv: { ...GROK_CONTROL_ENV },
+    input: () => "",
+    web: { args: (args) => args, words: () => [] },
+    guard: grokToolEvent,
+    parse: grokParse,
+    isFinal: (events) => events.findLast(({ type }) => type === "end")?.stopReason === "end_turn",
+    usage: grokUsage,
+    limits: () => [],
+  };
+}
 
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
@@ -385,7 +461,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     name: "Codex",
     args: [
       "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-      "--sandbox", "read-only", "-c", 'web_search="disabled"',
+      "--sandbox", "read-only", "--web-search", "disabled",
       ...CODEX_OFF,
       "-",
     ],
@@ -396,7 +472,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     web: {
-      args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
+      args: (args) => args.map((arg, index) => args[index - 1] === "--web-search" ? "live" : arg),
       words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
         : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
     },
@@ -450,51 +526,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       },
     },
   },
-  grok: {
-    name: "Grok",
-    model: (name) => ["--model", name],
-    promptFile: true,
-    // An empty --tools list is ignored, so one allowed name is denied again. MCP dispatchers survive an allowlist unless denied.
-    args: [
-      "--no-auto-update", "--prompt-file", PROMPT_FILE, "--output-format", "json", "--verbatim",
-      "--tools", "read_file",
-      "--disallowed-tools", "read_file,grep,list_dir,search_replace,run_terminal_cmd,web_search,web_fetch,todo_write,task,search_tool,use_tool,Agent",
-      "--no-subagents", "--no-plan", "--no-memory", "--disable-web-search", "--max-turns", "1",
-      "--sandbox", "read-only", "--permission-mode", "default",
-    ],
-    effort: (level) => ["--effort", level],
-    // The flag is not enough on every version. The environment variable is the documented force-disable.
-    lockEnv: { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" },
-    signInStatus: ["whoami", "--format", "json"],
-    // whoami exits 0 when nobody is signed in. Only the boolean is read.
-    signedIn(stdout) {
-      const value = parseJson(stdout.trim())?.isAuthenticated;
-      return typeof value === "boolean" ? value : null;
-    },
-    input: () => "",
-    web: { args: (args) => args, words: () => [] },
-    parse(stdout) {
-      const result = parseJson(stdout.trim()) ?? eventsOf(stdout).findLast((event) => typeof event.text === "string" || event.type === "error");
-      if (result?.type === "error" && typeof result.message === "string") throw new ModelError(result.message);
-      if (typeof result?.text !== "string") return null;
-      const usage = this.usage([result]);
-      return { text: result.text, ...(usage && { usage }) };
-    },
-    // Solum does not ask it now, and nothing that says so is known.
-    isFinal: () => false,
-    usage(events) {
-      const { usage: raw, total_cost_usd: costUsd } = events.findLast(({ usage }) => usage && typeof usage === "object") ?? {};
-      return raw && {
-        inputTokens: count(raw.input_tokens) + count(raw.cache_read_input_tokens) + count(raw.cache_creation_input_tokens),
-        cachedInputTokens: count(raw.cache_read_input_tokens),
-        outputTokens: count(raw.output_tokens),
-        ...(typeof costUsd === "number" && { costUsd }),
-      };
-    },
-    limits: () => [],
-  },
+  grok: grokProvider("Grok CLI"),
   agy: {
-    name: "Gemini",
+    name: "Antigravity CLI",
     model: (name) => ["--model", name],
     args: [
       "--disable-slash-commands", "--no-server", "--sandbox",
@@ -533,6 +567,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
   },
   // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
+  // Grok Build 2.x is its own program with its own sign-in, models and limit (#941).
+  "cursor-agent": grokProvider("Grok Build"),
   opencode: {
     name: "OpenCode",
     // A private server, and not the one in the background with the user's own setup. A title that is given is not asked from a model.
@@ -592,14 +628,13 @@ const OPENCODE_EVENTS = new Set<unknown>(["step_start", "step_finish", "text", "
 const madeUp = ({ state }: Json) => state?.status === "error"
   && /^(No tool named "|Tool is not available for this request|Tools are not available for this request)/.test(String(state.error));
 
+/** The old Cursor CLI has the same command as Grok Build 2.x, and Solum still asks it nothing (#941). */
+const CURSOR_UNSUPPORTED_WHY = "Installed, but Solum does not ask this old Cursor CLI: it has no documented way to run locked down, without your plugins and hooks.";
 /** Commands Solum can find but does not ask, and why. What was read about them is in docs/research/cli-programs.md. */
-const UNSUPPORTED = {
-  "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks." },
-} as const;
+const UNSUPPORTED: Record<string, { name: string; why: string }> = {};
 
 /** Whose program a command is that Cursor and Grok Build both can have. Only what it says itself counts. */
 const UNASKED = {
-  grok: "Installed, but this is Grok Build and not Cursor. Solum does not ask it yet.",
   unknown: "Installed, but Solum does not ask it yet, and it does not say whose program it is.",
   unseen: "Installed, but Solum does not ask it yet, and has not looked whose program it is.",
 } as const;
@@ -789,7 +824,22 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   let metadata:CatalogIdentity|undefined;
-  if(command==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
+  if (command === "codex") {
+    metadata = await catalogIdentity(path);
+    if (!metadata) throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
+  }
+  const grokCommand = command === "grok" || command === "cursor-agent";
+  let grokEvidence: GrokEvidence | undefined;
+  if (grokCommand) {
+    grokEvidence = await cachedGrok(path) ?? await probeGrok(path, signal);
+    if (!grokEvidence || grokEvidence.family === "unknown") throw grokCompatibilityError(command === "cursor-agent" ? "Grok Build" : "Grok CLI", "unknown");
+    if (grokEvidence.family !== "grok") {
+      // An old Cursor CLI under the name cursor-agent gets nothing, as before (#941).
+      if (command === "cursor-agent") throw Object.assign(new ModelError("This cursor-agent is the old Cursor CLI. Solum sends nothing to it: no documented way was found to run it locked down, without your plugins and hooks."), { unsent: true as const });
+      throw Object.assign(new ModelError(OTHER), { unsent: true as const });
+    }
+    if (grokEvidence.status !== "compatible") throw grokCompatibilityError(grokEvidence.flavor === "build" ? "Grok Build" : "Grok CLI", grokEvidence.status, grokEvidence.missingLacks);
+  }
   if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||command==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
     if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
@@ -807,6 +857,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
+  // Each Grok program runs in its own home folder, with the person's login file only read by the program itself (#941).
+  let grokHome: string | undefined;
+  if (grokCommand) grokHome = await mkdtemp(join(tmpdir(), `solum-grok-${grokEvidence?.flavor ?? "cli"}-`));
   const over = account && useAccount(account.id);
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
@@ -833,25 +886,50 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     }
     began = new Date();
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
-    const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
+    const rawBase = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
+    // What this Grok version does not declare, and what its environment covers instead, is left out of the command (#941).
+    const base = command === "codex" && metadata ? codexSearchArgs(rawBase, metadata)
+      : grokCommand && grokEvidence ? grokArgsFor(grokEvidence, rawBase) : rawBase;
     const chosen = model ?? request.model;
-    const args = base.toSpliced(1, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
+    const insertAt = grokCommand ? 0 : 1;
+    const args = base.toSpliced(insertAt, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
-    let seen = 0, wrote = 0;
+    const grokAuth = grokCommand ? grokLoginPath(account?.env ?? process.env, account?.home) : undefined;
+    const runEnv = grokCommand ? grokEnvironment(account?.env ?? process.env, grokHome!, grokAuth)
+      : raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env);
+    let seen = 0, wrote = 0, guardSeen = 0;
     // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
     const pieces = shown && live && linesOf(shown, live);
-    const { code, stderr } = await runProgram(path, args, {
-      cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
-      read: (chunk) => {
-        wrote += chunk.length;
-        if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
-        if (!tools) return;
-        // A tool of its own ends the run at once, and nothing that came before it counts.
-        const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
-        seen = end;
-        if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
-      },
-    });
+    let outcome: { code: number | null; stderr: string } | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      stdout = ""; seen = 0; wrote = 0; guardSeen = 0;
+      outcome = await runProgram(path, args, {
+        cwd, env: runEnv, input: provider.input(request), signal,
+        read: (chunk) => {
+          wrote += chunk.length;
+          if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
+          if (provider.guard) {
+            const end = stdout.lastIndexOf("\n") + 1;
+            if (end > guardSeen) {
+              const stray = eventsOf(stdout.slice(guardSeen, end)).some(provider.guard);
+              guardSeen = end;
+              if (stray) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+            }
+          }
+          if (!tools) return;
+          // A tool of its own ends the run at once, and nothing that came before it counts.
+          const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
+          seen = end;
+          if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
+        },
+      });
+      // A sandboxed start can fail when another run starts without one at the same moment. One more try solves it (#941).
+      if (attempt === 0 && grokCommand && outcome.code !== 0 && GROK_START_RACE.test(outcome.stderr + "\n" + stdout)
+        && !eventsOf(stdout).some((event) => event.type === "text" || event.type === "end")) continue;
+      break;
+    }
+    const { code, stderr: diagnostics } = outcome!;
+    const stderr = command === "codex" ? codexDiagnostic(diagnostics) : diagnostics;
     if (pieces) stdout += pieces.rest();
     if (start) start.exitCode = code;
     const events = eventsOf(stdout);
@@ -889,6 +967,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     over?.();
     // Windows keeps files locked for a moment after a program has ended, and a folder as long as something runs in it that the program has
     // left behind. The answer counts all the same, and the next Solum removes the folder (`clearLeftovers`).
+    if (grokHome) await rm(grokHome, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
     await rm(cwd, { recursive: true, force: true, maxRetries: 5 }).catch((error: unknown) => { if (GROUPS) throw error; });
   }
 }
@@ -1083,7 +1162,7 @@ export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(C
 /** Whether Solum can tell a program which of its models to use. A name for any other would only look as if it did something. */
 // AGY supports only verified account-catalog IDs in the explicit picker.
  // Do not enable arbitrary names in provider-level tier settings.
-export const takesModel = (modelId: string) => modelId!=="agy"&&modelId!=="grok"&&Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
+export const takesModel = (modelId: string) => modelId!=="agy"&&modelId!=="grok"&&modelId!=="cursor-agent"&&Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => providerOfChoice(modelId) === "claude" || providerOfChoice(modelId) === "codex";
@@ -1100,14 +1179,6 @@ export async function askModel(
   // A plain name is the login of this computer here. Which account is chosen has been decided by `atAccount` before.
   const exact=namedChoice(modelId), account=accountRun(modelId), at=accountIn(modelId)?modelId:undefined;
   modelId=withoutAccount(modelId);
-  // Command help/metadata and ordinary account status are not isolation proof.
-  // Until a managed isolated profile and native canary exist, refuse before any
-  // catalog probe, prompt file creation, or model process. No fallback here.
-  if(modelId==="grok"||exact?.provider==="grok"){
-    const path=await findExecutable("grok");
-    const compatibility=(path?await cachedGrok(path):undefined)?.status??"unchecked";
-    throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[compatibility]),{unsent:true as const});
-  }
   if(exact&&localOnly)throw Object.assign(told(ModelError,"It does not run on this computer."),{unsent:true as const});
   if(exact){
     const row=(await providerCatalog(exact.provider,true,at??`${exact.provider}@${OWN_LOGIN}`)).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier);
@@ -1159,6 +1230,9 @@ export async function askModel(
     if (start?.signal.aborted) return told(ModelError, "{name} was stopped, because you took back what it may do. What it had done until then stays.", { name }, "stopped");
     if (error instanceof ModelError) {
       const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
+      if (modelId === "codex" && !isLimit && !error.answered && codexSignedOut(error.message)) return account
+        ? told(ModelError, "Nobody is signed in to the account “{name}”. Sign in to it in the settings, under Models.", { name: accountById(account.id)?.name ?? name })
+        : told(ModelError, "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.", { name, command: "codex login" });
       // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
       return !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
         : told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
@@ -1175,7 +1249,14 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   modelId=providerOfChoice(modelId);
   const cli = runnerOf(modelId)?.cli, api = apiChoice(modelId);
   if (api) return { at: "provider", name: API_VENDORS[api.vendor].name };
-  if (cli) return { at: "provider", name: accountPlace(account, cli.name) };
+  if (cli) {
+    let name = cli.name;
+    if (modelId === "grok" || modelId === "cursor-agent") {
+      const path = await findExecutable(modelId), evidence = path ? await cachedGrok(path) : undefined;
+      if (evidence?.family === "grok") name = evidence.flavor === "build" ? "Grok Build" : "Grok CLI";
+    }
+    return { at: "provider", name: accountPlace(account, name) };
+  }
   if (modelId === APPLE_MODEL) return { at: "here" };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
@@ -1254,36 +1335,78 @@ export interface SignInCheck {
  * Whether the command of a model has an account signed in, without asking the model anything. Null for a model that needs none.
  * Only the exit code is used: the output can name the account, which Solum has no reason to read.
  */
+/** Whether a Grok CLI (1.x) or Grok Build (2.x) has a signed-in account, by its own status command only. */
+async function checkGrokSignIn(modelId: "grok" | "cursor-agent", path: string | undefined, { signal, timeoutMs, exactly }: {
+  signal?: AbortSignal; timeoutMs: number; exactly?: { program: string; env: NodeJS.ProcessEnv };
+}): Promise<SignInCheck> {
+  if (!path) return { signedIn: null, note: await goneProgram(modelId) ? GONE : `The ${modelId} command was not found on PATH.` };
+  const timeout = AbortSignal.timeout(timeoutMs), combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const evidence = await probeGrok(path, combined);
+  const label = evidence?.family === "grok" ? evidence.flavor === "build" ? "Grok Build" : "Grok CLI"
+    : modelId === "cursor-agent" ? "Grok Build" : "Grok CLI";
+  if (modelId === "cursor-agent" && evidence && evidence.family !== "grok")
+    return { signedIn: null, note: evidence.family === "cursor" ? "This cursor-agent is the old Cursor CLI. Solum sends nothing to it." : "cursor-agent did not say that it is Grok Build. Solum sends nothing to it." };
+  const status = evidence?.status ?? "unknown";
+  const compatibility: Pick<SignInCheck, "compatibility" | "compatibilityNote"> = {
+    compatibility: status, compatibilityNote: inEnglish(grokCompatibilityText(label, status, evidence?.missingLacks)),
+  };
+  if (!evidence || evidence.family !== "grok" || status === "unknown" || combined.aborted)
+    return { signedIn: null, note: `${label}'s account status could not be checked. Solum did not start sign-in.`, ...compatibility };
+  if ((await grokIdentity(path))?.key !== evidence.identity.key)
+    return { signedIn: null, note: `${label}'s account status could not be checked. Solum did not start sign-in.`, compatibility: "unchecked", compatibilityNote: inEnglish(grokCompatibilityText(label, "unchecked")) };
+  const build = evidence.flavor === "build";
+  // 2.x has whoami --format json; 1.x begins its models listing with the sign-in. Either known way is enough.
+  const method = build ? evidence.whoami ? "whoami" : evidence.models ? "models" : undefined
+    : evidence.models ? "models" : evidence.whoami ? "whoami" : undefined;
+  if (!method) return { signedIn: null, note: inEnglish(grokCompatibilityText(label, evidence.missingLacks ? "incompatible" : "unknown", evidence.missingLacks)), ...compatibility };
+  const home = await mkdtemp(join(tmpdir(), "solum-grok-status-"));
+  try {
+    const baseEnv = exactly?.env ?? process.env;
+    const env = grokEnvironment(baseEnv, home, grokLoginPath(baseEnv));
+    const args = method === "whoami" ? ["whoami", "--format", "json"] : ["models"];
+    const stdout = await new Promise<string>((resolve) => {
+      const child = startProgram(evidence.identity.executable, args, {
+        cwd: home, detached: inGroup(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true, env,
+      });
+      let text = "";
+      // With all that it has started, and not only asked to end. The answer waits until it is gone.
+      const end = () => { endTree(child); child.stdout.destroy(); };
+      if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true });
+      const over = (value: string) => { combined.removeEventListener("abort", end); resolve(value); };
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { text = (text + chunk).slice(0, 8000); });
+      child.on("error", () => over(""));
+      child.on("close", (code) => over(combined.aborted || code === null ? "" : text));
+      // Windows throws at once when the file is no program.
+    }).catch(() => "");
+    if ((await grokIdentity(path))?.key !== evidence.identity.key)
+      return { signedIn: null, note: `${label}'s account status could not be checked. Solum did not start sign-in.`, compatibility: "unchecked", compatibilityNote: inEnglish(grokCompatibilityText(label, "unchecked")) };
+    const known = signedInFromGrok(method === "whoami" ? "build" : "cli", stdout);
+    if (known === true) return { signedIn: true, note: `${label} is signed in.`, ...compatibility };
+    if (known === false) return { signedIn: false, note: `${label} is not signed in. Run "${modelId} login" in a terminal and sign in there.`, ...compatibility };
+    return { signedIn: null, note: `${label} did not say whether an account is signed in. An older version may not be able to.`, ...compatibility };
+  } finally { await rm(home, { recursive: true, force: true }).catch(() => {}); }
+}
+
 export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000, exactly }: CallOptions & {
   /** This file with this environment and nothing else, instead of what is on the PATH with the environment of solumd. */
   exactly?: { program: string; env: NodeJS.ProcessEnv };
 } = {}): Promise<SignInCheck | null> {
   if (accountRun(modelId)) return accountSignIn(modelId, { signal, timeoutMs });
   modelId = withoutAccount(modelId);
+  const grokPath = exactly?.program ?? await findExecutable(modelId);
+  if (modelId === "grok" || modelId === "cursor-agent") return checkGrokSignIn(modelId, grokPath, { signal, timeoutMs, exactly });
   const { cli } = runnerOf(modelId) ?? {};
   if (!cli?.signInStatus) return null;
   const { name, signInStatus, env, signedIn } = cli;
-  const path = exactly?.program ?? await findExecutable(modelId);
+  const path = grokPath;
   if (!path) return { signedIn: null, note: await goneProgram(modelId) ? GONE : `The ${modelId} command was not found on PATH.` };
   if (!exactly && isOther(modelId, await programSaid(path))) return { signedIn: null, note: OTHER };
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  let executable=path,verifiedIdentity:GrokIdentity|undefined;
-  let compatibility:Pick<SignInCheck,"compatibility"|"compatibilityNote">={};
-  if (modelId === "grok") {
-    const evidence=await probeGrok(path,combined),status=evidence?.status??"unknown";
-    compatibility={compatibility:status,compatibilityNote:GROK_COMPATIBILITY_NOTES[status]};
-    if(!evidence||status==="unknown"||combined.aborted)
-      return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",...compatibility};
-    if((await grokIdentity(path))?.key!==evidence.identity.key)
-      return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
-    if(!evidence.whoami)return {signedIn:null,note:"This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",...compatibility};
-    executable=evidence.identity.executable;verifiedIdentity=evidence.identity;
-  }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
-    const child = startProgram(executable, signInStatus, {
+    const child = startProgram(path, signInStatus, {
       cwd: tmpdir(), detached: inGroup(),
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env },
     });
     let stdout = "";
     // With all that it has started, and not only asked to end. The answer waits until it is gone.
@@ -1296,11 +1419,10 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
     child.on("close", (code) => over({ code: combined.aborted ? null : code, stdout }));
     // Windows throws at once when the file is no program.
   }).catch(() => ({ code: null, stdout: "" }));
-  if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
   const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
-  if (known === true) return { signedIn: true, note: `${name} is signed in.`, ...compatibility };
-  if (known === false) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.`, ...compatibility };
-  return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.`, ...compatibility };
+  if (known === true) return { signedIn: true, note: `${name} is signed in.` };
+  if (known === false) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
+  return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.` };
 }
 
 async function ollamaModels(): Promise<ModelProviderInfo[]> {
@@ -1357,14 +1479,29 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
   const clis = commands.map(async ({ id, name, why }): Promise<ModelProviderInfo> => {
     const executable=await findExecutable(id),found=executable!==undefined,said=executable?await programSaid(executable):undefined;
     const absent=!found&&await goneProgram(id)?GONE:"Command unavailable on PATH.";
-    if(id==="cursor-agent"&&found)return {id,name:said?.is==="cursor"?name:said?.is==="grok"?"Grok Build":id,kind:"cli",command:id,installed:true,available:false,
-      note:said?.is==="cursor"?why!:said?.is==="grok"?UNASKED.grok:said?UNASKED.unknown:UNASKED.unseen};
+    if (id === "cursor-agent" && found) {
+      const evidence = await cachedGrok(executable!);
+      const version = said?.version ?? evidence?.version ?? null;
+      if (said?.is === "grok" || evidence?.family === "grok") {
+        const name = programName("grok", version), compatibility = evidence?.status ?? "unchecked";
+        return { id, name, kind: "cli", command: id, installed: true, available: evidence?.status === "compatible", compatibility,
+          ...(evidence?.status === "incompatible" && evidence.missingLacks && { compatibilityMissing: evidence.missingLacks }),
+          note: inEnglish(grokCompatibilityText(name, compatibility, evidence?.missingLacks)),
+          ...(evidence?.status === "compatible" && { efforts: evidence.effort ? effortsOf(id) : [], takesModel: false }) };
+      }
+      const oldCursor = said?.is === "cursor" || evidence?.family === "cursor";
+      return { id, name: oldCursor ? "Cursor CLI" : id, kind: "cli", command: id, installed: true, available: false,
+        note: oldCursor ? CURSOR_UNSUPPORTED_WHY : said ? UNASKED.unknown : evidence?.family === "unknown" ? UNASKED.unknown : UNASKED.unseen };
+    }
     if(isOther(id,said))return {id,name,kind:"cli",command:id,installed:true,available:false,note:OTHER};
     if(id==="grok"){
       const evidence=executable?await cachedGrok(executable):undefined;
       const compatibility=found?evidence?.status??"unchecked":undefined;
-      return {id,name,kind:"cli",command:id,installed:found,available:false,
-        ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:absent,
+      const name = evidence?.family==="grok" && evidence.flavor==="build" ? "Grok Build" : "Grok CLI";
+      return {id,name,kind:"cli",command:id,installed:found,available:found&&evidence?.family==="grok"&&evidence.status==="compatible",
+        ...(compatibility&&{compatibility}),
+        ...(evidence?.status==="incompatible"&&evidence.missingLacks&&{compatibilityMissing:evidence.missingLacks}),
+        note:compatibility?inEnglish(grokCompatibilityText(name,compatibility,evidence?.missingLacks)):absent,
         ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
     }
     return {

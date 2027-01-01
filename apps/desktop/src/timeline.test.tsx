@@ -37,7 +37,7 @@ const key = (name: string, shiftKey = false) => fireEvent.keyDown(strip(), { key
 const back = (count: number) => fireEvent.wheel(strip(), { deltaY: -136 * count })
 const show = async () => {
   render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
-  await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
+  await waitFor(() => expect(document.querySelector('.timeline-image-stage')?.getAttribute('aria-busy')).toBe('false'))
 }
 
 beforeEach(() => {
@@ -93,7 +93,7 @@ describe('Timeline', () => {
   it('opens again at the capture the user had gone back to, and at the newest one otherwise', async () => {
     const open = async (workspaceKey = 'key') => {
       const page = render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} workspaceKey={workspaceKey}/></WorkspaceApi>)
-      await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
+      await waitFor(() => expect(document.querySelector('.timeline-image-stage')?.getAttribute('aria-busy')).toBe('false'))
       return page
     }
     let page = await open()
@@ -200,7 +200,9 @@ describe('Timeline', () => {
     let finish!:(value:{dataUrl:string})=>void
     picture.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
     await show()
-    expect(screen.getByRole('figure').textContent).toContain('Screen 1')
+    expect(screen.getByRole('figure').getAttribute('aria-busy')).toBe('true')
+    expect(screen.queryByText('Screen 1')).toBeNull()
+    expect(screen.queryByText(/Loading|Previous capture/)).toBeNull()
     await act(async()=>finish({dataUrl:'data:image/png;base64,eA=='}))
     await waitFor(() => expect(screen.getByRole('figure').querySelector('img')?.src).toContain('data:image/png'))
     expect(screen.getByRole('img', { name: 'Bookmarked' }).tagName).toBe('svg')
@@ -217,7 +219,7 @@ describe('Timeline', () => {
     expect(screen.queryByRole('region', { name: 'What was said' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'What was said' }))
     // Nothing is claimed before it is known.
-    expect([screen.getByText('Loading what was said…').tagName, screen.queryByText('There is no transcript of this moment.')]).toEqual(['P', null])
+    expect([screen.getByRole('region', {name: 'What was said'}).querySelector('[aria-busy="true"]')?.tagName, screen.queryByText('There is no transcript of this moment.')]).toEqual(['P', null])
     await screen.findByText('Said now')
     fireEvent.click(screen.getByRole('button', { name: /^Said before, at/ })); await screen.findByText('Said tied')
     expect([timelineLines.mock.lastCall, screen.queryByText('Said now')]).toEqual([[{ until: { at, id: 'tied' } }], null])
@@ -235,37 +237,52 @@ describe('Timeline', () => {
   it('finds a moment by its words: what was on the screen, and what was said at the nearest capture', async () => {
     const hit = (recordId: string, at: number, more = {}) => ({ recordId, type: 'capture' as const, title: 'Found ' + recordId, at: new Date(at).toISOString(), app: 'Safari', excerpt: 'About ' + recordId, inText: true, score: 1, ...more })
     const said = all[30]!.at + 4000
-    const searchRecords = vi.fn<Api['searchRecords']>().mockResolvedValue({ hits: [hit('c42', all[42]!.at), hit('line', said, { spoken: true }), hit('nowhere', 0, { at: 'some day' })] })
+    const searchWords = vi.fn<Api['searchWords']>().mockResolvedValue({ hits: [hit('c42', all[42]!.at), hit('line', said, { spoken: true }), hit('nowhere', 0, { at: 'some day' })] })
     timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: place.from.id, at: place.from.at, app: '', text: 'We take the train' }] } : { lines: [] })
-    render(<WorkspaceApi value={{ timeline, timelineLines, picture, searchRecords } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+    render(<WorkspaceApi value={{ timeline, timelineLines, picture, searchWords } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
     await waitFor(() => expect(title()).toBe('Window 499'))
     fireEvent.click(screen.getByRole('button', { name: 'What was said' }))
     fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
     const words = screen.getByRole('searchbox', { name: 'Words that were on the screen or were said' })
     expect(document.activeElement).toBe(words)
+    fireEvent.compositionStart(words)
+    fireEvent.change(words, {target:{value:'입력'}})
+    fireEvent.keyDown(words, {key:'Escape'})
+    expect(screen.getByRole('searchbox')).toBe(words)
+    fireEvent.compositionEnd(words)
     // Keys in the field are for the field.
     fireEvent.change(words, { target: { value: ' train ' } }); fireEvent.keyDown(words, { key: 'ArrowLeft' }); expect(title()).toBe('Window 499')
-    fireEvent.submit(words.closest('form')!)
-    fireEvent.click(await screen.findByRole('button', { name: /Found c42/ })); await waitFor(() => expect(title()).toBe('Window 42'))
-    expect(searchRecords.mock.calls).toEqual([['train', { type: 'capture' }, expect.any(AbortSignal), false]])
-    // One without a time has no place here.
+    const find = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
+      const input = screen.getByRole('searchbox')
+      fireEvent.change(input, { target: { value: 'train' } })
+      return input
+    }
+    const first = await screen.findByRole('option', { name: /Found c42/ })
     expect(screen.queryByText('Found nowhere')).toBeNull()
-    const line = screen.getByRole('button', { name: /Found line/ }); expect(line.textContent).toContain('What was said')
-    fireEvent.click(line); await screen.findByText('We take the train')
+    fireEvent.click(first); await waitFor(() => expect(title()).toBe('Window 42'))
+    expect(searchWords.mock.calls).toEqual([['train', { type: 'capture' }, expect.any(AbortSignal)]])
+    const reopenLine = async () => {
+      await find()
+      const line = await screen.findByRole('option', { name: /Found line/ })
+      expect(line.textContent).toContain('What was said')
+      fireEvent.click(line); await screen.findByText('We take the train')
+    }
+    await reopenLine()
     expect([title(), screen.getByText('This was said then. The picture is the nearest one.').tagName, timelineLines.mock.lastCall]).toEqual(['Window 30', 'P', [{ from: { at: said, id: 'line' } }]])
     fireEvent.click(screen.getByRole('button', { name: 'Back to this capture' })); await screen.findByText('There is no transcript of this moment.')
     expect(timelineLines.mock.lastCall).toEqual([{ at: all[30]!.at }])
-    fireEvent.click(line); await screen.findByText('We take the train')
+    await reopenLine()
     key('ArrowRight'); expect([title(), screen.queryByText('We take the train')]).toEqual(['Window 31', null])
-    searchRecords.mockResolvedValueOnce({ hits: [] }).mockRejectedValueOnce(new Error('No connection'))
-    fireEvent.submit(words.closest('form')!); await screen.findByText('No capture has “train”.')
-    fireEvent.submit(words.closest('form')!); expect((await screen.findByRole('alert')).textContent).toBe('No connection')
+    searchWords.mockResolvedValueOnce({ hits: [] }).mockRejectedValueOnce(new Error('No connection'))
+    const retry = await find(); await screen.findByText('No capture has “train”.')
+    fireEvent.submit(retry.closest('form')!); expect((await screen.findByRole('alert')).textContent).toBe('No connection')
   })
   it('shows what was said also when nothing was ever captured', async () => {
     all = []
     timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: 'line', at: start, app: '', text: 'We take the train' }] } : { lines: [] })
     render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
-    fireEvent.click(screen.getByRole('button', { name: 'What was said' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'What was said' }))
     await screen.findByText('We take the train')
     expect(screen.queryByRole('button', { name: 'Back to this capture' })).toBeNull()
   })
@@ -313,10 +330,16 @@ describe('Timeline', () => {
 
   it('is empty without captures', async () => {
     all = []; await show()
-    expect(screen.getByRole('heading', { name: 'Nothing is captured yet' })).toBeTruthy()
-    expect(strip().tabIndex).toBe(-1)
-    expect(document.activeElement).toBe(screen.getByRole('button',{name:'Close'}))
-    key('ArrowLeft', true); fireEvent.click(screen.getAllByRole('button', { name: '30 s' })[0]!)
+    expect(screen.getByRole('heading', { name: 'No captures yet' })).toBeTruthy()
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(screen.queryByRole('button', { name: '30 s' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Zoom in' })).toBeNull()
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(close)
   })
 
   it('holds only a part of a long history', () => {
@@ -457,7 +480,37 @@ describe('latest pending large timeline picture',()=>{
     return {requests,api:{picture:read} as unknown as Api}
   }
   const preview=(api:Api,frame:TimelineFrame)=><WorkspaceApi value={api}><CurrentFramePicture frame={frame}/></WorkspaceApi>
-  it('finishes A, skips pending B, labels the previous timestamp and clears it if C fails',async()=>{
+  it('keeps pixels, capture time and record actions together through a deferred decode', async () => {
+    all = captures
+    let finish!: () => void
+    const decode = new Promise<void>(resolve => { finish = resolve })
+    vi.stubGlobal('Image', class {
+      src = ''
+      decode() { return this.src === url('B') ? decode : Promise.resolve() }
+    })
+    picture.mockImplementationOnce(async () => ({dataUrl: url('C')}))
+      .mockImplementationOnce(async () => ({dataUrl: url('B')}))
+    try {
+      await show()
+      const visible = () => {
+        const figure = screen.getByRole('figure')
+        return [figure.querySelector('img')?.src, figure.querySelector('time')?.dateTime, title()]
+      }
+      const capture = (i: number) => [url(captures[i]!.picture!), new Date(captures[i]!.at).toISOString(), captures[i]!.title]
+      await waitFor(() => expect(visible()).toEqual(capture(2)))
+      key('ArrowLeft')
+      await act(async () => {})
+      expect(visible()).toEqual(capture(2))
+      expect(screen.queryByText(/Screen [012]|Loading|Previous capture/)).toBeNull()
+      expect(screen.getByRole('button', {name:'Zoom in'}).hasAttribute('disabled')).toBe(true)
+      fireEvent.click(screen.getByRole('button', {name:'Open the record'}))
+      expect(openRecord).toHaveBeenLastCalledWith('c2')
+      await act(async () => finish())
+      expect(visible()).toEqual(capture(1))
+      expect(screen.getByRole('button', {name:'Zoom in'}).hasAttribute('disabled')).toBe(false)
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('finishes A, skips pending B, keeps the picture without a loading label and clears it if C fails',async()=>{
     const reader=pendingReader()
     const {container,rerender}=render(preview(reader.api,captures[0]!))
     await waitFor(()=>expect(reader.requests.map(r=>r.id)).toEqual(['A']))
@@ -466,7 +519,7 @@ describe('latest pending large timeline picture',()=>{
     await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
     expect(reader.requests.map(r=>r.id)).toEqual(['A','C'])
     expect(container.querySelector('img')?.getAttribute('src')).toBe(url('A'))
-    expect(screen.getByRole('status').textContent).toContain(new Intl.DateTimeFormat('en',{dateStyle:'medium',timeStyle:'medium'}).format(captures[0]!.at))
+    expect(screen.queryByRole('status')).toBeNull()
     await act(async()=>reader.requests[1]!.reject(new Error('Synthetic decode failure')))
     expect(container.querySelector('img')).toBeNull();expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByText('Screen 2')).toBeTruthy()
@@ -475,7 +528,7 @@ describe('latest pending large timeline picture',()=>{
     const reader=pendingReader();const {container,rerender}=render(preview(reader.api,captures[0]!))
     await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
     rerender(preview(reader.api,captures[2]!))
-    expect(screen.getByRole('status')).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
     await act(async()=>reader.requests[1]!.resolve({dataUrl:url('C')}))
     expect(container.querySelector('img')?.getAttribute('src')).toBe(url('C'))
     expect(screen.queryByRole('status')).toBeNull()
@@ -525,7 +578,7 @@ describe('latest pending large timeline picture',()=>{
     const old=pendingReader(),next=pendingReader()
     const {container,rerender}=render(preview(old.api,captures[0]!))
     await act(async()=>old.requests[0]!.resolve({dataUrl:url('old A')}))
-    rerender(preview(old.api,captures[2]!));expect(screen.getByRole('status')).toBeTruthy()
+    rerender(preview(old.api,captures[2]!));expect(screen.queryByRole('status')).toBeNull()
     rerender(preview(next.api,captures[2]!))
     expect(old.requests[1]?.signal?.aborted).toBe(true)
     expect(container.querySelector('img')).toBeNull();expect(screen.queryByRole('status')).toBeNull()
@@ -542,7 +595,7 @@ it('gives the picture on the timeline Copy text, Ask about this and Delete on a 
   const writeText = vi.fn(async () => undefined), remove = vi.fn(async () => ({ deleted: true }))
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture, remove } as unknown as Api}><ContextMenuLayer/><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
-  await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
+  await waitFor(() => expect(document.querySelector('.timeline-image-stage')?.getAttribute('aria-busy')).toBe('false'))
   const screenArea = screen.getByRole('figure').querySelector('.timeline-screen')!
   const event = createEvent.contextMenu(screenArea, { clientX: 5, clientY: 6 })
   fireEvent(screenArea, event)

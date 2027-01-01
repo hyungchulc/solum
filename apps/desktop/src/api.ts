@@ -1,3 +1,4 @@
+import { resumeBootstrap, revisionOf, type ResumeReply } from './bootstrapResume'
 import type { InstallBlocker } from '../../../packages/core/src/updates/updateCheck'
 import type { ReadyUpdate, UpdateView } from '../../../packages/core/src/updates/updateView'
 import type { ProjectRules } from '../../../packages/core/src/profiles/projectRules'
@@ -25,6 +26,7 @@ export interface TaskReconciliationPreview {
 }
 export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
+import type { FirstDayDefaultsNotice } from '../../../packages/core/src/settings/settings'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 import type { MeaningEstimate, MeaningProblem, MeaningStatus } from '../../../packages/core/src/memory/meaningSearch'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
@@ -365,6 +367,8 @@ export interface UsageReport {
 
 export interface Bootstrap {
   settings: SolumSettings
+  /** Defaults of today that an older workspace just took over, or still asks about, said once (#939). Missing when there is nothing to say. */
+  defaultsNotice?: FirstDayDefaultsNotice
   budget: BudgetStatus
   /** Last provider quota reports, optionally absent on older daemons. No provider is asked for this snapshot. */
   limits?: ModelLimit[]
@@ -384,6 +388,7 @@ export interface Bootstrap {
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
   recordsRevision?:string
+  resumeRevision?:string
   /** The examples of a new workspace that nobody has changed yet. Missing from older daemons. */
   examples?: {count:number;ask:boolean}
   captures: {total:number;listed:number}
@@ -883,8 +888,10 @@ export const api = {
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
+  /** Answers the line about the defaults of today: take one over, keep the old one, or close it (#939). */
+  answerFirstDayDefaults: (body: {accept?: string; keep?: string; close?: boolean}) => post<{settings: SolumSettings; defaultsNotice?: FirstDayDefaultsNotice}>('settings/first-day-defaults', body),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: async(previous?:Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>)=>{
+  bootstrap: async(previous?:Bootstrap,resume=false):Promise<Bootstrap>=>{
     type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
     const validSlice=(value:unknown):value is Pick<Bootstrap,'workspaceKey'|'records'|'captures'>=>{
       if(!value||typeof value!=='object')return false
@@ -892,16 +899,24 @@ export const api = {
       return typeof workspaceKey==='string'&&workspaceKey.length>0&&Array.isArray(records)&&!!captures
         &&Number.isSafeInteger(captures.total)&&Number.isSafeInteger(captures.listed)&&captures.total>=0&&captures.listed>=0&&captures.listed<=captures.total
     }
-    const revision=previous?.recordsRevision
-    const offered=validSlice(previous)&&typeof revision==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(revision)?revision:undefined
+    const offered=validSlice(previous)?revisionOf(previous.recordsRevision):undefined
+    const resumeRevision=resume&&offered?revisionOf(previous?.resumeRevision):undefined
     const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
     const load=async(path:string)=>{
       const found=await request<Bootstrap|WaitingRecovery|PartialRecords>(path,'GET',undefined,AbortSignal.timeout(12000))
       if(found&&typeof found==='object'&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
       if(!found||typeof found!=='object'||Array.isArray(found))throw new Error('Unexpected workspace response')
-      return found as Bootstrap|PartialRecords
+      return found as Bootstrap|PartialRecords|ResumeReply
     }
-    let found=await load(offered?'bootstrap?'+new URLSearchParams({recordsRevision:offered}):'bootstrap')
+    const params=offered?new URLSearchParams({recordsRevision:offered,...(resumeRevision&&{resumeRevision})}):undefined
+    let found=await load(params?'bootstrap?'+params:'bootstrap')
+    if('resumeFrom' in found){
+      if(generation!==undefined)requireManagedGeneration(generation)
+      const next=resumeRevision&&previous&&resumeBootstrap(previous,found)
+      if(next)return next
+      found=await load('bootstrap')
+      if('resumeFrom' in found||'recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
+    }
     if('recordsUnchanged' in found){
       if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true&&!Object.hasOwn(found,'records')&&!Object.hasOwn(found,'captures')){
         const {recordsUnchanged:_,...fresh}=found
@@ -910,7 +925,7 @@ export const api = {
       // A missing/mismatched cache must never render an empty or foreign list.
       if(generation!==undefined)requireManagedGeneration(generation)
       found=await load('bootstrap')
-      if('recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
+      if('resumeFrom' in found||'recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
     }
     if(!validSlice(found))throw new Error('Unexpected workspace record response')
     return found
@@ -923,7 +938,8 @@ export const api = {
   homeConversation: (part?:ChatPart,signal?:AbortSignal) => request<HomeConversationState>('home/conversation'+(part?'?'+new URLSearchParams(Object.entries(part).flatMap(([name,value]):[string,string][]=>value===undefined?[]:[[name,String(value)]])):''),'GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
-  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;/** Asked from the small Quick Ask window: its answer gets no personal touch (#952). */quick?:boolean;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  previewTaskAccess: (signal?:AbortSignal) => request<{available:false}|{available:true;scopeDigest:string;maxWorkers:number;budget:{maxTokens:number;maxCostMicros:number};recipients:{model:string;place:{at:'provider';name:string}}[]}>('task-runs/access','GET',undefined,signal,ASKED),
+  askHome: (body:{message:string;taskAccess?:{scopeDigest:string;acceptsSoftBudget:true};modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;/** Asked from the small Quick Ask window: its answer gets no personal touch (#952). */quick?:boolean;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
   /** All three are refused with 409 once the message has gone out. */
   changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
   takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),
@@ -1249,6 +1265,8 @@ export const api = {
   /** Runs on this computer only. Both keep the search in the history. */
   createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
+  searchWords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
+    request<{hits:RecordSearchHit[];indexing?:number}>('search/words','POST',{...filters,query,save:false},signal),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
     request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number; meaningProblem?:MeaningProblem}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */

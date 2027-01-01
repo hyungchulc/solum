@@ -2,9 +2,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
 import { openPlain, READ_NOW } from "../openPlain.js";
-import {accountIn,withoutAccount} from "./accountIds.js";
+import {accountChangedAt,accountIn,withoutAccount} from "./accountIds.js";
 import {accountHome,atAccount} from "./aiAccounts.js";
+import { chosenProgram } from "./programChoice.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
+import { discoverCodexSearch } from "./codexSearch.js";
 
 const SLUG=/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const CLAUDE_ALIASES=["fable","opus","sonnet","haiku"] as const;
@@ -106,16 +108,25 @@ export function parseAgyModels(output:string):NamedChoice[]{
   return parsed.filter(row=>!duplicates.has(row.model));
 }
 type MetadataProvider="claude"|"agy";
-type CatalogObservation={identity:CatalogIdentity;rows:NamedChoice[];at:number};
+type CatalogObservation={identity:CatalogIdentity;rows:NamedChoice[];at:number;scope:string};
+const scopeOf = (provider: MetadataProvider) => JSON.stringify([chosenProgram(provider), process.env.PATH, accountChangedAt(provider)]);
 const observations=new Map<MetadataProvider,CatalogObservation>();
 const inFlight=new Map<string,Promise<CatalogObservation|undefined>>();
 const CATALOG_TTL=5*60_000;
+/** Synchronous previews can use a recent observation, never the stale picker
+ * fallback. Execution still verifies the selected program and listed ID. */
+export function recentAgyCatalog(): readonly NamedChoice[] {
+  const cached = observations.get("agy");
+  if (!cached || cached.scope !== scopeOf("agy")) return [];
+  const age = performance.now() - cached.at;
+  return age >= 0 && age < CATALOG_TTL ? cached.rows : [];
+}
 async function observedCatalog(provider:MetadataProvider,path:string):Promise<CatalogObservation|undefined>{
-  const identity=await catalogIdentity(path);
+  const scope=scopeOf(provider),identity=await catalogIdentity(path);
   if(!identity)return;
   const cached=observations.get(provider),age=cached?performance.now()-cached.at:Infinity;
-  if(cached?.identity.key===identity.key&&age>=0&&age<CATALOG_TTL)return cached;
-  const key=provider+":"+identity.key,existing=inFlight.get(key);
+  if(cached?.scope===scope&&cached.identity.key===identity.key&&age>=0&&age<CATALOG_TTL)return cached;
+  const key=provider+":"+scope+":"+identity.key,existing=inFlight.get(key);
   if(existing)return existing;
   const promise=(async()=>{
     const help=await metadataCommand(path,provider==="claude"?"claude-help":"agy-help");
@@ -125,16 +136,49 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
     if(provider==="claude")rows=parseClaudeHelp(text);
     else if(agyCatalogSupported(text)){
       const listing=await metadataCommand(path,"agy-models");
-      rows=listing?parseAgyModels(listing.stdout):[];
+      if (!listing) return;
+      rows=parseAgyModels(listing.stdout);
     }else rows=[];
     if((await catalogIdentity(path))?.key!==identity.key)return;
-    const observed={identity,rows,at:performance.now()};
+    if (scope !== scopeOf(provider)) return;
+    const observed={identity,rows,at:performance.now(),scope};
     observations.set(provider,observed);return observed;
   })();
   inFlight.set(key,promise);
   try{return await promise;}finally{if(inFlight.get(key)===promise)inFlight.delete(key);}
 }
-export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false,at=atAccount(provider)):Promise<NamedChoice[]>{
+// Display history belongs to one open workspace. Sending and explicit
+// verification never consult it, even when sharing an in-flight probe.
+type DisplayCatalog = { observed: CatalogObservation; account: string; failures: number; retryAt: number };
+const displayed = new WeakMap<object, Map<MetadataProvider, DisplayCatalog>>();
+
+async function catalogForDisplay(scope: object, provider: MetadataProvider, path: string | undefined, at: string) {
+  let history = displayed.get(scope);
+  if (!history) displayed.set(scope, history = new Map());
+  const account = JSON.stringify([at, accountChangedAt(at)]);
+  const previous = history.get(provider);
+  if (!path) {
+    history.delete(provider);
+    return [];
+  }
+  const sameProgram = async () => previous && previous.account === account
+    && (await catalogIdentity(path))?.key === previous.observed.identity.key;
+  if (previous && performance.now() < previous.retryAt && await sameProgram()) return previous.observed.rows;
+  const observed = await observedCatalog(provider, path);
+  if (observed) {
+    history.set(provider, { observed, account, failures: 0, retryAt: 0 });
+    return observed.rows;
+  }
+  if (previous && previous.failures < 2 && await sameProgram()) {
+    previous.failures++;
+    previous.retryAt = performance.now() + CATALOG_TTL;
+    return previous.observed.rows;
+  }
+  history.delete(provider);
+  return [];
+}
+
+export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false,at=atAccount(provider),displayScope?:object):Promise<NamedChoice[]>{
   // Each account has a list of its own.
   if(provider==="codex")return codexCatalog(accountHome(at));
   if((provider==="agy"||provider==="grok")&&!includeAccountCatalogs)return [];
@@ -142,6 +186,7 @@ export async function providerCatalog(provider:NamedChoice["provider"],includeAc
   // Grok runtime can be launched from a verified isolated account profile.
   if(provider==="grok")return [];
   const path=await findExecutable(provider);
+  if (displayScope) return catalogForDisplay(displayScope, provider, path, at);
   return path?(await observedCatalog(provider,path))?.rows??[]:[];
 }
 /** Reconfirm the metadata identity/row before starting an explicit named CLI
@@ -150,10 +195,18 @@ export async function verifyMetadataChoice(provider:MetadataProvider,path:string
   const observed=await observedCatalog(provider,path);
   return observed?.rows.some(row=>row.model===model)?observed.identity:undefined;
 }
-export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs=true,at}:{includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean;/** Whose list, where that is another account than the one that is chosen. */at?:string}={}):Promise<ModelProviderInfo[]>{
+export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs,at,displayScope}:{displayScope?:object;includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean;/** Whose list, where that is another account than the one that is chosen. */at?:string}={}):Promise<ModelProviderInfo[]>{
+  if (displayScope) {
+    const history = displayed.get(displayScope);
+    for (const provider of history?.keys() ?? []) {
+      if (includeCliCatalogs===false || !models.some(model => model.id === provider && model.available)) history?.delete(provider);
+    }
+  }
   const groups=await Promise.all(models.filter(model=>model.available&&(model.takesModel||model.id==="agy"||model.id==="grok")).map(async provider=>{
-    if(!["claude","codex","agy","grok"].includes(provider.id)||!includeCliCatalogs&&provider.id!=="codex")return [];
-    const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs,at&&withoutAccount(at).startsWith(provider.id)?at:undefined);
+    if(!["claude","codex","agy","grok"].includes(provider.id)||includeCliCatalogs===false&&provider.id!=="codex")return [];
+    // Only an explicit post-Setup refresh may start Codex. Routing and draft validation use its local model list.
+    if(provider.id==="codex"&&includeCliCatalogs===true)await discoverCodexSearch();
+    const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs,at&&withoutAccount(at).startsWith(provider.id)?at:undefined,displayScope);
     return choices.map(({label,...choice}):ModelProviderInfo=>({...provider,...choice,id:[choice.provider,choice.model,choice.serviceTier].filter(Boolean).join("/"),
       name:choice.provider==="claude"?label??choice.model:choice.provider==="agy"||choice.provider==="grok"?label??choice.model:`${label??choice.model} (Codex)${choice.serviceTier?" · Fast":""}`,
       note:choice.serviceTier?"Fast may consume more subscription usage or billed credits.":"Explicit model selection; account access is verified by the CLI on send."}));

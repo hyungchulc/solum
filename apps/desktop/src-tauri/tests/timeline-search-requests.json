@@ -1,3 +1,3 @@
 [
-  {"method": "POST", "path": "/api/search", "body": "{\"type\": \"capture\", \"query\": \"회의에서\", \"save\": false}"}
+  {"method": "POST", "path": "/api/search/words", "body": "{\"type\": \"capture\", \"query\": \"회의에서\", \"save\": false}"}
 ]

@@ -1,4 +1,4 @@
-import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import http,{type Server} from "node:http";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -19,7 +19,12 @@ it("returns only workspace-scoped passive model choices and avoids discovery on 
  const invoked=join(dir,"invoked"),metadata=join(dir,"metadata");
  for(const name of ["claude","codex","agy","grok","ollama"]){
    const file=join(dir,name);writeFileSync(file,`#!${process.execPath}
-const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);runnable(file);
+const fs=require("node:fs"),args=process.argv.slice(2).join(" ");
+if(${JSON.stringify(name)}==="codex"&&["--version","exec --help"].includes(args)){
+  fs.appendFileSync(${JSON.stringify(metadata)},"codex "+args+"\\n");
+  console.log(args==="--version"?"codex-cli 0.180.0":"Options:\\n  --web-search <MODE>");process.exit(0);
+}
+if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);runnable(file);
  }
  let discoveries=0;
  ollama=http.createServer((req,res)=>{
@@ -45,7 +50,7 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  expect(Object.keys(snapshot.data).sort()).toEqual(["defaultModel","models","workspaceKey"]);
  const entries=snapshot.data.models as Array<Record<string,unknown>>;
  expect(entries.find(m=>m.id==="claude")).toMatchObject({name:"Claude",available:true,efforts:expect.arrayContaining(["low"])});
- expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Gemini",available:true});
+ expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Antigravity CLI",available:true});
  expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
  expect(entries.find(m=>m.id==="ollama/fixture-local")).toMatchObject({kind:"local",available:true});
  expect(entries.find(m=>m.id==="ollama/fixture-cloud")).toMatchObject({kind:"api",available:true});
@@ -69,6 +74,7 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  expect(picked.status).toBe(200);expect(discoveries).toBe(initial+3);
  const edited=await call("PATCH","/api/home/draft",{value:"draft text only",onDevice:false,modelId:"claude",effort:"low",attachmentIds:[],expectedRevision:picked.data.draft.revision});
  expect(edited.status).toBe(200);expect(discoveries).toBe(initial+3);
+ expect(readFileSync(metadata,"utf8").split("\n").filter(text=>text.startsWith("codex"))).toEqual(["codex --version","codex exec --help"]);
  // A cache entry expires. No app/provider call is sent; a new passive check observes removal.
  removeProgram(join(dir,"claude"+ending));
  const realNow=performance.now.bind(performance);vi.spyOn(performance,"now").mockImplementation(()=>realNow()+31_000);

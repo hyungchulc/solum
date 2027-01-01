@@ -1343,7 +1343,7 @@ fn rules_of_answer(query: &str) -> bool {
             .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 fn timeline_request(request: &NativeRequest) -> bool {
-    if request.path == "/api/search" {
+    if request.path == "/api/search/words" {
         return moment_search(request);
     }
     if request.path == "/api/recovery/errors" {
@@ -1400,9 +1400,8 @@ fn timeline_phase_allows(
         // It can fail before it is shown and while it closes, too.
         true
     } else if closing {
-        // Only the same protected generation's reads and final revisioned
-        // draft flush. No model submission, approval, cancel or reset.
-        request.method == "GET" || request.method == "PATCH" && request.path == "/api/home/draft"
+        // Only the final revisioned draft flush can outlive dismissal.
+        request.method == "PATCH" && request.path == "/api/home/draft"
     } else if preparing || !visible {
         preparing && request.method == "GET"
     } else {
@@ -1682,19 +1681,22 @@ pub async fn managed_daemon_request(
     window: WebviewWindow,
     host: tauri::State<'_, ManagedDaemonHost>,
     request: NativeRequest,
+    opening: Option<u64>,
 ) -> Result<NativeReply, String> {
     let timeline = window.label() == crate::native_timeline::LABEL;
-    if !trusted_window(&window)
-        || !transport::valid_request_id(&request.request_id)
-        || (timeline
-            && !timeline_phase_allows(
+    if !trusted_window(&window) || !transport::valid_request_id(&request.request_id) {
+        return Err("Invalid native caller or request.".into());
+    }
+    if timeline
+        && (!crate::native_timeline::current_opening(opening)
+            || !timeline_phase_allows(
                 &request,
                 window.is_visible().unwrap_or(false),
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
             ))
     {
-        return Err("Invalid native caller or request.".into());
+        return Err(NOT_THIS_WINDOW.into());
     }
     if (timeline && !timeline_request(&request)) || quick_write_refuses(&window, &request) {
         return Err(NOT_THIS_WINDOW.into());
@@ -1704,6 +1706,10 @@ pub async fn managed_daemon_request(
         id: request.request_id,
     };
     let (_lease, reg) = host.requests.begin(key).map_err(str::to_owned)?;
+    // Parking cancels registered requests. Also close the gap before registration.
+    if timeline && !crate::native_timeline::current_opening(opening) {
+        return Err(NOT_THIS_WINDOW.into());
+    }
     let connection = host.connection().map_err(str::to_owned)?;
     let input = ApiRequest {
         method: request.method,
@@ -2391,7 +2397,7 @@ mod timeline_scope_tests {
         let request = |body: Option<String>| NativeRequest {
             request_id: "fixture".into(),
             method: "POST".into(),
-            path: "/api/search".into(),
+            path: "/api/search/words".into(),
             body,
             workspace: Some("fixture".into()),
             confirmed: None,
@@ -2425,7 +2431,13 @@ mod timeline_scope_tests {
         assert!(!timeline_request(&request(None)));
         let long = format!(r#"{{"type":"capture","query":"{}","save":false}}"#, "x".repeat(8 * 1024));
         assert!(!timeline_request(&request(Some(long))));
-        for path in ["/api/search/session", "/api/search/ask", "/api/searches", "/api/search?all=1"] {
+        for path in [
+            "/api/search",
+            "/api/search/session",
+            "/api/search/ask",
+            "/api/searches",
+            "/api/search?all=1",
+        ] {
             let mut ask = request(Some(r#"{"type":"capture","query":"x","save":false}"#.into()));
             ask.path = path.into();
             assert!(!timeline_request(&ask), "{path}");
@@ -2723,6 +2735,11 @@ mod timeline_scope_tests {
         assert!(timeline_phase_allows(&request, true, false, false));
         request.path = "/api/home/calls/12345678-1234-4234-8234-123456789abc".into();
         assert!(!timeline_phase_allows(&request, false, false, true));
+        request.method = "GET".into();
+        request.path = "/api/timeline/context".into();
+        assert!(!timeline_phase_allows(&request, false, false, true));
+        assert!(!timeline_phase_allows(&request, false, false, false));
+        assert!(timeline_phase_allows(&request, false, true, false));
         request.method = "PATCH".into();
         request.path = "/api/home/draft".into();
         assert!(timeline_phase_allows(&request, false, false, true));

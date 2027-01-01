@@ -1,15 +1,14 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
+import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
-import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
 import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
-import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
-import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { BackupPanel } from './BackupPanel'
 import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
@@ -44,8 +43,7 @@ import { LocalModels } from './LocalModels'
 import { MeaningSearch } from './MeaningSearch'
 import { AiAccounts } from './AiAccounts'
 import { ModelKeys } from './ModelKeys'
-import { ModelPrograms } from './ModelPrograms'
-import { brand, brandNameOf, MarkOfModel, programRowsByBrand, ProgramMark } from './ProgramBrand'
+import { AiProgramsPanel } from './AiProgramsPanel'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
 import { SpeechSetup } from './SpeechSetup'
@@ -61,7 +59,7 @@ import { DevicePermissions } from './DevicePermissions'
 import { useComputer } from '../computer'
 import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
-import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, pickable } from '../modelChoice'
+import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, hasModelSelection, isLanguageModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
 import { MeetingSettings } from './MeetingSettings'
@@ -141,27 +139,6 @@ function PillList({ id, label, items, onChange }: { id:string; label: string; it
   </div>
 }
 
-function CheckAgain({ look }: { look: () => Promise<void> }) {
-  const { t } = useI18n(), [busy, setBusy] = useState(false)
-  return <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void look().finally(() => setBusy(false)) }}>{t(busy ? 'Checking…' : 'Check again')}</button>
-}
-/** Asks the command itself, and only when the user wants to know. */
-function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void> }) {
-  const api = useApi()
-  const { t, locale } = useI18n()
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<SignInCheck>()
-  const [error, setError] = useState('')
-  return <>
-    {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
-    {result?.compatibilityNote&&<span className="muted">{said(result.compatibilityNote,NOTE_TEXTS,locale)}</span>}
-    {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
-    <button type="button" className="btn" disabled={busy} onClick={async () => {
-      setBusy(true); setError('')
-      try { setResult(await api.signIn(model));if(model==="grok")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : model==='grok'?'Check compatibility and sign-in':'Check sign-in')}</button>
-  </>
-}
 function NativeNoticeSetting() {
   const {t}=useI18n()
   const [enabled,setEnabled]=useState(()=>nativeNotices.enabled())
@@ -191,8 +168,8 @@ function LoginItemSetting() {
     if(!login) return
     // It can also be changed in System Settings, so it is read again when the user comes back. What the last press said stays until the state is another one.
     const read=()=>void login.refresh().then(next=>{if(next.outcome!=='busy') setFound(old=>old?.status===next.status?old:next)})
-    read();window.addEventListener('focus',read)
-    return ()=>window.removeEventListener('focus',read)
+    read()
+    return onWindowFocus(read)
   },[login])
   if(!login) return null
   const label=t('Launch at login'), on=found?.status==='enabled'
@@ -226,8 +203,8 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
-
+export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, tryModel, help = () => {} }: {
+  currentChatModel?: string
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
@@ -240,8 +217,6 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   openSetup?: () => void
   /** Goes to Home, where what is written next goes to this model. */
   tryModel?: (id: string) => void
-  /** Setup at the step where an AI is installed, signed in to and chosen. */
-  openConnect?: () => void
   /** Records were removed. */
   onData?: () => Promise<void>
   help?: (place: HelpPlace) => void
@@ -387,12 +362,16 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </select>
     </Row>
   }
-  // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...pickable(data.models).filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
-  // The same controls as in Home. The default itself stays in the list when it is gone, so that nothing else looks chosen.
-  const forDefault = everyModel(data).filter(({ id, available }) => !isChoosing(id) && (available || id === settings.models.defaultProvider)).map(model => ({ ...model, name: modelLabel(model.id, everyModel(data), t) }))
-  const defaultGone = settings.models.defaultProvider !== 'solum-local' && !availabilityOfChoice(everyModel(data), settings.models.defaultProvider)
+  const isAnswerModel = (model: Bootstrap['models'][number]) => isLanguageModel(model, settings.memory.embeddingModel)
+  const providerOptions = pickable(data.models).filter(model => model.available && isAnswerModel(model))
+    .map(({ id }) => ({ value: id, label: modelLabel(id, data.models, t) }))
+  // Keep a previously selected version visible if its program or model has disappeared.
+  const allModels = everyModel(data)
+  const forDefault = allModels.filter(model => !model.account && isAnswerModel(model) && (model.available || model.id === settings.models.defaultProvider))
+    .map(model => ({ ...model, name: modelLabel(model.id, allModels, t) }))
+  const defaultGone = hasModelSelection(settings.models.defaultProvider) && !availabilityOfChoice(forDefault, settings.models.defaultProvider)
+  const currentChatName = currentChatModel && hasModelSelection(currentChatModel) && modelLabel(currentChatModel, allModels, t)
+  const modelGroup = settings.models.routingMode === 'manual' ? settings.models.defaultProvider : settings.models.routingMode
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
   const limited = [...new Set([...counted(data.models).filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
@@ -406,7 +385,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     switch (tab) {
       case 'general': return <>
         <Group title={t('Personal assistant')}>
-          <div className="p-3"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
+          <div className="settings-assistant-identity"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
         </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
@@ -521,20 +500,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'models': return <>
+        <AiProgramsPanel key={data.workspaceKey} data={data} refresh={onData}/>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs.')}</p></div></div>
         <Presets {...choice}/>
         <Group title={t('Execution')} hint={t('Auto picks by the kind of message and how hard it is. Quota picks by what is left of your subscriptions. With both, Auto picks how strong a model answers and Quota picks whose. Manual always asks the default provider. You can still pick another model in the chat, and that always counts.')}>
           <RoutingMode {...choice}/>
         </Group>
-        <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli')).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
-        </Group>
-        {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
-          <Row label={<span className="program-name"><MarkOfModel id={model.id} name={model.name} size={18}/>{brandNameOf(model.id,model.name)}</span>} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>
-            {onData && <CheckAgain look={onData}/>}</Row>
-        </Group>)}
-        <ModelPrograms key={'programs:'+data.workspaceKey} changed={onData} unnamed={data.models.some(({id,name,installed})=>id==='cursor-agent'&&installed&&name===id)}/>
         <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
         <Group title={t('Model discovery')}>
@@ -550,10 +521,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           </Row>)}
         </Group>}
         <Group title={t('Models and budget')}>
+          {currentChatName&&currentChatModel!==modelGroup&&<Row label={t('Chat model')}>{currentChatName}</Row>}
           <Row label={t('Default provider')} id="settings-models-defaultProvider" hint={t('For every message without a choice of its own. A version and Fast mode are here only where the program really offers them.')}>
             <HomeModelControls models={forDefault} picked={settings.models.defaultProvider} defaultModel="solum-local" disabled={false} setting={{ id: 'settings-models-defaultProvider', label: t('Default provider') }}
               change={({ modelId: id }) => { if (id) pickModel(id, () => void change('models', 'defaultProvider', id)) }}/>
           </Row>
+          {!hasModelSelection(settings.models.defaultProvider) && !forDefault.length && !currentChatName && <div className="settings-list"><p role="status">{t('No AI is connected yet.')}</p></div>}
           {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           <Row label={t('Set a monthly limit')} id="settings-models-monthlyLimit" hint={t('Only the cost that a provider reports counts.')}>
@@ -565,7 +538,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             {field('usage','resetDayOfMonth','Your budget starts again on day',undefined,'The day of each month when your own limit starts over. The limits of Claude, Codex and Grok each start over at their own time.')}
           </>}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
-          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
+          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home, propose a Task and a project for longer work. Review each Task by default, or turn on Full access in Home for text work. Scheduled jobs still need your approval.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama or Apple Intelligence answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
@@ -618,7 +591,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
         {numberWithSwitch({ id:'settings-scheduler-evalAlertPct', switchLabel:'Tell me when an evaluation scores below', fieldLabel:'Score below (%)', hint:'By top 1 for retrieval and grounded answers for answers.', value:settings.scheduler.evalAlertPct, onValue:50, range:SETTING_RANGES['scheduler.evalAlertPct'], onChange:value=>change('scheduler','evalAlertPct',value) })}
-        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions.filter(({value})=>value!=='solum-local'),...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
+        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}

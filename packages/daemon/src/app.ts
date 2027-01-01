@@ -1,3 +1,5 @@
+import { bootstrapResume } from "./bootstrapResume.js";
+import { displayModels } from "./displayModels.js";
 import { bootstrapRecords } from "./bootstrapRecords.js";
 import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
@@ -19,8 +21,8 @@ import {
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
+  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_AUTHORIZED, TASK_PROPOSED, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -43,7 +45,7 @@ import { attachedFiles, type AttachedFiles } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
 import { momentFacts, sourceRules, type SourceFilter } from "./homeSources.js";
 import { appleHomeLooks, changeAppleHomeLook, changePluginHomeLook, HomeConnected } from "./homeConnected.js";
-import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { homeTaskOffer,previewHomeTaskAccess,type HomeTaskAccess,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { ownJobReach } from "./ownJobReach.js";
@@ -58,6 +60,7 @@ import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settle
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
+import { displayModelSignIns, noteModelSignIn } from "./modelSignInDisplay.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";
@@ -388,6 +391,9 @@ export async function createSolumContext(
       if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
     }
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
+    // Older workspaces that never chose what their first build put in get today's defaults, one time (#939). Before the old
+    // names are moved, while the rows of the whole-section table still have the time the migration gave them.
+    moveFirstDayDefaults(db);
     moveOldSettings(db);
     // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
     if (!storedRecovery && !restoredAtStartup && options.seedDemo === true) seedExamples(db);
@@ -691,6 +697,7 @@ interface RouteCall {
   asked: boolean;
   /** Authenticated managed request, with explicit current workspace header. */
   taskAuthorized?: boolean;
+  taskAccess?:HomeTaskAccess;
   memberSession?: string;
   /** The daemon runs as the packaged managed app, and this request came through its verified transport. */
   managed?: boolean;
@@ -817,29 +824,34 @@ const securityStatus = ({ db }: SolumContext) => ({
 const HOME_MODEL_CACHE_MS=30_000;
 const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checkedAt:number;setup:boolean}>();
 const observingModels=new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
-function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
+const observingDisplay = new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
+function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo[]>{
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  const pending=observingModels.get(ctx);if(pending?.setup===setup)return pending.promise;
+  const active=display?observingDisplay:observingModels;
+  const pending=active.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const detected=await detectAvailableModels();
-    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
-    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup})];
-    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
-    modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});return models;
+    const raw=await detectAvailableModels();
+    const detected=display?await displayModels(ctx,raw):raw;
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
+    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup,displayScope:display?ctx:undefined})];
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
+    if(display)modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});
+    return models;
   })();
-  observingModels.set(ctx,{setup,promise:next});
-  void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
+  active.set(ctx,{setup,promise:next});
+  void next.finally(()=>{if(active.get(ctx)?.promise===next)active.delete(ctx);}).catch(()=>{});
   return next;
 }
 /** The names of those that are there and that Auto may ask. */
 function autoMayAsk(db: OneDb, models: ModelProviderInfo[]): string {
-  const { providerPriority, taskOverrides, roles } = getSettings(db).models;
+  const { models: { providerPriority, taskOverrides, roles, learnsConsent }, memory: { embeddingModel } } = getSettings(db);
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
-  return models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+  return models.filter(model => model.available && isLanguageModel(model, embeddingModel) && listed.includes(model.id)
+    && (!model.learns || hasLearnConsent(learnsConsent, model.id) || hasLearnOnce(db, model.id))).map(model => model.name).join(", ");
 }
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
-  const models = [...withAccounts(detected), ...new ApiKeys(db).models()];
+  const models = displayModelSignIns(db, [...withAccounts(detected), ...new ApiKeys(db).models()]);
   const names = autoMayAsk(db, models);
   const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
     ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
@@ -857,7 +869,7 @@ async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
 async function recentModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx);
+  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx,true);
 }
 async function homeModelChoices(call:RouteCall){
   const {ctx}=call;
@@ -1121,12 +1133,15 @@ async function bootstrap({ ctx, query }: RouteCall) {
     };
   }
   const { dashboards, evaluated } = listDashboards(ctx);
-  const [homeModels, memory, schedule] = await Promise.all([
-    listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
+  const [inventory, memory, schedule] = await Promise.all([
+    query.resumeRevision ? recentModels(ctx) : observeModels(ctx,true), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
+  const homeModels=modelChoices(ctx.db,inventory);
   const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
-  return {
+  // What an older workspace took over from today's defaults, said once (#939).
+  const defaultsNotice = firstDayDefaultsNotice(ctx.db);
+  return bootstrapResume(ctx.db,query.resumeRevision,{
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
     workspaceFilesystem: ctx.workspaceFilesystem,
@@ -1149,6 +1164,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
     capture: captureStatus(ctx),
     settings: getSettings(ctx.db),
+    ...(defaultsNotice && { defaultsNotice }),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
     computer: { ...computerAbilities(process.platform, process.env), ...(ctx.localSpeech && process.platform !== "darwin" && { speech: ctx.localSpeech.current() }) },
@@ -1160,7 +1176,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     limits: providerLimitSnapshot(ctx.db),
     providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     ...securityStatus(ctx),
-  };
+  });
 }
 
 function recordFields(body: Input) {
@@ -1707,6 +1723,7 @@ export interface Question {
   canonicalToken?:string;
   /** Only the authenticated managed canonical direct user turn may offer inert Task creation. */
   taskAuthorized?:boolean;
+  taskAccess?:HomeTaskAccess;
   /** The request came from the app (X-Solum-Request), not an outside caller. */
   asked?:boolean;
   /** It came from a paired phone, so no program may do more than Manual for it. */
@@ -1761,7 +1778,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, taskAccess, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1776,7 +1793,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
   const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!needsNoAccount(chosen)&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
-    ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
+    ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice,access:direct&&!fromDevice&&!quick&&!widgetId&&!check?taskAccess:undefined},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
@@ -1959,7 +1976,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, resend, byItself }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, taskAccess, resend, byItself }: RouteCall) {
   const conversationId = optString(body, "conversationId");
   // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
   if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
@@ -1977,7 +1994,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const fromDevice = optBoolean(body, "device"), chosen = chosenNow(ctx.db, modelId);
   const base = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, quick: optBoolean(body, "quick"), modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice, timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
+    message, localSearchSession, canonicalToken,taskAuthorized, taskAccess, widgetId: optString(body, "widget"), asked, quick: optBoolean(body, "quick"), modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice, timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
   };
   /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
@@ -2045,7 +2062,11 @@ async function homeDraft(call:RouteCall) {
     const picked=(await listModels(call.ctx)).find(model=>model.id===selection.modelId);
     if(!picked)throw new InputError("Unknown model for the shared draft.");
     if(namedChoice(selection.modelId)&&!picked.available)throw new InputError("The selected model is unavailable.");
-    if(selection.modelId==="grok"&&!picked.available&&owner.store.draft().modelId!=="grok")throw refuse(409,picked.compatibility?GROK_COMPATIBILITY_NOTES[picked.compatibility]:"It is not available.");
+    if((selection.modelId==="grok"||selection.modelId==="cursor-agent")&&!picked.available&&owner.store.draft().modelId!==selection.modelId){
+      const text=picked.compatibility?grokCompatibilityText(picked.name,picked.compatibility,picked.compatibilityMissing):undefined;
+      if(text)throw refuse(409,text.key,text.params);
+      throw refuse(409,"It is not available.");
+    }
   }
   requireHomePolicy(call.ctx.db,call.home);
   return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection,optBoolean(body,"privateMode"))};
@@ -2120,6 +2141,15 @@ async function mayAskHome(ctx:SolumContext,home:HomePolicy,{modelId,effort,onDev
   requireHomePolicy(ctx.db,home);
   return attachmentsOf(ctx,files); // Validate references before claiming a turn.
 }
+/** Full access belongs to this verified local send. It never enters the shared draft or the queue. */
+function homeTaskAccess(call:RouteCall,attempt:HomeAttempt,message:string):HomeTaskAccess|undefined {
+  const {body}=call,access=body.taskAccess;
+  if(!call.managedAuthenticated||!call.taskAuthorized||!call.asked||call.resend||call.byItself||attempt.again||message!==body.message||
+    body.device||body.privateMode||body.quick||body.widget||!access||typeof access!=="object"||Array.isArray(access))return;
+  const {scopeDigest,acceptsSoftBudget}=access as Record<string,unknown>;
+  if(Object.keys(access).length===2&&typeof scopeDigest==="string"&&/^[a-f0-9]{64}$/.test(scopeDigest)&&acceptsSoftBudget===true)
+    return {scopeDigest,acceptsSoftBudget};
+}
 /** Answers the running turn. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
 async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:string) {
   const {ctx}=call,owner=homeConversation(ctx),covered=owner.store.answersPrivately();
@@ -2128,7 +2158,7 @@ async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:str
       const round=attempt.round=new AbortController(),{message,files}=owner.store.running(attempt.id)??{message:reqString(call.body,"message"),files:[]};
       try {
         // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
-        const result=await inPrivatePlace(covered,()=>chat({...call,body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id}));
+        const result=await inPrivatePlace(covered,()=>chat({...call,taskAccess:homeTaskAccess(call,attempt,message),body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id}));
         return finishHomeAttempt(ctx,attempt.id,result);
       }catch(error){
         if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempt!==attempt||isIncognito(ctx.db))throw error;
@@ -2521,19 +2551,6 @@ function noteStep(ctx: SolumContext, text: string): ToolStep {
   return { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId: crypto.randomUUID() } };
 }
 const changeStep = (change: NonNullable<ToolStep["change"]>): ToolStep => ({ server: "Solum", tool: "change_record", input: { title: change.title }, outcome: "answered", text: "", change });
-const TASK_PROPOSED: Record<Language, string> = {
-  en: "Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.",
-  ko: "작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해.",
-  ja: "Tasks にタスクの提案を作成しました。ワーカーはまだ開始していません。実行するには、送信内容と送信先を確認して承認してください。",
-  "zh-Hans": "已在 Tasks 中创建任务提议。还没有任何执行者开始工作。运行之前，请先查看并批准发送给每个执行者的确切内容和接收方。",
-  "zh-Hant": "已在 Tasks 建立任務提案。目前還沒有任何執行者開始工作。執行之前，請先檢查並核准要送給每個執行者的確切內容和接收對象。",
-  es: "Se creó una propuesta de tarea en Tasks. Todavía no ha empezado ningún agente auxiliar. Antes de ejecutarla, revisa y aprueba el contenido exacto y los destinatarios.",
-  "pt-BR": "Criei uma proposta de tarefa em Tasks. Nenhum executor começou ainda. Antes de executar, revise e aprove o conteúdo exato e os destinatários.",
-  fr: "Une proposition de tâche a été créée dans Tasks. Aucun exécutant n’a encore commencé. Avant de l’exécuter, vérifiez et approuvez le contenu exact et les destinataires.",
-  de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
-  sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
-};
-
 /** A model has put the message into a private project, so from now on it is private like the others in there. */
 const inPrivateProject = ({ db }: SolumContext, step?: ToolStep) => step?.project?.id && projectRules(db, step.project.id).privateMode ? { privateMode: true as const } : {};
 
@@ -2542,21 +2559,23 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
   if(answer.taskProposal){
     if(!ctx.taskLifecycle||!canonicalToken||!conversationId||take||steps.length||onDevice)throw new HttpError(409,"Task proposal is no longer a direct current turn.");
-    const {raw,scope,current}=answer.taskProposal,conversations=new Conversations(ctx.db);
-    const result=ctx.taskLifecycle.commitPlanned(raw,scope,current,run=>{
+    const {raw,scope,current,access}=answer.taskProposal,conversations=new Conversations(ctx.db);
+    const result=ctx.taskLifecycle.commitPlanned(raw,scope,current,(run,authorize)=>{
       if(run.state!=="admitted"||!run.plan)throw new HttpError(409,"Task proposal is no longer current.");
       const title=ctx.db.getRecord(run.recordId)?.title;
       if(!title)throw new HttpError(409,"Task proposal record is unavailable.");
-      const reply=TASK_PROPOSED[appLanguage(ctx.db)];
-      const receipt={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted" as const,start:"not_started" as const};
-      const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
+      const authorization=!answer.project||kept?.project?.id?authorize():undefined;
+      const reply=(authorization?TASK_AUTHORIZED:TASK_PROPOSED)[languageOfMessage(message, appLanguage(ctx.db))];
+      const receipt:NonNullable<ToolStep["taskProposal"]>={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted",
+        ...(authorization?{start:"running",authorization}:{start:"not_started"})};
+      const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       if(kept)tools.push(kept);
       const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[],...inPrivateProject(ctx,kept)},undefined,
         ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
       if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
       return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
-    });
+    },access);
     bringToForest(ctx);
     return result;
   }
@@ -2738,13 +2757,32 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   return { settings };
 }
 
+/** Answers the line about the defaults of today (#939): take one over, keep the old one, or close it. */
+async function answerSettingsDefaults({ ctx, body }: RouteCall) {
+  const answered = answerFirstDayDefaults(ctx.db, body);
+  if (answered.changed) {
+    if (answered.settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
+    forgetVectors(ctx, answered.settings);
+    new SentLog(ctx.db).tidy();
+    ctx.chatQueue.settle();
+    await ctx.followSettings();
+    kickMeaning(ctx, true);
+    void ctx.keepAwake?.look();
+  }
+  return { settings: answered.settings, ...(answered.notice && { defaultsNotice: answered.notice }) };
+}
+
 function changeExclusions({ ctx, body }: RouteCall) {
   const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
-  updateSettings(ctx.db, { privacy: {
+  const checked = validateSettingsPatch({ privacy: {
     excludeApps: rules.excludeApps,
     excludeNotificationApps: rules.excludeNotifications?.apps,
     excludeNotificationKeywords: rules.excludeNotifications?.keywords,
-  } } satisfies SettingsPatch);
+  } });
+  // A page that saves all three lists leaves no row for the ones that still have the default (#939).
+  const current = getSettings(ctx.db).privacy, fields = checked.privacy as Record<string, unknown>;
+  const changed = Object.fromEntries(Object.entries(fields).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(current[field as keyof typeof current])));
+  if (Object.keys(changed).length) updateSettings(ctx.db, { privacy: changed } as SettingsPatch);
   // A word or app excluded now takes the vectors made of it out of the index without waiting for the next search.
   kickMeaning(ctx, true);
   return { exclusionRules: exclusionRules(ctx.db) };
@@ -3270,6 +3308,11 @@ async function migrateSample({ ctx, body }: RouteCall) {
   }
 }
 
+/** Suggestions run on the local index, never on a model, and never save a query. */
+function searchByWords({ ctx, body }: RouteCall) {
+  return new RecordSearch(ctx.db).searchSoon(reqString(body, "query"), { ...searchFilters(body), limit: 50, patienceMs: 50 });
+}
+
 /** Ranked search over records. `save` keeps it in the search history, which searching while typing should not do. */
 async function searchRecords({ ctx, body }: RouteCall) {
   const query = reqString(body, "query");
@@ -3351,8 +3394,11 @@ function undoTasks({ ctx, params, body }: RouteCall) {
   return undoMeetingTasks(ctx.db, params[0]!, ids.map((id, index) => ({ id, updatedAt: times[index]! })), UI_ACTOR);
 }
 
-async function modelSignIn({ params, signal }: RouteCall) {
-  return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
+async function modelSignIn({ ctx, params, signal }: RouteCall) {
+  const id = params[0]!;
+  const result = found(await checkSignIn(id, { signal }), "Model with a sign-in");
+  if (!signal.aborted) noteModelSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
+  return result;
 }
 
 /** Looks for CLIs and agents. This does not start a sign-in command. */
@@ -3406,14 +3452,14 @@ const stopInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
 };
 
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
-  return {
-    connections: await detectOnboardingConnections({
-      inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
-      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
-      checkSignIn,
-      signal,
-    }),
-  };
+  const connections = await detectOnboardingConnections({
+    inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
+    inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
+    checkSignIn,
+    signal,
+  });
+  if (checkSignIn && !signal.aborted) noteModelSignIn(ctx.db, connections.clis);
+  return { connections };
 }
 
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
@@ -4126,6 +4172,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/storage/use", ({ ctx }) => spaceUse(ctx.db, ctx.disk.read)),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
+  route("POST", "/api/search/words", searchByWords),
   route("POST", "/api/search/session", startsPrograms(({ctx,body,signal})=>{
     requireSearchWorkspace(ctx,body.workspaceKey);
     const expected=optString(body,"memoryInstance");
@@ -4493,6 +4540,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
+  route("POST", "/api/settings/first-day-defaults", answerSettingsDefaults),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
@@ -4519,6 +4567,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/frames", startsPrograms(startRepriseFrames)),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
+  route("GET", "/api/task-runs/access", managedTask((_,{ctx})=>previewHomeTaskAccess(ctx.db))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
   route("GET", "/api/task-runs/for/:id", managedTask(recordWork)),
   route("POST", "/api/task-runs/for/:id/plan", managedTask(planRecordStart)),
@@ -4822,8 +4871,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   res.on("close", () => gone.abort());
   const answer = async () => {
     if (!ctx.recoveryOnly) await ctx.followSettings();
-    // Pages and records that changed since the last pass are picked up after any request, at most every wake interval.
-    if (!ctx.recoveryOnly) kickMeaning(ctx);
+    // Background indexing must not be scheduled by a keystroke in the word-only search.
+    if (!ctx.recoveryOnly && match.handler !== searchByWords) kickMeaning(ctx);
     // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
     const signal = !ctx.recoveryOnly && isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
     try {

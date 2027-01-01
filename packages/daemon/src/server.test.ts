@@ -10,7 +10,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import {createLocalSearch,getLocalSearch,resolveComposerSearch} from "./searchSession.js";
-import { ending, runnable } from "../../../scripts/testing/stand-in.mjs";
+import { ending, removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let workspaceDir: string;
 let testHome: string;
@@ -143,6 +143,51 @@ describe("deleting for good", () => {
 });
 
 describe("server basics", () => {
+  it("resumes unchanged windows in one small reply and sends only changed sections", async()=>{
+    const first=await ok("GET","/api/bootstrap");
+    const path="/api/bootstrap?recordsRevision="+first.recordsRevision+"&resumeRevision="+first.resumeRevision;
+    const same=await ok("GET",path);
+    expect(same).toEqual({workspaceKey:first.workspaceKey,recordsRevision:first.recordsRevision,resumeRevision:first.resumeRevision,resumeFrom:first.resumeRevision,changed:{},removed:[]});
+    expect(Buffer.byteLength(JSON.stringify(same))).toBeLessThan(400);
+    ctx.bridgeSeenAt="2030-01-01T00:00:00.000Z";
+    const next=await ok("GET",path);
+    expect(next.changed).toEqual({grokBotBridge:{...first.grokBotBridge,seenAt:ctx.bridgeSeenAt}});
+    expect(next.resumeRevision).not.toBe(first.resumeRevision);
+    const missing=await ok("GET",path+"-missing");
+    expect(missing).toMatchObject({settings:first.settings,recordsUnchanged:true});
+    expect(missing).not.toHaveProperty("resumeFrom");
+    ctx.db.createRecord({type:"note",title:"New while away",provenance:"user_direct"});
+    const updated=await ok("GET",path);
+    expect(updated.records).toEqual(expect.arrayContaining([expect.objectContaining({title:"New while away"})]));
+    expect(updated).not.toHaveProperty("resumeFrom");
+  });
+
+  it("keeps a named model through a 20 second stall but drops it as soon as its executable disappears",async()=>{
+    const stall=path.join(testHome,"stall"), attempts=path.join(testHome,"help-attempts");
+    const program=runnable(path.join(testHome,"bin","claude"),`#!${process.execPath}
+      if (process.argv[2] !== "--help") process.exit(2);
+      const fs=require("node:fs");
+      fs.appendFileSync(${JSON.stringify(attempts)}, "x");
+      if (fs.existsSync(${JSON.stringify(stall)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20_000);
+      console.log("  --model <model>    Use the alias 'opus'.");
+    `);
+    await ok("PATCH","/api/settings",{general:{onboardingCompleted:true}});
+    const first=await ok("GET","/api/bootstrap");
+    expect(first.homeModels).toContainEqual(expect.objectContaining({id:"claude/opus",available:true}));
+    await writeFile(stall,"");
+    const now=performance.now.bind(performance);
+    const elapsed=vi.spyOn(performance,"now").mockImplementation(()=>now()+301_000);
+    try {
+      const slow=await ok("GET","/api/bootstrap");
+      expect(await readFile(attempts,"utf8")).toBe("xx");
+      expect(slow.homeModels).toContainEqual(expect.objectContaining({id:"claude/opus",available:true}));
+      removeProgram(program);
+      const gone=await ok("GET","/api/bootstrap");
+      expect(gone.models).toContainEqual(expect.objectContaining({id:"claude",available:false}));
+      expect(gone.homeModels).not.toContainEqual(expect.objectContaining({id:"claude/opus"}));
+    } finally { elapsed.mockRestore(); }
+  },20_000);
+
   it("conditional bootstrap omits only records/captures; fresh status remains and edits require full records", async()=>{
     const payload="synthetic ".repeat(8192);
     const record=ctx.db.createRecord({type:"note",title:"conditional fixture",body:payload,provenance:"user_direct"});
@@ -200,6 +245,15 @@ describe("server basics", () => {
   });
 
   it("finds a moment with exactly what the timeline asks for, tells what was said from what was seen, and keeps no words", async()=>{
+    // The daemon queues its own initial indexing pass on a zero-delay timer.
+    const drainKicks = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+    await drainKicks();
+    const wake=vi.spyOn(ctx.meaning,"wake"), similar=vi.spyOn(ctx.meaning,"similarRecords");
+    await ok("POST","/api/search/words",{query:"synthetic unsaved suggestion",save:true});
+    await drainKicks();
+    expect(wake).not.toHaveBeenCalled();
+    expect(similar).not.toHaveBeenCalled();
+    wake.mockRestore();similar.mockRestore();
     const requests=JSON.parse(await readFile(new URL("../../../apps/desktop/src-tauri/tests/timeline-search-requests.json",import.meta.url),"utf8")) as {method:string;path:string;body:string}[];
     const add=(title:string,type:"capture"|"note",properties={})=>ctx.db.createRecord({type,title,body:"팀 회의는 세 시",properties,startAt:"2026-12-01T09:00:00Z",provenance:type==="note"?"user_direct":"ocr"}).id;
     const seen=add("Calendar","capture",{appName:"Calendar"}),said=add("Call","capture",{kind:"transcript"});add("A note","note");
@@ -270,7 +324,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "capture", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "examples", "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "providerActivity", "records", "recordsRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "overlaps", "providerActivity", "records", "recordsRevision", "resumeRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -455,6 +509,38 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`);
     expect(signed.connections.signInChecked).toBe(true);
     expect(getSettings(ctx.db).general.onboardingCompleted).toBe(false);
     expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
+  });
+
+  it("leaves signed-out programs out of answer-model routes while keeping the CLI installed", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
+    const signedOut = path.join(workspaceDir, "signed-out");
+    const authCalls = path.join(workspaceDir, "fixture-auth-calls");
+    await writeFile(signedOut, "");
+    runnable(path.join(bin, "claude"), `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv.slice(2).join(" ") === "auth status") {
+  fs.appendFileSync(${JSON.stringify(authCalls)}, "x");
+  process.exit(fs.existsSync(${JSON.stringify(signedOut)}) ? 1 : 0);
+}`);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      await ok("PATCH", "/api/settings", { models: { providerPriority: ["claude"] } });
+      await ok("GET", "/api/bootstrap");
+      expect(await readFile(authCalls, "utf8").catch(() => "")).toBe("");
+      expect((await ask("/api/onboarding/sign-in")).connections.clis.find(({id}: {id: string}) => id === "claude"))
+        .toMatchObject({ installed: true, signedIn: false });
+      const choices = async () => (await ok("GET", "/api/bootstrap")).models as { id: string; available: boolean; installed?: boolean; note: string }[];
+      let models = await choices();
+      expect(models.find(({id}) => id === "claude")).toMatchObject({ installed: true, available: false });
+      expect(models.filter(({id}) => ["auto", "quota", "auto_quota"].includes(id)).every(({available,note}) => !available && !note.includes("Claude"))).toBe(true);
+      expect(await readFile(authCalls, "utf8")).toBe("x");
+      await rm(signedOut);
+      expect(await ask("/api/models/claude/sign-in")).toMatchObject({ signedIn: true });
+      models = await choices();
+      expect(models.find(({id}) => id === "claude")?.available).toBe(true);
+      expect(models.find(({id}) => id === "auto")?.note).toContain("It may ask Claude.");
+      expect(await readFile(authCalls, "utf8")).toBe("xx");
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
@@ -2589,8 +2675,8 @@ console.log(JSON.stringify({type:"result",result:JSON.stringify({answer:"Fixture
       .toEqual(["Call me John.", "Call me J.", "Call me John."]);
 
     expect((await call("PUT", "/api/harness", { scope: "global" })).status).toBe(400);
-    for (const scope of ["cursor-agent", "ollama/"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(400);
-    expect((await call("PUT", "/api/harness", { scope: "grok", text: "Hi" })).status).toBe(200);
+    for (const scope of ["ollama/"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(400);
+    for (const scope of ["grok", "cursor-agent"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(200);
     expect((await call("POST", "/api/harness/preview", { model: "claude", draft: { cluade: "Typo" } })).status).toBe(400);
     expect((await call("POST", "/api/harness/versions/999/restore")).status).toBe(404);
   });
