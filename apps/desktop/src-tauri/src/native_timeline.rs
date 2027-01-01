@@ -10,6 +10,7 @@ use tauri::{
     Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
+use crate::timeline_dock::Dock;
 
 pub const LABEL: &str = "native-timeline";
 struct Presentation {
@@ -214,10 +215,38 @@ thread_local! {
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
     static CLOSING_REASON: Cell<Option<&'static str>> = const { Cell::new(None) };
     static APP: RefCell<Option<tauri::AppHandle>> = const { RefCell::new(None) };
+    /// Main thread only, like every NSApp call here.
+    static DOCK: RefCell<DockOnMain> = const { RefCell::new(DockOnMain(Dock::new())) };
+}
+/// The Dock state kept for the main thread. If the thread ends through a panic
+/// that unwinds out of it, the options are put back there too; a process that
+/// dies in any other way leaves nothing behind, as macOS drops them with it.
+struct DockOnMain(Dock);
+impl std::ops::Deref for DockOnMain {
+    type Target = Dock;
+    fn deref(&self) -> &Dock {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for DockOnMain {
+    fn deref_mut(&mut self) -> &mut Dock {
+        &mut self.0
+    }
+}
+impl Drop for DockOnMain {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.previous() {
+            unsafe { solum_set_presentation_options(previous) };
+        }
+    }
 }
 extern "C" {
     fn solum_cover_timeline(window: *mut c_void, cover: bool) -> bool;
     fn solum_watch_timeline_privacy(clear: extern "C" fn());
+    fn solum_presentation_options() -> u64;
+    fn solum_set_presentation_options(options: u64) -> bool;
+    fn solum_app_is_active() -> bool;
+    fn solum_watch_timeline_activation(changed: extern "C" fn(bool));
 }
 
 fn cover(window: &WebviewWindow, on: bool) -> Result<(), String> {
@@ -237,8 +266,25 @@ pub fn setup(app: &tauri::AppHandle) {
             }
         });
     }
+    // Solum came forward again with the Timeline still up: hide the Dock anew.
+    // It went behind another app or a system dialog: the Dock comes back.
+    extern "C" fn activated(active: bool) {
+        if !active {
+            release_dock();
+            return;
+        }
+        let app = APP.with(|slot| slot.borrow().clone());
+        if let Some(app) = app {
+            if let Some(window) = app.get_webview_window(LABEL) {
+                engage_dock(&window);
+            }
+        }
+    }
     APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
-    unsafe { solum_watch_timeline_privacy(clear) };
+    unsafe {
+        solum_watch_timeline_privacy(clear);
+        solum_watch_timeline_activation(activated);
+    }
 }
 
 fn ignore_blur(shown: Option<Instant>, now: Instant) -> bool {
@@ -313,6 +359,41 @@ fn forget_previous(restore: bool) {
         }
         objc_release(app);
     });
+}
+
+/// Hides the Dock while the Timeline — never Quick Ask — is the window on the
+/// screen for the person now and Solum is active, as Reprise does with
+/// `NSApp.presentationOptions`. The menu bar stays. Main thread only.
+fn engage_dock(window: &WebviewWindow) {
+    let active = unsafe { solum_app_is_active() };
+    if !crate::timeline_dock::hides_dock(
+        PRESENTATION.mode() == Mode::Timeline,
+        presented(window),
+        active,
+    ) {
+        return;
+    }
+    let current = unsafe { solum_presentation_options() };
+    let hidden = DOCK.with(|dock| dock.borrow_mut().hide(current));
+    if let Some(hidden) = hidden {
+        let set = unsafe { solum_set_presentation_options(hidden) };
+        if !set {
+            eprintln!("Timeline Dock could not be hidden");
+        }
+    }
+}
+
+/// Puts back the presentation options Solum had before it hid the Dock. Safe
+/// from every path that ends the window, and does nothing when Solum is not
+/// the one that hid it.
+fn release_dock() {
+    let previous = DOCK.with(|dock| dock.borrow().previous());
+    if let Some(previous) = previous {
+        let set = unsafe { solum_set_presentation_options(previous) };
+        if set {
+            DOCK.with(|dock| dock.borrow_mut().restored());
+        }
+    }
 }
 
 pub(crate) fn overlay_spaces(window: &WebviewWindow) -> Result<(), String> {
@@ -612,6 +693,7 @@ fn log_close(reason: &str, max_gap_ms: u32) {
 
 pub fn invalidate(app: &tauri::AppHandle, reason: &str) {
     log_close(reason, 0);
+    release_dock();
     PRESENTATION.discard_shell();
     FOCUSED.with(|v| v.set(false));
     crate::quick_ask_apps::clear();
@@ -630,6 +712,7 @@ fn park(
     reason: &str,
     max_gap_ms: u32,
 ) -> Result<(), String> {
+    release_dock();
     let opening = PRESENTATION.current.load(Ordering::Acquire);
     if opening == 0 {
         return Ok(());
@@ -692,6 +775,8 @@ fn request_close(
         invalidate(app, "hide-error");
         return Err("Timeline unavailable".into());
     }
+    // The window is gone at once; the draft flush behind it takes a moment.
+    release_dock();
     CLOSING_REASON.with(|slot| slot.set(Some(reason)));
     if reason != "switch" {
         forget_previous(restore);
@@ -846,6 +931,7 @@ pub async fn ready_timeline_overlay(
                 return show_mode(&handle, mode);
             }
             cover(&window, false)?;
+            engage_dock(&window);
             SHOWN.with(|slot| slot.set(Some(Instant::now())));
             if let Some(at) = STARTED.with(|slot| slot.get()) {
                 eprintln!(
@@ -1012,6 +1098,7 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 .get_webview_window(LABEL)
                 .is_some_and(|w| owns(&w))
             {
+                release_dock();
                 if PRESENTATION.current.load(Ordering::Acquire) != 0 {
                     PRESENTATION.invalidate();
                 }

@@ -99,6 +99,8 @@ it("requires actual managed proof, exact current workspace and explicit direct r
   try{
     expect((await fetch(`http://127.0.0.1:${unsecured}/api/task-runs`,{method:"POST",headers:{"X-Solum-Request":"1","X-Solum-Workspace":context.workspaceKey}})).status).toBe(403);
     expect((await fetch(`http://127.0.0.1:${port}/api/task-runs`,{method:"POST"})).status).toBe(401);
+    expect((await fetch(`http://127.0.0.1:${unsecured}/api/task-runs/access`,{headers:{"X-Solum-Request":"1","X-Solum-Workspace":context.workspaceKey}})).status).toBe(403);
+    expect((await fetch(`http://127.0.0.1:${port}/api/task-runs/access`)).status).toBe(401);
     expect((await call({"X-Solum-Request":"1"})).status).toBe(403);
     expect((await call({"X-Solum-Workspace":"wrong","X-Solum-Request":"1"})).status).toBe(409);
     expect((await call({"X-Solum-Workspace":context.workspaceKey})).status).toBe(403);

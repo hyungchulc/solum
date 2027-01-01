@@ -56,6 +56,10 @@ mod quick_ask_size;
 // Its decisions are tested on every system.
 #[cfg(any(target_os = "macos", test))]
 mod quick_write;
+// Its decisions are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod timeline_dock;
 #[cfg(desktop)]
 mod tray;
 // What it decides is tested on every system.

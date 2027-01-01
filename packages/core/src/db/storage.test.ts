@@ -25,7 +25,8 @@ afterEach(() => {
 
 const add = (id: string, days: number, more: Partial<CreateRecordInput> = {}) =>
   db.createRecord({ id, type: "capture", title: "Window", body: "heron", provenance: "ocr", startAt: ago(days), ...more });
-const left = () => db.listRecords({ captures: true }).map(({ id }) => id).sort();
+// The captures of the screen are moments, in their own store (#957).
+const left = () => db.moments.list().map(({ id }) => id).sort();
 
 describe("bookmarks", () => {
   it("marks a record without changing it, lists marked ones and forgets the mark with the record", () => {
@@ -76,9 +77,9 @@ describe("CaptureStorage", () => {
 
     const plan = { before: ago(30), captures: 2, textBytes: 22, kept: 2, memoryPages: 1, receipt: expect.any(String) };
     expect(storage.plan(30, now)).toEqual(plan);
-    expect(left()).toHaveLength(8);
+    expect(left()).toHaveLength(7);
     expect(await storage.clean(30, now)).toEqual({ ...plan, freedBytes: expect.any(Number), filesLeft: 0, stopped: false });
-    expect(left()).toEqual(["edge", "marked", "new", "note", "todo", "undated"]);
+    expect(left()).toEqual(["edge", "marked", "new", "todo", "undated"]);
     expect(existsSync(file)).toBe(false);
     expect((await new RecordSearch(db).search("heron", { limit: 9 })).map(({ recordId }) => recordId)).not.toContain("old");
     expect(await storage.clean(30, now)).toMatchObject({ captures: 0, freedBytes: 0 });
@@ -117,7 +118,8 @@ describe("CaptureStorage", () => {
     expect(await stopping).toMatchObject({ captures: 500, stopped: true });
     expect(left()).toHaveLength(700);
 
-    db.sqlite.exec("DELETE FROM records");
+    // Captures are moments, in their own store (#957); their pictures and links go too.
+    db.sqlite.exec("DELETE FROM attachments; DELETE FROM moment_links; DELETE FROM moments;");
     many();
     keep = 30;
     const longer = storage.clean(30, now, () => keep);

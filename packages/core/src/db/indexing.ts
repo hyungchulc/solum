@@ -34,13 +34,16 @@ function nextRecords(db: OneDb): boolean {
   // One by one. A join of the two tables reads all records from the first one each time, also those that are done.
   const read = sqlite.prepare(`SELECT r.title, r.body, r.tags, json_extract(r.properties, '$.appName') AS app,
     (SELECT doc FROM search_docs d WHERE d.record_id = r.id) AS doc FROM records r WHERE r.id = ?`);
+  // A moment is indexed in the same index, under its own id and with no tags (#957).
+  const readMoment = sqlite.prepare(`SELECT title, body, '[]' AS tags, app_name AS app,
+    (SELECT doc FROM search_docs d WHERE d.record_id = moments.id) AS doc FROM moments WHERE id = ?`);
   const addDoc = sqlite.prepare("INSERT INTO search_docs (record_id) VALUES (?)");
   const drop = sqlite.prepare("DELETE FROM search_index WHERE rowid = ?");
   const add = sqlite.prepare("INSERT INTO search_index (rowid, title, body) VALUES (?, ?, ?)");
   const done = sqlite.prepare("DELETE FROM search_pending WHERE record_id = ?");
   const until = performance.now() + STEP_MS;
   for (let next = waiting.get(); next; next = waiting.get()) {
-    const id = next.id as string, row = read.get(id);
+    const id = next.id as string, row = read.get(id) ?? readMoment.get(id);
     if (row) {
       if (row.doc !== null) drop.run(row.doc as number);
       const doc = row.doc ?? addDoc.run(id).lastInsertRowid;

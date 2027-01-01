@@ -3,7 +3,8 @@ import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isPrivatePlace } from "../privacy/privatePlace.js";
 import type { Destination } from "../models/providers.js";
-import { isChoosing } from "../settings/settings.js";
+import type { Effort } from "../types.js";
+import { EFFORTS, isChoosing } from "../settings/settings.js";
 import { planQueue } from "./queuePlan.js";
 import { withoutAccount } from "../models/accountIds.js";
 
@@ -98,7 +99,10 @@ export const TASK_ADMISSION_LIMITS = { workers: 16, recipients: 32, inputs: 32, 
 export interface TaskBudget { maxTokens: number; /** Integer millionths of a USD; zero is zero, not unlimited. */ maxCostMicros: number }
 export interface TaskInputRef { kind: "direct_request" | "record" | "attachment" | "worker_result"; id: string; digest: string }
 export interface TaskRecipientGrant { destination: Destination; inputs: TaskInputRef[] }
+export type TaskThinking = Effort | "default" | "unsupported";
 export interface TaskModelPlan {
+  /** The setting shown for this destination. Older plans did not record it. */
+  thinking?: TaskThinking;
   destination: Destination;
   /** Exact alternatives approved in advance. An executor must still prove unsent before falling back. */
   fallback: Destination[];
@@ -198,13 +202,15 @@ function destinationOf(value: unknown): Destination {
 function modelOf(row: Json): TaskModelPlan {
   const destination = destinationOf(row.destination), fallback = array(row.fallback, TASK_ADMISSION_LIMITS.recipients).map(destinationOf);
   if (new Set([destination, ...fallback].map(recipientKey)).size !== fallback.length + 1) throw new TypeError("Duplicate task recipient.");
-  return { destination, fallback, inputs: inputsOf(row.inputs), budget: budget(row.budget) };
+  const thinking = row.thinking as TaskThinking | undefined;
+  if (thinking !== undefined && thinking !== "default" && thinking !== "unsupported" && !EFFORTS.includes(thinking)) throw new TypeError("Invalid task thinking level.");
+  return { destination, fallback, inputs: inputsOf(row.inputs), budget: budget(row.budget), ...(thinking && { thinking }) };
 }
 const modelFields = ["destination", "fallback", "inputs", "budget"] as const;
 function planOf(value: unknown): TaskPlan {
   const row = object(value, ["main", "workers", "maxConcurrent", "budget", "localOnly"], ["answer"]);
-  const main = modelOf(object(row.main, modelFields)), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
-    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"]);
+  const main = modelOf(object(row.main, modelFields, ["thinking"])), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
+    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["thinking"]);
     const dependsOn = array(worker.dependsOn, TASK_ADMISSION_LIMITS.workers).map(id);
     if (new Set(dependsOn).size !== dependsOn.length) throw new TypeError("Duplicate worker dependency.");
     return { id: id(worker.id), role: string(worker.role, TASK_ADMISSION_LIMITS.title), instruction: string(worker.instruction, TASK_ADMISSION_LIMITS.text), dependsOn, deadlineMs: bounded(worker.deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1), ...modelOf(worker) };
@@ -272,7 +278,7 @@ export class TaskAdmissions {
     return this.admitAnd(raw, approved, () => true, run => run);
   }
   /** Trusted local transaction continuation; Task and chat receipt commit or roll back together. */
-  admitAnd<T>(raw:TaskAdmissionRequest,approved:TaskAdmissionAuthority,current:()=>boolean,use:(run:TaskAdmission)=>T):T {
+  admitAnd<T>(raw:TaskAdmissionRequest,approved:TaskAdmissionAuthority,current:()=>boolean,use:(run:TaskAdmission,created:boolean)=>T):T {
     const authority = authorityOf(approved), row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId"]);
     const submission = id(row.submissionId), title = string(row.title, TASK_ADMISSION_LIMITS.title), request = string(row.request, TASK_ADMISSION_LIMITS.text);
     const conversation = row.conversationId === undefined ? undefined : id(row.conversationId), plan = planOf(row.plan);
@@ -290,7 +296,7 @@ export class TaskAdmissions {
         let changed = prior.policy_revision !== authority.policyRevision;
         try { validatePlan(plan, authority, request, submission); } catch { changed = true; }
         if (changed && prior.state === "admitted") this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='policy_changed',updated_at=? WHERE id=?").run(this.at(),prior.id as string);
-        return use(fromRow(this.row(prior.id as string)!));
+        return use(fromRow(this.row(prior.id as string)!),false);
       }
       validatePlan(plan, authority, request, submission);
       // A supplied conversation ID must belong to this workspace. A new Home request may legitimately have no ID yet.
@@ -300,7 +306,7 @@ export class TaskAdmissions {
       const at = this.at();
       this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at,private_mode) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?,?)`)
         .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at,Number(isPrivatePlace()));
-      return use(fromRow(this.row(run)!));
+      return use(fromRow(this.row(run)!),true);
     });
   }
   /** A run of a task that the user has already, for a verified direct-user boundary as above. The title and the text of the record are what

@@ -1,12 +1,13 @@
 import {
-  assertExecutionAllowed, createDashboardPreset, createSidebarPreset, exportLayout, isLayoutKind, LAYOUT_KINDS,
+  assertExecutionAllowed, assertNotIncognito, checkedWidget, completeDashboardLayout, MadeWidgets, matchWidget, sameWidgetContents, setDashboardCardHidden,
+  createDashboardPreset, createSidebarPreset, exportLayout, isLayoutKind, LAYOUT_KINDS,
   LAYOUT_PRESET_IDS, layoutPresetCatalog, readStoredDashboardLayout, readStoredSidebarLayout, validateLayoutImport, WorkspaceLayoutStore,
   type DashboardLayout, type LayoutExportDocument, type LayoutPresetId, type OneDb, type SidebarLayout,
   type WorkspaceLayoutEntry,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
-import { InputError, optEnum, type Input } from "./validate.js";
+import { InputError, optEnum, optString, type Input } from "./validate.js";
 
 /**
  * The daemon's part of the workspace layouts (#518 sidebar, #519 landing dashboard): the stored layout of this
@@ -88,7 +89,21 @@ export function getDashboardLayout({ ctx }: LayoutCall): WorkspaceLayoutEntry<Da
 }
 
 /** Saves the dashboard layout sent as the body. Invalid or live-activity-removing layouts are refused with 400 and nothing is saved. */
-export function putDashboardLayout({ ctx, body }: LayoutCall): WorkspaceLayoutEntry<DashboardLayout> {
+export function putDashboardLayout({ ctx, body, query, asked }: LayoutCall): WorkspaceLayoutEntry<DashboardLayout> {
+  const show = optString(query, "show");
+  // A proposal in another window can outlive intervening moves. Reveal just that card in the latest layout.
+  if (show !== undefined) {
+    if (!asked) throw new HttpError(403, "An explicit app request is required.");
+    const widget = checkedWidget(body.widget), about = optString(body, "widgetId");
+    return ctx.db.transaction(() => {
+      assertNotIncognito(ctx.db);
+      const layout = completeDashboardLayout(readStoredDashboardLayout(ctx.db).layout);
+      const { card, saved } = matchWidget(widget, new MadeWidgets(ctx.db).list(), layout, about);
+      if (card?.id !== show || saved?.id !== about || saved && (saved.updatedAt !== body.seen || !sameWidgetContents(widget, saved.widget)))
+        throw new HttpError(409, "This widget has changed since you looked at it, so nothing was done. Look at it again.");
+      return layoutStoreOf(ctx.db).setDashboard(setDashboardCardHidden(layout, show, false));
+    });
+  }
   return layoutStoreOf(ctx.db).setDashboard(body);
 }
 

@@ -380,7 +380,7 @@
   .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--fill-subtle); color: var(--label-secondary); padding: 3px 8px; font: 500 calc(11.5px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); border-radius: 6px; white-space: nowrap; }
   .chip svg { width: 13px; height: 13px; }
   button.chip:enabled:hover { background: var(--fill-active); }
-  .example-badge { padding: 1px 6px; font-size: calc(10px * var(--text-scale)); line-height: calc(14px * var(--text-scale)); align-self: center; }
+  .example-badge { padding: 1px 6px; font-size: calc(10px * var(--text-scale)); line-height: calc(14px * var(--text-scale)); align-self: center; flex: none; }
   .example-notice { flex-wrap: wrap; }
   .example-notice > [role="alert"] { flex: 1 1 100%; }
   .good { color: var(--success-text); background: color-mix(in srgb, var(--success) 11%, transparent); }
@@ -497,6 +497,10 @@
   .score-parts dd { display: flex; align-items: center; gap: 10px; }
   .score-parts progress { flex: 1; height: 6px; accent-color: var(--accent); }
   .rules-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 7px; background: var(--fill-subtle); }
+  /* Every choice stays readable at any window width: the bar wraps instead of clipping its last models. */
+  .rules-scopes .segments { display: flex; flex-wrap: wrap; overflow-x: visible; }
+  .rules-scopes .segments button { white-space: normal; text-align: start; }
+  .rules-builtin { padding: 10px 12px; border-radius: 8px; background: var(--fill-subtle); color: var(--label-secondary); }
   .search-hits { list-style: none; }
   .search-hits > li + li { margin-top: 10px; }
   .search-hits > li { padding: 14px 16px; }
@@ -511,7 +515,7 @@
   .widgets h3 { font: 500 calc(11px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--label-tertiary); margin-bottom: 10px; }
   .dashboard-record { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elevated); text-align: start; font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); }
   .dashboard-record:hover { background: var(--fill-subtle); }
-  .dashboard-record span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .dashboard-record > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; }
   .dashboard-metrics .metric-widget { padding: 11px 12px; }
   .dashboard-metrics .metric-value { font-size: calc(20px * var(--text-scale)); line-height: calc(25px * var(--text-scale)); }
@@ -1225,7 +1229,11 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 }
 /* Task receipt is a durable card in the same assistant answer, never a new conversation. */
 .task-receipt { border:1px solid var(--separator); border-radius:12px; padding:12px; margin-block:10px; background:var(--bg-canvas); min-width:0; font-size:var(--text-body); }
+.task-receipt .actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .task-receipt-workers { margin-block:8px; }
+.task-receipt-workers,.task-receipt-final,.task-receipt-payload,.task-receipt header { overflow-wrap:anywhere; }
+.task-receipt-final { border-block-start:1px solid var(--separator); padding-block:8px; }
+.task-thinking { display:inline-block; max-width:100%; font-size:var(--text-xs); border:1px solid var(--separator); border-radius:6px; padding:2px 6px; }
 .task-receipt-workers li,.task-receipt-payload { border-block-start:1px solid var(--separator); padding-block:8px; min-width:0; }
 .task-receipt-approval { border-inline-start:2px solid var(--accent); padding-inline-start:10px; margin-block:8px; }
 .task-receipt-approval pre { margin-block:4px; }
@@ -1402,7 +1410,7 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
 /* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
 .first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }
-.first-card { min-inline-size: 0; align-self: start; position: relative; }
+.first-card { min-inline-size: 0; align-self: start; position: relative; container: first-card / inline-size; }
 .first-card > h3 { display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; }
 .first-card[data-card-id] > h3 { -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
 .first-card[data-card-id] > h3:active { cursor: grabbing; }
@@ -1434,10 +1442,19 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-clock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font: var(--type-callout); }
 .first-clock time { font-variant-numeric: tabular-nums; }
 .first-list { display: grid; gap: 1px; margin-block: 6px; }
-.first-list button { display: flex; align-items: baseline; gap: 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
+/* Metadata stays whole: a long title gives way with an ellipsis, and a narrow card moves the date to its own line. */
+.first-list button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
 .first-list button:hover { background: var(--fill-subtle); }
 .first-list .status-dot { flex: none; }
+.first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; }
+.first-row-main > .chip { flex: none; }
+.first-row-main > .truncate { min-inline-size: 0; }
+.first-meta { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .first-when { flex: none; min-inline-size: 62px; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
+@container first-card (max-width: 190px) {
+  .first-list .first-when { min-inline-size: 0; }
+  .first-list .first-row-main { flex-basis: 100%; }
+}
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }
 .dashboard-chat-dock, .chat-place { display: contents; }

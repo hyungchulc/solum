@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureWindow, chooseCapture, mayCapture, OneDb, RecordSearch, SECURE_SKIPS_KEY, updateSettings } from "@solum/core";
 import { captureHelper, PICTURE, WINDOW } from "./nativeCapture.testPrograms.js";
 import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
@@ -18,9 +18,10 @@ beforeEach(() => {
 });
 afterEach(() => { owner?.close(); owner = undefined; other.close(); db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 const start = async () => { owner?.close(); owner = new NativeCaptureOwner(db, helper.launch, () => mayCapture(db)); return owner.open(); };
+const uploads = () => { const dir = join(root, "workspace", "uploads"); return existsSync(dir) ? readdirSync(dir) : []; };
 async function nothingStored() {
-  expect([db.listRecords({ captures: true }), await new RecordSearch(db).search("nightjar"), db.listAttachments()]).toEqual([[], [], []]);
-  expect(readdirSync(join(root, "workspace"))).not.toContain("uploads");
+  // A picture stored at once and removed again when its text was refused may leave the empty uploads folder.
+  expect([db.listRecords({ captures: true }), await new RecordSearch(db).search("nightjar"), db.listAttachments(), uploads()]).toEqual([[], [], [], []]);
 }
 
 // Only a Mac captures, and the pipes and time limits here are those of its helper.
@@ -34,6 +35,31 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     expect(await new RecordSearch(db).search("예산안")).toMatchObject([{ recordId: record!.id }]);
     expect(captureWindow(db).frames).toMatchObject([{ id: record!.id, app: "Fixture editor", picture: record!.attachments[0]!.id }]);
     owner!.close(); expect(await owner!.capture()).toBe("skipped");
+  });
+
+  it("stores the picture before the text is read, and adds the text when it arrives", async () => {
+    helper.put({ ms: 1500 });
+    expect(await start()).toBe(true);
+    const work = owner!.capture();
+    await vi.waitFor(() => expect(db.listRecords({ captures: true })).toHaveLength(1), { timeout: 1200 });
+    const [early] = db.listRecords({ captures: true });
+    expect(early).toMatchObject({ title: "Invented window", body: "", attachments: [{ mimeType: "image/jpeg", sizeBytes: PICTURE.length }] });
+    expect(await new RecordSearch(db).search("nightjar")).toEqual([]);
+    expect(await work).toBe("stored");
+    const [record] = db.listRecords({ captures: true });
+    expect(record).toMatchObject({ id: early!.id, body: "synthetic nightjar 예산안" });
+    expect(await new RecordSearch(db).search("예산안")).toMatchObject([{ recordId: record!.id }]);
+  });
+
+  it("freezes the picture that came as a frame with the text from the sample, and writes nothing", async () => {
+    chooseCapture(db, false);
+    owner = new NativeCaptureOwner(db, helper.launch, () => true);
+    expect(await owner.open()).toBe(true);
+    const frozen = await owner.freeze(false);
+    expect(frozen).toMatchObject({ state: "frozen", app: "Fixture editor", title: "Invented window", text: "synthetic nightjar 예산안" });
+    expect(Buffer.from(frozen.state === "frozen" ? frozen.picture : "", "base64")).toEqual(PICTURE);
+    expect([db.countRecords({ type: "capture" }), db.listAttachments(), uploads()]).toEqual([0, [], []]);
+    expect(helper.count("pixels")).toBe(1);
   });
 
   it("asks nothing about the screen without the permission of macOS, and ends when it is taken away", async () => {

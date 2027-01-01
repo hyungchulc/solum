@@ -9,6 +9,8 @@ export * from "./annotationSentLog.js";
 export * from "./answerDrawing.js";
 export * from "./captureConsent.js";
 export * from "./interruptions.js";
+export * from "./momentMigration.js";
+export * from "./momentStore.js";
 export * from "./quickCapture.js";
 export * from "./quickWrite.js";
 export * from "./quickWriteModel.js";

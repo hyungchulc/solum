@@ -113,6 +113,11 @@ const tagList = (tags: readonly string[]) => [...new Set(tags.map((tag) => tag.r
 const sameTag = (tag: string) => tag.normalize("NFC").toLowerCase();
 
 const COLUMNS = `r.id, ${KIND} AS kind, r.title, r.status, r.priority, r.due_at, r.start_at, r.end_at, r.tags, r.updated_at`;
+/** What a device may read: the records of One DB and the moments of the screen (#957), shaped as records of One DB. */
+const ALL_RECORDS = `SELECT id, type, title, body, status, priority, due_at, start_at, end_at, tags, properties, provenance, created_at, updated_at FROM records
+  UNION ALL
+  SELECT id, 'capture' AS type, title, body, 'inbox' AS status, 'medium' AS priority, NULL AS due_at, at AS start_at, end_at, '[]' AS tags, properties, provenance, created_at, updated_at FROM moments`;
+const WITH_ALL = `WITH allrec AS (${ALL_RECORDS})`;
 const short = (text: string, most: number) => (text.length <= most ? text : `${text.slice(0, most - 1).replace(/[\ud800-\udbff]$/, "")}…`);
 const toItem = (row: Row): DeviceRecordItem => ({
   id: row.id as string, kind: row.kind as ShownKind, title: row.title as string, status: row.status as RecordStatus, priority: row.priority as OneDbRecord["priority"],
@@ -189,7 +194,7 @@ export class DeviceRecords {
     const match = wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" AND "), { sqlite } = this.db, found: Row[] = [];
     // A text with links to other records is looked at once more without those that the device cannot see, so that no word of them is found.
     while (!looks || wanted.length) {
-      const rows = sqlite.prepare(`SELECT ${COLUMNS}${wanted.length ? ", CASE WHEN instr(lower(r.body), 'solum://record/') THEN r.body END AS linked" : ""} FROM records r
+      const rows = sqlite.prepare(`${WITH_ALL} SELECT ${COLUMNS}${wanted.length ? ", CASE WHEN instr(lower(r.body), 'solum://record/') THEN r.body END AS linked" : ""} FROM allrec r
         WHERE ${where.join(" AND ")}${place ? " AND (r.updated_at, r.id) < (:at, :id)" : ""} ORDER BY r.updated_at DESC, r.id DESC LIMIT ${limit + 1}`)
         .all({ ...given, ...(wanted.length && { ":words": match }), ...(place && { ":at": place[0], ":id": place[1] }) }) as Row[];
       found.push(...rows.filter((row) => typeof row.linked !== "string" || this.stillHas(row, wanted, reads)));
@@ -201,7 +206,7 @@ export class DeviceRecords {
     const shown = found.slice(0, limit);
     return {
       ...reads, items: shown.map((row) => inList(toItem(row))), ...(found.length > limit && { next: cursorOf(shown.at(-1)!) }),
-      ...(!looks && after === undefined && { total: sqlite.prepare(`SELECT count(*) AS n FROM records r WHERE ${where.join(" AND ")}`).get(given)!.n as number }),
+      ...(!looks && after === undefined && { total: sqlite.prepare(`${WITH_ALL} SELECT count(*) AS n FROM allrec r WHERE ${where.join(" AND ")}`).get(given)!.n as number }),
     };
   }
 
@@ -222,7 +227,7 @@ export class DeviceRecords {
 
   private visible(ids: readonly string[], reads: DeviceReads): Row[] {
     const { clause, values } = readableBy(reads);
-    return this.db.sqlite.prepare(`SELECT ${COLUMNS} FROM json_each(:ids) one JOIN records r ON r.id = one.value WHERE ${clause} ORDER BY one.key`).all({ ...values, ":ids": JSON.stringify(ids) }) as Row[];
+    return this.db.sqlite.prepare(`${WITH_ALL} SELECT ${COLUMNS} FROM json_each(:ids) one JOIN allrec r ON r.id = one.value WHERE ${clause} ORDER BY one.key`).all({ ...values, ":ids": JSON.stringify(ids) }) as Row[];
   }
 
   one(device: Owner, id: string): DeviceRecord {
@@ -235,20 +240,21 @@ export class DeviceRecords {
   private look(id: string, reads: DeviceReads): DeviceRecord {
     const [row] = this.visible([id], reads);
     if (!row) throw gone();
-    const { sqlite } = this.db, item = toItem(row), more = sqlite.prepare("SELECT body, created_at, provenance FROM records WHERE id = ?").get(id) as { body: string; created_at: string; provenance: string };
+    const { sqlite } = this.db, item = toItem(row), more = sqlite.prepare(`${WITH_ALL} SELECT body, created_at, provenance FROM allrec WHERE id = ?`).get(id) as { body: string; created_at: string; provenance: string };
     const seen = this.seenText(more.body, reads), body = short(seen, DEVICE_RECORD_LIMITS.body), whole = body === more.body;
     return {
       ...item, body, whole, createdAt: more.created_at, version: versionOf(item, body), links: this.links(id, body, reads),
-      files: sqlite.prepare("SELECT name, mime_type AS type, size_bytes AS size FROM attachments WHERE record_id = ? ORDER BY rowid LIMIT ?").all(id, DEVICE_RECORD_LIMITS.files) as unknown as DeviceRecord["files"],
+      files: sqlite.prepare("SELECT name, mime_type AS type, size_bytes AS size FROM attachments WHERE (record_id = :id OR moment_id = :id) ORDER BY rowid LIMIT :limit").all({ id, limit: DEVICE_RECORD_LIMITS.files }) as unknown as DeviceRecord["files"],
       canChange: !isWritten(item, more.provenance) ? [] : DEVICE_FIELDS.filter((field) => field !== "body" || whole),
     };
   }
 
   private links(id: string, body: string, reads: DeviceReads): DeviceRecordLink[] {
-    const { sqlite } = this.db, ids = (sql: string) => sqlite.prepare(sql).all(id).map((row) => row.id as string);
+    const { sqlite } = this.db, ids = (sql: string) => sqlite.prepare(sql).all(id, id).map((row) => row.id as string);
     const all = new Map<string, DeviceRecordLink["how"]>();
     for (const [how, others] of [
-      ["part_of", ids("SELECT whole_id AS id FROM record_links WHERE part_id = ? ORDER BY created_at, whole_id")], ["has", ids("SELECT part_id AS id FROM record_links WHERE whole_id = ? ORDER BY created_at, part_id")],
+      ["part_of", ids("SELECT id FROM (SELECT whole_id AS id, created_at FROM record_links WHERE part_id = ? UNION ALL SELECT whole_id AS id, created_at FROM moment_links WHERE part_id = ?) ORDER BY created_at, id")],
+      ["has", ids("SELECT id FROM (SELECT part_id AS id, created_at FROM record_links WHERE whole_id = ? UNION ALL SELECT part_id AS id, created_at FROM moment_links WHERE whole_id = ?) ORDER BY created_at, id")],
       ["text", [...body.matchAll(LINK)].map(([, other]) => idIn(other!))],
     ] as const) for (const other of others) if (other !== id && !all.has(other)) all.set(other, how);
     return this.visible([...all.keys()], reads).slice(0, DEVICE_RECORD_LIMITS.links).map((row) => ({ id: row.id as string, kind: row.kind as ShownKind, title: short(row.title as string, DEVICE_RECORD_LIMITS.listTitle), how: all.get(row.id as string)! }));

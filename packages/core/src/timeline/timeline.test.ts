@@ -153,7 +153,8 @@ describe("the history", () => {
 
   it("goes straight to its place in a long history", () => {
     db.transaction(() => {
-      const add = db.sqlite.prepare("INSERT INTO records (id, type, title, body, status, priority, start_at, tags, properties, provenance, created_at, updated_at) VALUES (?, 'capture', 't', 'b', 'inbox', 'medium', ?, '[]', '{}', 'ocr', ?, ?)");
+      // The history is moments, in their own store (#957), never rows of records.
+      const add = db.sqlite.prepare("INSERT INTO moments (id, at, kind, title, body, provenance, properties, created_at, updated_at) VALUES (?, ?, 'frame', 't', 'b', 'ocr', '{}', ?, ?)");
       for (let i = 0; i < 30_000; i++) { const at = new Date(start + i * 10_000).toISOString(); add.run("r" + i, at, at, at); }
     });
     for (const place of [{}, { around: start + 150_000_000 }, { before: { at: start + 150_000_000, id: "r15000" } }, { after: { at: start + 150_000_000, id: "r15000" } }]) {

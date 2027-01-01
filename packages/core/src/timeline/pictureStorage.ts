@@ -4,7 +4,7 @@ import { chmodSync, linkSync, lstatSync, mkdirSync, realpathSync, rmSync, type B
 import { dirname, extname, join, posix } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
-import { HAPPENED_MS } from "../db/recordSearch.js";
+import { MOMENT_MS } from "../db/recordSearch.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { getSettings } from "../settings/settings.js";
 
@@ -261,20 +261,21 @@ export class CapturePictures {
       const now = (options.now ?? new Date()).getTime();
       const currentDays = options.currentDays ?? (() => getSettings(this.db).advanced.shrinkCapturePicturesDays);
       const cutoff = now - days * DAY_MS;
+      // Pictures of moments live in their own store (#957); a starred moment keeps its full picture.
       const candidates = this.db.sqlite.prepare(`
-        SELECT a.id, a.record_id AS recordId, a.name, a.relative_path AS relativePath, a.size_bytes AS sizeBytes, ${HAPPENED_MS} AS happened
-        FROM attachments a JOIN records r ON r.id = a.record_id
-        LEFT JOIN bookmarks b ON b.record_id = r.id
+        SELECT a.id, a.moment_id AS recordId, a.name, a.relative_path AS relativePath, a.size_bytes AS sizeBytes, ${MOMENT_MS} AS happened
+        FROM attachments a JOIN moments m ON m.id = a.moment_id
         LEFT JOIN picture_compaction p ON p.attachment_id = a.id
-        WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND a.kind = 'image' AND b.record_id IS NULL AND p.attachment_id IS NULL
-          AND ${HAPPENED_MS} < ?
-        ORDER BY ${HAPPENED_MS}, a.rowid
+        WHERE a.kind = 'image' AND m.bookmarked_at IS NULL AND p.attachment_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM moment_links l WHERE l.part_id = m.id OR l.whole_id = m.id)
+          AND ${MOMENT_MS} < ?
+        ORDER BY ${MOMENT_MS}, a.rowid
       `).all(cutoff) as unknown as Candidate[];
       if (!candidates.length) return result;
       const runId = randomUUID();
       for (const candidate of candidates) {
-        // A capture that was bookmarked while the pictures before it were being made smaller stays whole.
-        if (this.bookmarked(candidate.recordId)) {
+        // A moment that was starred or linked from a record while the pictures before it were being made smaller stays whole.
+        if (this.bookmarked(candidate.recordId) || this.linked(candidate.recordId)) {
           result.kept++;
           await setImmediate();
           continue;
@@ -313,8 +314,12 @@ export class CapturePictures {
     return this.db.sqlite.prepare("SELECT 1 FROM recordings WHERE lane = 1").get() !== undefined;
   }
 
-  private bookmarked(recordId: string): boolean {
-    return this.db.sqlite.prepare("SELECT 1 FROM bookmarks WHERE record_id = ?").get(recordId) !== undefined;
+  private bookmarked(momentId: string): boolean {
+    return this.db.sqlite.prepare("SELECT 1 FROM moments WHERE id = ? AND bookmarked_at IS NOT NULL").get(momentId) !== undefined;
+  }
+
+  private linked(momentId: string): boolean {
+    return this.db.sqlite.prepare("SELECT 1 FROM moment_links WHERE part_id = ? OR whole_id = ? LIMIT 1").get(momentId, momentId) !== undefined;
   }
 
   private uploads(): Uploads | undefined {
@@ -583,11 +588,11 @@ export class CapturePictures {
         if (linked && !this.publishedUnchanged(target, linked, uploads)) return { outcome: "kept" };
 
         const still = this.db.sqlite.prepare(`
-          SELECT a.relative_path AS relativePath, a.size_bytes AS sizeBytes FROM attachments a JOIN records r ON r.id = a.record_id
-          WHERE a.id = ? AND r.type = 'capture' AND r.status IN ('inbox', 'archived') AND a.kind = 'image'
-            AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.record_id = r.id)
+          SELECT a.relative_path AS relativePath, a.size_bytes AS sizeBytes FROM attachments a JOIN moments m ON m.id = a.moment_id
+          WHERE a.id = ? AND a.kind = 'image' AND m.bookmarked_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM moment_links l WHERE l.part_id = m.id OR l.whole_id = m.id)
             AND NOT EXISTS (SELECT 1 FROM picture_compaction p WHERE p.attachment_id = a.id)
-            AND ${HAPPENED_MS} < ?
+            AND ${MOMENT_MS} < ?
         `).get(candidate.id, live.cutoff) as { relativePath: string; sizeBytes: number } | undefined;
         if (!still || still.relativePath !== candidate.relativePath || still.sizeBytes !== candidate.sizeBytes) return { outcome: "kept" };
 

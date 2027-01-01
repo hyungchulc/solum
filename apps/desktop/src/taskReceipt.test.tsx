@@ -2,6 +2,8 @@
 
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {ChatAnswer,answerText} from './components/ChatAnswer'
+import {homeTurnFixture} from './homeTestFixture'
 import {TaskReceipt,TaskReceiptList} from './components/TaskReceipt'
 import {WorkspaceApi} from './workspace'
 import type {Api,ToolStep,TaskReconciliationPreview} from './api'
@@ -9,7 +11,7 @@ import {initializeI18n} from './i18n'
 
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
 const proposal={runId:'run-fixture',recordId:'record-fixture',title:'Fixture analysis',workers:1,state:'admitted',start:'not_started'} as const
-const worker={id:'worker-1',role:'Review',instruction:'Synthetic only',dependsOn:[],deadlineMs:10000,destination:{model:'claude',place:{at:'provider',name:'Claude'}},fallback:[],inputs:[],budget:{maxTokens:1000,maxCostMicros:12345}} as const
+const worker={id:'worker-1',role:'Review',thinking:'high',instruction:'Synthetic only',dependsOn:[],deadlineMs:10000,destination:{model:'claude',place:{at:'provider',name:'Claude'}},fallback:[],inputs:[],budget:{maxTokens:1000,maxCostMicros:12345}} as const
 const fixture=()=>({run:{id:proposal.runId,recordId:proposal.recordId,state:'admitted',uncertain:false,plan:{workers:[worker],budget:{maxTokens:1000,maxCostMicros:12345}}},dispatch:{workers:[],waiting:[]},start:'not_started',payloads:[{runId:proposal.runId,workerId:worker.id,destination:worker.destination,digest:'a'.repeat(64),system:'Synthetic system text',prompt:'Synthetic request exact text'}]}) as unknown as Inspection
 const apiFixture=()=>({taskRun:vi.fn().mockResolvedValue(fixture()),startTaskRun:vi.fn().mockResolvedValue({}),cancelTaskRun:vi.fn().mockResolvedValue({}),reconcileTaskRun:vi.fn().mockResolvedValue({})})
 afterEach(()=>{cleanup();vi.useRealTimers();initializeI18n().setPreference('en')})
@@ -17,12 +19,36 @@ const setup=(api=apiFixture(),props:Partial<Parameters<typeof TaskReceipt>[0]>={
 const button=(name:string)=>screen.getByRole('button',{name})
 
 describe('durable Task receipt',()=>{
+  it('shows a saved English receipt for a Korean request in Korean without changing history or inventing an effort',async()=>{
+    const reply='Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.'
+    const step:ToolStep={server:'Solum',tool:'plan_task',input:{},outcome:'answered',text:reply,taskProposal:proposal}
+    const turn=homeTurnFixture('작업을 나눠서 해 줘',{reply,tools:[step]})
+    const api=apiFixture(),state=fixture()
+    state.run.plan!.workers[0]={...worker,inputs:[],fallback:[],dependsOn:[],thinking:undefined}
+    api.taskRun.mockResolvedValue(state)
+    const {container}=render(<WorkspaceApi value={api as unknown as Api}><ChatAnswer answer={turn} modelName={id=>id}/></WorkspaceApi>)
+    await screen.findByRole('button',{name:'Confirm'})
+    expect(container.textContent).toContain('아직 어떤 작업자도 시작하지')
+    expect(container.textContent).not.toContain(reply)
+    expect(container.textContent).toContain('Claude (claude)')
+    expect(container.textContent).toContain('Thinking levels: not stated')
+    expect(turn.reply).toBe(reply);expect(step.text).toBe(reply)
+    expect(answerText({...turn,tools:[]},key=>key,'en')).toBe(reply)
+    expect(answerText({...turn,reply:reply+' More.'},key=>key,'en')).toBe(reply+' More.')
+    const text='Full access approved this Task. You can follow its progress below.'
+    const authorized={...step,text,taskProposal:{...proposal,start:'running' as const,authorization:{source:'home_full_access' as const,scopeDigest:'x',requestDigest:'y',payloadDigests:['z'],acceptsSoftBudget:true as const}}}
+    expect(answerText({...turn,reply:text,tools:[authorized]},key=>key,'en')).toContain('전체 접근 권한')
+    expect(answerText({...turn,reply:text,tools:[{...step,text}]},key=>key,'en')).toBe(text)
+    expect(api.startTaskRun).not.toHaveBeenCalled()
+  })
   it('requires exact visible payloads, recipient, digest and explicit soft budget acceptance before start',async()=>{
     const api=apiFixture(),open=vi.fn();setup(api,{onOpenRecord:open})
     await screen.findByText('Waiting for your approval')
     expect(api.startTaskRun).not.toHaveBeenCalled()
-    fireEvent.click(button('Open task in One DB'));expect(open).toHaveBeenCalledWith(proposal.recordId)
-    fireEvent.click(button('Review exact task payloads'))
+    expect(screen.queryByRole('button',{name:'Open task in One DB'})).toBeNull()
+    expect(screen.getByText('Thinking: High')).toBeTruthy()
+    expect(screen.getByText('Planned total: 1000 tokens, USD 0.012345')).toBeTruthy()
+    fireEvent.click(button('Confirm'));expect(open).not.toHaveBeenCalled();expect(api.startTaskRun).not.toHaveBeenCalled()
     expect(screen.getByText('Synthetic system text')).toBeTruthy();expect(screen.getByText('Synthetic request exact text')).toBeTruthy()
     expect(screen.getByText(/SHA-256: a{64}/)).toBeTruthy();expect(screen.getAllByText(/Claude \(claude\)/).length).toBeGreaterThan(0)
     expect(screen.getAllByText('Planned total: 1000 tokens, USD 0.012345').length).toBe(2)
@@ -33,12 +59,13 @@ describe('durable Task receipt',()=>{
   it('shows the last step with the workers, and approves it with them or nothing at all',async()=>{
     const api=apiFixture(),state=fixture() as any
     const last={runId:proposal.runId,destination:worker.destination,digest:'c'.repeat(64),system:'Put it together',prompt:'[what this worker returns]',budget:{maxTokens:24000,maxCostMicros:75000},deadlineMs:300000}
-    state.run.plan.main={destination:worker.destination};state.run.plan.answer={deadlineMs:300000}
+    state.run.plan.main={destination:worker.destination,budget:last.budget,thinking:'default'};state.run.plan.answer={deadlineMs:300000}
     api.taskRun.mockResolvedValue(state);setup(api)
     // A plan with that step whose texts cannot be shown is not one to approve.
     await screen.findByText('Task cannot start now')
     cleanup();state.answer={payload:last};setup(api)
     fireEvent.click(await screen.findByRole('button',{name:'Review exact task payloads'}))
+    expect(screen.getByText('Thinking: Provider default')).toBeTruthy()
     const shown=screen.getByRole('group',{name:'Review exact task payloads'})
     for(const text of ['Put it together','[what this worker returns]','Planned total: 24000 tokens, USD 0.075000','SHA-256: '+'c'.repeat(64)])expect(shown.textContent).toContain(text)
     expect(shown.textContent).toContain('their results go to this model once')
@@ -57,7 +84,7 @@ describe('durable Task receipt',()=>{
   it('shows an inert receipt in Timeline and only expands the same Home conversation',async()=>{
     const api=apiFixture(),review=vi.fn();setup(api,{onReviewHome:review})
     expect(screen.getByText(/Status not checked in Timeline/)).toBeTruthy();expect(api.taskRun).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button',{name:'Approve and start task'})).toBeNull()
+    expect(screen.queryByRole('button',{name:'Confirm'})).toBeNull()
     fireEvent.click(button('Review task in Home'));expect(review).toHaveBeenCalledOnce();expect(api.startTaskRun).not.toHaveBeenCalled()
   })
   it('refuses missing, changed or duplicate exact preview data and never starts from a failed read',async()=>{
@@ -73,7 +100,7 @@ describe('durable Task receipt',()=>{
     const changed=fixture();changed.payloads[0]!.digest='b'.repeat(64);changed.payloads[0]!.prompt='Changed synthetic request'
     api.taskRun.mockResolvedValue(changed)
     await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
-    expect(screen.queryByRole('button',{name:'Approve and start task'})).toBeNull();expect(api.startTaskRun).not.toHaveBeenCalled()
+    expect(screen.queryByRole('checkbox')).toBeNull();expect(api.startTaskRun).not.toHaveBeenCalled()
     fireEvent.click(button('Review exact task payloads'));expect(screen.getByText('Changed synthetic request')).toBeTruthy()
     expect((button('Approve and start task') as HTMLButtonElement).disabled).toBe(true)
   })
@@ -211,8 +238,59 @@ it('shows a precise blocked budget, allows inert payload inspection and never st
   const api=apiFixture(),blocked=fixture();blocked.startBlocker='budget_configuration_invalid'
   api.taskRun.mockResolvedValue(blocked);const open=vi.fn();setup(api,{onOpenModelSettings:open})
   expect(await screen.findByText('Task budget settings could not be verified.')).toBeTruthy()
-  expect(screen.queryByRole('button',{name:'Approve and start task'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'Confirm'})).toBeNull()
   expect(screen.queryByRole('button',{name:'Review exact task payloads'})).toBeNull()
   fireEvent.click(screen.getByText('Review exact task payloads'));expect(screen.getByText('Synthetic request exact text')).toBeTruthy()
   fireEvent.click(button('Open model routing settings'));expect(open).toHaveBeenCalledTimes(1);expect(api.startTaskRun).not.toHaveBeenCalled()
+})
+
+it('clears consent when the worker thinking setting changes even if the prompt is identical',async()=>{
+  vi.useFakeTimers();const api=apiFixture();setup(api)
+  await act(async()=>{await Promise.resolve()})
+  fireEvent.click(button('Confirm'));fireEvent.click(screen.getByRole('checkbox'))
+  const next=structuredClone(fixture());next.run.plan!.workers[0]!.thinking='unsupported'
+  api.taskRun.mockResolvedValue(next)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1800)})
+  expect(screen.getByText('Thinking: Not supported')).toBeTruthy()
+  expect(screen.queryByRole('checkbox')).toBeNull();expect(api.startTaskRun).not.toHaveBeenCalled()
+})
+it('never asks again for a full-access run even if a stale read says it has not started',async()=>{
+  const api=apiFixture();setup(api,{proposal:{...proposal,start:'running',authorization:{source:'home_full_access',scopeDigest:'a'.repeat(64),requestDigest:'b'.repeat(64),payloadDigests:['a'.repeat(64)],acceptsSoftBudget:true}}})
+  await screen.findByText('Thinking: High')
+  expect(screen.queryByRole('button',{name:'Confirm'})).toBeNull();expect(api.startTaskRun).not.toHaveBeenCalled()
+})
+
+it.each([['ko','확인','승인하고 작업 시작','생각 수준: 높음'],['ja','確認','承認してタスク開始','思考の深さ:高']] as const)('shows the masked request and distinct review and commit controls in %s',async(locale,review,commit,thinking)=>{
+  initializeI18n().setPreference(locale)
+  const api=apiFixture(),state=fixture()
+  state.payloads[0]!.prompt=JSON.stringify({inputs:[{kind:'direct_request',text:'original private text'}]})
+  state.payloads[0]!.sent={system:'Rules',prompt:JSON.stringify({inputs:[{kind:'direct_request',text:'[EMAIL_1] 요청'}]}),hidden:{email:1}}
+  api.taskRun.mockResolvedValue(state);setup(api)
+  const buttonReview=await screen.findByRole('button',{name:review})
+  expect(screen.getByText(/\[EMAIL_1\] 요청/)).toBeTruthy();expect(screen.getByText(thinking)).toBeTruthy()
+  fireEvent.click(buttonReview)
+  expect(screen.queryByText(/original private text/)).toBeNull()
+  expect((button(commit) as HTMLButtonElement).disabled).toBe(true)
+  expect(api.startTaskRun).not.toHaveBeenCalled()
+})
+
+it('keeps cancellation available while the original start call is still waiting for results',async()=>{
+  vi.useFakeTimers();const api=apiFixture(),running=fixture()
+  let resolve!:(value:unknown)=>void
+  api.startTaskRun.mockImplementation(()=>new Promise(done=>{resolve=done}))
+  setup(api);await act(async()=>{await Promise.resolve()})
+  fireEvent.click(button('Confirm'));fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(button('Approve and start task'))
+  running.start='running';running.payloads=[];api.taskRun.mockResolvedValue(running)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1600)})
+  await act(async()=>{fireEvent.click(button('Cancel task'));resolve({})})
+  expect(api.cancelTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId)
+  expect(api.startTaskRun).toHaveBeenCalledOnce()
+})
+it('does not offer a private approval when the covered text is missing',async()=>{
+  const api=apiFixture(),state=fixture()
+  state.limits={privateMode:true,projects:[]}
+  api.taskRun.mockResolvedValue(state);setup(api,{detailed:true})
+  await screen.findByText('Task cannot start now')
+  expect(screen.queryByRole('button',{name:'Confirm'})).toBeNull()
+  expect(screen.queryByText('Synthetic request exact text')).toBeNull()
 })

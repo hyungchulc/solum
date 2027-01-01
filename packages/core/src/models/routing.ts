@@ -341,8 +341,8 @@ export interface RoutedCall {
   role?: ModelRole;
   /** What the message needs. Goes by the role when it is missing. */
   need?: Need;
-  /** The user's choice for this one request, how long to think. It comes before every setting. */
-  effort?: Effort;
+  /** The user's choice for this one request. Null pins the provider default, including for named Task workers. */
+  effort?: Effort | null;
   /** Trusted internal pin of a concrete provider model or its default, after the first actual turn route. */
   pinnedName?: string | null;
   captureRoute?: (route:{name:string|null;effort?:Effort})=>void;
@@ -392,6 +392,7 @@ export async function runRouted(
 
   /** How long it is to think, and what to say about that. Nothing when that is left to the provider. */
   const thinking = (modelId: string, models: ModelProviderInfo[]): { effort?: Effort; why: SolumText[] } => {
+    if (picked === null) return { why: [] };
     const { effort } = listed(db, asked, models), wish = picked ?? (effort === "auto" ? need()?.effort : effort);
     const exact=namedChoice(modelId), levels=models.find(model=>model.id===modelId)?.efforts??effortsOf(modelId);
     if(exact&&picked&&!levels.includes(picked))throw Object.assign(told(ModelError,"This model does not support the selected thinking level. No request was sent."),{unsent:true as const});

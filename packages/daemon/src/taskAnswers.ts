@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  Conversations, HomeTaskClosures, TaskWorkerNotSent, appLanguage, askTaskAnswer, forTask, isPrivateTask, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
-  type AssistantReply, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskOutcome, type OneDb,
+  Conversations, HomeTaskClosures, TaskWorkerNotSent, appLanguage, languageOfMessage, askTaskAnswer, forTask, isPrivateTask, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
+  type AssistantReply, type Language, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskOutcome, type OneDb,
 } from "@solum/core";
 import { countTurnOfSolum } from "./homeConversation.js";
 
@@ -151,16 +151,16 @@ export class TaskAnswers {
         const snapshot = new Map(this.dispatch.snapshot(runId).workers.map((worker) => [worker.workerId, worker]));
         const parts = run.plan.workers.map((worker, index) => {
           const receipt = snapshot.get(worker.id), outcome: TaskOutcome = receipt ? taskOutcome(receipt) : "not_run";
-          return { number: index + 1, role: worker.role, by: workerModel(worker), outcome, destination: worker.destination, ...(outcome === "done" && { result: receipt!.result ?? "" }) };
+          return { number: index + 1, role: worker.role, by: workerModel(worker), thinking: worker.thinking, outcome, destination: worker.destination, ...(outcome === "done" && { result: receipt!.result ?? "" }) };
         });
         // A Task that the user stopped before anything came is not news to them.
         if (reply || why !== "cancelled" || parts.some(({ outcome }) => outcome === "done")) {
           const receipt: TaskAnswerReceipt = {
-            runId, recordId: run.recordId, title: record.title, ...(reply && { model: reply.modelUsed }), ...(why && { why }),
-            workers: parts.map(({ role, outcome, destination: { model, place } }) => ({ role, model, place: "name" in place ? place.name : place.at, state: outcome })),
+            runId, recordId: run.recordId, title: record.title, ...(reply && { model: reply.modelUsed, thinking: run.plan.main.thinking }), ...(why && { why }),
+            workers: parts.map(({ role, outcome, thinking, destination: { model, place } }) => ({ role, model, thinking, place: "name" in place ? place.name : place.at, state: outcome })),
           };
           conversations.addInTransaction(run.conversationId, {
-            message: "", reply: reply?.reply ?? plainAnswer(this.db, record.title, parts, why), modelUsed: reply?.modelUsed ?? "solum-local", onDevice: false, context: [], files: [], ...(isPrivateTask(this.db, run) && { privateMode: true as const }),
+            message: "", reply: reply?.reply ?? plainAnswer(this.db, record.body, record.title, parts, why), modelUsed: reply?.modelUsed ?? "solum-local", onDevice: false, context: [], files: [], ...(isPrivateTask(this.db, run) && { privateMode: true as const }),
             ...(reply?.routing && { routing: reply.routing }), ...(reply?.usageId && { usageId: reply.usageId }),
             tools: [{ server: "Solum", tool: "task_results", input: { title: record.title }, outcome: "answered", text: "", taskAnswer: receipt }],
           }, () => true);
@@ -182,8 +182,8 @@ export class TaskAnswers {
 }
 
 interface Part { number: number; role: string; by: string; outcome: TaskOutcome; result?: string }
-type Words = { head: (title: string, done: number, all: number) => string; none: string; why: Record<TaskAnswerWhy, string>; outcome: Record<TaskOutcome, string>; cut: string; rest: string };
-const WORDS: Record<"en" | "ko" | "ja", Words> = {
+type Words = { head: (title: string, done: number, all: number) => string; none?: string; why: Record<TaskAnswerWhy, string>; outcome: Record<TaskOutcome, string>; cut: string; rest: string };
+const WORDS: Record<Language, Words> = {
   en: {
     head: (title, done, all) => `The Task “${title}” has ended. Workers that returned a result: ${done} of ${all}.`,
     none: "No model has put the results together or compared them.",
@@ -214,15 +214,120 @@ const WORDS: Record<"en" | "ko" | "ja", Words> = {
     outcome: { done: "完了", failed: "失敗", unclear: "不明です。依頼を受け取った可能性があり、再度は依頼しません。", not_run: "実行されませんでした", cancelled: "キャンセル済み" },
     cut: "(省略)", rest: "結果の全文はタスクにあります。",
   },
+  "zh-Hans": {
+    head: (title, done, all) => `任务“${title}”已结束。共 ${all} 个执行者，${done} 个返回了结果。`,
+    why: {
+      not_approved: "没有模型汇总结果，因为只批准了执行者。",
+      changed: "没有模型汇总结果，因为“设置”或任务在批准之后有变动。",
+      cancelled: "没有模型汇总结果，因为任务已停止。",
+      budget: "没有模型汇总结果，因为有执行者的用量超出计划。",
+      no_results: "没有可以汇总的内容，因为没有执行者返回结果。",
+      not_sent: "没有模型汇总结果，因为无法向它提问。",
+      no_answer: "已请模型汇总结果，但没有收到回答。不会再次询问。",
+      interrupted: "没有模型汇总结果，因为执行者完成时 Solum 已关闭或处于无痕模式。",
+    },
+    outcome: { done: "完成", failed: "失败", unclear: "任务结果不确定，不会重试", not_run: "没有运行", cancelled: "已取消" },
+    cut: "（已缩短）", rest: "完整结果在任务中。",
+  },
+  "zh-Hant": {
+    head: (title, done, all) => `任務「${title}」已結束。共 ${all} 個執行者，${done} 個傳回了結果。`,
+    why: {
+      not_approved: "沒有模型彙整結果，因為只核准了執行者。",
+      changed: "沒有模型彙整結果，因為「設定」或任務在核准後已有變更。",
+      cancelled: "沒有模型彙整結果，因為任務已停止。",
+      budget: "沒有模型彙整結果，因為有執行者的用量超出計畫。",
+      no_results: "沒有可以彙整的內容，因為沒有執行者傳回結果。",
+      not_sent: "沒有模型彙整結果，因為無法向它提問。",
+      no_answer: "已請模型彙整結果，但沒有收到回答。不會再次詢問。",
+      interrupted: "沒有模型彙整結果，因為執行者完成時 Solum 已關閉或處於無痕模式。",
+    },
+    outcome: { done: "完成", failed: "失敗", unclear: "任務結果不明，不會重試", not_run: "沒有執行", cancelled: "已取消" },
+    cut: "（已縮短）", rest: "完整結果在任務中。",
+  },
+  "es": {
+    head: (title, done, all) => `Ha terminado la tarea «${title}». Entregaron resultados ${done} de ${all} agentes auxiliares.`,
+    why: {
+      not_approved: "Ningún modelo reunió los resultados, porque solo se aprobaron los agentes auxiliares.",
+      changed: "Ningún modelo reunió los resultados, porque los ajustes o la tarea cambiaron después de la aprobación.",
+      cancelled: "Ningún modelo reunió los resultados, porque la tarea se detuvo.",
+      budget: "Ningún modelo reunió los resultados, porque un agente auxiliar usó más de lo previsto.",
+      no_results: "No había nada que reunir, porque ningún agente auxiliar entregó un resultado.",
+      not_sent: "Ningún modelo reunió los resultados, porque no se le pudo preguntar.",
+      no_answer: "Se pidió al modelo que reuniera los resultados, pero no llegó ninguna respuesta. No se le vuelve a preguntar.",
+      interrupted: "Ningún modelo reunió los resultados, porque Solum estaba cerrado o en incógnito cuando terminaron los agentes auxiliares.",
+    },
+    outcome: { done: "Hecho", failed: "Fallida", unclear: "Resultado de la tarea incierto; no se reintenta", not_run: "No se ejecutó", cancelled: "Cancelada" },
+    cut: "(abreviado)", rest: "La tarea contiene los resultados completos.",
+  },
+  "pt-BR": {
+    head: (title, done, all) => `A tarefa “${title}” terminou. Dos ${all} executores, ${done} entregaram resultados.`,
+    why: {
+      not_approved: "Nenhum modelo reuniu os resultados, porque só os executores foram aprovados.",
+      changed: "Nenhum modelo reuniu os resultados, porque os ajustes ou a tarefa mudaram depois da aprovação.",
+      cancelled: "Nenhum modelo reuniu os resultados, porque a tarefa foi interrompida.",
+      budget: "Nenhum modelo reuniu os resultados, porque um executor usou mais do que o planejado.",
+      no_results: "Não havia nada para reunir, porque nenhum executor entregou um resultado.",
+      not_sent: "Nenhum modelo reuniu os resultados, porque não foi possível consultá-lo.",
+      no_answer: "O modelo recebeu o pedido de reunir os resultados, mas nenhuma resposta chegou. Ele não é consultado de novo.",
+      interrupted: "Nenhum modelo reuniu os resultados, porque o Solum estava fechado ou no modo anônimo quando os executores terminaram.",
+    },
+    outcome: { done: "Concluído", failed: "Falhou", unclear: "Resultado da tarefa incerto; sem nova tentativa", not_run: "Não foi executado", cancelled: "Cancelada" },
+    cut: "(abreviado)", rest: "Os resultados completos estão na tarefa.",
+  },
+  "fr": {
+    head: (title, done, all) => `La tâche « ${title} » est terminée. Résultats reçus de ${done} exécutants sur ${all}.`,
+    why: {
+      not_approved: "Aucun modèle n’a rassemblé les résultats, car seuls les exécutants étaient approuvés.",
+      changed: "Aucun modèle n’a rassemblé les résultats, car les réglages ou la tâche ont changé après l’accord.",
+      cancelled: "Aucun modèle n’a rassemblé les résultats, car la tâche a été arrêtée.",
+      budget: "Aucun modèle n’a rassemblé les résultats, car un exécutant a consommé plus que prévu.",
+      no_results: "Il n’y avait rien à rassembler, car aucun exécutant n’a renvoyé de résultat.",
+      not_sent: "Aucun modèle n’a rassemblé les résultats, car il n’a pas pu être interrogé.",
+      no_answer: "Le modèle a été chargé de rassembler les résultats, mais aucune réponse n’est arrivée. Il n’est pas interrogé à nouveau.",
+      interrupted: "Aucun modèle n’a rassemblé les résultats, car Solum était fermé ou en mode incognito quand les exécutants ont terminé.",
+    },
+    outcome: { done: "Terminé", failed: "Échec", unclear: "Résultat de la tâche incertain, pas de nouvel essai", not_run: "Non exécuté", cancelled: "Annulé" },
+    cut: "(abrégé)", rest: "Les résultats complets figurent dans la tâche.",
+  },
+  "de": {
+    head: (title, done, all) => `Die Aufgabe „${title}“ ist beendet. Ergebnisse von ${done} von ${all} Workern liegen vor.`,
+    why: {
+      not_approved: "Kein Modell hat die Ergebnisse zusammengeführt, weil nur die Worker genehmigt waren.",
+      changed: "Kein Modell hat die Ergebnisse zusammengeführt, weil sich die Einstellungen oder die Aufgabe nach der Genehmigung geändert haben.",
+      cancelled: "Kein Modell hat die Ergebnisse zusammengeführt, weil die Aufgabe gestoppt wurde.",
+      budget: "Kein Modell hat die Ergebnisse zusammengeführt, weil ein Worker mehr verbraucht hat als geplant.",
+      no_results: "Es gab nichts zusammenzuführen, weil kein Worker ein Ergebnis geliefert hat.",
+      not_sent: "Kein Modell hat die Ergebnisse zusammengeführt, weil es nicht gefragt werden konnte.",
+      no_answer: "Das Modell wurde gebeten, die Ergebnisse zusammenzuführen, aber es kam keine Antwort. Es wird nicht noch einmal gefragt.",
+      interrupted: "Kein Modell hat die Ergebnisse zusammengeführt, weil Solum beendet oder im Inkognito-Modus war, als die Worker fertig waren.",
+    },
+    outcome: { done: "Erledigt", failed: "Fehlgeschlagen", unclear: "Ausgang der Aufgabe unklar, kein neuer Versuch", not_run: "Lief nicht", cancelled: "Abgebrochen" },
+    cut: "(gekürzt)", rest: "Die vollständigen Ergebnisse stehen in der Aufgabe.",
+  },
+  "sv": {
+    head: (title, done, all) => `Uppgiften ”${title}” är avslutad. ${done} av ${all} utförare lämnade resultat.`,
+    why: {
+      not_approved: "Ingen modell sammanställde resultaten, eftersom bara utförarna godkändes.",
+      changed: "Ingen modell sammanställde resultaten, eftersom inställningarna eller uppgiften ändrades efter godkännandet.",
+      cancelled: "Ingen modell sammanställde resultaten, eftersom uppgiften stoppades.",
+      budget: "Ingen modell sammanställde resultaten, eftersom en utförare använde mer än planerat.",
+      no_results: "Det fanns inget att sammanställa, eftersom ingen utförare gav något resultat.",
+      not_sent: "Ingen modell sammanställde resultaten, eftersom den inte kunde tillfrågas.",
+      no_answer: "Modellen ombads sammanställa resultaten, men inget svar kom. Den tillfrågas inte igen.",
+      interrupted: "Ingen modell sammanställde resultaten, eftersom Solum var stängt eller i inkognitoläge när utförarna var klara.",
+    },
+    outcome: { done: "Klar", failed: "Misslyckades", unclear: "Uppgiftens resultat är osäkert, inget nytt försök görs", not_run: "Kördes inte", cancelled: "Avbruten" },
+    cut: "(förkortat)", rest: "Alla resultat finns i uppgiften.",
+  },
 };
 
 /** One answer that no model wrote. What a worker returned stands as a quotation, so it never looks like words of Solum. */
-function plainAnswer(db: OneDb, title: string, parts: readonly Part[], why: TaskAnswerWhy | undefined): string {
-  const locale = appLanguage(db);
-  const words = locale === "ko" || locale === "ja" ? WORDS[locale] : WORDS.en, done = parts.filter(({ outcome }) => outcome === "done").length;
+function plainAnswer(db: OneDb, request: string, title: string, parts: readonly Part[], why: TaskAnswerWhy | undefined): string {
+  const locale = languageOfMessage(request, appLanguage(db));
+  const words = WORDS[locale], done = parts.filter(({ outcome }) => outcome === "done").length;
   const line = (text: string) => text.replace(/\s+/g, " ").trim();
   return [
-    words.head(line(title), done, parts.length) + (why ? ` ${words.none} ${words.why[why]}` : ""),
+    words.head(line(title), done, parts.length) + (why ? " " + [words.none, words.why[why]].filter(Boolean).join(" ") : ""),
     ...parts.map(({ number, role, by, outcome, result }) => {
       const cut = result !== undefined && result.length > PLAIN_CHARS;
       return `**${number}. ${line(role)}** · ${by} · ${words.outcome[outcome]}${cut ? ` ${words.cut}` : ""}${result === undefined ? "" : "\n\n" + (cut ? result.slice(0, PLAIN_CHARS).replace(/[\uD800-\uDBFF]$/, "") + "…" : result).split(/\r?\n/).map((text) => `> ${text}`).join("\n")}`;

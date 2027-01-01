@@ -5,7 +5,7 @@ import {
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
 import { homeWorksPrompt, worksInDb } from "./homeWorks.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
-import { HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { DIRECT_TASK_RULES,HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { CONSIDER_JOB_RULE,HOME_JOB_RULES,type HomeJobOffer } from "./homeJobPlanner.js";
 import { CONSIDER_WIDGET_RULE,planWidget,WIDGET_RULES,type HomeWidgetOffer } from "./homeWidgets.js";
 import { HomeSources,parseWideCall,questionFacts,SOURCE_RULES,WIDE_RULES,type SourceCall,type SourceFilter } from "./homeSources.js";
@@ -171,7 +171,8 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     assert();
     const offer=await question.taskOffer();assert();
     if(!offer)return;
-    const {projects}=offer,rules=HOME_TASK_RULES+"\n\n"+PROJECT_RULES,names=projects.projects.map(({title})=>title);
+    const {projects,access}=offer,names=projects.projects.map(({title})=>title);
+    const rules=(access&&!names.length?DIRECT_TASK_RULES:HOME_TASK_RULES)+"\n\n"+PROJECT_RULES;
     const prompt=JSON.stringify({question:question.message,offer:offer.offer,...projects});
     const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_task","keep_project"]},...(names.length?[{kind:"records" as const,names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
       run:async(id,_,send)=>{
@@ -183,6 +184,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     modelId=planned.modelUsed;initialRouting??=planned.routing;assert();
     let raw:unknown;
     try{raw=JSON.parse(planned.reply.trim());}catch{/* malformed tool output has no effect */}
+    const linked=!!raw&&typeof raw==="object"&&Object.hasOwn(raw,"project");
     const decided=projectIn(raw,projects);raw=decided.rest;
     if(!onDevice&&actualDestination?.place.at!=="here")project=decided.project;
     if(raw&&typeof raw==="object"&&Object.hasOwn(raw,"tool")&&(raw as {tool?:unknown}).tool==="plan_task"&&!onDevice&&actualDestination){
@@ -193,7 +195,16 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
         steps.push({server:"Solum",tool:"plan_task",input:{},outcome:"unused",text:"The proposed Task did not fit its allowed scope. No Task or worker was started."});
       }
       assert();
-      if(proposal)return proposal;
+      if(!access||!proposal||linked&&!decided.project)return proposal;
+      if(!names.length)return {...proposal,access};
+      // Project names and goals may be someone else's text. Only a fresh decision that saw none of it
+      // can supply worker instructions. Keep the project association so its limits still apply.
+      const isolated=await askAlone("plan_task",DIRECT_TASK_RULES,{question:question.message,offer:offer.offer});
+      try{
+        const direct=offer.decision(JSON.parse(isolated.reply.trim()),actualDestination);
+        if(direct)return {...direct,access};
+      }catch{assert();}
+      return proposal;
     }
   };
   /** Asks the pinned model with these words alone. */
@@ -313,7 +324,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       ...(question.situation&&{situation:question.situation}),
       ...(steps.length&&{observations:steps.map(({tool,outcome,text})=>({tool,outcome,text}))}),
       ...(where&&{location:where.note}),
-      capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote,changeRecords:maySaveNote}});
+      capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,makeWidget:mayMakeWidget,saveNote:maySaveNote,changeRecords:maySaveNote}});
     // One short line of its own at the end when the moment is there (#952), only in the main conversation's own answer, never for a message to somebody else, an evaluation or a quick question.
     const touches=question.directReply&&!question.situation&&!question.quick&&question.usedFor!=="answer_eval"&&!question.answerApart?.(modelId)?personalTouchesRule(db,task):undefined;
     const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(!question.onDevice&&!question.situation?CONSIDER_PERSONAL_TOUCHES:"")+(touches?`\n\n${touches}`:"")+(question.askWhere?LOCATION_RULES:"")+(connected?connectedRules(connected.sources):""),prompt=promptOf(earlier);
@@ -330,7 +341,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
         const live=question.live&&(allowsDirect&&!question.answerApart?.(id)?liveThrough(question.live,said=>homeAnswerSoFar(said)??""):liveSteps(question.live));
         // Only now is it certain who gets it. A smaller window takes fewer of the earlier messages; the work list goes before the history does.
         const window=await windowOf(id),bare=promptOf([]),budget=window===undefined?Infinity:window-Math.min(16_000,Math.floor(window/4));
-        const without=fitHistory(earlier,window,tokensOf(base+bare)),withList=workNote?fitHistory(earlier,window,tokensOf(base+workNote+bare)):without;
+        const without=fitHistory(earlier,window,tokensOf(base+bare),"json"),withList=workNote?fitHistory(earlier,window,tokensOf(base+workNote+bare),"json"):without;
         // The list is left out before any earlier message is, and when it would not fit in the window beside the rules and the question.
         const note=workNote&&tokensOf(base+workNote+bare)<=budget&&JSON.stringify(withList)===JSON.stringify(without)?workNote:"",fitted=note?withList:without,system=cover?base:base+note,sentPrompt=promptOf(fitted);
         tail=note;
