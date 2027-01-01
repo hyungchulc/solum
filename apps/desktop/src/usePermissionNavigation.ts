@@ -1,3 +1,4 @@
+import { onWindowFocus } from './windowFocus'
 import { useEffect, useRef } from 'react'
 import { apiOf, type Bootstrap } from './api'
 import { appleConnectionClient } from './appleConnections'
@@ -62,11 +63,11 @@ export function usePermissionNavigation(data: Bootstrap | undefined, blocked: bo
       if (consumePermissionResume(workspace) || (missing && !justFinished)) visit()
     }
     void check()
-    window.addEventListener('focus', check)
+    const stopFocus = onWindowFocus(check)
     window.addEventListener(permissionEvent, visit)
     return () => {
       live = false
-      window.removeEventListener('focus', check)
+      stopFocus()
       window.removeEventListener(permissionEvent, visit)
     }
   }, [workspace, inSetup, blocked, screen, quick, incognito])

@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { appleConnectionClient } from '../appleConnections'
 import { useComputer } from '../computer'
@@ -115,8 +116,8 @@ export function PermissionSummary() {
         row.state !== 'granted' && row.state !== 'limited').map(row => row.name))
     }
     void look()
-    window.addEventListener('focus', look)
-    return () => { generation++; window.removeEventListener('focus', look) }
+    const stopFocus = onWindowFocus(look)
+    return () => { generation++; stopFocus() }
   }, [])
   return <div className="flex flex-wrap items-center gap-2 p-3">
     <span className="muted flex-1 basis-48">{missing.length > 0 && t('Check permissions for {items}.', { items: missing.map(item => t(item)).join(', ') })}</span>

@@ -1,3 +1,4 @@
+import { onWindowFocus } from './windowFocus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { askPermission, canRequest, opensSettings, readMacPermissions, type MacPermission, type PermissionId } from './macPermissions'
 import { useApi } from './workspace'
@@ -67,7 +68,7 @@ export function usePermissionChecks(disabled: boolean) {
     const timer = setInterval(() => { void look() }, 1000)
     const focus = () => { focused.current = true; recheck() }
     const blur = () => { focused.current = false }
-    window.addEventListener('focus', focus)
+    const stopFocus = onWindowFocus(focus)
     window.addEventListener('blur', blur)
     return () => {
       alive.current = false
@@ -75,7 +76,7 @@ export function usePermissionChecks(disabled: boolean) {
       looking.current = undefined
       run.current?.abort()
       clearInterval(timer)
-      window.removeEventListener('focus', focus)
+      stopFocus()
       window.removeEventListener('blur', blur)
     }
   }, [look, recheck])
