@@ -50,9 +50,10 @@ const settings = {
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. The Mac app records the screen only once you switch it on here. What comes from an excluded app is not stored from then on, and what is stored already stays. Private mode takes the personal data that it recognizes out of what goes to models elsewhere. Keys and passwords that Solum recognizes are taken out of captured text. It cannot recognize everything. Anonymous usage stays off unless you opt in, and this version still sends nothing. Solum sends no diagnostics. “Privacy at a glance” sums up what is here, what can leave and how long it is kept, and you can copy it.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.' },
   advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you. Sync brings records and chats to your other devices through a folder, encrypted. You can also export everything, and get a plan for removing Solum. A library from Reprise, the older app, is imported here too. Chats from before Home was one conversation, and those from ChatGPT or Claude, are under “Older chats”.' },
-} as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
+  about: { title: 'About Solum', text: 'Every bundled font, Node.js and every library in the app, its Rust code and its local service, with its name, version, licence and text. The list is made from the lock files when Solum is built, and the page needs no network.' },
+} as const satisfies Record<SettingsSection | 'about', { title: MessageKey; text: MessageKey }>
 
-export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`
+export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection | 'about'}`
 /** What the Help window can show. */
 export type HelpPlace = HelpTopicId | 'shortcuts' | 'report'
 

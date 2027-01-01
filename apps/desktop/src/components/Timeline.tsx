@@ -23,6 +23,8 @@ import type { Api, RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
 import { RecordingOffer } from './ScreenRecording'
 import { errorMessage } from './ui'
+import { useContextMenu } from '../contextMenu'
+import { copyText } from '../contextMenus'
 
 const SIZES: StripSizes = { step: 136, gap: 116, gapMs: 5 * 60_000 }
 /** More is loaded when the frame in the middle is this near to an end. And this many are held at most. */
@@ -167,7 +169,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const drag = useRef<{ x: number; far: number } | undefined>(undefined)
   const beforeClose=useRef<(()=>Promise<boolean>)|undefined>(undefined)
   /** The conversation takes what was marked, because the draft is there. */
-  const takeMark=useRef<((mark:Mark)=>Promise<boolean>)|undefined>(undefined)
+  const takeMark=useRef<((mark?:Mark)=>Promise<boolean>)|undefined>(undefined)
   const [drawing,setDrawing]=useState(false),[shown,setShown]=useState<string>()
   const tryClose=()=>{const guard=beforeClose.current;if(!guard)close();else void guard().then(ok=>{if(ok)close()})}
 
@@ -210,6 +212,17 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const { frames = [], older = false, newer = false } = place?.history ?? {}
   const index = place?.index ?? 0
   const current: TimelineFrame | undefined = frames[index]
+  /** The picture that is on the screen: its text can be copied or asked about, and the capture can be deleted. */
+  const pictureMenu = useContextMenu(() => {
+    const frame = current
+    if (!frame) return []
+    const again = () => goTo(frame.at, found => ({ index: nearestFrame(found, frame.at) }))
+    return [
+      { id: 'copy-text', label: t('Copy text'), disabled: !frame.text.trim(), run: () => { void copyText(frame.text) } },
+      { id: 'ask', label: t('Ask about this'), disabled: !frame.text.trim() || !takeMark.current, run: () => { void takeMark.current?.().then(taken => { if (taken) document.querySelector<HTMLTextAreaElement>('[data-timeline-conversation] textarea')?.focus() }) } },
+      { id: 'delete', label: t('Delete'), run: () => { void api.remove(frame.id).then(again, error => setProblem({ error, again })) } },
+    ]
+  })
   // What was drawn belongs to the picture under it.
   useEffect(()=>setDrawing(false),[current?.id,shown])
   const atNewest = !newer && index === frames.length - 1
@@ -366,7 +379,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       <div className="timeline-image-stage">
       <TimelineSearch go={hit => goToCapture(momentOf(hit))}/>
       {current ? <figure>
-          <div className="timeline-screen"><CurrentFramePicture frame={current} onShown={setShown} drawing={drawing?{leave:()=>setDrawing(false),use:async mark=>{const taken=await takeMark.current?.(mark)??false;if(taken)setDrawing(false);return taken}}:undefined}/></div>
+          <div ref={pictureMenu.ref} onContextMenu={pictureMenu.onContextMenu} className="timeline-screen"><CurrentFramePicture frame={current} onShown={setShown} drawing={drawing?{leave:()=>setDrawing(false),use:async mark=>{const taken=await takeMark.current?.(mark)??false;if(taken)setDrawing(false);return taken}}:undefined}/></div>
           <figcaption><AppMark frame={current}/><strong>{appName(current)}</strong><span className="timeline-title">{current.title}</span>
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
             {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>

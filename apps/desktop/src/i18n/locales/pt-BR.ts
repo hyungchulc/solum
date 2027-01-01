@@ -6971,4 +6971,13 @@ export const ptBR: LoadedTexts = {
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "Escolha se a barra lateral mostra o pequeno indicador. O limite mensal, quando ele avisa e o dia em que recomeça ficam em Modelos.",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "As mensagens anteriores deste chat vão junto com a sua, exceto as que você manteve neste computador.",
   "Tools can be used": "Ferramentas podem ser usadas",
+  "Copy link": "Copiar link",
+  "Move to trash": "Mover para a lixeira",
+  "Reply": "Responder",
+  "Make a task of it": "Transformar em tarefa",
+  "Hide": "Ocultar",
+  "Smaller": "Menor",
+  "Larger": "Maior",
+  "Copy text": "Copiar texto",
+  "Ask about this": "Perguntar sobre isto",
 }

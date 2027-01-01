@@ -6971,4 +6971,13 @@ export const fr: LoadedTexts = {
   "Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.": "Choisissez si la barre latérale affiche le petit indicateur. La limite mensuelle, quand elle alerte et le jour où elle repart de zéro sont dans Modèles.",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "Les messages précédents de cette conversation accompagnent le vôtre, sauf ceux que vous avez gardés sur cet ordinateur.",
   "Tools can be used": "Des outils peuvent être utilisés",
+  "Copy link": "Copier le lien",
+  "Move to trash": "Déplacer dans la corbeille",
+  "Reply": "Répondre",
+  "Make a task of it": "En faire une tâche",
+  "Hide": "Masquer",
+  "Smaller": "Plus petit",
+  "Larger": "Plus grand",
+  "Copy text": "Copier le texte",
+  "Ask about this": "Demander à ce sujet",
 }

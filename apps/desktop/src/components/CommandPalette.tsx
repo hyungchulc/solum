@@ -4,10 +4,10 @@ import {
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
-import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
+import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
-import { settingsTabs } from './SettingsModal'
+import { settingsTabs, type SettingsTab } from './SettingsModal'
 import { AssistantAvatar } from './AssistantIdentity'
 import { LayoutDashboard } from 'lucide-react'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -24,7 +24,7 @@ export type PaletteMode = 'commands' | 'goto'
 
 export interface PaletteActions {
   goToView: (view: string) => void
-  openSettings: (tab: SettingsSection) => void
+  openSettings: (tab: SettingsTab) => void
   openRecord: (id: string) => Promise<unknown>
   newRecord: () => void
   quickCapture: () => void
