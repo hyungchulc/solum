@@ -39,6 +39,7 @@ describe('Quick Ask compact presentation',()=>{
     fireEvent.keyDown(askInput(),{key:'Enter',code:'Enter'})
     await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
     expect(daemon.ask.mock.lastCall?.[0].message).toBe('Fixture question')
+    expect(daemon.ask.mock.lastCall?.[0].quick).toBe(true)
     expect(daemon.read().conversation?.id).toBe('continuous')
     expect(await screen.findByText('Fixture question')).toBeTruthy()
     expect(screen.queryByText('Old question')).toBeNull()

@@ -128,7 +128,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   // The sound of voice input goes away, what was said goes out unread, and answers are read aloud, only where the user has it so now.
-  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease", "general.voiceAnswers", "general.awakeForTasks", "general.updateCheck", "general.updateInstall"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease", "general.voiceAnswers", "general.personalTouches", "general.awakeForTasks", "general.updateCheck", "general.updateInstall"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   // Beta versions come only to whom they come now.
   ["general.updateChannel", "beta", "stable", "stable"], ["general.updateChannel", "stable", "beta", "stable"], ["general.updateChannel", "beta", "beta", "beta"],
   // Quick write hears, reads and writes in other apps, so no restore switches it on, also where it is on now.
