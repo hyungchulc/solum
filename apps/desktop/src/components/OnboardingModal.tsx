@@ -24,8 +24,11 @@ import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
+import { isImeEvent } from '../commandPalette'
 
 const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
+/** A press that comes right after the last step appears is the second half of the press that brought it there (issue 935), not a wish to finish. */
+const FOOTER_SETTLE_MS = 350
 
 const FOLDERS = {
   'agent-forest': 'This is an Agent Memory Forest with {count} pages. Solum only reads it.', 'memory-forest': 'This is a Memory Forest of Solum with {count} pages.', 'llm-wiki': 'This is an LLM Wiki with {count} pages.',
@@ -88,15 +91,24 @@ function SetupFrame({firstRun,close,busy,children}:{firstRun:boolean;close:()=>v
     :<dialog ref={dialog} className="setup-dialog" aria-label={t('Setup Wizard')} onCancel={event=>{event.preventDefault();if(!busy)close()}}><div className="setup-frame">{children}</div></dialog>
 }
 
-export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,suggest=firstRun,complete}:ViewProps & {
+export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,suggest=firstRun,startAt='models',complete}:ViewProps & {
   defaultModel:string; close:()=>void; firstRun?:boolean
   /** Suggest a model that runs on this computer if no answer has been configured. */
   suggest?:boolean; /** `histories` when the person wants to go on with their earlier conversations. */
+  /** Which page Setup opens on. `memory` is the one-time way back to the memory choice from the Dashboard (issue 935). */
+  startAt?:'models'|'memory'
   complete?:(verified:ViewProps['data'],histories?:boolean)=>void
 }) {
   const api = useApi()
   const {t,locale} = useI18n()
-  const [step,setStep] = useState(0)
+  const [step,setStep] = useState(startAt==='memory'?steps.length-1:0)
+  /** False for a moment after the last page appears, so that a double press on Next cannot finish Setup (issue 935). */
+  const [settled,setSettled] = useState(startAt!=='memory')
+  useEffect(()=>{
+    if(step!==steps.length-1||settled)return
+    const timer=setTimeout(()=>setSettled(true),FOOTER_SETTLE_MS)
+    return ()=>clearTimeout(timer)
+  },[step,settled])
   const [initialIdentity] = useState(()=>assistantIdentity(data.settings.general))
   const [identity,setIdentity] = useState(initialIdentity)
   const identityName = normalizeAssistantName(identity.assistantName)
@@ -203,7 +215,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         ...(beginRouting && { providerPriority: afterCheck }),
       }
       const saved=await api.updateSettings({
-        general: { onboardingCompleted: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
+        general: { onboardingCompleted: true, memoryChoiceOffered: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
         ...(answered ? { models: answered } : {}),
       })
       if(firstRun){
@@ -284,7 +296,12 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       if(!unasked&&id!=='opencode')manualChoice(id)
       checked.current=look(true)
     }}/>}
-    {step===0 && <div className="space-y-4">
+    {step===0 && <div className="space-y-4" onKeyDown={event=>{
+      // Enter in a field of this page goes on to the next one, as it would in a form, and saves nothing (issue 935).
+      if(event.key!=='Enter'||event.defaultPrevented||isImeEvent(event)||event.repeat||busy||keyWaits)return
+      if(!(event.target as HTMLElement).matches('input[type=radio],input[type=checkbox]'))return
+      event.preventDefault();setSettled(false);setStep(step+1)
+    }}>
       <p className="muted">{t('Installed does not mean signed in. Each CLI manages its own authentication.')}</p>
       <div className="setup-detection"><button type="button" className="btn" disabled={detecting} onClick={() => { checked.current = look(true) }}>{t(detecting?'Looking…':'Check again')}</button>
         {detecting&&<span role="status" className="muted">{t('Looking…')}</span>}</div>
@@ -388,8 +405,9 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       {error&&<p role="alert" className="setup-save-error">{error}</p>}
       <div className="setup-footer-actions">
         <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
-        {step<steps.length-1?<button type="button" className="btn primary" disabled={!!busy||!!keyWaits} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
-          :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||looked?.is==='other'}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
+        {step<steps.length-1
+          ?<button key="next" type="button" className="btn primary" disabled={!!busy||!!keyWaits} onClick={()=>{setSettled(false);setStep(step+1)}}>{t('Next')}<ArrowRight/></button>
+          :<button key="finish" type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||!settled||looked?.is==='other'} onClick={event=>{if(event.detail>1||!settled)event.preventDefault()}}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>
   </SetupFrame>

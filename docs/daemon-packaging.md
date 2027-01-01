@@ -450,7 +450,7 @@ stays on this computer unless you send it.
 | --- | --- |
 | Yes | Counts until Solum is quit. It is written nowhere. WebKitGTK remembers it for the page of this window too and does not come back to Solum, also not after a reload. |
 | No, `Esc`, or two minutes without an answer | Nothing is recorded, and the page says how to try again. The next press asks again, because no settings have a place where a no could be taken back. |
-| Who can get it | Only the main window, only with Solum's own page (`tauri://localhost`), and the window has to be in front for the question. This is the rule of the Mac (`media_permissions.rs`). |
+| Who can get it | Only the main window, only with Solum's own page (`tauri://localhost`), and the window has to be in front for the question. On a Mac every window of Solum may listen with its own page, after macOS has allowed the microphone (`media_permissions.rs`). |
 | Always refused, without a question | Camera, camera and microphone at once, the screen, the location, notifications of the page, a locked pointer, every other window and every other address. The page gets no list of the devices before the yes. |
 | Frames | The page may load none from anywhere (`frame-src 'none'`). WebKitGTK does not say which frame asks, so a frame that Solum's own script wrote into its page would count as the page. Solum has none. |
 | WebRTC | Stays off. |

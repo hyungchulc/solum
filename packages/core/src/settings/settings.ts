@@ -45,7 +45,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
     quickWrite: false, quickWriteDictateShortcut: "Control+Shift+D", quickWriteAskShortcut: "Control+Shift+W", quickWriteTypeShortcut: "Control+Shift+T",
     quickWriteCleanUp: false, quickWriteContext: true, quickWritePreview: "always", quickWriteHistory: true,
-    onboardingCompleted: false, defaultRecordView: "Table",
+    onboardingCompleted: false, memoryChoiceOffered: false, defaultRecordView: "Table",
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
@@ -436,7 +436,8 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   db.transaction(() => {
     const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
     for (const path of paths) {
-      if (!section || path !== "general.onboardingCompleted") remove.run(path);
+      // Setup and the one-time memory line are about this computer, not a choice of the General tab.
+      if (!section || (path !== "general.onboardingCompleted" && path !== "general.memoryChoiceOffered")) remove.run(path);
     }
     endAgentAsks(db, paths);
   });

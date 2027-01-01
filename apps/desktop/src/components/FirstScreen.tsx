@@ -18,7 +18,7 @@ import { modelLabel } from './ModelPicker'
 import { MorningBrief } from './MorningBrief'
 import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
-import { dateOf, errorMessage, shortDate, StatusDot } from './ui'
+import { dateOf, errorMessage, memoryNames, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
 import { AddWidget, WidgetForm } from './WidgetForms'
 import { useContextMenu, type ContextMenuItems } from '../contextMenu'
@@ -223,10 +223,12 @@ export function droppedOrder(ids: readonly string[], id: string, x: number, y: n
  * app has already, and it goes on by itself: the time each second, what runs with each look at it, and the rest within a minute.
  * Cards are moved where they are, by their heading or their menu, resized at their corner, hidden and brought back from "Add a card".
  */
-export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, writeNote, newRecord, askInChat, chat, chatModel }: {
+export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chooseMemory, writeNote, newRecord, askInChat, chat, chatModel }: {
   chatModel?: string
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
   open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
+  /** Opens Setup on its Workspace & Memory page, from the one-time line of a Setup that skipped it (issue 935). */
+  chooseMemory: () => void
   /** Opens the quick note. */
   writeNote?: () => void
   /** Opens a new record, such as the first task. */
@@ -248,6 +250,15 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const [last, setLast] = useState<{ said: string; undo?: () => Promise<unknown> }>()
   const [working, setWorking] = useState(false), [problem, setProblem] = useState('')
   const [starting, setStarting] = useState(false)
+  /** The one-time line about the memory that Setup skipped (issue 935), and its own busy and error states. */
+  const [closingMemory, setClosingMemory] = useState(false), [memoryProblem, setMemoryProblem] = useState('')
+  const memoryReminder = data.settings.general.onboardingCompleted && !data.settings.general.memoryChoiceOffered
+  const currentMemory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)?.name ?? memoryNames[data.activeMemorySystem]
+  const closeMemoryReminder = () => {
+    if (closingMemory) return
+    setClosingMemory(true); setMemoryProblem('')
+    void api.updateSettings({ general: { memoryChoiceOffered: true } }).then(() => refresh()).catch(error => setMemoryProblem(errorMessage(error))).finally(() => setClosingMemory(false))
+  }
   async function showExamples() {
     if (starting) return
     setStarting(true); setProblem('')
@@ -467,6 +478,17 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     ]
   }
   return <div className="first-screen">
+    {memoryReminder && <section className="card first-memory-choice" aria-label={t('Choose a memory')}>
+      <div className="min-w-0">
+        <p>{t('You have not chosen a memory yet.')}</p>
+        <p className="muted">{t('{name} is in use now.', { name: currentMemory })}</p>
+        {memoryProblem && <p role="alert">{memoryProblem}</p>}
+      </div>
+      <div className="actions">
+        <button type="button" className="btn primary" onClick={chooseMemory}>{t('Choose a memory')}</button>
+        <button type="button" className="btn" disabled={closingMemory} onClick={closeMemoryReminder}>{t('Do not show this again')}</button>
+      </div>
+    </section>}
     {!empty && <div className="first-brief"><MorningBrief data={data} open={open} go={go}/></div>}
     {data.records.length === 0 && !(data.examples?.count) && <section className="card space-y-3 example-empty">
       <p className="muted">{t('This workspace is empty. Add a record, or look around with examples you can remove whenever you like.')}</p>

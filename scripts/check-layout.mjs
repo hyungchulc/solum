@@ -201,6 +201,22 @@ try {
       const label = await cdp.evaluate(`(() => { const els = document.querySelectorAll('.sidebar nav .source-row'); const el = els[${index}]; if (!el) return ''; const name = el.textContent.trim(); el.click(); return name; })()`);
       if (!label) continue;
       await sleep(450);
+      const schedule = await cdp.evaluate(`(() => {
+        const wrap = document.querySelector('.scheduler-jobs-table');
+        if (!wrap) return null;
+        const edge = wrap.getBoundingClientRect().right;
+        const clipped = Array.from(wrap.querySelectorAll('.scheduler-run-button')).some(button => button.getBoundingClientRect().right > edge + 1);
+        return { clipped, overflow: wrap.scrollWidth - wrap.clientWidth, expanded: !!wrap.querySelector('.scheduler-editor') };
+      })()`);
+      if (schedule) {
+        if (schedule.clipped || schedule.overflow > 1 || schedule.expanded) {
+          addFinding({ rule: "scheduler-jobs", el: ".scheduler-jobs-table", text: label, message: `jobs must fit with the steps closed (${JSON.stringify(schedule)})` }, { ...meta, scene: "page:" + label });
+        }
+        if (screenshotsDir) {
+          await cdp.evaluate("document.querySelector('.scheduler-jobs-table').scrollIntoView({block:'start', behavior:'instant'})");
+          await shot("scheduler", meta);
+        }
+      }
       await scan({ ...meta, scene: "page:" + label });
       if (index === 0) await shot("dashboard", meta);
       // Dashboard's "Review unclear Tasks" opens the empty list with a bare <p> beside smaller controls.

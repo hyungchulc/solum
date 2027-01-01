@@ -2,7 +2,7 @@ import {mkdtempSync,rmSync,writeFileSync,readFileSync,mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,beforeEach,describe,expect,it} from "vitest";
-import {OneDb,Conversations} from "@solum/core";
+import {OneDb,Conversations,ModelError,told} from "@solum/core";
 import {HomeConversationStore,homeConversation} from "./homeConversation.js";
 import type {SolumContext} from "./app.js";
 let dir:string,db:OneDb,other:OneDb;
@@ -11,6 +11,27 @@ afterEach(()=>{other.close();db.close();rmSync(dir,{recursive:true,force:true});
 const queue=()=>[];
 const turn=(message:string,onDevice=false)=>({message,reply:"Fixture answer",modelUsed:"fixture",onDevice,context:[],files:[]});
 describe("canonical home conversation",()=>{
+ it("keeps a safe interruption on the exact turn across windows, not in durable history",()=>{
+  const context={db,workspaceKey:"workspace",chatQueue:{of:queue}} as unknown as SolumContext;
+  const owner=homeConversation(context);
+  const draft=owner.store.saveDraft("Follow up",false,[],0,{modelId:"auto"},true);
+  const claim=owner.store.claim("Follow up",false,[],draft.revision,"auto","auto",undefined,true);
+  const error=told(ModelError,"No model in your Auto list could answer. {reasons}",{reasons:[
+   {key:"{name}: {reason}",params:{name:"CLI",reason:"Not logged in\nstderr /private/fixture/secret"}},
+  ]});
+  owner.end(owner.begin(claim.id,""),false,error);
+  const state=owner.state();
+  expect(state.active).toMatchObject({id:claim.id,phase:"interrupted",problem:{params:{reasons:[{params:{reason:{key:"It is not signed in."}}}]}}});
+  expect(state.draft).toMatchObject({value:"Follow up",modelId:"auto",privateMode:true});
+  expect(JSON.stringify(state)).not.toContain("fixture/secret");
+  expect(owner.state().active?.problem).toEqual(state.active?.problem);
+  expect(new HomeConversationStore(other,"workspace").state(queue).active?.problem).toBeUndefined();
+  const retry=owner.store.claim("Follow up",false,[],state.draft.revision,"auto","auto",undefined,true);
+  const attempt=owner.begin(retry.id,"");
+  expect(owner.state().active?.problem).toBeUndefined();
+  attempt.controller.abort();owner.end(attempt,false,error);
+  expect(owner.state().active?.problem).toBeUndefined();
+ });
  it("adopts one existing ordinary conversation, never creates another on model change and hides private history from external calls",()=>{
   const conv=new Conversations(db), old=conv.add(undefined,turn("Former ordinary")!)!;
   const first=new HomeConversationStore(db,"workspace"), second=new HomeConversationStore(other,"workspace");

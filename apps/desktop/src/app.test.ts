@@ -1181,15 +1181,17 @@ describe('desktop workflow preservation', () => {
     first.unmount();expect(settings).not.toHaveBeenCalled()
     const second=open();edit()
     expect(settings).not.toHaveBeenCalled()
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,assistantName:'아리아',assistantIcon:'orbit'}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true,assistantName:'아리아',assistantIcon:'orbit'}})
     second.unmount()
     // Another settings window changed identity while setup was open; do not
     // overwrite it, or write completion / telemetry / any other choice.
     settings.mockClear();close.mockClear()
     const third=open();edit()
     fresh.settings.general.assistantName='Other window'
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Assistant identity changed while Setup was open. Setup was not saved.')
     expect(settings).not.toHaveBeenCalled();expect(close).not.toHaveBeenCalled()
@@ -1204,9 +1206,10 @@ describe('desktop workflow preservation', () => {
     const close=vi.fn()
     render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   const detected=(clis:{id:string;name:string;signedIn:boolean|null;runnable?:boolean;installed?:boolean}[],signInChecked:boolean)=>({connections:{
@@ -1220,7 +1223,9 @@ describe('desktop workflow preservation', () => {
     return data
   }
   const tile=(name:RegExp)=>screen.getByRole('radio',{name}) as HTMLInputElement
-  const next=()=>fireEvent.click(screen.getByRole('button',{name:'Next'})), done=()=>fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+  /** Finish setup settles for a moment after the last page appears, so that a second press on Next cannot finish it (issue 935). */
+  const settle=()=>waitFor(()=>expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false))
+  const next=()=>fireEvent.click(screen.getByRole('button',{name:'Next'})), done=async()=>{await settle();fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))}
   function first(data:ReturnType<typeof fixture>,clis:Parameters<typeof detected>[0],props:object={firstRun:true}){
     const after=structuredClone(data);after.settings.general.onboardingCompleted=true
     vi.spyOn(api,'bootstrap').mockResolvedValue(after)
@@ -1241,9 +1246,9 @@ describe('desktop workflow preservation', () => {
     fireEvent.click(tile(/^Claude/))
     // Nothing is saved by the choice alone.
     expect(settings).not.toHaveBeenCalled()
-    next();done()
+    next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},models:{routingMode:'manual',defaultProvider:'claude'}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true},models:{routingMode:'manual',defaultProvider:'claude'}})
   })
 
   it('keeps an exact version that is the default, and shows its program as the chosen one', async () => {
@@ -1251,7 +1256,7 @@ describe('desktop workflow preservation', () => {
     data.homeModels=[...data.models,{...data.models[1],id:'claude/opus',name:'Claude Opus',provider:'claude',model:'opus'}]
     const {settings,close}=first(data,[],{defaultModel:'claude/opus'})
     expect(tile(/^Claude/).checked).toBe(true);expect(tile(/^Codex/).checked).toBe(false)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
@@ -1265,7 +1270,7 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('radio',{name:/^Auto/})).toBeNull()
     expect(screen.queryByRole('radio',{name:/^Quota/})).toBeNull()
     expect(tile(/^Claude/).checked).toBe(false)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto',providerPriority:['claude','codex']}})
   })
@@ -1275,7 +1280,7 @@ describe('desktop workflow preservation', () => {
     const {settings,signIn,complete}=first(data,clis)
     let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
     signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
-    next();done()
+    next();await done()
     await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
     expect(settings).not.toHaveBeenCalled()
     answer(detected(clis,true))
@@ -1287,7 +1292,7 @@ describe('desktop workflow preservation', () => {
     const local=(...names:string[])=>{const data=unset('auto','claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
     const {settings,complete}=first(local('nomic-embed-text','qwen4'),[{id:'claude',name:'Claude',signedIn:false}])
     await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
-    next();done()
+    next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
     cleanup()
@@ -1304,7 +1309,7 @@ describe('desktop workflow preservation', () => {
     let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
     signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
     await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
-    fireEvent.click(tile(/^Claude/));next();done()
+    fireEvent.click(tile(/^Claude/));next();await done()
     await act(async()=>{await Promise.resolve()})
     expect(settings).not.toHaveBeenCalled()
     await act(async()=>{answer(detected(clis,true))})
@@ -1324,7 +1329,7 @@ describe('desktop workflow preservation', () => {
     await act(async()=>{answer(detected(clis,true))})
     expect(await screen.findByText('Signed in')).toBeTruthy()
     expect(tile(/^Claude/).checked).toBe(true)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(one.complete).toHaveBeenCalledOnce())
     expect(one.settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'claude'}})
     cleanup()
@@ -1332,9 +1337,9 @@ describe('desktop workflow preservation', () => {
     const again=first(data,clis,{defaultModel:'claude',suggest:true})
     expect(await screen.findByText('Signed in')).toBeTruthy()
     expect(tile(/^Claude/).checked).toBe(true)
-    next();done()
+    next();await done()
     await waitFor(()=>expect(again.close).toHaveBeenCalledOnce())
-    expect(again.settings).toHaveBeenLastCalledWith({general:{onboardingCompleted:true}})
+    expect(again.settings).toHaveBeenLastCalledWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('says so when no AI is signed in, and can look again', async () => {
@@ -1355,10 +1360,11 @@ describe('desktop workflow preservation', () => {
     next()
     expect(screen.getByText('Memory system')).toBeTruthy()
     for(const gone of ['Permissions','Screen Recording','Anonymous usage'])expect(screen.queryByText(gone)).toBeNull()
+    await settle()
     expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false)
-    done()
+    await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('saves what Solum filters when that was changed in Setup', async () => {
@@ -1366,7 +1372,7 @@ describe('desktop workflow preservation', () => {
     const {complete}=first(unset(),[])
     next()
     fireEvent.change(screen.getByLabelText('App name or bundle ID'),{target:{value:'Journal'}})
-    done()
+    await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({excludeApps:['Diary','Journal']}))
   })
@@ -1384,12 +1390,13 @@ describe('desktop workflow preservation', () => {
     const first = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(save).not.toHaveBeenCalled()
     expect(switched).not.toHaveBeenCalled()
     expect(settings).toHaveBeenCalledExactlyOnceWith({
-      general: { onboardingCompleted: true },
+      general: { onboardingCompleted: true, memoryChoiceOffered: true },
     })
     first.unmount()
     close.mockClear()
@@ -1398,6 +1405,7 @@ describe('desktop workflow preservation', () => {
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
     expect(settings).not.toHaveBeenCalled()
@@ -1419,9 +1427,10 @@ describe('desktop workflow preservation', () => {
     const close=vi.fn()
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('rejects a stale folder identity before any write', async () => {
@@ -1440,6 +1449,7 @@ describe('desktop workflow preservation', () => {
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
     fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','The memory system changed while Setup was open. Setup was not saved.')
     expect(connect).not.toHaveBeenCalled()
@@ -1486,10 +1496,12 @@ describe('desktop workflow preservation', () => {
       fireEvent.click(screen.getByRole('button',{name:'Back'}));fireEvent.click(screen.getByRole('button',{name:'Next'}))
       expect(screen.queryByText(/SOLUM_WORKSPACE_DIR/)).toBeNull();expect(screen.getByText(/^The app always keeps its workspace in this folder\./)).toBeTruthy()
     }finally{vi.unstubAllEnvs();vi.unstubAllGlobals()}
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Setup completion could not be verified. Try again.')
     expect(screen.queryByRole('navigation')).toBeNull()
     verifyFails=false
+    await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('heading',{name:'Home'})).toBeTruthy()
     expect(screen.queryByRole('dialog',{name:'Setup Wizard'})).toBeNull()

@@ -98,7 +98,13 @@ const logoFiles = () => {
   const root = resolve(process.cwd(), 'src/assets/program-logos')
   return Object.fromEntries((readdirSync(root, { recursive: true }) as string[]).filter(name => name.endsWith('.svg')).map(name => [name.split(/[\\/]/).pop()!, resolve(root, name)]))
 }
-const finish = async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })); fireEvent.click(screen.getByRole('button', { name: 'Finish setup' })) }
+const finish = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  const done = screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement
+  // It settles for a moment after the last page appears, so that a second press on Next cannot finish Setup (#935).
+  await waitFor(() => expect(done.disabled).toBe(false))
+  fireEvent.click(done)
+}
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))

@@ -17,7 +17,11 @@ const data = (more: Partial<Bootstrap> = {}) => ({
   workspaceDir: '/w', workspaceKey: 'key', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: '' }], activeMemorySystem: 'memory-forest',
   memoryStatuses: [status('memory-forest', own), status('llm-wiki', own)], settings: structuredClone(DEFAULT_SOLUM_SETTINGS), exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, ...more,
 }) as unknown as Bootstrap
-const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })))
+/** Presses a button once it is there and can be pressed: Finish setup settles for a moment after the last page appears (#935). */
+const press = async (name: string) => {
+  await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name })))
+}
 const says = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(item => item.textContent)
 
 beforeEach(() => {
@@ -141,4 +145,44 @@ it('uses a folder of notes with the plugin that comes with Solum, after one ques
   fireEvent.change(form.getByLabelText('Folder with your notes'), { target: { value: '/gone' } })
   await act(async () => { fireEvent.click(form.getByRole('button', { name: 'Add' })) })
   form.getByText('No such folder'); expect(screen.getAllByText('No such folder')).toHaveLength(1)
+})
+
+it('keeps the second page for a press that comes straight after Next, and draws Finish setup as its own button', async () => {
+  const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data().settings }), close = vi.fn()
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
+  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
+  const next = screen.getByRole('button', { name: 'Next' })
+  await act(async () => { fireEvent.click(next) })
+  // The element that was Next is gone instead of turning into Finish setup (without a key React keeps the one button; issue 935).
+  expect(next.isConnected).toBe(false)
+  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  // A second press that lands on Finish setup at once does nothing: it settles for a moment first (#935).
+  const finish = screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement
+  expect(finish.disabled).toBe(true)
+  await act(async () => { fireEvent.click(finish); fireEvent.click(finish) })
+  expect(settings).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
+  // An explicit press of its own finishes Setup, and records that the memory choice was offered.
+  await waitFor(() => expect(finish.disabled).toBe(false))
+  await act(async () => { fireEvent.click(finish) })
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(settings).toHaveBeenCalledExactlyOnceWith({ general: { onboardingCompleted: true, memoryChoiceOffered: true } })
+})
+
+it('opens on the second page when Setup is entered from the Dashboard for the memory choice', async () => {
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
+  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={vi.fn()} startAt="memory"/>)
+  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  expect(screen.getByText('2 of 2')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+})
+
+it('goes on to the second page when Enter is pressed in a field of the first page, and saves nothing', async () => {
+  const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data().settings }), close = vi.fn()
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
+  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
+  const tile = screen.getAllByRole('radio')[0]
+  tile.focus()
+  await act(async () => { fireEvent.keyDown(tile, { key: 'Enter' }) })
+  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  expect(settings).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
 })
