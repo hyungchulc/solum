@@ -1,5 +1,6 @@
 import { watchWorkspace } from './api'
 import { microphone, type MicrophoneEnd, type MicrophoneUse } from './microphone'
+import { MICROPHONE_DENIED } from './recorder'
 
 /** From when until when something was said. */
 export interface Said { from: number; to: number }
@@ -31,7 +32,7 @@ const engineOf = (): RecognitionEngine | undefined => {
 const takesTrack = () => Number(/\bChrome\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 135
 
 const PROBLEMS = [
-  'This app cannot recognize speech here.', 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.', 'No microphone was found.',
+  'This app cannot recognize speech here.', MICROPHONE_DENIED, 'No microphone was found.',
   'This language cannot be recognized here.', 'The speech recognition stopped working. Try again later.', 'Another workspace was opened, so nobody listens any more.', 'The speech recognition cannot keep the sound on this computer.',
   'The microphone is gone, so nobody listens any more.',
   'Solum went incognito or left it, so nobody listens any more.',
@@ -40,7 +41,7 @@ const PROBLEMS = [
 export type SpeechProblem = typeof PROBLEMS[number]
 const ENDED: Record<MicrophoneEnd, SpeechProblem> = {
   gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
-  denied: 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.',
+  denied: MICROPHONE_DENIED,
 }
 
 /** `from` and `to` are at least the time in which it was said, which can be long before it came. */
@@ -172,7 +173,8 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
         recognition.onerror = ({ error }) => {
           // It can miss the microphone that was just closed. Its end comes after this.
           if (late() || finishing) return
-          if (error === 'not-allowed' || error === 'service-not-allowed') stop('Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.')
+          if (error === 'not-allowed') stop(MICROPHONE_DENIED)
+          else if (error === 'service-not-allowed') stop('This app cannot recognize speech here.')
           // One that is gone is looked for already.
           else if (error === 'audio-capture') { if (!shares || !hold.moving()) stop('No microphone was found.') }
           else if (error === 'broken') stop('The speech recognition stopped working. Try again later.')

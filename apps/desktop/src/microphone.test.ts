@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { showWorkspace, type Api } from './api'
 import { createMicrophone, microphone } from './microphone'
+import type { MicrophonePermission } from './microphonePermission'
 import { createRecorder, RATE } from './recorder'
 import { createSpeech, type RecognitionEngine } from './speech'
 
@@ -86,7 +87,7 @@ it('lets both go on where they cannot share it, says so before a press, and stop
 
 it('ends everybody when the microphone is gone and no other one is there, it is not allowed any more, or Solum goes incognito, and nobody begins again', async () => {
   inChromium()
-  const texts = { gone: [/^The microphone is gone\. What was recorded/, /^The microphone is gone, so nobody/], denied: [/^Solum may not use the microphone any more\. What was recorded/, /^Solum may not use the microphone or/], incognito: [undefined, /^Solum went incognito/] } as const
+  const texts = { gone: [/^The microphone is gone\. What was recorded/, /^The microphone is gone, so nobody/], denied: [/^Solum may not use the microphone any more\. What was recorded/, /^Solum may not use the microphone\. Allow it in the settings/], incognito: [undefined, /^Solum went incognito/] } as const
   for (const why of ['gone', 'denied', 'incognito'] as const) {
     getUserMedia.mockClear(); tracks = []; Engine.made = []; permission = { state: 'granted', onchange: null }
     const { recorder, speech } = both(), ended = vi.fn()
@@ -102,6 +103,29 @@ it('ends everybody when the microphone is gone and no other one is there, it is 
     const said = [(recorder.get().problem as Error | undefined)?.message, speech.get().problem]
     texts[why].forEach((text, index) => text ? expect(said[index]).toMatch(text) : expect(said[index]).toBeUndefined())
   }
+})
+
+it('asks macOS first, once, and opens no microphone when macOS does not allow it', async () => {
+  const ask = vi.fn(async () => streamOf(newTrack()))
+  let answer: MicrophonePermission | undefined = 'granted'
+  const owner = createMicrophone(ask, async () => answer)
+  const take = async () => {
+    const hold = owner.hold('recording', false, vi.fn())
+    try { return await hold.stream() } catch (error) { return error } finally { hold.release() }
+  }
+  expect(await take()).not.toBeInstanceOf(Error)
+  expect(ask).toHaveBeenCalledTimes(1)
+  // macOS already said no, or Solum is restricted, or macOS never answered: no microphone is opened.
+  for (const refused of ['denied', 'restricted', 'prompt'] as const) {
+    answer = refused
+    const error = await take()
+    expect(error).toBeInstanceOf(DOMException)
+    expect((error as DOMException).name).toBe('NotAllowedError')
+  }
+  // The web engine asks, or the system asks for itself, where there is no answer of the Mac app.
+  answer = undefined
+  expect(await take()).not.toBeInstanceOf(Error)
+  expect(ask).toHaveBeenCalledTimes(2)
 })
 
 it('takes the microphone from an engine of its own too', async () => {

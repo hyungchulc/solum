@@ -51,7 +51,7 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use
   signal.addEventListener('abort', close, { once: true })
   const first = stream = await hold.stream().catch((error: DOMException) => {
     close()
-    throw new RecorderProblem(error.name === 'NotAllowedError' ? 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.'
+    throw new RecorderProblem(error.name === 'NotAllowedError' ? MICROPHONE_DENIED
       // WebKitGTK says the second one when there is none. Solum asks for nothing that a microphone could fail to have.
       : error.name === 'NotFoundError' || error.name === 'OverconstrainedError' ? 'No microphone was found.' : 'The microphone could not be opened.')
   })
@@ -66,8 +66,10 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use
   }
 }
 
+/** macOS, or the computer, does not allow Solum to use the microphone. */
+export const MICROPHONE_DENIED = 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.'
 const PROBLEMS = [
-  'This app cannot use a microphone here.', 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.', 'No microphone was found.',
+  'This app cannot use a microphone here.', MICROPHONE_DENIED, 'No microphone was found.',
   'The microphone could not be opened.', 'The microphone is gone. What was recorded until then is kept.', 'solumd could not be reached for too long. What was recorded until then is kept.',
   'Another workspace was opened. What was recorded until then is kept in the one from before.', 'A recording can be 4 hours long. What was recorded until then is kept.',
   'solumd did not answer, so nothing was recorded.',
@@ -81,7 +83,7 @@ export class RecorderProblem extends Error {
 
 /** On Linux Solum asks by itself, so no settings of the computer have a place for it. */
 export const problemOn = (system: ComputerAbilities['system'], key: RecorderProblem['key']) =>
-  system === 'linux' && key === 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.' ? 'Solum may not use the microphone. Try again and choose “Allow”.' : key
+  system === 'linux' && key === MICROPHONE_DENIED ? 'Solum may not use the microphone. Try again and choose “Allow”.' : key
 
 /** 16-bit samples at 16 kHz. Between two samples of another rate, a straight line. What does not fill a sample yet is kept for the next call. */
 export function createConverter(rate: number) {

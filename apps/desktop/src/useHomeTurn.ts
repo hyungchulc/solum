@@ -5,7 +5,7 @@ import type {Api,Effort,HomeLive,HomeNext} from './api'
 import {homeDecision,isAlways,type Decision} from './components/ChatTools'
 import type {HomeSnapshot,SharedHomeDraft,useCanonicalHome} from './useCanonicalHome'
 import {useI18n,type MessageKey} from './i18n'
-import {errorMessage} from './components/ui'
+import {homeError} from './homeError'
 
 /** What Home, Timeline and Quick Ask do in the same way: send, also while an answer is made, show it while it is written, and
  * handle the messages that wait. */
@@ -35,11 +35,15 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
   more?:(accepted:SharedHomeDraft)=>Partial<Ask>
   before?:()=>void;after?:(result:Awaited<ReturnType<Api['askHome']>>)=>unknown;failed?:()=>void
 }) {
-  const api=useApi(),{t}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look}=canonical
+  const api=useApi(),{t,locale}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look}=canonical
   const [sending,setSending]=useState(false),[error,setError]=useState('')
   const alive=useRef(false),going=useRef<{revision?:number}|undefined>(undefined),field=useRef<HTMLElement|undefined>(undefined),refused=useRef<string|undefined>(undefined)
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
-  const latest=useRef(snapshot);latest.current=snapshot
+  const workspace=useRef(0),attempt=useRef(0)
+  useEffect(()=>{
+    alive.current=true
+    setSending(false);setError('')
+    return()=>{alive.current=false;workspace.current++;going.current=undefined;field.current=undefined;refused.current=undefined}
+  },[canonical.workspaceKey])
   const canAnswer=(message:string)=>available||(localCards&&!draft.attachmentIds.length&&!!localWidgetPlan(message))
   const why:Why|undefined=!ready||available===undefined?{key:'Loading…',quiet:true}
     :conflict?{key:'Choose which version of the draft to keep first.',quiet:true}
@@ -65,10 +69,12 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
   },[sending])
   async function send(text=draft.value) {
     const message=text.trim()
-    if(going.current)return
+    if(going.current||canonical.composing.current)return
     if(why||!canAnswer(message)){if(message||draft.attachmentIds.length)tell();return}
     if(!message)return
     const mine:{revision?:number}={},files=JSON.stringify(draft.attachmentIds)
+    const scope=workspace.current,request=++attempt.current
+    const here=()=>alive.current&&workspace.current===scope
     going.current=mine;refused.current=undefined
     if(document.activeElement instanceof HTMLTextAreaElement)field.current=document.activeElement
     setSending(true);setError('')
@@ -78,7 +84,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
       // Ask route claims it. Never construct a conversation or send on a read.
       editDraft({value:text,onDevice,modelId,effort})
       const accepted=await flush()
-      if(!accepted)return
+      if(!accepted||!here()||going.current!==mine)return
       // Another window may have edited the draft meanwhile. Never send a model, a message or files that differ from what
       // was visible when Send was pressed, and never lower its privacy.
       if(accepted.value.trim()!==message||accepted.modelId!==modelId||accepted.effort!==effort||JSON.stringify(accepted.attachmentIds)!==files){setError(t('The shared draft changed. Review it before sending.'));return}
@@ -88,15 +94,19 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
       mine.revision=accepted.revision
       const asked=api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,...(accepted.privateMode&&{privateMode:true}),expectedRevision:accepted.revision,...more?.(accepted)})
       // The message shows as soon as it is taken, and not with the next look.
-      soon=setTimeout(()=>{if(alive.current)void look()},150)
+      soon=setTimeout(()=>{if(here())void look()},150)
       const result=await asked
-      if(alive.current)await look()
-      if(alive.current)await after?.(result)
+      if(here())await look()
+      if(here())await after?.(result)
     }catch(problem){
-      if(!alive.current)return
-      setError(errorMessage(problem))
+      if(!here())return
       failed?.()
       const now=await look()
+      if(!here()||request!==attempt.current)return
+      // The interrupted turn already tells all windows what happened. Don't
+      // announce it again under the draft, or replay a late failure over a newer ask.
+      const shown=statusOf(problem)===502&&now?.active?.phase==='interrupted'&&now.active.problem&&now.active.id!==snapshot?.active?.id&&now.active.message===message
+      if(!shown)setError(homeError(problem,locale))
       if(statusOf(problem)===409&&isRunning(now?.active))refused.current=now.active.id
     }finally{clearTimeout(soon);finish(mine)}
   }
@@ -148,15 +158,21 @@ export function useLiveAnswer({snapshot,look}:Canonical,visible=true):Pick<HomeL
 /** What the user decides about a call of a tool. Only that call is locked: the rest of the answer comes with the reply, and until
  * then the turn can be stopped and the next message can be written. */
 export function useDecision({snapshot,look}:Canonical,setError:(error:string)=>void,always?:()=>void) {
-  const api=useApi(),[deciding,setDeciding]=useState<string>(),going=useRef<string|undefined>(undefined)
+  const api=useApi(),{locale}=useI18n(),[deciding,setDeciding]=useState<string>(),going=useRef<string|undefined>(undefined)
   const call=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
   return {deciding:!!call&&deciding===call.id,decide:async(decision:Decision)=>{
     if(!call||going.current===call.id)return
     going.current=call.id;setDeciding(call.id);setError('')
     const soon=setTimeout(()=>void look(),150)
+    let failed:unknown
     try{await api.decideHomeCall(...homeDecision(call,decision));if(isAlways(decision))always?.()}
-    catch(problem){setError(errorMessage(problem))}
-    finally{clearTimeout(soon);await look();if(going.current===call.id){going.current=undefined;setDeciding(undefined)}}
+    catch(problem){failed=problem}
+    finally{
+      clearTimeout(soon)
+      const now=await look()
+      if(failed&&(statusOf(failed)!==502||!now?.active?.problem||now.active.id!==snapshot?.active?.id))setError(homeError(failed,locale))
+      if(going.current===call.id){going.current=undefined;setDeciding(undefined)}
+    }
   }}
 }
 
@@ -176,7 +192,7 @@ export type KeptWords={message:string;onDevice:boolean;files:string[];privateMod
 type Editing={id:string;text:string;before:string;revision:number;onDevice:boolean}
 const GONE='This message has gone out already.'
 export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonical) {
-  const api=useApi(),{t}=useI18n(),items=snapshot?.next
+  const api=useApi(),{t,locale}=useI18n(),items=snapshot?.next
   const [editing,setEditing]=useState<Editing>(),[kept,setKept]=useState<KeptWords[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState('')
   const acting=useRef(false)
   const workspace=snapshot?.workspaceKey
@@ -202,7 +218,7 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
       const now=await look(),there=now?.next?.find(other=>other.id===item.id)
       const changed=statusOf(problem)===409&&there&&there.state!=='joining'&&there.revision!==item.revision
       if(changed)setEditing(mine=>mine?.id===item.id?{...mine,revision:there.revision}:mine)
-      setError(changed?t('This message was changed in another window. Save again to keep your version.'):statusOf(problem)===409&&!(there&&there.state!=='joining')?t(GONE):errorMessage(problem))
+      setError(changed?t('This message was changed in another window. Save again to keep your version.'):statusOf(problem)===409&&!(there&&there.state!=='joining')?t(GONE):homeError(problem,locale))
       return false
     }finally{await look();acting.current=false;setBusy('')}
   }

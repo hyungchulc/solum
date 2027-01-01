@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); act(() => widgetsForChat.set(undefined)) })
 
 const askInChat = vi.fn(), open = vi.fn(), writeNote = vi.fn(), refresh = vi.fn(async () => undefined)
-const show = async (more: Partial<Bootstrap> = {}) => { render(<FirstScreen data={{ ...data, ...more }} activity={activity} refresh={refresh} open={open} go={() => {}} openModelSettings={() => {}} writeNote={writeNote} askInChat={askInChat} chat={null}/>); await act(async () => {}) }
+const show = async (more: Partial<Bootstrap> = {}) => { render(<FirstScreen data={{ ...data, ...more }} activity={activity} refresh={refresh} open={open} go={() => {}} openModelSettings={() => {}} chooseMemory={() => {}} writeNote={writeNote} askInChat={askInChat} chat={null}/>); await act(async () => {}) }
 const cards = () => [...document.querySelectorAll('.first-card')].map(card => card.getAttribute('aria-label'))
 const press = async (name: string | RegExp, within_: ReturnType<typeof within> = screen) => { await act(async () => { fireEvent.click(within_.getByRole('button', { name })) }) }
 const menuPress = async (card: string, item: string) => { await act(async () => { fireEvent.click(within(document.querySelector<HTMLElement>(`[data-card-id][aria-label="${card}"]`)!).getByRole('button', { name: `Card options for ${card}` })) }) ; await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: item })) }) }
