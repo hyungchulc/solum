@@ -39,7 +39,7 @@ import {
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
-import { homeWidgetOffer, widgetBase } from "./homeWidgets.js";
+import { homeWidgetOffer, localWidgetAnswer, localWidgetPlan, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
 import { attachedFiles, type AttachedFiles } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
@@ -1310,10 +1310,10 @@ async function readAttachedImage(ctx: SolumContext, file: AttachmentMeta) {
 /** Only a picture shown by the timeline's frame query, never a chat or note attachment. */
 async function timelineImage({ ctx, params }: RouteCall) {
   const id=params[0]!;
-  const owner=ctx.db.sqlite.prepare(`SELECT r.id FROM records r JOIN attachments a ON a.record_id=r.id
-    WHERE a.id=? AND r.type='capture'
-    AND NOT (COALESCE(json_extract(r.properties,'$.kind')='transcript',0) OR COALESCE(json_extract(r.properties,'$.sourceId') LIKE 'transcripts:%',0))
-    AND a.id=(SELECT candidate.id FROM attachments candidate WHERE candidate.record_id=r.id AND (candidate.kind='image' OR candidate.mime_type LIKE 'image/%') ORDER BY candidate.rowid LIMIT 1)`).get(id);
+  // Frames of the Timeline are moments, kept in their own store (#957): only their first picture is shown here.
+  const owner=ctx.db.sqlite.prepare(`SELECT m.id FROM moments m JOIN attachments a ON a.moment_id=m.id
+    WHERE a.id=? AND m.kind<>'transcript'
+    AND a.id=(SELECT candidate.id FROM attachments candidate WHERE candidate.moment_id=m.id AND (candidate.kind='image' OR candidate.mime_type LIKE 'image/%') ORDER BY candidate.rowid LIMIT 1)`).get(id);
   if(!owner) throw refuse(404,"It is no longer in your list.");
   const file=found(ctx.db.listAttachments(owner.id as string).find(item=>item.id===id),"Attachment");
   return readAttachedImage(ctx,file);
@@ -1961,6 +1961,13 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const continueWith = async (snippets: PictureSnippets) => {
     const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }) };
     requireHomePolicy(ctx.db,home);
+    // A complete card request can be answered here, before a model, an external tool or the offline queue sees it.
+    if (asked && canonicalToken && conversationId && !fromDevice && !ctx.recoveryOnly &&
+        !files.length && !question.attached && !localSearchSession && question.widgetId === undefined && !signal.aborted) {
+      const card = localWidgetAnswer(message, () => homeWidgetOffer(ctx.db, { message, conversationId, onDevice }, () =>
+        homeConversation(ctx).store.canCommit(canonicalToken, conversationId, message)));
+      if (card) return finishChat(ctx, question, card);
+    }
     const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
     if (behind) return behind;
     try {
@@ -2174,6 +2181,8 @@ async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
 async function judgeNext(ctx:SolumContext,id:string):Promise<void> {
   const owner=homeConversation(ctx),{next:rows}=owner.store,next=rows.get(id);
   if(next?.state!=="waiting")return;
+  // A complete, local card request gets its own turn. No model needs it to decide whether to join two messages.
+  if (!next.files.length && next.help.widget === undefined && localWidgetPlan(next.message)) return;
   const running=owner.joinable(next)?owner.store.running(owner.attempt!.id):undefined,choices=choicesOf(next);
   // Only what goes to the same place in the same way can be in one request with it. One that belongs to another is no message of its own.
   const earlier=[...(running?[{id:owner.attempt!.id,message:running.message}]:[]),...rows.list().filter(row=>row.number<next.number&&row.state==="waiting"&&!row.addsTo&&choicesOf(row)===choices)];

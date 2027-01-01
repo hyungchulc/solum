@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const es: LoadedTexts = {
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "Las instrucciones integradas de Solum se aplican siempre, aunque el cuadro de reglas esté vacío. Forman parte de Solum y no se pueden editar aquí; las reglas que escribas abajo se añaden a ellas.",
   "Choose one memory for this workspace.": "Elige una memoria para este espacio de trabajo.",
   "Replace {from} with {to}?": "¿Sustituir {from} por {to}?",
   "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "Las notas nuevas y las búsquedas usarán {to}. Las notas existentes y los cambios pendientes se quedarán en {from}. No se copiará ni eliminará nada.",

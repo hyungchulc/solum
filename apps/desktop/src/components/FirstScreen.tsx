@@ -9,7 +9,7 @@ import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { everyModel, isLanguageModel } from '../modelChoice'
 import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
-import { useWidgets } from '../widgets'
+import { useWidgets, widgetsForChat } from '../widgets'
 import { useApi } from '../workspace'
 import { DashboardPicker } from './Dashboard'
 import { FirstScreenUsage } from './FirstScreenUsage'
@@ -107,7 +107,7 @@ function Today({ data, now, open, go }: { data: Bootstrap; now: number; open: (i
       <button type="button" className="btn" onClick={() => go('Connections')}>{t('Connect a calendar')}</button></div>}
     <ul className="first-list">{listed.map((entry, i) => <li key={entry.id} data-over={over(entry) || undefined} data-now={i === mark || undefined}>
       <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
-        <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><span className="min-w-0 flex items-center gap-1.5" dir="auto"><span className="truncate">{entry.title}</span>{entry.record && isExample(entry.record) && <ExampleBadge/>}</span></button></li>)}</ul>
+        <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><span className="first-row-main" dir="auto"><span className="truncate">{entry.title}</span>{entry.record && isExample(entry.record) && <ExampleBadge/>}</span></button></li>)}</ul>
     {entries.length > listed.length && <button type="button" className="btn" onClick={() => go('One DB')}>{t('{count} more', { count: entries.length - listed.length })}</button>}
   </>
 }
@@ -124,7 +124,7 @@ function Tasks({ data, card, open, go, newRecord }: { data: Bootstrap; card: Das
   return <>{groups.filter(({ items }) => items.length).map(({ label, items }) => <section key={label} aria-label={t(label)}>
     <h4>{t(label)} <span className="muted">{items.filter(task => !isExample(task)).length}</span></h4>
     <ul className="first-list">{items.slice(0, SHOWN / 2).map(task => <li key={task.id}><button type="button" onClick={() => open(task.id)}>
-      <span className="min-w-0 flex-1 flex items-center gap-1.5" dir="auto"><span className="truncate">{task.title}</span>{isExample(task) && <ExampleBadge/>}</span>{task.dueAt && <span className="muted">{shortDate(task.dueAt, locale)}</span>}</button></li>)}</ul>
+      <span className="first-row-main" dir="auto"><span className="truncate">{task.title}</span>{isExample(task) && <ExampleBadge/>}</span>{task.dueAt && <span className="first-meta muted">{shortDate(task.dueAt, locale)}</span>}</button></li>)}</ul>
   </section>)}</>
 }
 
@@ -140,7 +140,7 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
   if (!notices) return null
   if (!notices.length) return <p className="muted">{t('No notices.')}</p>
   return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : notice.kind === 'job_done' ? notice.taskId : undefined) }}>
-    {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="min-w-0" dir="auto">{words(notice).title}</span></button></li>)}</ul>
+    {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="first-row-main" dir="auto">{words(notice).title}</span></button></li>)}</ul>
 }
 
 /** One card on the first screen: dragging its surface moves it, its menu offers every change, and its corner changes how many columns it spans. */
@@ -253,6 +253,11 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const [confirm, setConfirm] = useState(false), [said, setSaid] = useState('')
   const [last, setLast] = useState<{ said: string; undo?: () => Promise<unknown> }>()
   const [working, setWorking] = useState(false), [problem, setProblem] = useState('')
+  useEffect(() => widgetsForChat.onRestore(owner => {
+    if (owner !== api) return
+    setLast(undefined)
+    void stored.reload()
+  }), [api, stored.reload])
   const [starting, setStarting] = useState(false)
   /** The one-time line about the memory that Setup skipped (issue 935), and its own busy and error states. */
   const [closingMemory, setClosingMemory] = useState(false), [memoryProblem, setMemoryProblem] = useState('')
@@ -326,7 +331,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings}/>
       case 'onedb-board': return <Tasks data={data} card={card} open={open} go={go} newRecord={newRecord}/>
       case 'notifications': return <Notices data={data} open={open} go={go}/>
-      case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="min-w-0 flex items-center gap-1.5" dir="auto"><span className="truncate">{note.title}</span>{isExample(note) && <ExampleBadge/>}</span></button></li>)}</ul>
+      case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="first-row-main" dir="auto"><span className="truncate">{note.title}</span>{isExample(note) && <ExampleBadge/>}</span></button></li>)}</ul>
         : <div className="space-y-2"><p className="muted">{t('Notes you write will show here.')}</p>{writeNote && <button type="button" className="btn" onClick={() => writeNote()}>{t('Write your first note')}</button>}</div>
       case 'connections': return <>{chosen&&<p className="muted">{t('Chat model')} · {modelLabel(chosen.id,everyModel(data),t)}</p>}{(answering.length>0||!chosen)&&<p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p>}{!answering.length&&!chosen&&<button type="button" className="btn" onClick={openModelSettings}>{t('Connect an AI')}</button>}<button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></>
       case 'usage': return <FirstScreenUsage data={data} live={quotas} open={() => go('Usage')}/>
@@ -339,13 +344,14 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     if (!layout) return false
     setSaid(''); setProblem('')
     const saved = await stored.save(next)
+    if (saved && next.cards.some((card, index) => card.hidden !== before.cards[index]?.hidden)) widgetsForChat.editedOnDashboard()
     if (saved) { setLast({ said: word, undo: () => stored.save(before) }); setSaid(word); return true }
     return false
   }
   const takeBack = async () => {
     if (!last?.undo || working) return
     setWorking(true); setProblem('')
-    try { if (await last.undo()) { await look(); setLast(undefined); setSaid(t('That is taken back.')) } }
+    try { if (await last.undo()) { await look(); widgetsForChat.editedOnDashboard(); setLast(undefined); setSaid(t('That is taken back.')) } }
     catch (failure) { setProblem(errorMessage(failure)) }
     finally { setWorking(false) }
   }
@@ -484,7 +490,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const reset = () => {
     if (!layout || busy) return
     setConfirm(false); setSaid(''); setProblem('')
-    void stored.reset().then(saved => { if (saved) { setLast(undefined); setSaid(t('The first screen is as it was at first.')) } })
+    void stored.reset().then(saved => { if (saved) { widgetsForChat.editedOnDashboard(); setLast(undefined); setSaid(t('The first screen is as it was at first.')) } })
   }
   /** Changes one of the person's own widgets, and keeps the way back. */
   const changeWidget = async (key: string, what: () => Promise<{ said: string; undo?: () => Promise<unknown> }>) => {
@@ -493,6 +499,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     try {
       const done = await what()
       await look()
+      widgetsForChat.editedOnDashboard()
       if (key === 'remove') focusUndo.current = true
       setLast(done); setSaid(done.said); setChanging(undefined)
       return true
@@ -565,7 +572,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
           <button type="button" className="btn" aria-label={t('Show {item} on the first screen', { item: name })} onClick={() => showCard(card.id)}>{t('Show')}</button>
         </li>
       })}</ul> : <p className="muted">{t('Every card is on the screen.')}</p>}
-      <AddWidget busy={working} ask={inChat && (() => inChat({ question: t('Make me a widget that shows') + ' ' }))}
+      <AddWidget busy={working} ask={inChat && ((question = t('Make me a widget that shows') + ' ') => inChat({ question }))}
         add={widget => changeWidget('add', async () => { const { id, updatedAt } = await api.addWidget({ widget }); return { said: t('“{name}” is on the first screen.', { name: widget.title }), undo: () => api.removeWidget(id, updatedAt) } })}/>
     </section>}
     {stored.status === 'unverified' && <div className="space-y-2"><p role="alert" className="muted">{t('The arrangement could not be read or saved. Refresh before changing it.')}</p>

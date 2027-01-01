@@ -105,7 +105,8 @@ describe("the trash", () => {
     for (const { id } of db.listRecords({ captures: true })) { attach(id); trash.put(id, "me"); }
     expect(() => trash.purgeOldCaptures(0)).toThrow(TypeError);
     expect(trash.purgeOldCaptures(30, now)).toEqual({ removed: 1, filesLeft: 0 });
-    expect([files(), trash.list({ query: "older" }).items]).toEqual([5, []]);
+    // The captures kept, the note, and the note that took the place of the capture marked as work (#957).
+    expect([files(), trash.list({ query: "older" }).items]).toEqual([6, []]);
   });
 
   it("finds Korean that came from the Finder, where each letter is kept in parts", () => {

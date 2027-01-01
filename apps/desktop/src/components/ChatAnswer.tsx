@@ -110,6 +110,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const contextMenu=useContextMenu(()=>menu?menu(text):[])
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
+  const localCard=answer.modelUsed==='solum-local'&&answer.tools?.some(step=>step.server==='Solum'&&step.tool==='plan_widget')
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
   const connected=answer.tools?.flatMap(step=>step.sources??[])??[]
   const count=connected.length+(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
@@ -130,7 +131,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article ref={contextMenu.ref} onContextMenu={contextMenu.onContextMenu} className="message-assistant chat-answer">
-    <AnswerHeader identity={identity} model={nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
+    <AnswerHeader identity={identity} model={localCard?t('Dashboard'):nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
     {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}

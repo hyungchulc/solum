@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "Solums inbyggda instruktioner gäller alltid, även när regelfältet är tomt. De ingår i Solum och går inte att redigera här; reglerna du skriver nedan läggs till dem.",
   "Choose one memory for this workspace.": "Välj ett minne för den här arbetsytan.",
   "Replace {from} with {to}?": "Ersätt {from} med {to}?",
   "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "Nya anteckningar och sökningar använder {to}. Befintliga anteckningar och väntande ändringar stannar i {from}. Inget kopieras eller raderas.",

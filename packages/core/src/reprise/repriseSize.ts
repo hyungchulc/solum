@@ -69,7 +69,11 @@ export async function measureRepriseLibrary({ source, db, signal }: { source: st
     needs: { text: 0, files: 0 }, freeBytes: null,
   };
   // An import does not bring these again, also when the user has removed them since.
-  const here = new Set(db.sqlite.prepare("SELECT json_extract(properties, '$.repriseFile') AS path FROM records WHERE id >= 'reprise-' AND id < 'reprise.'").all().map(({ path }) => path));
+  // Captures that an import has brought are moments, in their own store (#957); meetings are records. Both count as here.
+  const here = new Set([
+    ...db.sqlite.prepare("SELECT json_extract(properties, '$.repriseFile') AS path FROM records WHERE id >= 'reprise-' AND id < 'reprise.'").all(),
+    ...db.sqlite.prepare("SELECT json_extract(properties, '$.repriseFile') AS path FROM moments WHERE id >= 'reprise-' AND id < 'reprise.'").all(),
+  ].map(({ path }) => path));
 
   const add = async (files: Found[]) => {
     for (let at = 0; at < files.length; at += AT_ONCE) {

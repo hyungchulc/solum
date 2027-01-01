@@ -4,3 +4,6 @@ export * from "./values.js";
 export * from "./adds.js";
 export * from "./ready.js";
 export * from "./store.js";
+export * from "./local.js";
+export * from "./usage.js";
+export * from "./match.js";

@@ -52,7 +52,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   }
   if (p.type === "ask") { note("ask"); fs.writeFileSync(state, JSON.stringify({ ...s, allowed: s.answer })); return send({ type: "asked", id, permitted: s.answer }); }
   if (p.type === "prepare") { now = s.window; if (!permitted) return send({ type: "prepared", id, permitted }); note("prepare"); return send({ type: "prepared", id, permitted, ...(now && { context: now }) }); }
-  const sample = (more) => ({ type: "sample", id, permitted: true, sample: { context: now, text: s.text, capturedAt: new Date().toISOString(), ...(s.picture && { picture: fs.readFileSync(picture).toString("base64") }), ...more } });
+  const at = new Date().toISOString();
+  const sample = (more) => ({ type: "sample", id, permitted: true, sample: { context: now, text: s.text, capturedAt: at, ...more } });
   if (p.type === "capture") {
     if (p.fresh) shown = false;
     if (s.fault === "ungranted") return send(sample());
@@ -61,14 +62,19 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (p.type !== "grant") process.exit(9);
   if (!p.allowed) return send({ type: "sample", id, permitted });
   note("pixels");
-  setTimeout(() => {
+  // The picture goes at once, before the text is ready; a screen that did not change sends neither.
+  const same = s.still && shown;
+  if (!same && s.picture) send({ type: "frame", id, permitted, frame: { context: now, capturedAt: at, picture: fs.readFileSync(picture).toString("base64") } });
+  const finish = () => {
     if (s.fault === "dead") process.exit(1);
     if (s.fault === "noise") return process.stdout.write("something else\\n");
     if (s.fault === "lost") return send({ ...sample(), permitted: false });
     if (s.fault === "secure-later") return send(sample({ context: { ...now, secureFieldActive: true } }));
-    if (s.still && shown) return send({ type: "sample", id, permitted, unchanged: true });
+    if (same) return send({ type: "sample", id, permitted, unchanged: true });
     shown = true; send(sample());
-  }, s.ms);
+  };
+  if (s.ms === 0) return finish();
+  setTimeout(finish, s.ms);
 });
 `);
   return {
