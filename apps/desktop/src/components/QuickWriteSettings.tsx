@@ -5,10 +5,10 @@ import type { SolumSettings } from '../api'
 import type { QuickWriteEntry } from '../../../../packages/core/src/capture/quickWrite'
 import { readDevicePermissions, type PermissionState } from '../devicePermissions'
 import { useI18n, type MessageKey } from '../i18n'
-import { isNativeQuickWrite, nativeQuickWrite, QUICK_WRITE_SHORTCUTS, quickWriteAccessibility, type QuickWriteShortcut, type QuickWriteStatus } from '../nativeQuickWrite'
+import { isNativeQuickWrite, QUICK_WRITE_SHORTCUTS, type QuickWriteShortcut, type QuickWriteStatus } from '../nativeQuickWrite'
 import { quickWritePermission, type QuickWriteAccess } from '../quickWritePermission'
-import { requestSpeechPermission } from '../speechPermission'
 import { useApi } from '../workspace'
+import { DevicePermissionLink } from './DevicePermissions'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { Group, Row } from './settingsParts'
 import { errorMessage, stamp, StatusPill } from './ui'
@@ -76,36 +76,29 @@ function Here({ settings: { general }, busy, status, quickAskShortcut, change, o
 /** What the Mac lets it do. Asked again when the user comes back from System Settings. */
 function Permissions() {
   const { t } = useI18n()
-  const [access, setAccess] = useState<QuickWriteAccess>(), [microphone, setMicrophone] = useState<PermissionState>('unknown'), [problem, setProblem] = useState(''), [speechPane, setSpeechPane] = useState(false)
+  const [access, setAccess] = useState<QuickWriteAccess>(), [microphone, setMicrophone] = useState<PermissionState>('unknown')
   const permission = quickWritePermission(access)
-  const [accessProblem, setAccessProblem] = useState(false)
   useEffect(() => {
     let live = true, check = 0
     const look = () => {
       const current = ++check
-      void quickWriteAccessibility().then(answer => { if (live && current === check) setAccess(answer) })
-      void readDevicePermissions().then(all => { if (live) setMicrophone(all.find(({ id }) => id === 'microphone')?.state ?? 'unknown') })
+      void readDevicePermissions().then(all => {
+        if (!live || current !== check) return
+        setAccess(all.find(({ id }) => id === 'accessibility')?.access)
+        setMicrophone(all.find(({ id }) => id === 'microphone')?.state ?? 'unknown')
+      })
     }
     look();
     const stopFocus = onWindowFocus(look)
     return () => { live = false; stopFocus() }
   }, [])
-  const openAccess = async () => {
-    setAccessProblem(false)
-    if (!await nativeQuickWrite.settings('accessibility').catch(() => false)) setAccessProblem(true)
-  }
-  const open = (pane: 'microphone' | 'speech') => { setProblem(''); setSpeechPane(false); nativeQuickWrite.settings(pane).catch(failure => setProblem(errorMessage(failure))) }
   const pill = (state: PermissionState) => <StatusPill tone={state === 'granted' ? 'success' : state === 'denied' ? 'warning' : 'neutral'}>{t(STATES[state])}</StatusPill>
   return <>
     <Row label={t(permission.name)} hint={[t('To see what is selected and to insert text. Without it, a text is copied for you to paste.'), permission.steps && t(permission.steps)].filter(Boolean).join(' ')}>
       <StatusPill tone={permission.granted ? 'success' : access?.scope === 'none' ? 'warning' : 'neutral'}>{t(permission.status)}</StatusPill>
-      <button type="button" className="btn" onClick={() => void openAccess()}>{t('Open System Settings')}</button>
-      {accessProblem && <span role="alert" className="muted">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</span>}
+      <DevicePermissionLink/>
     </Row>
-    <Row label={t('Microphone')} hint={t('Only while you hold or have pressed a shortcut. “Type instead” needs none. Language and speech recognition are the ones of voice input.')}>{pill(microphone)}<button type="button" className="btn" onClick={() => open('microphone')}>{t('Open System Settings')}</button>
-      <button type="button" className="btn" onClick={() => { setProblem(''); setSpeechPane(false); requestSpeechPermission().then(answer => { if (answer === 'denied' || answer === 'restricted') { setProblem(t('Speech recognition is switched off for Solum. Switch it on in System Settings, and try again.')); setSpeechPane(true) } }, failure => setProblem(errorMessage(failure))) }}>{t('Allow speech recognition')}</button>
-      {problem && <span role="alert" className="muted">{problem}</span>}
-      {problem && speechPane && <button type="button" className="btn" onClick={() => open('speech')}>{t('Open System Settings')}</button>}</Row>
+    <Row label={t('Microphone')} hint={t('Only while you hold or have pressed a shortcut. “Type instead” needs none. Language and speech recognition are the ones of voice input.')}>{pill(microphone)}</Row>
   </>
 }
 

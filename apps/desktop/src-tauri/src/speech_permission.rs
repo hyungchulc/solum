@@ -27,14 +27,20 @@ fn permission(status: i32) -> Result<SpeechRecognitionPermission, String> {
     }
 }
 
-fn trusted_main(dev: bool, label: &str, focused: bool, url: Option<&url::Url>) -> bool {
-    !dev && label == "main" && focused && url.is_some_and(|url|
+fn packaged_origin(dev: bool, label: &str, url: Option<&url::Url>) -> bool {
+    !dev && label == "main" && url.is_some_and(|url|
         url.scheme() == "tauri" && url.host_str() == Some("localhost")
             && url.port().is_none() && url.username().is_empty() && url.password().is_none())
 }
-fn trusted(window: &WebviewWindow) -> bool {
+fn trusted_main(dev: bool, label: &str, focused: bool, url: Option<&url::Url>) -> bool {
+    focused && packaged_origin(dev, label, url)
+}
+pub(crate) fn trusted(window: &WebviewWindow) -> bool {
     trusted_main(tauri::is_dev(), window.label(), window.is_focused().unwrap_or(false),
         window.url().ok().as_ref())
+}
+pub(crate) fn packaged_main(window: &WebviewWindow) -> bool {
+    packaged_origin(tauri::is_dev(), window.label(), window.url().ok().as_ref())
 }
 fn usable(window: &WebviewWindow) -> bool {
     trusted(window) && window.path().resource_dir().ok().and_then(|root|
@@ -46,9 +52,7 @@ extern "C" {
     fn solum_speech_permission_result() -> i32;
 }
 
-// Invoke only from the two explicit permission buttons: of a transcript, and
-// of a message that is spoken in Home (#184). No startup,
-// automatic retry, timeline, quick-capture, onboarding, or background calls.
+// Explicit actions in the focused main window, including the last Setup step.
 #[tauri::command]
 pub async fn request_speech_recognition(window: WebviewWindow) -> Result<SpeechRecognitionPermission, String> {
     if !usable(&window) {
