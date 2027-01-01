@@ -24,7 +24,7 @@ import {
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, attachmentLine, ONLY_TEXT_HERE, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, MeaningIndex, withText, attachmentLine, ONLY_TEXT_HERE, type AnswerMessage, type AskedInChat, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   installedPackage, isBackingUp, type LinuxPackage, type UpdateFetch, type UpdateSource,
   DiskSpace, isDiskFull, isPausedForSpace, NoSpaceError, spaceUse, type ReadRoom,
@@ -126,6 +126,7 @@ import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwn
 import { addsToWhich, choicesOf, NEXT_HELD, NextMessages, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
+import { kickMeaning, meaningStatus, withMeaningRecords } from "./meaning.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -134,6 +135,8 @@ export interface SolumContext {
   db: OneDb;
   memoryHub: MemoryHub;
   vectors: VectorIndex;
+  /** Search by meaning with OpenAI's embeddings (opt-in). */
+  meaning: MeaningIndex;
   /** How much is free where the workspace is. */
   disk: DiskSpace;
   scheduler: SchedulerEngine;
@@ -416,6 +419,8 @@ export async function createSolumContext(
     await scheduler.init();
     const disk = new DiskSpace(db, options.readRoom);
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model, () => !isIncognito(db) && !isPausedForSpace(db));
+    // Not for a plugin memory, and not while the connected folder is away: nobody knows what its pages are, or whether they are there.
+    const meaning = new MeaningIndex(db, { keys: new ApiKeys(db), pages: () => (memoryHub.activeKind.startsWith("custom:") || memoryHub.unavailableDir() ? undefined : memoryHub.active) });
     memoryHub.incognito = () => isIncognito(db);
     memoryHub.retrieval = (kind) => {
       const { memory } = getSettings(db);
@@ -424,7 +429,9 @@ export async function createSolumContext(
         weights: { keyword: memory.keywordWeight, vector: memory.vectorWeight, hierarchy: memory.hierarchyWeight },
         rerank: memory.rerank,
         limit: memory.defaultSearchLimit,
-        ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
+        ...(memory.openaiEmbedding
+          ? { similar: (query, pages) => meaning.similarPages(query, pages) }
+          : memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
     const nativeCaptureRuntime = new NativeCaptureRuntime(db), nativeMeetingRuntime = new NativeMeetingRuntime(db);
@@ -452,10 +459,12 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
+    // A workspace where the search by meaning with OpenAI was agreed to continues where it was, also after a restart.
+    kickMeaning(ctx, true);
     scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
     scheduler.reachFor(ownJobReach(ctx));
@@ -578,7 +587,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   const recoveryJournal = /^sha256:[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : undefined;
   return {
     workspaceDir, workspaceKey, db,
-    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, disk: unavailable("disk") as DiskSpace, sync: unavailable("sync") as FolderSync,
+    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, meaning: unavailable("meaning") as MeaningIndex, disk: unavailable("disk") as DiskSpace, sync: unavailable("sync") as FolderSync,
     scheduler: unavailable("scheduler") as SchedulerEngine,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     localAgents: unavailable("localAgents") as LocalAgents, agentEntries: unavailable("agentEntries") as AgentEntries,
@@ -2676,8 +2685,11 @@ async function answerChannel(ctx: SolumContext, { text, lines, attachments, earl
 }
 
 /** They are made from the user's notes, so nothing of them stays once they are switched off. */
-function forgetVectors({ vectors }: SolumContext, { memory }: SolumSettings) {
-  if (!memory.embeddingModel) vectors.clear();
+function forgetVectors({ vectors, meaning }: SolumContext, { memory }: SolumSettings) {
+  // Switched off, or the other choice is on: what was made from the notes stays nowhere.
+  if (!memory.embeddingModel || memory.openaiEmbedding) vectors.clear();
+  // Switched off: the vectors that went to OpenAI are deleted.
+  if (!memory.openaiEmbedding) meaning.deleteAll();
 }
 
 async function changeSettings({ ctx, body }: RouteCall) {
@@ -2694,6 +2706,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
   await ctx.followSettings();
+  kickMeaning(ctx, true);
   void ctx.keepAwake?.look();
   return { settings };
 }
@@ -2711,6 +2724,7 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
   await ctx.followSettings();
+  kickMeaning(ctx, true);
   void ctx.keepAwake?.look();
   return { settings };
 }
@@ -2722,6 +2736,8 @@ function changeExclusions({ ctx, body }: RouteCall) {
     excludeNotificationApps: rules.excludeNotifications?.apps,
     excludeNotificationKeywords: rules.excludeNotifications?.keywords,
   } } satisfies SettingsPatch);
+  // A word or app excluded now takes the vectors made of it out of the index without waiting for the next search.
+  kickMeaning(ctx, true);
   return { exclusionRules: exclusionRules(ctx.db) };
 }
 
@@ -2960,12 +2976,14 @@ async function previewMigration({ ctx, body }: RouteCall) {
 async function searchMemory({ ctx, query }: RouteCall) {
   const { memoryHub } = ctx, instance = optString(query, "instance");
   requireInstance(memoryHub, instance);
+  ctx.meaning.wake();
   const hits = await memoryHub.search(optString(query, "q") ?? "", {
     limit: optCount(query, "limit"),
     layer: optEnum(query, "layer", MEMORY_LAYERS),
   });
   requireInstance(memoryHub, instance);
-  return { hits };
+  const meaningProblem = ctx.meaning.fallbackCode();
+  return { hits, ...(meaningProblem && { meaningProblem }) };
 }
 
 const RECENT = { usual: 200, most: 500, days: 3650 };
@@ -3247,10 +3265,14 @@ async function migrateSample({ ctx, body }: RouteCall) {
 async function searchRecords({ ctx, body }: RouteCall) {
   const query = reqString(body, "query");
   const filters = searchFilters(body);
-  const search = new RecordSearch(ctx.db);
-  const { hits, indexing } = await search.searchSoon(query, { ...filters, limit: optCount(body, "limit") });
+  const search = new RecordSearch(ctx.db), limit = optCount(body, "limit") ?? 50;
+  ctx.meaning.wake();
+  const { hits: byWords, indexing } = await search.searchSoon(query, { ...filters, limit });
+  // Records and captures that only the meaning found, when the user turned it on for them.
+  const hits = await withMeaningRecords(ctx, query, filters, byWords, limit);
   const kept = optBoolean(body, "save") && search.save(query, filters, hits);
-  return { hits, ...(indexing && { indexing }), ...(kept && { search: kept }) };
+  const meaningProblem = ctx.meaning.fallbackCode();
+  return { hits, ...(indexing && { indexing }), ...(meaningProblem && { meaningProblem }), ...(kept && { search: kept }) };
 }
 
 /** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
@@ -4277,6 +4299,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/onboarding/install/stop", startsPrograms(stopInstaller)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
+  route("GET", "/api/memory/meaning", ({ ctx, query }) => meaningStatus(ctx, query)),
   // A connected Agent Memory Forest answers these through its own command.
   route("GET", "/api/memory/search", startsPrograms(searchMemory)),
   route("GET", "/api/memory/read", startsPrograms(({ ctx, query }) =>
@@ -4790,6 +4813,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   res.on("close", () => gone.abort());
   const answer = async () => {
     if (!ctx.recoveryOnly) await ctx.followSettings();
+    // Pages and records that changed since the last pass are picked up after any request, at most every wake interval.
+    if (!ctx.recoveryOnly) kickMeaning(ctx);
     // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
     const signal = !ctx.recoveryOnly && isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
     try {

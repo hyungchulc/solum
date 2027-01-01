@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { RecordSearch, checkedChatMemoryContext, type MemoryCitation, type RecordSearchFilters, type MemorySearchHit, type RecordSearchHit, type LocalSearchSnapshot } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { withMeaningRecords } from "./meaning.js";
 import { HttpError, refuse } from "./refuse.js";
 
 
@@ -34,6 +35,7 @@ function aborted(signal:AbortSignal) { if(signal.aborted) throw new HttpError(40
 /** No model turn, custom adapter invocation, saved history, or persisted content. The cache only lives in this daemon context. */
 export async function createLocalSearch(ctx:SolumContext,query:string,filters:RecordSearchFilters,signal:AbortSignal,includeMemory=true):Promise<LocalSearchSnapshot> {
   if(query.length>1024 || (filters.app?.length??0)>256) throw new HttpError(400,"The local search is too long.");
+  ctx.meaning.wake();
   aborted(signal);
   const hub=ctx.memoryHub, kind=hub.activeKind, instance=hub.instance(), changes=hub.changes;
   const workspaceKey=ctx.workspaceKey;
@@ -43,9 +45,10 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   const rec=new RecordSearch(ctx.db);
   // Moments are a group of their own (#957): many that match the same word push no record out of what was found.
   const none={hits:[] as RecordSearchHit[]};
+  const {captures:_noCaptures,...momentBase}=filters;
   const group=filters.type==="capture"
-    ? {records:Promise.resolve(none),moments:rec.searchSoon(query,{...filters,limit:MAX_RECORDS})}
-    : {records:rec.searchSoon(query,{...filters,captures:false,limit:MAX_RECORDS}),moments:filters.type?Promise.resolve(none):rec.searchSoon(query,{...filters,type:"capture",limit:MAX_RECORDS})};
+    ? {records:Promise.resolve(none),moments:rec.searchSoon(query,{...momentBase,type:"capture",limit:MAX_RECORDS})}
+    : {records:rec.searchSoon(query,{...filters,captures:false,limit:MAX_RECORDS}),moments:filters.type?Promise.resolve(none):rec.searchSoon(query,{...momentBase,type:"capture",limit:MAX_RECORDS})};
   const tasks=await Promise.allSettled([
     group.records,
     eligible ? (async()=>{
@@ -68,9 +71,12 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   ]);
   aborted(signal);
   if(ctx.workspaceKey!==workspaceKey || hub.changes!==changes || hub.instance()!==instance) throw expired();
-  const {hits:records,indexing:recordIndexing}:Awaited<ReturnType<RecordSearch["searchSoon"]>>=tasks[0].status==="fulfilled"?tasks[0].value:{hits:[]};
-  const {hits:moments,indexing:momentIndexing}:Awaited<ReturnType<RecordSearch["searchSoon"]>>=tasks[2].status==="fulfilled"?tasks[2].value:{hits:[]};
+  const {hits:recordWords,indexing:recordIndexing}:Awaited<ReturnType<RecordSearch["searchSoon"]>>=tasks[0].status==="fulfilled"?tasks[0].value:{hits:[]};
+  const {hits:momentWords,indexing:momentIndexing}:Awaited<ReturnType<RecordSearch["searchSoon"]>>=tasks[2].status==="fulfilled"?tasks[2].value:{hits:[]};
   const indexing=recordIndexing??momentIndexing;
+  // Records and captures that only the meaning found, when the user turned the search by meaning on for them (#951): each stays in its own group (#957).
+  const records=tasks[0].status==="fulfilled"?await withMeaningRecords(ctx,query,{...filters,captures:false},recordWords,MAX_RECORDS):recordWords;
+  const moments=tasks[2].status==="fulfilled"?await withMeaningRecords(ctx,query,{...momentBase,type:"capture"},momentWords,MAX_RECORDS):momentWords;
   const fingerprints=new Map<string,string>();
   for(const hit of [...records,...moments]) {
     const fingerprint=recordFingerprint(ctx,hit.recordId);
@@ -80,9 +86,10 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   if(tasks[1].status==="fulfilled")memory.hits=tasks[1].value;
   else memory.problem=true;
   const failed=([0,2] as const).some(i=>tasks[i].status==="rejected");
+  const meaningProblem=ctx.meaning.fallbackCode();
   const snapshot:LocalSearchSnapshot={
     sessionId:randomUUID(),workspaceKey,query,filters,records,moments,memory,
-    ...(failed&&{recordProblem:true}),...(indexing&&{indexing}),createdAt:new Date().toISOString(),
+    ...(failed&&{recordProblem:true}),...(indexing&&{indexing}),...(meaningProblem&&{meaningProblem}),createdAt:new Date().toISOString(),
   };
   if(Buffer.byteLength(JSON.stringify(snapshot))>MAX_BYTES)throw new HttpError(409,"The local search has too many results to keep together.");
   const map=cache(ctx);

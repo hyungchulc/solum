@@ -48,3 +48,12 @@ What Solum relies on when it asks OpenAI, Anthropic, xAI or Google with a key of
 [15]: https://platform.claude.com/docs/en/api/rate-limits
 [16]: https://platform.claude.com/docs/en/build-with-claude/vision
 [17]: https://docs.grok.com/developers/model-capabilities/images/understanding
+
+## Embeddings, for the search by meaning (#951)
+
+OpenAI's own embeddings endpoint, read on 2026-12-30 from `https://developers.openai.com/api/reference/resources/embeddings` (not called by any test: the tests use a server of this computer in its place):
+
+- `POST /v1/embeddings`, `Authorization: Bearer <key>`, body `{ model, input: string[] | string, encoding_format: "float" }`.
+- Answer: `{ object: "list", data: [{ object: "embedding", index, embedding: number[] }], model, usage: { prompt_tokens, total_tokens } }`. The `index` says which text each vector belongs to; they can come in another order.
+- The price list Solum shows in the estimate (and keeps with its date, `EMBEDDING_PRICE_DATE`): `text-embedding-3-small` $0.02 and `text-embedding-3-large` $0.13 per million tokens. A new price gets a new date and a new agreement.
+- The address is fixed in `meaningSearch.ts` like the chat APIs; neither a setting nor an environment variable leads the key elsewhere. The same key store as #516 is used (first ready OpenAI key, or the named one when only that is ready), and the key never appears in a body or an address.

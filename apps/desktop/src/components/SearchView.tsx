@@ -7,11 +7,13 @@ import { BookmarkButton } from './BookmarkButton'
 import { MemorySearchHits } from './MemorySearchHits'
 import { RecordForm, types } from './RecordForm'
 import { StillIndexing } from './StillIndexing'
+import { MEANING_PROBLEMS } from './meaningProblem'
+import type { MeaningProblem } from '../../../../packages/core/src/memory/meaningOptions'
 import { dateOf, EmptyState, errorMessage, memoryNames, recordTypes, useAction, type ViewProps } from './ui'
 import { ExampleBadge, isExample } from './Examples'
 
 type MemoryResult = {scope:string;instance?:string;hits:MemorySearchHit[];problem?:string;skipped?:boolean}
-type Result = {query:string; filters?:RecordSearchFilters; hits:RecordSearchHit[]; searchedAt?:string; memory?:MemoryResult; recordProblem?:string; indexing?:number}
+type Result = {query:string; filters?:RecordSearchFilters; hits:RecordSearchHit[]; searchedAt?:string; memory?:MemoryResult; recordProblem?:string; indexing?:number; meaningProblem?:MeaningProblem}
 const none = {type:'',app:'',since:'',until:''}
 const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filters).flatMap(([key,value])=>value.trim()?[[key,value.trim()]]:[])) as RecordSearchFilters
 
@@ -82,7 +84,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
     if (snapshot.workspaceKey!==data.workspaceKey || liveScope.current!==scope) return
     const own=snapshot.memory.instance===memory?.instance && snapshot.memory.system===data.activeMemorySystem
     // Moments are a group of their own (issue 957), apart from the records of One DB.
-    setResult({query:snapshot.query,filters:snapshot.filters,hits:[...snapshot.records,...snapshot.moments??[]],indexing:snapshot.indexing,
+    setResult({query:snapshot.query,filters:snapshot.filters,hits:[...snapshot.records,...snapshot.moments??[]],indexing:snapshot.indexing,meaningProblem:snapshot.meaningProblem,
       recordProblem:snapshot.recordProblem?t('Local search could not read some records.'):undefined,
       memory:{scope,instance:own?snapshot.memory.instance:undefined,hits:own?snapshot.memory.hits:[],skipped:!own||snapshot.memory.skipped,
         problem:snapshot.memory.problem?t('Local search could not read some memory pages.'):undefined}})
@@ -122,6 +124,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
       const recordHits=records.status==='fulfilled'?records.value.hits.filter(hit=>hit.type!=='capture'):[]
       const momentHits=moments.status==='fulfilled'?moments.value.hits.filter(hit=>hit.type==='capture'):[]
       setResult({query:text,filters:typed,hits:[...recordHits,...momentHits],indexing:(records.status==='fulfilled'?records.value.indexing:undefined)??(moments.status==='fulfilled'?moments.value.indexing:undefined),memory:memoryResult,
+        meaningProblem:(records.status==='fulfilled'?records.value.meaningProblem:undefined)??(moments.status==='fulfilled'?moments.value.meaningProblem:undefined),
         recordProblem:records.status==='rejected'?errorMessage(records.reason):moments.status==='rejected'?errorMessage(moments.reason):undefined})
       if (pages.status==='rejected' && pages.reason?.status===409) void refresh()
       if (request.current===controller && !controller.signal.aborted) await loadSearches()
@@ -212,7 +215,8 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
           <input type="checkbox" checked={pluginConsent===memoryScope} disabled={!!busy} onChange={e=>setPluginConsent(e.target.checked?memoryScope:'')}/>
           <span>{t('Also search {name} (runs its plugin code; it may use the network).',{name:memoryName})}</span>
         </label>}
-        <p className="muted">{t('Find records and the active built-in memory locally. Ask questions in Home chat.')}{data.incognito?.session && <> {t('Solum is incognito, so this search is not kept.')}</>}</p>
+        <p className="muted">{t('Find records and the active built-in memory locally. Ask questions in Home chat.')}{data.settings.memory.openaiEmbedding && <> {t('Search by meaning is on, so your search text goes to OpenAI as you agreed under Settings → Memory.')}</>}{data.incognito?.session && <> {t('Solum is incognito, so this search is not kept.')}</>}</p>
+        {result?.meaningProblem && <p className="muted" role="status">{t(MEANING_PROBLEMS[result.meaningProblem])}</p>}
     </form>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {busy && <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Searching…')}</p>}
