@@ -25,8 +25,9 @@ function AgentRights({ agentId, name, workspaceKey }: { agentId: string; name: s
 }
 
 /** The programs on this computer that can use Solum over its tool server: Claude Code, Codex, Grok CLI, Grok Build, Antigravity, OpenCode and any others by hand. */
-export function LocalAgents({ enabled, refresh, workspaceKey }: { enabled: boolean; workspaceKey?: string } & Pick<ViewProps, 'refresh'>) {
+export function LocalAgents({ enabled, refresh, workspaceKey, active = true, onBusy }: { active?: boolean; onBusy?: (busy: boolean) => void; enabled: boolean; workspaceKey?: string } & Pick<ViewProps, 'refresh'>) {
   const api = useApi(), { t, locale } = useI18n(), { busy, error, run } = useAction()
+  useEffect(() => onBusy?.(!!busy), [busy, onBusy])
   const [state, setState] = useState<LocalAgentsState>(), [lost, setLost] = useState(''), [asking, setAsking] = useState<AgentEntryPreview>(), [taking, setTaking] = useState<string>()
   const [name, setName] = useState(''), [done, setDone] = useState(''), newest = useRef(0), status = useRef<HTMLParagraphElement>(null)
   const show = (next: LocalAgentsState) => { newest.current++; setState(next); setLost('') }
@@ -35,11 +36,12 @@ export function LocalAgents({ enabled, refresh, workspaceKey }: { enabled: boole
     return api.localAgents().then(next => { if (mine === newest.current) { setState(next); setLost('') } }, failure => { if (mine === newest.current) setLost(errorMessage(failure)) })
   }, [api])
   useEffect(() => {
+    if (!active) return
     void look()
     const again = () => { if (!document.hidden) void look() }, timer = setInterval(again, LOOK_MS)
     const stopFocus = onWindowFocus(again)
     return () => { newest.current++; clearInterval(timer); stopFocus() }
-  }, [look])
+  }, [look, active])
   // The keyboard and a screen reader follow to what became of it.
   useEffect(() => { if (done) status.current?.focus() }, [done])
   const ask = (action: AgentEntryPreview['action'], { cli }: Program) => run(cli, async () => { setDone(''); setTaking(undefined); setAsking(undefined); setAsking((await api.previewAgentEntry(action, cli)).preview) })

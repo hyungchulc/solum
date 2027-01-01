@@ -7066,5 +7066,6 @@ export const es: LoadedTexts = {
   "Every card is on the screen.": "Todas las tarjetas están en la pantalla.",
   "You have not chosen a memory yet.": "A\u00fan no has elegido una memoria.",
   "{name} is in use now.": "{name} est\u00e1 en uso ahora.",
+  "Program details": "Detalles del programa",
   "Do not show this again": "No mostrar de nuevo",
 }

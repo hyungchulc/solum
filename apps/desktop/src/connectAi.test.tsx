@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setupTo } from './setupTestFlow'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -25,6 +26,7 @@ let install: MockInstance<typeof api.installAi>, signIn: MockInstance<typeof api
 function open() {
   const ui = () => <OnboardingModal data={data()} refresh={async () => { view.rerender(ui()) }} defaultModel="solum-local" firstRun close={() => {}} complete={() => {}}/>
   const view = render(ui())
+  setupTo('models')
   return view
 }
 beforeEach(() => {
@@ -57,6 +59,7 @@ describe('Setup without an AI', () => {
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => full())
     const ui = () => <OnboardingModal data={full()} refresh={async () => { view.rerender(ui()) }} defaultModel="solum-local" firstRun close={() => {}} complete={() => {}}/>
     const view = render(ui())
+    setupTo('models')
     fireEvent.click(await screen.findByRole('button', { name: 'Install OpenCode' }))
     await screen.findByText('Getting OpenCode from Anomaly…'); has.opencode = true
     await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is ready.')
@@ -89,9 +92,9 @@ describe('Setup without an AI', () => {
     expect(button('Install Codex').disabled).toBe(true)
     await goes({ id: 'claude', run: 'r', step: 'install' }, 'Installing Claude Code… This can take a few minutes.')
     // It goes on while another step is looked at, and Setup waits for it.
-    fireEvent.click(button('Next'))
+    setupTo('memory')
     expect(screen.getByText(/^Installing Claude Code/)).toBeTruthy(); expect(button('Finish setup').disabled).toBe(true)
-    fireEvent.click(button('Back'))
+    for(let i=0;i<3;i++)fireEvent.click(button('Back'))
     expect(signIn).not.toHaveBeenCalled()
     await goes({ id: 'claude', run: 'r', step: 'installed', installed: true }, 'Finish the sign-in in your browser. Solum goes on by itself.')
     expect(signIn).toHaveBeenCalledExactlyOnceWith('claude', 'r')
@@ -99,7 +102,7 @@ describe('Setup without an AI', () => {
     await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is ready.')
     await waitFor(() => expect(claude().checked).toBe(true))
     expect(screen.queryByRole('button', { name: 'Install Claude Code' })).toBeNull()
-    fireEvent.click(button('Next')); await waitFor(() => expect(button('Finish setup').disabled).toBe(false))
+    setupTo('memory'); await waitFor(() => expect(button('Finish setup').disabled).toBe(false))
   })
 
   it('says why it did not work, and tries again', async () => {
@@ -202,6 +205,7 @@ describe('Setup without an AI', () => {
     showWorkspace('one')
     const ui = (key: string) => <WorkspaceApi value={apiOf(key)}><OnboardingModal data={data()} refresh={async () => {}} defaultModel="solum-local" firstRun close={() => {}} complete={() => {}}/></WorkspaceApi>
     const view = render(ui('one'))
+    setupTo('models')
     fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' }))
     await screen.findByText('Getting Claude Code from Anthropic…')
     showWorkspace('two'); view.rerender(ui('two'))

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setupTo } from './setupTestFlow'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -20,7 +21,11 @@ const data = (more: Partial<Bootstrap> = {}) => ({
 /** Presses a button once it is there and can be pressed: Finish setup settles for a moment after the last page appears (#935). */
 const press = async (name: string) => {
   await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
-  await act(async () => fireEvent.click(screen.getByRole('button', { name })))
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }))
+    // Finish refreshes the dialog before it releases its save lock.
+    if (name === 'Finish setup') await new Promise(resolve => setTimeout(resolve, 0))
+  })
 }
 const agree = () => fireEvent.click(screen.getByRole('checkbox', { name: /New notes and searches/ }))
 const says = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(item => item.textContent)
@@ -39,7 +44,7 @@ function setup(first: Bootstrap, then = first) {
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => now)
   const ui = () => <OnboardingModal data={now} refresh={async () => { view.rerender(ui()) }} defaultModel="solum-local" close={close}/>
   const view = render(ui())
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  setupTo('memory')
   return { settings, close, change: () => { now = then } }
 }
 
@@ -188,10 +193,11 @@ it('retries the remaining settings without connecting the same memory twice', as
   expect(connect).toHaveBeenCalledOnce()
 })
 
-it('keeps the second page for a press that comes straight after Next, and draws Finish setup as its own button', async () => {
+it('keeps the memory page for a press that comes straight after Next, and draws Finish setup as its own button', async () => {
   const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data().settings }), close = vi.fn()
   vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
   render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
+  setupTo('permissions')
   const next = screen.getByRole('button', { name: 'Next' })
   await act(async () => { fireEvent.click(next) })
   // The element that was Next is gone instead of turning into Finish setup (without a key React keeps the one button; issue 935).
@@ -209,21 +215,22 @@ it('keeps the second page for a press that comes straight after Next, and draws 
   expect(settings).toHaveBeenCalledExactlyOnceWith({ general: { onboardingCompleted: true, memoryChoiceOffered: true } })
 })
 
-it('opens on the second page when Setup is entered from the Dashboard for the memory choice', async () => {
+it('opens on the memory page when Setup is entered from the Dashboard for the memory choice', async () => {
   vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
   render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={vi.fn()} startAt="memory"/>)
   expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
-  expect(screen.getByText('2 of 2')).toBeTruthy()
+  expect(screen.getByText('4 of 4')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
 })
 
 it('goes on to the second page when Enter is pressed in a field of the first page, and saves nothing', async () => {
   const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data().settings }), close = vi.fn()
   vi.spyOn(api, 'bootstrap').mockResolvedValue(data())
-  render(<OnboardingModal data={data()} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
-  const tile = screen.getAllByRole('radio')[0]
+  const fixture = data({ models: [{ id: 'apple-intelligence', kind: 'local', name: 'Apple Intelligence', available: true, note: '' }] })
+  render(<OnboardingModal data={fixture} refresh={vi.fn()} defaultModel="solum-local" close={close}/>)
+  const tile = screen.getByRole('radio', { name:/Apple Intelligence/ })
   tile.focus()
   await act(async () => { fireEvent.keyDown(tile, { key: 'Enter' }) })
-  expect(screen.getByRole('heading', { name: 'Workspace & Memory' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Choose your agents' })).toBeTruthy()
   expect(settings).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
 })

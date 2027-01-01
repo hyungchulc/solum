@@ -7066,5 +7066,6 @@ export const ptBR: LoadedTexts = {
   "Every card is on the screen.": "Todos os cartões estão na tela.",
   "You have not chosen a memory yet.": "Voc\u00ea ainda n\u00e3o escolheu uma mem\u00f3ria.",
   "{name} is in use now.": "{name} est\u00e1 em uso agora.",
+  "Program details": "Detalhes do programa",
   "Do not show this again": "N\u00e3o mostrar novamente",
 }

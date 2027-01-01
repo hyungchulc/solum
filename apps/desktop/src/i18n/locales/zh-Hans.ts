@@ -7067,5 +7067,6 @@ export const zhHans: LoadedTexts = {
   "Every card is on the screen.": "所有卡片都在屏幕上。",
   "You have not chosen a memory yet.": "\u4f60\u8fd8\u6ca1\u6709\u9009\u62e9\u8bb0\u5fc6\u3002",
   "{name} is in use now.": "\u73b0\u5728\u4f7f\u7528\u7684\u662f {name}\u3002",
+  "Program details": "程序详情",
   "Do not show this again": "\u4e0d\u518d\u663e\u793a",
 }

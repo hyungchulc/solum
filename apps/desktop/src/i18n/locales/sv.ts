@@ -7096,5 +7096,6 @@ export const sv: LoadedTexts = {
   "Every card is on the screen.": "Alla kort finns på skärmen.",
   "You have not chosen a memory yet.": "Du har inte valt ett minne \u00e4n.",
   "{name} is in use now.": "{name} anv\u00e4nds nu.",
+  "Program details": "Programinformation",
   "Do not show this again": "Visa inte igen",
 }
