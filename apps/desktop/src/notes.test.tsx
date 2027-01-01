@@ -142,6 +142,7 @@ describe('the record form',()=>{
   const form=(item?:OneDbRecord)=>render(<RecordForm record={item} flagDirectives records={[...(item?[item]:[]),other]} open={open} close={close} refresh={refresh}/>)
   const save=(name='Save changes')=>fireEvent.click(screen.getByRole('button',{name}))
   beforeEach(()=>{
+    vi.spyOn(api,'recordWork').mockResolvedValue({})
     HTMLDialogElement.prototype.showModal=function(){this.open=true}
     HTMLDialogElement.prototype.close=function(){this.open=false}
   })

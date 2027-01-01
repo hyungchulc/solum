@@ -12,6 +12,7 @@ export * from "./speechProgram.js";
 export * from "./harness.js";
 export * from "./chatSources.js";
 export * from "./chatTools.js";
+export * from "./taskMessages.js";
 export { covers, recipientsOf, type ToolReach } from "./toolFit.js";
 export * from "./chatQueue.js";
 export * from "./homePolicy.js";

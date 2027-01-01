@@ -24,6 +24,7 @@ import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { LocalAgents } from './LocalAgents'
 import { McpAnswer, McpServersSection } from './McpServers'
+import { AiProgramsPanel } from './AiProgramsPanel'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
 import { CopyText, Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
@@ -129,7 +130,7 @@ interface Entry {
 const CONTACTS = ['contacts'] as const, MAIL = [] as const
 const normalize = (text:string)=>text.normalize('NFKC').toLocaleLowerCase().trim()
 
-type CatalogProps = ViewProps & {openModels?:()=>void}
+type CatalogProps = ViewProps & { openModels?: () => void }
 
 export function ConnectionsView(props:CatalogProps) {
   return <ConnectionDirectory key={props.data.workspaceKey} {...props}/>
@@ -170,6 +171,9 @@ function ConnectionDirectory({data,refresh,openModels}:CatalogProps) {
       {name:'Mail and messages' as const,entries:[entry('mail','Apple Mail','Search selected mailboxes and prepare drafts in Mail.',Mail)]},
       {name:'Files and notes' as const,entries:[entry('notes','Apple Notes','Find and import notes from the folders you choose.',NotebookText)]},
     ]:[]),
+    {name:'Your AI programs',entries:[
+      entry('models','Models','Install and manage AI programs on this computer.',Monitor,data.models.filter(model=>model.kind==='cli'&&!model.account).map(model=>model.name).join(' ')),
+    ]},
     {name:'Tools for developers',entries:[
       ...servers.map((server):Entry=>({id:'server:'+server.id,name:server.name,description:t('Choose which tools your AI can use from this service.'),icon:Wrench,summary:serverSummary(server)})),
       entry('mcp','Tools for the chat','Add a service and choose which tools your AI can use.',Plug),
@@ -177,7 +181,6 @@ function ConnectionDirectory({data,refresh,openModels}:CatalogProps) {
       entry('plugins','App plugins','Add importers, exporters and other features to Solum.',Folder),
     ]},
     {name:'Settings',entries:[
-      ...(openModels?[entry('models','Models','Manage AI programs and models in Settings.',Monitor)]:[]),
       entry('agents','External Agents','Choose which agents can ask Solum for work.',Network),
       entry('devices','Paired devices','Connect a phone or another computer to this workspace.',Smartphone),
     ]},
@@ -192,7 +195,6 @@ function ConnectionDirectory({data,refresh,openModels}:CatalogProps) {
     ['calendar','google','notes','contacts','mail','location'].includes(item.id)?{connected:false,label:item.id==='google'&&!managed?'Unavailable':'Unknown'}:undefined)
   const openEntry=(item:Entry,button:HTMLButtonElement)=>{
     opener.current=button
-    if(item.id==='models'){openModels?.();return}
     setDetail(item.id)
   }
   return <div className="page">
@@ -213,6 +215,11 @@ function ConnectionDirectory({data,refresh,openModels}:CatalogProps) {
     </div></div>
     {detail&&<>
       <button type="button" className="btn justify-self-start" ref={backButton} onClick={()=>setDetail('')}><ArrowLeft aria-hidden="true"/>{t('Connections')}</button>
+      {detail==='models'&&<section className="space-y-3">
+        <h2>{t('Models')}</h2>
+        <AiProgramsPanel data={data} refresh={refresh} showLocalInventory/>
+        {openModels && <button type="button" className="btn" onClick={openModels}>{t('Model settings')}</button>}
+      </section>}
       {detail==='calendar'&&<CalendarAccounts workspaceKey={data.workspaceKey}/>}
       {detail==='google'&&<GoogleAccountsPanel workspaceKey={data.workspaceKey} managed={managed} inline/>}
       {detail==='notes'&&appleApps&&<AppleNotes refresh={refresh}/>}

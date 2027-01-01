@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Effort } from "../types.js";
 import type { Destination } from "../models/providers.js";
 import { taskWorkerProvider } from "./taskWorkerRoute.js";
 import { taskAdmissionProposal, type TaskAdmissionRequest, type TaskBudget, type TaskModelPlan } from "./taskAdmission.js";
@@ -19,7 +20,7 @@ export interface TaskPlannerScope {
   /** What `main` may use to put the results of several workers together. The model decides nothing about this step. */
   answer?: {budget:TaskBudget;deadlineMs:number};
   /** Opaque selectable ids mapped to already allowed worker destinations. */
-  recipients: {id:string;destination:Destination;budget:TaskBudget;maxWorkers:number}[];
+  recipients: {id:string;destination:Destination;budget:TaskBudget;maxWorkers:number;efforts?:readonly Effort[]}[];
   maxWorkers: number;
   maxConcurrent: number;
   budget: TaskBudget;
