@@ -36,10 +36,12 @@ public struct ScreenCaptureContext: Equatable, Sendable {
         self.hasCompleteSourceInventory = hasCompleteSourceInventory
     }
 
-    /// Many titles change all the time, such as the one of a terminal at work, so a title alone makes no other window. Whoever goes on
-    /// after this asks the rules again with the title of now.
+    /// Many titles change all the time, such as the one of a terminal at work, so a title alone makes no other window. A screen
+    /// whose apps changed is another one: a window of an app that is in the picture, or one that was cut out, came or went.
+    /// Whoever goes on after this asks the rules again with the title of now.
     public func isSameWindow(as other: Self) -> Bool {
-        windowIdentity == other.windowIdentity && activeApp == other.activeApp && displayID == other.displayID
+        windowIdentity == other.windowIdentity && activeApp == other.activeApp && displayID == other.displayID &&
+            visibleApps == other.visibleApps
     }
 }
 
@@ -76,16 +78,30 @@ public struct ScreenCapturePrivacy: Equatable, Sendable {
         return false
     }
 
+    /// Whether the rules leave this app out. The native source cuts its windows out of a display capture, and refuses
+    /// the whole picture when it is the app in front.
+    public func excludesApp(name: String, bundleID: String) -> Bool {
+        matches(excludedApps, [name, bundleID])
+    }
+
+    /// Whether a window with this title is private. Such a window anywhere on the display in use stops the picture.
+    public func excludesTitle(_ title: String) -> Bool {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return matches(excludedTitles, [title])
+    }
+
     /// The native acquisition layer must check before asking ScreenCaptureKit for pixels.
     /// The OCR session rechecks the same boundary before it processes an in-memory frame.
+    /// A window without a title is allowed: its title is empty, and its identity and app still name it.
     public func preflight(_ context: ScreenCaptureContext) -> Bool {
         guard enabled, context.hasCompleteSourceInventory,
               !context.windowIdentity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let all = [context.activeApp] + context.visibleApps + context.visibleNotificationApps
         guard all.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                                !$0.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return false }
-        guard !all.contains(where: { matches(excludedApps, [$0.name, $0.bundleID]) }),
-              !matches(excludedTitles, [context.windowTitle] + context.visibleWindowTitles),
+        guard !all.contains(where: { excludesApp(name: $0.name, bundleID: $0.bundleID) }),
+              !context.visibleWindowTitles.contains(where: excludesTitle),
+              !excludesTitle(context.windowTitle),
               !context.visibleNotificationApps.contains(where: { matches(excludedNotificationApps, [$0.name, $0.bundleID]) }) else { return false }
         return true
     }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { getSettings, resetSettings, updateSettings } from "../settings/settings.js";
-import { CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, mayCapture, pauseCapture } from "./captureConsent.js";
+import { awaitingCaptureScope, CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, mayCapture, pauseCapture } from "./captureConsent.js";
 
 const OFF = { on: false, paused: false }, AT = new Date("2030-01-02T03:04:05.000Z"), ON = { on: true, paused: false, since: AT.toISOString() };
 let root: string, dir: string, db: OneDb;
@@ -68,4 +68,24 @@ it("takes a damaged note for no yes", () => {
   for (const broken of [null, {}, "yes", { ...note, since: 5 }, { ...note, folder: 1 }]) { db.setSetting(CAPTURE_CONSENT_KEY, broken); expect(captureChoice(db)).toEqual(OFF); }
   // Without a clear no, it is paused.
   db.setSetting(CAPTURE_CONSENT_KEY, { ...note, paused: undefined }); expect(captureChoice(db)).toEqual({ ...ON, paused: true });
+});
+
+it("asks once more for a yes from when one window was recorded, and the new yes names the whole display", () => {
+  chooseCapture(db, true, AT);
+  const note = db.getSetting<Record<string, unknown>>(CAPTURE_CONSENT_KEY)!;
+  expect(note.scope).toBe("display");
+  // What an older version wrote: a yes to the window in front only.
+  const { scope: _scope, ...older } = note;
+  db.setSetting(CAPTURE_CONSENT_KEY, older);
+  expect([captureChoice(db), mayCapture(db), awaitingCaptureScope(db)]).toEqual([OFF, false, true]);
+  // A pause before the answer stays paused after it.
+  db.setSetting(CAPTURE_CONSENT_KEY, { ...older, paused: true });
+  expect(awaitingCaptureScope(db)).toBe(true);
+  expect(chooseCapture(db, true, new Date("2030-01-02T03:05:00.000Z"))).toEqual({ on: true, paused: true, since: "2030-01-02T03:05:00.000Z" });
+  expect([captureChoice(db).on, awaitingCaptureScope(db)]).toEqual([true, false]);
+  // A switch that is off asks nothing, and neither does no yes at all.
+  db.setSetting(CAPTURE_CONSENT_KEY, older); set(false);
+  expect(awaitingCaptureScope(db)).toBe(false);
+  db.setSetting(CAPTURE_CONSENT_KEY, null); set(true);
+  expect(awaitingCaptureScope(db)).toBe(false);
 });

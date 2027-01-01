@@ -88,7 +88,7 @@ it('has no switch where no app is that could look at the screen, and says why wh
 it('offers the same switch in the empty Timeline, with what is kept, and goes to the first capture', async () => {
   now = { supported: true, state: 'off', permission: 'allowed' }
   await show(<Timeline shortcut="Mod+Shift+T" close={() => {}}/>)
-  screen.getByText(/keeps a picture of the window in front and the text in it.*An AI that you ask later can get what fits/)
+  screen.getByText(/keeps a picture of the whole screen that you are using and the text in it.*An AI that you ask later can get what fits/)
   await press('Record the screen')
   screen.getByText('Solum records the screen. The first capture is here in a moment.')
   const before = send.mock.calls.filter(([url]) => url.startsWith('/api/timeline')).length
@@ -100,4 +100,22 @@ it('leaves out the way to the System Settings in the window that cannot open the
   now = { supported: true, state: 'waiting', why: 'permission', permission: 'missing' }
   await show(<RecordingOffer settingsLink={false} stored={() => {}}/>)
   expect([screen.queryByRole('link'), screen.getByRole('button', { name: 'Ask macOS' }).tagName]).toEqual([null, 'BUTTON'])
+})
+
+it('asks once for a yes to the whole screen in a workspace that recorded the window in front', async () => {
+  now = { supported: true, state: 'waiting', why: 'scope', permission: 'allowed' }
+  await panel()
+  expect(pills()).toEqual(['Waiting', 'Allowed'])
+  screen.getByText(/So far Solum kept a picture of one window/)
+  expect(screen.queryByRole('button', { name: 'Pause capture' })).toBeNull()
+  await press('Record the whole screen')
+  expect(asked()).toEqual(['PATCH capture {"on":true}'])
+})
+
+it('shows the one-line question in the empty Timeline and lets the person answer it', async () => {
+  now = { supported: true, state: 'waiting', why: 'scope', permission: 'allowed' }
+  await show(<RecordingOffer settingsLink stored={() => {}}/>)
+  screen.getByText(/So far Solum kept a picture of one window/)
+  await press('Record the whole screen')
+  expect(asked()).toEqual(['PATCH capture {"on":true}'])
 })

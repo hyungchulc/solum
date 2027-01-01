@@ -4,6 +4,8 @@ Research for [#763](https://github.com/hyungchulc/solum/issues/763), checked aga
 
 A statement with a link or a file is a fact from there. **(I)** marks an inference. So are all estimates of effort. **(T)** marks what was tried for this page, on one computer with Ubuntu 24.04 and no screen, see [What was tried](#what-was-tried). **Nothing was tried on Windows, and nothing on a real Linux desktop.** All that is said about them was only read.
 
+**Changed on the Mac (#955):** the Mac now records the whole display in use, below the menu bar, with excluded apps and Notification Center cut out, as Reprise does ([docs/native-capture-ingest.md](../native-capture-ingest.md)). The comparison below was written for one window. Windows and Linux (#827) follow the same rule and have to look at the display, not only the window; a workspace that moves there needs its pictures in a format that a web view on those systems can show.
+
 ## Recommendation
 
 | | Windows 11 | Linux |

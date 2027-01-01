@@ -1,4 +1,4 @@
-import { captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
+import { awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
 import type { NativeCapturePort } from "./nativeCaptureOwner.js";
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -40,6 +40,8 @@ export class NativeCaptureRuntime {
     const { permission, last } = this;
     if (!this.launch || this.closed) return { supported: false, state: "off", permission: "unknown" };
     const { on, paused, since } = captureChoice(this.db);
+    // A workspace that recorded a window before the whole display is recorded waits for one more yes, once.
+    if (!on && awaitingCaptureScope(this.db)) return { supported: true, state: "waiting", why: "scope", permission, ...(since && { since }) };
     if (!on) return { supported: true, state: "off", permission };
     const base = { supported: true, permission, since, ...(last && { last }) };
     if (paused) return { ...base, state: "paused" };

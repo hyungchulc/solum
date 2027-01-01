@@ -53,7 +53,7 @@ it('lists the whisper.cpp that may turn recordings into text, with its path and 
 it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
   await open()
   for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'Only the exact call you allowed goes without a question. Any other call asks again.', 'In the words of the server: Sends a mail', 'Asks each time', 'Memory pages need your yes for each agent',
-    'Since when is not known · Solum does not write down when it is used', 'Solum keeps pictures and text of the window in front, unless you pause it.']) expect(text()).toContain(words)
+    'Since when is not known · Solum does not write down when it is used', 'Solum keeps pictures and text of the whole screen in use, unless you pause it.']) expect(text()).toContain(words)
   expect(text()).toMatch(/Last recorded use: Dec 3, 2026/); expect(text()).toMatch(/Already so on Dec 2, 2026.*, when this log began · No use recorded since (Nov 30|Dec 1)/)
   expect([...document.querySelectorAll('h3')].map(({ textContent }) => textContent)).toEqual(['Tools of MCP servers', 'Other agents over MCP', 'This computer', 'What has no standing permission'])
 })
