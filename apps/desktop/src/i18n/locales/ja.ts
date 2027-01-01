@@ -1,6 +1,17 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Memory graph": "メモリグラフ",
+  "Showing {count} of {total} pages": "全{total}ページ中{count}ページを表示",
+  "Reset zoom": "ズームをリセット",
+  "Open page {title}": "ページ「{title}」を開く",
+  "Open the link from {from} to {to}": "「{from}」から「{to}」へのリンクを開く",
+  "Page links ({count})": "ページ間のリンク（{count}件）",
+  "Only some links fit in the graph. Open a page to see its connections.": "グラフには一部のリンクのみを表示しています。ページを開くとリンク先とリンク元を確認できます。",
+  "No links between these pages.": "表示中のページ間にリンクはありません。",
+  "Open a page to see its connections.": "ページを開くとリンク先とリンク元を確認できます。",
+  "Start with Today to add your first page.": "「今日」を選ぶと最初のページを作成できます。",
+  "The graph shows pages in the active memory. Dotted lines show layers or folders. Follow an arrow or select a page to read or edit it. Filter pages to narrow the graph. The timeline shows who wrote dated entries. Switch systems in Memory settings.": "グラフには使用中のメモリのページが表示されます。点線は階層やフォルダの構造を示します。矢印やページを選ぶと、ページを開いて閲覧や編集ができます。ページを絞り込むとグラフにも反映されます。日付のある項目の作成者はタイムラインで確認できます。メモリ設定でシステムを切り替えられます。",
   "Workspace summary": "ワークスペースの概要",
   "Dashboard summary": "ダッシュボード概要",
   "Memory Forest proposals": "Memory Forest の提案",

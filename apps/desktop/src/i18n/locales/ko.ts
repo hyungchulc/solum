@@ -1,6 +1,17 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Memory graph": "메모리 그래프",
+  "Showing {count} of {total} pages": "전체 {total}개 중 {count}개 표시",
+  "Reset zoom": "원래 크기로",
+  "Open page {title}": "{title} 페이지 열기",
+  "Open the link from {from} to {to}": "{from}에서 {to}로 연결되는 링크 열기",
+  "Page links ({count})": "페이지 링크 {count}개",
+  "Only some links fit in the graph. Open a page to see its connections.": "그래프에는 일부 링크만 표시합니다. 페이지를 열면 연결된 페이지를 확인할 수 있습니다.",
+  "No links between these pages.": "표시된 페이지 사이에 링크가 없습니다.",
+  "Open a page to see its connections.": "페이지를 열면 연결된 페이지를 확인할 수 있습니다.",
+  "Start with Today to add your first page.": "오늘을 선택하면 첫 페이지를 만들 수 있습니다.",
+  "The graph shows pages in the active memory. Dotted lines show layers or folders. Follow an arrow or select a page to read or edit it. Filter pages to narrow the graph. The timeline shows who wrote dated entries. Switch systems in Memory settings.": "그래프에는 현재 사용하는 메모리의 페이지만 표시합니다. 점선은 계층이나 폴더 구조를 나타냅니다. 화살표나 페이지를 선택하면 해당 페이지를 읽거나 편집할 수 있습니다. 페이지를 필터링하면 그래프도 함께 바뀝니다. 날짜가 있는 항목의 작성자는 타임라인에서 확인할 수 있습니다. 메모리 설정에서 시스템을 전환할 수 있습니다.",
   "Workspace summary": "작업 공간 요약",
   "Dashboard summary": "대시보드 요약",
   "Memory Forest proposals": "메모리 포레스트 제안",
