@@ -800,7 +800,7 @@ export default function App() {
     else if(target.kind==='job') {showView('Scheduler',true);void refresh()}
     else if(target.kind==='command') commands[target.commandId as SidebarCommand]?.()
   }
-  const props = {data,refresh,inspector,openInspector}
+  const props = {data,refresh,inspector,openInspector,openModels:()=>setSettingsTab('models')}
   const current = page==='Dashboard' ? firstScreen : page==='Search' ? searchPage : navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
   const displayPage=page==='Home'?homeName:t(page)

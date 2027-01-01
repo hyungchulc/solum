@@ -84,20 +84,20 @@ function AccountDriveFiles({accountId,workspaceKey}:{accountId:string;workspaceK
   return <DrivePickedFilesCard client={client} workspaceKey={workspaceKey+':'+accountId} heading={t('Picked files of Google Drive')}/>
 }
 const currentService=(account:AccountRow|undefined,id:string)=>account?.services.find(service=>service.id===id)
-const readAllowed=(service:AccountServiceView|undefined)=>!!service&&service.readEnabled&&['authenticated','connected'].includes(service.state)&&service.required.length>0&&service.required.every(scope=>service.scopes.includes(scope))
+export const readAllowed=(service:AccountServiceView|undefined)=>!!service&&service.readEnabled&&['authenticated','connected'].includes(service.state)&&service.required.length>0&&service.required.every(scope=>service.scopes.includes(scope))
 type Attempt={accountId:string;serviceId:string;address:string;until:string;scopes:string[];consentScopes:string[];opened:boolean}
 
-export function GoogleAccountsPanel({workspaceKey,managed}:{workspaceKey:string;managed:boolean}) {
+export function GoogleAccountsPanel({workspaceKey,managed,inline=false,initialService}:{workspaceKey:string;managed:boolean;inline?:boolean;initialService?:string}) {
   const {locale}=useI18n(),copy=COPY[locale],panel=useId(),[open,setOpen]=useState(false),[first,setFirst]=useState<string>()
   // A notice about an account opens it here.
-  const led=useLedHere('google',undefined,account=>{setOpen(true);setFirst(account)})
+  const led=useLedHere(initialService?'':'google',undefined,account=>{setOpen(true);setFirst(account)})
   return <section className="space-y-3" ref={led} tabIndex={-1}>
-    <button className="btn" type="button" aria-expanded={open} aria-controls={panel} onClick={()=>setOpen(value=>!value)}>{copy.workspace}</button>
-    {open&&<div id={panel}>{managed?<GoogleAccountManager key={workspaceKey+(first??'')} workspaceKey={workspaceKey} first={first}/>:<p role="status" className="muted">{copy.packaged}</p>}</div>}
+    {!inline&&<button className="btn" type="button" aria-expanded={open} aria-controls={panel} onClick={()=>setOpen(value=>!value)}>{copy.workspace}</button>}
+    {(inline||open)&&<div id={panel}>{managed?<GoogleAccountManager key={workspaceKey+(first??'')} workspaceKey={workspaceKey} first={first} initialService={initialService}/>:<p role="status" className="muted">{copy.packaged}</p>}</div>}
   </section>
 }
 
-function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:string}) {
+function GoogleAccountManager({workspaceKey,first,initialService=''}:{workspaceKey:string;first?:string;initialService?:string}) {
   const api=useApi(),{t,locale}=useI18n(),copy=COPY[locale]
   const [rows,setRows]=useState<AccountRow[]>(),[selectedId,setSelectedId]=useState(''),[serviceId,setServiceId]=useState('')
   const [failed,setFailed]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[notice,setNotice]=useState<CopyKey>(),[problem,setProblem]=useState(false)
@@ -115,10 +115,10 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
   }
   useEffect(()=>{
     const gen=++generation.current,controller=new AbortController()
-    setRows(undefined);setFailed(false);setLoading(true);setSelectedId('');setServiceId('');setForm(undefined);setSecret('');setClientId('');setAttempt(undefined);setConfirm(false);setPermissions(false);setBusy(false);lock.current=false
+    setRows(undefined);setFailed(false);setLoading(true);setSelectedId('');setServiceId(initialService);setForm(undefined);setSecret('');setClientId('');setAttempt(undefined);setConfirm(false);setPermissions(false);setBusy(false);lock.current=false
     void reload(controller.signal,()=>generation.current===gen,first).finally(()=>{if(generation.current===gen)setLoading(false)})
     return()=>{++generation.current;controller.abort();active.current?.abort();lock.current=false}
-  },[api,workspaceKey,first])
+  },[api,workspaceKey,first,initialService])
   const run=async(work:(current:()=>boolean,signal:AbortSignal)=>Promise<void>)=>{
     if(lock.current||loading)return
     lock.current=true;const gen=generation.current,current=()=>generation.current===gen,controller=new AbortController();active.current=controller
@@ -127,7 +127,7 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
   }
   const selected=rows?.find(row=>row.id===selectedId)
   const service=currentService(selected,serviceId)
-  const choose=(id:string)=>{if(busy||attempt)return;setSelectedId(id);setServiceId('');setForm(undefined);setSecret('');setClientId('');setConfirm(false);setPermissions(false);setNotice(undefined);setProblem(false)}
+  const choose=(id:string)=>{if(busy||attempt)return;setSelectedId(id);setServiceId(initialService);setForm(undefined);setSecret('');setClientId('');setConfirm(false);setPermissions(false);setNotice(undefined);setProblem(false)}
   const refresh=()=>void run(async(current,signal)=>{setConfirm(false);await reload(signal,current)})
   const startForm=(target:'new'|string)=>{setForm(target);setClientId('');setSecret('');setNotice(undefined)}
   const save=()=>{
@@ -140,7 +140,7 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
       const next=response.account.accountId
       if(target==='new'&&(next==='legacy'||rows?.some(row=>row.id===next)))throw Error('Account response mismatch')
       const list=await reload(signal,current,next);if(!current())return;if(!list?.some(row=>row.id===next&&row.configured)){setProblem(true);return}
-      setForm(undefined);setClientId('');setServiceId('');setNotice('saved')
+      setForm(undefined);setClientId('');setServiceId(initialService);setNotice('saved')
     })
   }
   const startConsent=()=>{
