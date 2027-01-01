@@ -6956,4 +6956,13 @@ export const zhHant: LoadedTexts = {
   "What the agent says about it": "代理程式給的理由",
   "Allow": "允許",
   "Allow: {what}": "允許：{what}",
+  "Copy link": "複製連結",
+  "Move to trash": "移至垃圾桶",
+  "Reply": "回覆",
+  "Make a task of it": "把它變成任務",
+  "Hide": "隱藏",
+  "Smaller": "縮小",
+  "Larger": "放大",
+  "Copy text": "複製文字",
+  "Ask about this": "就此提問",
 }

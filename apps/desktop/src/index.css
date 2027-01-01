@@ -1265,3 +1265,9 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 @keyframes first-alive { 50% { opacity: .25; } }
 @media (max-width: 1100px) { .first-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .first-grid > .first-card { grid-column: span 2 !important; } }
 @media (max-width: 900px) { .chat-place[data-beside] { inline-size: 100%; } .chat-place[data-beside] + .first-screen { display: none; } }
+/* The menus of the app on a right click (#950). The menu of the system stays only in text. */
+.context-menu { position: fixed; z-index: 2147483647; min-inline-size: 176px; max-inline-size: 320px; padding: 4px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); border-radius: var(--radius-control); box-shadow: 0 8px 24px var(--shadow-color), 0 1px 3px var(--shadow-color); font: var(--type-callout); }
+.context-menu:focus { outline: none; }
+.context-menu-item { display: block; inline-size: 100%; padding: 5px 10px; border-radius: calc(var(--radius-control) - 2px); text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.context-menu-item[data-active] { background: var(--fill-active); }
+.context-menu-item[aria-disabled="true"] { color: var(--label-tertiary); }

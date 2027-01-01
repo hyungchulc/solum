@@ -6955,4 +6955,13 @@ export const ptBR: LoadedTexts = {
   "What the agent says about it": "O que o agente diz",
   "Allow": "Permitir",
   "Allow: {what}": "Permitir: {what}",
+  "Copy link": "Copiar link",
+  "Move to trash": "Mover para a lixeira",
+  "Reply": "Responder",
+  "Make a task of it": "Transformar em tarefa",
+  "Hide": "Ocultar",
+  "Smaller": "Menor",
+  "Larger": "Maior",
+  "Copy text": "Copiar texto",
+  "Ask about this": "Perguntar sobre isto",
 }

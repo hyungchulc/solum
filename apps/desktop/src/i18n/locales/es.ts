@@ -6955,4 +6955,13 @@ export const es: LoadedTexts = {
   "What the agent says about it": "Lo que dice el agente",
   "Allow": "Permitir",
   "Allow: {what}": "Permitir: {what}",
+  "Copy link": "Copiar enlace",
+  "Move to trash": "Mover a la papelera",
+  "Reply": "Responder",
+  "Make a task of it": "Convertirlo en una tarea",
+  "Hide": "Ocultar",
+  "Smaller": "Más pequeño",
+  "Larger": "Más grande",
+  "Copy text": "Copiar texto",
+  "Ask about this": "Preguntar sobre esto",
 }
