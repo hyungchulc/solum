@@ -144,7 +144,7 @@ export class TaskLists {
 
   /** Projects that are not over and saved views, for the user to choose from. */
   allPlaces(): TaskPlace[] {
-    return [...(this.db.sqlite.prepare("SELECT id, title FROM records WHERE type = 'project' AND status NOT IN ('done', 'archived') AND json_extract(properties, '$.demo') IS NULL ORDER BY title COLLATE NOCASE, id").all() as Row[]).map(({ id, title }) => ({ place: `project:${id as string}`, kind: "project" as const, name: title as string })),
+    return [...(this.db.sqlite.prepare("SELECT id, title FROM records WHERE type = 'project' AND status NOT IN ('done', 'archived') AND NOT (json_extract(properties, '$.demo') IS 1 AND created_at = updated_at) ORDER BY title COLLATE NOCASE, id").all() as Row[]).map(({ id, title }) => ({ place: `project:${id as string}`, kind: "project" as const, name: title as string })),
       ...new SavedViews(this.db).list().map(({ id, name }) => ({ place: `view:${id}`, kind: "view" as const, name }))];
   }
   private nameOf(place: string): TaskPlace | undefined {
@@ -294,7 +294,7 @@ export class TaskLists {
   private fresh(list: Row, most: number): string[] {
     const { sqlite } = this.db, id = list.id as string, places = sqlite.prepare("SELECT * FROM calendar_task_places ORDER BY since, place").all() as Row[], since = [list.new_since, ...places.filter((one) => one.list_id === id).map((one) => one.since)].filter((one) => one !== null).sort()[0];
     if (since === undefined) return [];
-    const found = sqlite.prepare(`SELECT id FROM records WHERE type = 'task' AND status <> 'archived' AND (provenance <> 'web' OR json_extract(repeats, '$.series') IN (SELECT json_extract(r.repeats, '$.series') FROM calendar_tasks t JOIN records r ON r.id = t.record_id WHERE t.list_id = ? AND t.uid = r.id)) AND created_at >= ? AND json_extract(properties, '$.demo') IS NULL
+    const found = sqlite.prepare(`SELECT id FROM records WHERE type = 'task' AND status <> 'archived' AND (provenance <> 'web' OR json_extract(repeats, '$.series') IN (SELECT json_extract(r.repeats, '$.series') FROM calendar_tasks t JOIN records r ON r.id = t.record_id WHERE t.list_id = ? AND t.uid = r.id)) AND created_at >= ? AND NOT (json_extract(properties, '$.demo') IS 1 AND created_at = updated_at)
       AND id NOT IN (SELECT record_id FROM calendar_tasks) ORDER BY created_at, id`).all(id, since!) as Row[], views = places.length ? new SavedViews(this.db).list() : [], mine: string[] = [];
     for (const { id: record } of found) {
       if (mine.length >= most) break;

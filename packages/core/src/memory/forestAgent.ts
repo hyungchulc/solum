@@ -63,10 +63,27 @@ export interface ForestAgentInfo {
 /** An agent whose answers in the forest say that it is the one who keeps it. `seen` stands for exactly these answers. */
 export interface ForestKeeper { id: string; name: string; seen: string }
 
+/** Who keeps a forest: Solum, another agent (with its name when one is written down), or nobody. */
+export interface KeeperState {
+  /** The name, or the names, of the agents written down as its keeper. Missing when another agent was only answered at setup. */
+  name?: string;
+  self: boolean;
+  /** Set when somebody other than Solum keeps it: an agent written down there, or the answer "Another agent". */
+  other?: true;
+}
+
+/**
+ * Stands for another agent whose name was never given, in place of an agent ID in `KeeperPreview.from`.
+ * An agent ID is `[a-z0-9][a-z0-9-]*`, so no agent can have this one.
+ */
+export const ANOTHER_KEEPER = "~other";
+
 /** What would be written so that Solum keeps the forest. `digest` stands for exactly this. */
 export interface KeeperPreview {
   /** The one that keeps it now, when that is somebody else. Taking over needs a yes of its own. */
-  from?: { id: string; name: string; when?: string };
+  from?: { id: string; name?: string; when?: string };
+  /** The newest daily record of the last days that somebody other than Solum wrote. */
+  recent?: { day: string; by: string; when: "today" | "yesterday" | "earlier" };
   /** In the words of the forest. */
   changes: string[];
   digest: string;
@@ -85,6 +102,8 @@ interface SetupRecord { agent: string; name: string; answers: Record<string, str
 
 /** Turns in one file for the forest. */
 const BATCH = 200;
+/** How many days back a daily record of somebody else counts as a sign that it keeps the forest. */
+const RECENT_DAYS = 7;
 
 const versionOf = () => new Promise<string | null>((done) => {
   askInstalled("forest", ["--version"], { timeout: 10_000, windowsHide: true }, (error, stdout) => done(error ? null : /\d+\.\d+\S*/.exec(stdout)?.[0] ?? null));
@@ -106,6 +125,8 @@ export class ForestAgent {
     private readonly db: OneDb,
     private readonly run: ForestRunner = runForest,
     readonly version: () => Promise<string | null> = versionOf,
+    /** The moment that "yesterday" is counted from. */
+    private readonly now: () => Date = () => new Date(),
   ) {
     // The turns are its table.
     void new Conversations(db);
@@ -225,6 +246,18 @@ export class ForestAgent {
     return recordsOf(info.real).filter(({ record }) => record.answers.keeper === "this").map(({ record: { agent, name }, seen }) => ({ id: agent, name, seen }));
   }
 
+  /**
+   * Who keeps the forest now. An agent written down there counts, and so does the user's answer "Another agent" at setup: the
+   * other agent may keep it in its own way and never write itself down. Undefined when nobody does.
+   */
+  keeperState(info = this.need()): KeeperState | undefined {
+    const all = this.keepers(info), id = info.id;
+    if (all.length) return {
+      name: all.map(({ name }) => name).join(", "), self: all.every((one) => one.id === id), ...(all.some((one) => one.id !== id) && { other: true as const }),
+    };
+    return info.keeper === "other" ? { self: false, other: true } : undefined;
+  }
+
   /** What the answers of the user so far are, and those that go with keeping it. The models are chosen in Solum, for each pass, and can change there. */
   private keeping(info: ForestAgentInfo): string[] {
     const own = recordsOf(info.real).find(({ record }) => record.agent === info.id);
@@ -233,17 +266,44 @@ export class ForestAgent {
     return setupArgs(info.real, { ...own.record, answers: { ...own.record.answers, keeper: "this" } }, ["--when=by the nightly run of Solum", "--daily-model=as chosen in Solum", "--filing-model=as chosen in Solum"]);
   }
 
+  /**
+   * The newest daily record of the last days that somebody other than Solum wrote. A page that names no author counts for
+   * nobody: only a block or a line of another agent of the forest is taken as a sign.
+   */
+  private recentOther(info: ForestAgentInfo): KeeperPreview["recent"] {
+    const folder = join(info.real, "05 daily");
+    if (!isFolder(folder)) return undefined;
+    let zone = "";
+    try { zone = /^timezone\s*=\s*"([^"\n]+)"/m.exec(readFileSync(join(info.real, "forest.toml"), "utf8"))?.[1] ?? ""; } catch { /* A forest with no file of its own. */ }
+    const today = dayThere(zone, this.now()), todayAt = Date.parse(today + "T00:00:00Z");
+    const oldest = new Date(todayAt - (RECENT_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+    const yesterday = new Date(todayAt - 86_400_000).toISOString().slice(0, 10);
+    let newest: KeeperPreview["recent"];
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const day = entry.isFile() ? /^(\d{4}-\d{2}-\d{2})\.md$/.exec(entry.name)?.[1] : undefined;
+      if (!day || day < oldest || day > today || (newest && day <= newest.day)) continue;
+      let text = "";
+      try { text = readFileSync(join(folder, entry.name), "utf8"); } catch { continue; }
+      const by = otherAuthors(text, info.id)[0];
+      if (by) newest = { day, by, when: day === today ? "today" : day === yesterday ? "yesterday" : "earlier" };
+    }
+    return newest;
+  }
+
   /** What would be written so that Solum keeps the forest. Writes nothing. */
   async previewKeeper(): Promise<KeeperPreview> {
     const info = this.need(), others = recordsOf(info.real).filter(({ record }) => record.answers.keeper === "this" && record.agent !== info.id);
     if (others.length > 1) throw told(ForestError, "More than one agent says that it keeps this forest: {names}. Settle that there first.", { names: others.map(({ record }) => record.name).join(", ") });
     const [other] = others, changes: string[] = [];
     const own = this.keeping(info);
+    // What the forest has from the last nights says who works there, whatever was answered at setup. While Solum keeps it, there is no take-over to look at.
+    const recent = info.keeper === "this" && !other ? undefined : this.recentOther(info);
     if (other) changes.push(...await this.would(handingOver(info.real, other.record)));
     // As long as the other one keeps it, the forest does not say what it would write for Solum.
     changes.push(...(other ? [`.forest/setup/${info.id}.json: keeper this`] : await this.would(own)));
-    const from = other && { id: other.record.agent, name: other.record.name, ...(other.record.answers.when && { when: other.record.answers.when }) };
-    return { ...(from && { from }), changes, digest: sha256(JSON.stringify([info.key, info.real, info.id, info.record, from, other?.seen, changes])) };
+    const from = other ? { id: other.record.agent, name: other.record.name, ...(other.record.answers.when && { when: other.record.answers.when }) }
+      : info.keeper === "other" || recent ? { id: ANOTHER_KEEPER } : undefined;
+    return { ...(from && { from }), ...(recent && { recent }), changes, digest: sha256(JSON.stringify([info.key, info.real, info.id, info.record, from, other?.seen, recent, changes])) };
   }
 
   private async would(args: string[]): Promise<string[]> {
@@ -257,8 +317,12 @@ export class ForestAgent {
     const preview = await this.previewKeeper(), info = this.need();
     if (!newest()) throw superseded();
     if (preview.digest !== digest) throw told(Error, "Stale preview: the forest would write something else now. Look at it again.");
-    if (preview.from && preview.from.id !== takeOver) throw told(TypeError, "{name} keeps this forest. Taking that over needs a yes of its own.", { name: preview.from.name });
-    const other = preview.from && recordsOf(info.real).find(({ record }) => record.agent === preview.from!.id);
+    if (preview.from && preview.from.id !== takeOver) {
+      throw preview.from.name ? told(TypeError, "{name} keeps this forest. Taking that over needs a yes of its own.", { name: preview.from.name })
+        : told(TypeError, "Another agent keeps this forest. Taking that over needs a yes of its own.");
+    }
+    // An agent that was never named has no answer written down to change.
+    const other = preview.from?.name && recordsOf(info.real).find(({ record }) => record.agent === preview.from!.id);
     const own = this.keeping(info);
     for (const args of [...(other ? [handingOver(info.real, other.record)] : []), own]) {
       const answer = (await this.run(args)) as SetupAnswer;
@@ -352,6 +416,20 @@ const sha256 = (value: string | Buffer) => createHash("sha256").update(value).di
 const isFolder = (path: string) => !!lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
 /** `forest setup` keeps the answers there and when they were given. */
 const recordOf = (root: string, id: string) => sha256(readFileSync(join(root, ".forest", "setup", `${id}.json`)));
+
+/** The day at a moment in the forest's time zone, such as "2026-12-31". A zone that this computer does not know counts as its own. */
+function dayThere(zone: string, now: Date): string {
+  try { if (zone) return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, dateStyle: "short" }).format(now); } catch { /* The zone of the forest is one that this computer does not know. */ }
+  return new Intl.DateTimeFormat("sv-SE", { dateStyle: "short" }).format(now);
+}
+
+/** Who wrote blocks or lines of a daily page, as the contract of the forest marks them, leaving Solum out. */
+function otherAuthors(text: string, self: string): string[] {
+  const found = new Set<string>();
+  for (const [, name] of text.matchAll(/^<!-- block: ([a-z0-9][a-z0-9-]*) /gm)) if (name!.toLowerCase() !== self) found.add(name!.toLowerCase());
+  for (const [, name] of text.matchAll(/\bnoted by `?([a-z0-9][a-z0-9-]*)/gi)) if (name!.toLowerCase() !== self) found.add(name!.toLowerCase());
+  return [...found].sort();
+}
 
 /** Files that cannot be read as answers are none, as for the forest itself. `seen` is of the bytes. */
 function recordsOf(root: string): { record: SetupRecord; seen: string }[] {

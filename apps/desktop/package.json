@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --host 127.0.0.1",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build": "node ../../scripts/third-party-notices.mjs --write && tsc -p tsconfig.json --noEmit && vite build",
     "preview": "vite preview --port 1420 --host 127.0.0.1",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",

@@ -49,7 +49,7 @@ it('says that the chosen one is gone, and leaves the next choice to the user',as
 it.each([['cursor','2026.10.21-3f7a9c1','Cursor CLI','Cursor CLI 2026.10.21-3f7a9c1'],['grok','2.0.7','Grok Build','Grok Build 2.0.7'],['unknown',null,'cursor-agent','Unknown program version not known']] as const)('calls a cursor-agent that is %s by its own name, and offers no choice',async(is,version,name,line)=>{
   api.programs.mockResolvedValue([agent(is,version)])
   await show(true)
-  screen.getByText(name,{selector:'label'})
+  screen.getByText(name)
   screen.getByText(`${line} · /x/cursor-agent`)
   expect(screen.queryByRole('combobox')).toBeNull()
   // The list of models gets its name from this look.

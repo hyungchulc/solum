@@ -163,7 +163,7 @@ it('keeps the chat when the inspector fails, beside Home and beside the others',
 })
 
 describe('a dialog that fails', () => {
-  it.each([['SettingsModal', /^Settings/], ['CommandPalette', /Open command palette/], ['QuickCapture', 'Quick capture'], ['Timeline', 'Timeline'], ['HelpWindow', 'Help: Home']] as const)('can be closed, and the window works on: %s', async (name, opener) => {
+  it.each([['SettingsModal', /^Settings/], ['CommandPalette', /Open command palette/], ['QuickCapture', 'Quick note'], ['Timeline', 'Timeline'], ['HelpWindow', 'Help: Home']] as const)('can be closed, and the window works on: %s', async (name, opener) => {
     state.broken.add(name); await start(); await press(opener)
     const dialog = screen.getByRole('dialog', { name: 'Something went wrong' })
     expect(document.activeElement).toBe(within(dialog).getByText(FAILED))

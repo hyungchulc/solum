@@ -6,6 +6,7 @@ import { EFFORT_NAMES, effortsFor, MODE_NAMES, modelName, pickable } from '../mo
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { errorMessage } from './ui'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer, type LearnChoice } from './LearnConsent'
+import { brandNameOf, byBrand, MarkOfModel } from './ProgramBrand'
 
 /** With the one thing that has to be known before anything is sent to it. */
 export const modelLabel=(id:string,models:Bootstrap['models'],t:ReturnType<typeof useI18n>['t'])=>{
@@ -24,6 +25,9 @@ export function ModelPicker({models,every=models,label,picked,defaultModel,disab
   const {t}=useI18n()
   const unavailableDefault=(defaultModel==="grok"||defaultModel.includes('/'))&&!every.some(model=>model.id===defaultModel&&model.available)
   const name=(id:string)=>modelLabel(id,models,t)
+  /** A program by the name of the catalogue, so that Setup, Settings and every picker say the same. An exact version keeps its own name. */
+  const optionName=(m:Bootstrap['models'][number])=>(m.id.includes('/')||m.id.includes('@')?modelName(models,m.id,t):brandNameOf(m.id,m.name))+(m.learns?' · '+t('May learn from what you send'):'')
+  const currentName=models.find(m=>m.id===(picked||defaultModel))?.name ?? every.find(m=>m.id===(picked||defaultModel))?.name
   const [asking,setAsking]=useState<Bootstrap['models'][number]>(), [problem,setProblem]=useState('')
   // A yes that was just kept here, so this picker asks nothing more before the workspace is read again.
   const [kept,setKept]=useState<readonly string[]>([])
@@ -42,10 +46,11 @@ export function ModelPicker({models,every=models,label,picked,defaultModel,disab
     }catch(failure){setProblem(errorMessage(failure))}
   }
   return <>
+    <span className="program-picker-mark"><MarkOfModel id={picked||defaultModel} name={currentName} size={16}/></span>
     <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>choose(e.target.value)}>
       <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:modelLabel(defaultModel,every,t)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
       {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
-      {pickable(models).map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
+      {byBrand(pickable(models)).map(m=><option value={m.id} key={m.id} disabled={!m.available}>{optionName(m)}{m.available?'':' · '+t('Unavailable')}</option>)}
     </select>
     {asking&&<LearnConsentDialog model={asking} error={problem||undefined} onChoose={how=>void answer(how)}/>}
   </>

@@ -10,13 +10,14 @@ import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { createDefaultDashboardLayout } from '../../../packages/core/src/settings/dashboardLayout'
 import { bills, mockWidgets } from './widgetTestFixture'
+import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 const at = (hours: number, minutes = 0, day = 0) => new Date(2026, 11, 30 + day, hours, minutes)
 const record = (id: string, extra: Partial<OneDbRecord> = {}) => ({
   id, type: 'event', title: id, body: '', status: 'todo', priority: 'medium', tags: [], properties: {}, provenance: 'user', attachments: [],
   createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', ...extra,
 } as unknown as OneDbRecord)
-const job = (id: string, enabled = true) => ({ id, name: id, type: 'memory_reindex', schedule: '0 3 * * *', owner: 'solum_daemon', enabled, description: '' }) as unknown as Bootstrap['jobs'][number]
+const job = (id: string, enabled = true, type = 'own', lastStatus?: string) => ({ id, name: id, type, schedule: '0 3 * * *', owner: 'solum_daemon', enabled, description: '', ...(lastStatus ? { lastStatus } : {}) }) as unknown as Bootstrap['jobs'][number]
 
 describe('what today has', () => {
   const today = (records: OneDbRecord[], jobs: Bootstrap['jobs'] = [], nextRuns = {}) => todayOf({ records, jobs, nextRuns }, at(12).getTime(), ({ name }) => name).map(({ title }) => title)
@@ -29,8 +30,9 @@ describe('what today has', () => {
   it('has one over several days until it ends', () => {
     expect(today([record('trip', { startAt: '2026-12-28', endAt: '2026-12-30' }), record('over', { startAt: '2026-12-27', endAt: '2026-12-29' }), record('night', { startAt: at(22, 0, -1).toISOString(), endAt: at(6).toISOString() })])).toEqual(['trip'])
   })
-  it('has the jobs that will still run, and no paused one', () => {
-    expect(today([], [job('backup'), job('paused', false), job('next week')], { backup: at(23).toISOString(), paused: at(20).toISOString(), 'next week': at(3, 0, 6).toISOString() })).toEqual(['backup'])
+  it('has the person\'s jobs that will still run, and a job of Solum\'s only when it needs something', () => {
+    expect(today([], [job('mine'), job('paused', false), job('solum', true, 'retrieval_eval'), job('failed', true, 'nightly_maintenance', 'error'), job('next week')],
+      { mine: at(23).toISOString(), paused: at(20).toISOString(), solum: at(15).toISOString(), failed: at(16).toISOString(), 'next week': at(3, 0, 6).toISOString() })).toEqual(['failed', 'mine'])
   })
 })
 
@@ -207,7 +209,7 @@ describe('the first screen', () => {
     const made = { id: 'w-1', widget: bills(), createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }
     mockWidgets([made]); vi.mocked(api.dashboardLayout).mockResolvedValue({ layout: createDefaultDashboardLayout() })
     await open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Arrange the first screen' })); fireEvent.click(await screen.findByRole('button', { name: 'Edit Bills' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Card options for Bills' })); fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit Bills' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
     await waitFor(() => expect(document.activeElement).toBe(field()))
     expect(screen.getByText('Changes “Bills”')).toBeTruthy()
     fireEvent.change(field(), { target: { value: 'smaller' } }); fireEvent.keyDown(field(), { key: 'Enter' })
@@ -224,5 +226,31 @@ describe('the first screen', () => {
     fireEvent.click(launcher()!); fireEvent.change(field(), { target: { value: 'Half a thought' } }); fireEvent.keyDown(field(), { key: 'Escape' })
     fireEvent.click(await screen.findByRole('button', { name: 'What is next?' }))
     await waitFor(() => expect(field().value).toBe('Half a thought\n\nWhat is next?')); expect(home.ask).not.toHaveBeenCalled()
+  })
+
+  it('gives a card on a right click Hide, Smaller and Larger, and saves what was chosen', async () => {
+    const stop = installContextMenu({ development: false, onRefresh: vi.fn() })
+    try {
+      vi.spyOn(api, 'dashboardLayout').mockResolvedValue({ layout: createDefaultDashboardLayout() })
+      const save = vi.spyOn(api, 'saveDashboardLayout').mockImplementation(async layout => ({ layout }))
+      render(<><App/><ContextMenuLayer/></>)
+      await screen.findByRole('region', { name: 'Today' })
+      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
+      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Hide', 'Smaller', 'Larger'])
+      const cardIn = (call: number) => (save.mock.calls[call]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.find(item => item.id === 'today-calendar')!
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Smaller' }))
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+      expect(cardIn(0).span).toBe(1)
+      // One step larger brings it back to the span of its kind, which is no longer written out.
+      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Larger' }))
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+      expect(cardIn(1).span).toBeUndefined()
+      // Hide takes it off the screen, and the layout keeps it as hidden.
+      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Today' })).toBeNull())
+      expect(cardIn(2).hidden).toBe(true)
+    } finally { stop() }
   })
 })

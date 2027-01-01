@@ -74,6 +74,32 @@ jobs:
       - run: pnpm test
       - run: node --test scripts/*.test.mjs
 
+  layout:
+    name: Layout spacing and alignment check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # The check starts the built solumd and Vite's dev server, which serves the desktop sources itself.
+      - run: pnpm --filter @solum/core build
+      - run: pnpm --filter @solum/daemon build
+      # A real browser goes through every view, Settings and Setup in English, Korean and German at 980x640 and 1440x900 (#948).
+      - name: Check spacing and alignment in a real browser
+        run: node scripts/check-layout.mjs
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
   website:
     name: Website build and tests
     runs-on: ubuntu-latest

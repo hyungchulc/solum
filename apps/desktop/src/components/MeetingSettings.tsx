@@ -42,8 +42,8 @@ export function MeetingSettings({ refresh }: { refresh?: ViewProps['refresh'] })
       {toggle(t('Record the sound of the others'), others, () => change({ others: !others }), 'meeting-others')}
     </Row>
     {others && <Row label={t('Permission of macOS')} hint={permission === 'missing' ? t(SCREEN_HOW) : t('macOS has one permission for the screen and the sound of other apps.')}>
-      <div className="flex flex-wrap items-center justify-end gap-2"><StatusPill tone={permission === 'allowed' ? 'success' : permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[permission])}</StatusPill>
-      {permission !== 'allowed' && <><button type="button" className="btn" disabled={!!busy} onClick={() => void run('ask', () => take(api.meetingPermission(true)))}>{t('Ask macOS')}</button><a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</div>
+      <StatusPill tone={permission === 'allowed' ? 'success' : permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[permission])}</StatusPill>
+      {permission !== 'allowed' && <><button type="button" className="btn" disabled={!!busy} onClick={() => void run('ask', () => take(api.meetingPermission(true)))}>{t('Ask macOS')}</button><a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}
     </Row>}
     {error && <p role="alert" className="settings-hint">{error}</p>}
   </>

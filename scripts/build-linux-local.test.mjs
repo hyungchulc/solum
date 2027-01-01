@@ -20,6 +20,7 @@ function fixture(t, fail = '') {
     if (command === 'cargo') put(join(tauri, 'target/release/solum-desktop'), 'app');
     if (name === 'stage-node.mjs') { put(join(args.at(-1), 'bin/node'), 'node', 0o755); chmodSync(args.at(-1), 0o700); }
     if (name === 'stage-daemon.mjs') { put(join(args.at(-1), 'daemon/dist/server.js'), 'server'); chmodSync(args.at(-1), 0o700); }
+    if (name === 'stage-licenses.mjs') { put(join(args.at(-1), 'OFL-Inter.txt'), 'Inter'); put(join(args.at(-1), 'OFL-Pretendard.txt'), 'Pretendard'); put(join(args.at(-1), 'third-party-notices.json'), '{}'); chmodSync(args.at(-1), 0o700); }
   };
   const build = (more = [], rest = {}) => buildLinuxLocal({ argv: ['--output', output, '--node-archive', archive, ...more], env: {}, repoDir: root, platform: 'linux', arch: 'x64', run, ...rest });
   return { root, output, archive, commands, build };
@@ -31,8 +32,8 @@ test('the app finds its Node and its solumd beside it, and everybody can read th
   const lib = join(output, 'usr/lib/Solum');
   assert.equal(readFileSync(join(lib, 'runtime/bin/node'), 'utf8'), 'node');
   assert.equal(readFileSync(join(lib, 'daemon/daemon/dist/server.js'), 'utf8'), 'server');
-  for (const path of [output, lib, join(lib, 'runtime'), join(lib, 'daemon'), join(output, 'usr/bin/solum-desktop')]) assert.equal(statSync(path).mode & 0o777, 0o755, path);
-  assert.deepEqual(commands.map(([command]) => command), ['pnpm', 'cargo', 'stage-node.mjs', 'stage-daemon.mjs']);
+  for (const path of [output, lib, join(lib, 'runtime'), join(lib, 'daemon'), join(lib, 'licenses'), join(output, 'usr/bin/solum-desktop')]) assert.equal(statSync(path).mode & 0o777, 0o755, path);
+  assert.deepEqual(commands.map(([command]) => command), ['pnpm', 'cargo', 'stage-node.mjs', 'stage-daemon.mjs', 'stage-licenses.mjs']);
   assert.deepEqual(commands[1].slice(1), ['build', '--release', '--locked', '--features', 'tauri/custom-protocol']);
 });
 test('leaves out the build of the packages when asked to, and never writes over something that is there', onUnix, async t => {
