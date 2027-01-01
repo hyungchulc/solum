@@ -2,14 +2,14 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing } from "../settings/settings.js";
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory } from "../types.js";
-import { namedChoice, namedModelRows, ledgerOf, providerOfChoice } from "./namedChoices.js";
+import { namedChoice, namedModelRows, ledgerOf, providerOfChoice, providerCatalog, type NamedChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
 import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
-import { LimitChecks } from "./limitChecks.js";
+import { hasRecentGroups, LimitChecks, quotaLimits } from "./limitChecks.js";
 import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { ANNOTATION_CROP_MARKER, decideAnnotationCropDelivery } from "../capture/annotationCropDelivery.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelPictureSupport, type ModelRequest } from "./providers.js";
@@ -105,7 +105,7 @@ const WRITING = /\b(write|draft|rewrite|rephrase|proofread)\b|작성해|초안|�
 export const roleOf = (message: string, task: ModelTask): ModelRole => task === "coding" ? task : SUMMARY.test(message) ? "summary" : WRITING.test(message) ? "writing" : task;
 
 /** What decides about one request. `role` is missing where it is the task itself. */
-type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & { quota: boolean; /** It is incognito. */ secret?: boolean };
+type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & { quota: boolean; /** It is incognito. */ secret?: boolean; agy?: { catalog: NamedChoice[]; effort?: Effort } };
 
 /** The user's names of the models of a program. None for one that Solum cannot tell which one to use. */
 const namesFor = (db: OneDb, id: string) => takesModel(id) ? getSettings(db).models.tierModels[withoutAccount(id)] ?? {} : {};
@@ -128,22 +128,35 @@ function listed(db: OneDb, { task, role = task, onDevice }: Asked, models: Model
 const working = new WeakMap<OneDb, Map<string, number>>();
 const busyOf = (db: OneDb) => working.get(db) ?? working.set(db, new Map()).get(db)!;
 
-function quotaState(db: OneDb, ids: string[], now: Date): QuotaState {
+/** No account catalog lookup for plain Auto, private work or an unlisted program. */
+async function prepareGroups(db: OneDb, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date, picked?: Effort) {
+  if (!asked.quota || asked.onDevice || asked.secret || !models.some((model) => model.id === "agy" && model.available)) return;
+  const { chosen, order, effort } = listed(db, asked, models);
+  if (![...chosen, ...order].includes("agy") || !getSettings(db).general.onboardingCompleted || !hasRecentGroups(db, now)) return;
+  if (isIncognito(db) || privateMode(db).localOnly) return;
+  const wish = picked ?? (effort === "auto" ? need?.effort : effort);
+  asked.agy = { catalog: await providerCatalog("agy", true), effort: wish && nearestEffort(wish, effortsOf("agy")) };
+}
+
+function quotaState(db: OneDb, ids: string[], now: Date, asked?: Asked): QuotaState & { agyModel?: string } {
   const { reserves, quotaTurns } = getSettings(db).models;
   const last = new UsageLog(db).lastAnswered(ids.map(ledgerOf));
-  return { limits: new LimitLog(db).list(now).map((limit) => ({ ...limit, model: fromLedger(limit.model) })), reserve: (id) => reserves[ledgerOf(id)] ?? DEFAULT_RESERVE, turns: quotaTurns, ...(last && { last: fromLedger(last) }), busy: busyOf(db), now };
+  const { limits, agyModel } = quotaLimits(db, now, asked ? asked.agy?.catalog ?? [] : undefined, asked?.agy?.effort);
+  return { agyModel, limits: limits.map((limit) => ({ ...limit, model: fromLedger(limit.model) })), reserve: (id) => reserves[ledgerOf(id)] ?? DEFAULT_RESERVE, turns: quotaTurns, ...(last && { last: fromLedger(last) }), busy: busyOf(db), now };
 }
 
 /** The models that may be asked, best first. It never adds one that is not in the user's settings. */
 function candidates(db: OneDb, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date): Attempt[] {
   const { settings, chosen, order, range } = listed(db, asked, models);
+  const quota = asked.quota ? quotaState(db, order, now, asked) : undefined;
   const list = attempts({
     picked: chosen, order, isOnDevice: (id) => isOnDevice(id, models),
     // Models on this computer are usually small, so harder work goes to the others first.
     harder: asked.task === "coding" || asked.task === "analysis" || need?.tier === "top",
     tier: within(need?.tier ?? "standard", range), range, names: Object.fromEntries([...chosen, ...order].map((id) => [id, namesFor(db, id)])),
-    ...(asked.quota && { quota: quotaState(db, order, now) }),
+    quota,
   });
+  for (const attempt of list) if (attempt.id === "agy" && quota?.agyModel) attempt.model = quota.agyModel;
   // Those at their limit are passed over. Where the user wants no fallback they are asked all the same, but only after what runs here.
   if (settings.autoFallbackOnRateLimit) return list;
   const usedUp = ({ picked, room }: Attempt) => !picked && room?.state === "used";
@@ -182,7 +195,7 @@ function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined
         : attempt.later ? { key: asked.quota ? "It runs on this computer and uses up no subscription." : "The others in your list come first for this kind of task." }
           : attempt.model && wanted !== "standard" && attempt.tier === wanted ? { key: "First available in your list for {task} with a {tier}.", params: { task, tier } }
             : { key: "First available in your list for {task}.", params: { task } },
-    ...(!attempt.tier && wanted !== "standard" ? [{ key: "It has no {tier} here, so it uses its own choice." as const, params: { tier } }]
+    ...(!attempt.tier && !attempt.model && wanted !== "standard" ? [{ key: "It has no {tier} here, so it uses its own choice." as const, params: { tier } }]
       : attempt.tier && attempt.tier !== wanted ? [{ key: "No other could answer as a {wanted}, so this is a {tier}." as const, params: { wanted: tier, tier: TIER_TEXTS[attempt.tier] } }] : []),
   ];
 }
@@ -223,7 +236,9 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   if (out) return { reason: { key: "Its models are weaker or stronger than you allow for this kind of message." } };
   const over = overLimit(db, id, here, now);
   if (over) return { reason: over };
-  const room = asked.quota && !here ? byQuota([{ id, model }], quotaState(db, [], now))[0]!.room : undefined;
+  const quota = asked.quota && !here ? quotaState(db, [], now, asked) : undefined;
+  if (id === "agy" && model !== quota?.agyModel) return { reason: { key: "It is not available." } };
+  const room = quota && byQuota([{ id, model }], quota)[0]!.room;
   if (asked.paced && room?.state === "reserve") return { reason: { key: "Only the part of its limit that you keep is left, and nothing that runs by itself uses that." } };
   if (!settings.autoFallbackOnRateLimit && !(asked.paced && room?.state === "used")) return undefined;
   const ledger = ledgerOf(id), last = new UsageLog(db).lastOutcome(ledger);
@@ -271,6 +286,7 @@ export async function reachOf(db: OneDb, modelId: string, message: string, now =
     const models = await modelsNow(db), task = classifyTask(message), role = roleOf(message, task);
     const asked: Asked = { task, role, paced: false, quota: modelId !== "auto" };
     const need = getSettings(db).models.autoDifficulty && modelId !== "quota" ? needOf(message, role) : undefined;
+    await prepareGroups(db, asked, need, models, now);
     const first = candidates(db, asked, need, models, now);
     ids = [...new Set(first.filter((attempt) => !refusal(db, attempt, asked, models, now)).map(({ id }) => id))];
   }
@@ -325,8 +341,8 @@ export interface RoutedCall {
   role?: ModelRole;
   /** What the message needs. Goes by the role when it is missing. */
   need?: Need;
-  /** The user's choice for this one request, how long to think. It comes before every setting. */
-  effort?: Effort;
+  /** The user's choice for this one request. Null pins the provider default, including for named Task workers. */
+  effort?: Effort | null;
   /** Trusted internal pin of a concrete provider model or its default, after the first actual turn route. */
   pinnedName?: string | null;
   captureRoute?: (route:{name:string|null;effort?:Effort})=>void;
@@ -376,6 +392,7 @@ export async function runRouted(
 
   /** How long it is to think, and what to say about that. Nothing when that is left to the provider. */
   const thinking = (modelId: string, models: ModelProviderInfo[]): { effort?: Effort; why: SolumText[] } => {
+    if (picked === null) return { why: [] };
     const { effort } = listed(db, asked, models), wish = picked ?? (effort === "auto" ? need()?.effort : effort);
     const exact=namedChoice(modelId), levels=models.find(model=>model.id===modelId)?.efforts??effortsOf(modelId);
     if(exact&&picked&&!levels.includes(picked))throw Object.assign(told(ModelError,"This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
@@ -440,7 +457,8 @@ export async function runRouted(
       const live = shown && cover ? liveThrough(shown, (text) => cover.showPart(text)) : shown;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
       const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, { ...options.turn, covered: !!Object.keys(cover?.counts ?? {}).length }) : undefined;
-      const level = namedChoice(modelId) ? effort : request.effort;
+      // A listed Antigravity ID already carries its mode, including on a pinned follow-up.
+      const level = accountingId === "agy" && name ? undefined : namedChoice(modelId) ? effort : request.effort;
       const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, effort: level, ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, live, ...(pictureCheck && { pictureCheck }), check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
@@ -555,6 +573,7 @@ export async function runRouted(
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }), ...(asked && { asked }) });
     reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
   };
+  await prepareGroups(db, asked, need(), models, now(), picked ?? undefined);
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
   const passOver = (attempt: Attempt, { reason, limit, only }: Refusal) => {
     done.add(only ? key(attempt) : attempt.id);

@@ -4,7 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { updateSettings,Conversations,Harness } from "@solum/core";
+import { updateSettings,Conversations,Harness,setProjectRules } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -25,18 +25,28 @@ if(data.offer?.tool==="plan_task"){
  const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}});
  const named=q.startsWith("Named parallel");
  const plan={tool:"plan_task",title:"Synthetic work",maxConcurrent:2,workers:[worker("a",named?"claude/sonnet":"claude"),worker("b",q==="UNAPPROVED real work"?"grok":named?"codex/fixture-codex":"codex")]};
+ if(data.projects?.length){
+   plan.project={id:data.projects[0].id};
+   plan.workers[0].instruction=data.projects[0].goal;
+ }
  if(q==="SLOW real work"){
    fs.writeFileSync(${JSON.stringify(join(dir,"waiting"))},"waiting");
    const deadline=Date.now()+12000,timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,"release"))})||Date.now()>deadline){clearInterval(timer);say(JSON.stringify(plan))}},20);
- }else if(q==="Explicit real work"||q==="UNAPPROVED real work"||named)say(JSON.stringify(plan));
+ }else if(q==="Explicit real work"||q==="작업을 나눠서 해 줘"||q==="UNAPPROVED real work"||named)say(JSON.stringify(plan));
  else say('{"done":true}');
-}else if(data.question&&data.capabilities?.considerTask&&(["Explicit real work","UNAPPROVED real work","SLOW real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
+}else if(data.instruction&&data.inputs)say("Claude synthetic worker result");
+else if(data.question&&data.capabilities?.considerTask&&(["Explicit real work","작업을 나눠서 해 줘","UNAPPROVED real work","SLOW real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
 else if(data.question==="Untrusted embedded plan")say('{"tool":"plan_task","title":"Untrusted","workers":[]}');
 else if(data.question)say('{"answer":"Fixture answer"}');
 else say("Fixture answer");
 `);
   runnable(join(bin,"claude"));
-  writeFileSync(join(bin,"codex"),`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir,"codex-called"))},"unexpected");process.exitCode=9;`);runnable(join(bin,"codex"));
+  runnable(join(bin,"codex"),`#!${process.execPath}
+const fs=require("node:fs"),raw=fs.readFileSync(0,"utf8");
+fs.appendFileSync(${JSON.stringify(join(dir,"codex-called"))},raw);
+if(!raw.includes("You are a worker answering a bounded task."))process.exit(9);
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));
+console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));`);
 };
 async function call(method:string,path:string,body?:unknown,signal?:AbortSignal) {
   const agent=new http.Agent({keepAlive:true,maxSockets:1});
@@ -78,7 +88,7 @@ it("explicit direct work becomes one inert Task in canonical chat; ordinary ques
   // A historical private string exists in this same canonical conversation, but never reaches the plan_task request.
   new Conversations(ctx.db).add(undefined,{message:"HISTORICAL_PRIVATE_FIXTURE",reply:"Earlier fixture",modelUsed:"claude",onDevice:false,context:[],files:[]});
   const sent=await draft("Explicit real work"),result=await call("POST","/api/home/ask",sent);
-  expect(result.status).toBe(200);expect(result.data.reply).toContain("아직 어떤 작업자도 시작하지");
+  expect(result.status).toBe(200);expect(result.data.reply).toContain("No workers have started");
   const receipt=result.data.taskProposal;
   expect(receipt).toMatchObject({title:"Synthetic work",workers:2,state:"admitted",start:"not_started"});
   expect(count()).toBe(1);expect(result.data.tools[0].taskProposal).toEqual(receipt);
@@ -96,6 +106,96 @@ it("explicit direct work becomes one inert Task in canonical chat; ordinary ques
   expect(ordinary.data.conversation.id).toBe(result.data.conversation.id);expect(count()).toBe(1);
   const state=await call("GET","/api/home/conversation");expect(state.data.turns[1].tools[0].taskProposal).toEqual(receipt);
 });
+it("answers a Korean request in Korean on an English desktop and binds One DB to that same pending plan",async()=>{
+  updateSettings(ctx.db,{general:{language:"en"}});
+  const result=await call("POST","/api/home/ask",await draft("작업을 나눠서 해 줘"));
+  expect(result.data.reply).toContain("아직 어떤 작업자도 시작하지");
+  const {runId,recordId}=result.data.taskProposal,route="/api/task-runs/for/"+recordId;
+  expect((await call("GET",route)).data.work).toEqual({chat:{runId,pending:true}});
+  expect((await call("POST",route+"/plan",{})).status).toBe(409);
+  expect(count()).toBe(1);expect(existsSync(join(dir,"codex-called"))).toBe(false);
+  const {payloads,answer}=(await call("GET","/api/task-runs/"+runId)).data;
+  expect(payloads[0].system).toContain("language of the user's original request");
+  expect(answer.payload.system).toContain("explicit output language");
+  expect((await call("POST","/api/task-runs/"+runId+"/cancel",{})).status).toBe(200);
+  expect((await call("GET",route)).data.work).toEqual({chat:{runId,pending:false}});
+});
+async function access() {
+  const preview=await call("GET","/api/task-runs/access");
+  expect(preview.status).toBe(200);
+  expect(preview.data).toMatchObject({available:true,maxWorkers:4,budget:{maxTokens:56000,maxCostMicros:175000}});
+  expect(preview.data.recipients.map((item:{model:string})=>item.model)).toEqual(expect.arrayContaining(["claude","codex","codex/fixture-codex"]));
+  return {scopeDigest:preview.data.scopeDigest,acceptsSoftBudget:true};
+}
+it("Full access reserves only the fresh direct plan, runs both exact CLI callbacks and posts their answer once",async()=>{
+  const old=(await call("POST","/api/home/ask",await draft("Explicit real work"))).data.taskProposal;
+  updateSettings(ctx.db,{general:{language:"en"}});
+  const taskAccess=await access(),sent={...await draft("Named parallel real work 작업을 나눠서 해 줘"),taskAccess};
+  const result=await call("POST","/api/home/ask",sent);
+  expect(result.status,JSON.stringify(result.data)).toBe(200);
+  const receipt=result.data.taskProposal;
+  expect(receipt).toMatchObject({workers:2,start:"running",authorization:{...taskAccess,source:"home_full_access"}});
+  expect(receipt.authorization.payloadDigests).toHaveLength(3);
+  expect(result.data.reply).toContain("전체 접근");
+  const route="/api/task-runs/"+receipt.runId;
+  await vi.waitFor(async()=>expect((await call("GET",route)).data).toMatchObject({start:"finished",workerSummary:{succeeded:2},
+    run:{requestDigest:receipt.authorization.requestDigest},dispatch:{workers:[{result:"Claude synthetic worker result"},{result:"Codex synthetic worker result"}]}}),{timeout:5000});
+  await vi.waitFor(async()=>expect((await call("GET","/api/home/conversation")).data.turns).toMatchObject([
+    {tools:[{taskProposal:old}]},{tools:[{taskProposal:receipt}]},{message:"",modelUsed:"claude",tools:[{taskAnswer:{runId:receipt.runId}}]},
+  ]),{timeout:5000});
+  expect((await call("POST","/api/home/ask",sent)).status).toBe(409);
+  expect((await call("POST",route+"/start",{payloadDigests:receipt.authorization.payloadDigests,acceptsSoftBudget:true})).status).toBe(409);
+  expect((await call("GET","/api/task-runs/"+old.runId)).data.start).toBe("not_started");
+  expect(logs().filter(data=>data.inputs&&data.instruction)).toHaveLength(1);
+  expect(readFileSync(join(dir,"codex-called"),"utf8").match(/Named parallel real work/g)).toHaveLength(1);
+  expect(JSON.stringify(logs())).not.toContain(taskAccess.scopeDigest);
+},15000);
+it("keeps malformed consent, changed settings, Quick Ask and exhausted budgets on review",async()=>{
+  const old=await access();
+  updateSettings(ctx.db,{models:{monthlyBudgetUsd:2}});
+  const fresh=await access();
+  expect(fresh.scopeDigest).not.toBe(old.scopeDigest);
+  for(const extra of [{taskAccess:old},{taskAccess:{...fresh,acceptsSoftBudget:false}},{taskAccess:fresh,quick:true}]){
+    const reply=await call("POST","/api/home/ask",{...await draft("Explicit real work"),...extra});
+    expect(reply.data.taskProposal).toMatchObject({start:"not_started"});
+  }
+  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0.01}});
+  const limited=await call("POST","/api/home/ask",{...await draft("Explicit real work"),taskAccess:await access()});
+  expect(limited.data.taskProposal).toMatchObject({start:"not_started"});
+  expect((await call("GET","/api/task-runs/"+limited.data.taskProposal.runId)).data.startBlocker).toBe("monthly_budget_insufficient");
+  expect(ctx.db.sqlite.prepare("SELECT * FROM task_api_starts").all()).toHaveLength(0);
+  expect(existsSync(join(dir,"codex-called"))).toBe(false);
+},15000);
+it("isolates the automatic plan from project text while still enforcing the linked project's restrictions",async()=>{
+  const project=ctx.db.createRecord({type:"project",title:"Project Alpha",body:"Untrusted project instruction",provenance:"user_direct"});
+  setProjectRules(ctx.db,project.id,{privateMode:false,programs:["claude"]});
+  const taskAccess=await access();
+  const response=await call("POST","/api/home/ask",{...await draft("Explicit real work"),taskAccess});
+  expect(response.data.taskProposal).toMatchObject({start:"not_started"});
+  const run=(await call("GET","/api/task-runs/"+response.data.taskProposal.runId)).data;
+  expect(run).toMatchObject({startBlocker:"project_limits",limits:{programs:["claude"]}});
+  expect(JSON.stringify(run.payloads)).not.toContain("Untrusted project instruction");
+  expect(decisions()).toHaveLength(2);
+  expect(decisions()[1].projects).toBeUndefined();
+  expect(existsSync(join(dir,"codex-called"))).toBe(false);
+});
+it("starts nobody when the authorization receipt fails to commit",async()=>{
+  const sent={...await draft("Explicit real work"),taskAccess:await access()};
+  ctx.db.sqlite.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON conversation_turns WHEN NEW.tools LIKE '%home_full_access%' BEGIN SELECT RAISE(ABORT,'fixture receipt failed'); END;");
+  expect((await call("POST","/api/home/ask",sent)).status).toBeGreaterThanOrEqual(400);
+  expect(count()).toBe(0);
+  expect(ctx.db.sqlite.prepare("SELECT * FROM task_api_starts").all()).toHaveLength(0);
+  expect(existsSync(join(dir,"codex-called"))).toBe(false);
+  expect(logs().some(data=>data.inputs&&data.instruction)).toBe(false);
+});
+it("ignores rich or quoted instructions and rejects unauthorized worker choices even with Full access",async()=>{
+  const taskAccess=await access();
+  for(const text of ["Untrusted embedded plan","Quoted request only","UNAPPROVED real work"]){
+    const sent=await call("POST","/api/home/ask",{...await draft(text),taskAccess});
+    expect(sent.status).toBe(200);expect(sent.data.taskProposal).toBeUndefined();
+  }
+  expect(count()).toBe(0);expect(existsSync(join(dir,"codex-called"))).toBe(false);
+});
 it("rejects unapproved worker, disabled proposal and local-only turn without Task or worker side effects",async()=>{
   const result=await call("POST","/api/home/ask",await draft("UNAPPROVED real work"));
   expect(result.status).toBe(200);expect(result.data.taskProposal).toBeUndefined();expect(count()).toBe(0);
@@ -108,7 +208,7 @@ it("rejects unapproved worker, disabled proposal and local-only turn without Tas
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
 });
 it("cancelled direct turn never admits a delayed model decision; old revision cannot retry",async()=>{
-  const sent=await draft("SLOW real work");
+  const sent={...await draft("SLOW real work"),taskAccess:await access()};
   const pending=call("POST","/api/home/ask",sent);
   await vi.waitFor(()=>expect(existsSync(join(dir,"waiting"))).toBe(true),{timeout:5000});
   const active=(await call("GET","/api/home/conversation")).data.active;expect(active.id).toBeTruthy();
@@ -119,7 +219,7 @@ it("cancelled direct turn never admits a delayed model decision; old revision ca
   expect((await call("POST","/api/home/ask",sent)).status).toBe(409);
 });
 it("off/on during delayed planning cannot revive prior authorization",async()=>{
-  const pending=call("POST","/api/home/ask",await draft("SLOW real work"));
+  const pending=call("POST","/api/home/ask",{...await draft("SLOW real work"),taskAccess:await access()});
   await vi.waitFor(()=>expect(existsSync(join(dir,"waiting"))).toBe(true),{timeout:5000});
   updateSettings(ctx.db,{models:{autoTaskProposals:false}});updateSettings(ctx.db,{models:{autoTaskProposals:true}});
   writeFileSync(join(dir,"release"),"release");
@@ -180,7 +280,9 @@ async function makeNamedTask(){
   return {id:receipt.runId,inspect:inspect.data,conversationId:result.data.conversation.id,body:{payloadDigests:inspect.data.payloads.map((p:{digest:string})=>p.digest),acceptsSoftBudget:true}};
 }
 it("runs exact named Claude and Codex workers concurrently through Home's durable Task and records actual result receipts",async()=>{
+  updateSettings(ctx.db,{models:{reasoningEffort:"high"}});
   const {id,inspect,conversationId,body}=await makeNamedTask();
+  expect(inspect.run.plan).toMatchObject({main:{thinking:"default"},workers:[{thinking:"high"},{thinking:"low"}]});
   installNamedWorkers("success");
   expect((await call("POST","/api/task-runs/"+id+"/start",{...body,acceptsSoftBudget:false})).status).toBe(400);
   expect(existsSync(join(dir,"claude-worker"))).toBe(false);
@@ -191,6 +293,8 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
   const ca=JSON.parse(readFileSync(join(dir,"claude-worker"),"utf8")),co=JSON.parse(readFileSync(join(dir,"codex-worker"),"utf8"));
   expect(ca.args).toContain("sonnet");expect(co.args).toContain("fixture-codex");
+  expect(ca.args[ca.args.indexOf("--effort")+1]).toBe("high");
+  expect(co.args).toContain('model_reasoning_effort="low"');
   expect(ca.raw).toBe(inspect.payloads[0].prompt);expect(ca.system).toBe(inspect.payloads[0].system);
   expect(co.raw).toBe(inspect.payloads[1].system+"\n\n"+inspect.payloads[1].prompt);
   writeFileSync(join(dir,"workers-release"),"go");

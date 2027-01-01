@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useState } from 'react'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
 import { DashboardSummaryCards } from './DashboardSummaryCards'
@@ -13,14 +13,4 @@ export function DashboardSummaryDisclosure({ workspaceKey }: { workspaceKey: str
   return <Disclosure title={t('Workspace summary')} onOpen={setOpen}>
     {open && <DashboardSummaryCards key={workspaceKey} workspaceKey={workspaceKey} loadSummary={load} includeConnections={false}/>}
   </Disclosure>
-}
-
-/** In a narrow window, the hidden inspector cannot be the only route to its dashboard. */
-export function HomeDashboardFallback({ workspaceKey, children }: { workspaceKey: string; children: ReactNode }) {
-  const {t}=useI18n()
-  const [open,setOpen]=useState(false)
-  return <div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')} onOpen={setOpen}>
-    {children}
-    {open && <DashboardSummaryDisclosure key={workspaceKey} workspaceKey={workspaceKey}/>}
-  </Disclosure></div>
 }

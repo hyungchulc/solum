@@ -30,7 +30,7 @@ const text=()=>screen.getByRole('region',{name:'Start this task'}).textContent!
 
 it('shows who, what goes there, what it may do and the budget, and starts only that at the yes',async()=>{
   plan=local('run-a','claude');await show();expect(api.planRecordStart).not.toHaveBeenCalled()
-  await click('Start')
+  await click('Prepare task')
   for(const part of ['No eligible cloud agent is available.','Claude Code · Claude','they leave this computer','It has no tools','Your subscriptions take turns.','Prompt of run-a','8000 tokens, USD 0.025000'])expect(text()).toContain(part)
   expect(screen.queryByRole('button',{name:'Cancel task'})).toBeNull();expect(api.startTaskRun).not.toHaveBeenCalled()
   // Another model is another plan, and the yes of before does not count for it.
@@ -43,11 +43,11 @@ it('shows who, what goes there, what it may do and the budget, and starts only t
   expect(api.startTaskRun).toHaveBeenCalledExactlyOnceWith('run-b',['b'.repeat(64)],true)
 })
 it('brings back state and result, and leaves it to the user to call the task done',async()=>{
-  vi.useFakeTimers();plan=local('run-a','claude');await show();await click('Start')
+  vi.useFakeTimers();plan=local('run-a','claude');await show();await click('Prepare task')
   work={run:{runId:'run-a',state:'running',startedAt:'2026-12-30T00:00:00Z'},last:'run'};runs['run-a']={...runs['run-a'],start:'running',payloads:[]}
   await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
   expect(screen.queryByText(/have changed since the plan/)).toBeNull()
-  expect((screen.getByRole('button',{name:'Start it again'}) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button',{name:'Prepare another run'}) as HTMLButtonElement).disabled).toBe(true)
   work={run:{runId:'run-a',state:'done',startedAt:'2026-12-30T00:00:00Z'},last:'run'}
   runs['run-a']={...runs['run-a'],start:'finished',dispatch:{workers:[{workerId:'task',state:'succeeded',result:'The red one',reserved:{tokens:1,costMicros:1},overBudget:false,uncertain:false,late:false}],waiting:[]}}
   await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
@@ -56,14 +56,14 @@ it('brings back state and result, and leaves it to the user to call the task don
   expect(update).toHaveBeenCalledExactlyOnceWith(record.id,{status:'done'},{status:'todo'})
 })
 it('says that a plan is no longer good when something has changed, and offers it no more',async()=>{
-  vi.useFakeTimers();plan=local('run-a','claude');await show();await click('Start')
+  vi.useFakeTimers();plan=local('run-a','claude');await show();await click('Prepare task')
   work={};await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
-  expect(screen.getByText(/have changed since the plan/)).toBeTruthy();expect(screen.queryByRole('button',{name:'Approve and start task'})).toBeNull();expect(screen.getByRole('button',{name:'Start'})).toBeTruthy()
-  await click('Start');await click('Not now');expect(api.dropRecordPlan).toHaveBeenCalledExactlyOnceWith(record.id);expect(api.startTaskRun).not.toHaveBeenCalled()
+  expect(screen.getByText(/have changed since the plan/)).toBeTruthy();expect(screen.queryByRole('button',{name:'Confirm'})).toBeNull();expect(screen.getByRole('button',{name:'Prepare task'})).toBeTruthy()
+  await click('Prepare task');await click('Not now');expect(api.dropRecordPlan).toHaveBeenCalledExactlyOnceWith(record.id);expect(api.startTaskRun).not.toHaveBeenCalled()
 })
 it('gives the exact text to the agent that is picked, once, and shows its answer',async()=>{
   plan={target:'cloud',reason:'explicit_cloud',text:'Exact words',agents:[{id:'p',name:'Pickle',kind:'pickle',digest:'d-p'},{id:'m',name:'Muse',kind:'muse',digest:'d-m'}]}
-  await show();await click('Start');expect(text()).toContain('Exact words');expect(text()).toContain('neither sees nor limits')
+  await show();await click('Prepare task');expect(text()).toContain('Exact words');expect(text()).toContain('neither sees nor limits')
   fireEvent.change(screen.getByLabelText('Who does it'),{target:{value:'m'}})
   const task={number:1,id:'inbox-1',text:'Exact words',recordId:record.id,createdAt:'2026-12-30T00:00:00Z',state:'done',claims:1,notes:[],noteCount:0,answer:{at:'2026-12-30T01:00:00Z',text:'The green one',status:'done'},late:[]} as const
   vi.spyOn(api,'inboxTask').mockResolvedValue({task:task as any})
@@ -75,8 +75,30 @@ it('gives the exact text to the agent that is picked, once, and shows its answer
   await waitFor(()=>expect(text()).toContain('The green one'));expect(text()).toContain('You have changed this task since then.');expect(screen.getByRole('button',{name:'Mark as done'})).toBeTruthy()
 })
 it('starts nothing for a person, without a model, or while the form has other changes',async()=>{
-  plan={target:'delegate',reason:'explicit_delegate',assignee:'Mina'};await show();await click('Start')
+  plan={target:'delegate',reason:'explicit_delegate',assignee:'Mina'};await show();await click('Prepare task')
   expect(text()).toContain('Mina does this. That is a note for you: Solum sends nobody a message');expect(screen.queryByRole('button',{name:/Give it|Approve/})).toBeNull();await click('Not now');expect(api.dropRecordPlan).not.toHaveBeenCalled()
-  plan={target:'local',reason:'explicit_local',onlyHere:true,models:[]};await click('Start');expect(text()).toContain('it may not leave this computer');await click('Not now')
-  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Other'}});expect((screen.getByRole('button',{name:'Start'}) as HTMLButtonElement).disabled).toBe(true)
+  plan={target:'local',reason:'explicit_local',onlyHere:true,models:[]};await click('Prepare task');expect(text()).toContain('it may not leave this computer');await click('Not now')
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Other'}});expect((screen.getByRole('button',{name:'Prepare task'}) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('uses the pending chat admission and refuses a new plan even if the local record points elsewhere',async()=>{
+  work={chat:{runId:'run-a',pending:true}}
+  await show({...record,properties:{taskAdmissionId:'different'}})
+  expect(api.taskRun).toHaveBeenCalledExactlyOnceWith('run-a')
+  expect(screen.queryByRole('button',{name:/^Start|^Prepare/})).toBeNull()
+  expect(screen.getByRole('button',{name:'Cancel task'})).toBeTruthy()
+  await click('Confirm')
+  expect(text()).toContain('Prompt of run-a')
+  fireEvent.click(screen.getByRole('checkbox'));await click('Approve and start task')
+  expect(api.startTaskRun).toHaveBeenCalledExactlyOnceWith('run-a',['a'.repeat(64)],true)
+  expect(api.planRecordStart).not.toHaveBeenCalled()
+})
+it('offers no fresh start on an unavailable read or confirmation for unsaved changes',async()=>{
+  vi.mocked(api.recordWork).mockRejectedValueOnce(new Error('Record unavailable'))
+  work={chat:{runId:'run-a',pending:true}}
+  await show();expect(screen.queryByRole('button',{name:/^Start|^Prepare|^Confirm/})).toBeNull()
+  await click('Retry');await click('Confirm');fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Other'}})
+  expect(screen.queryByRole('button',{name:/Confirm|Approve and start/})).toBeNull()
+  expect(api.planRecordStart).not.toHaveBeenCalled();expect(api.startTaskRun).not.toHaveBeenCalled()
 })
