@@ -98,7 +98,7 @@ export function PageVersions({instance,path,reading,seen,comparing,putBack,refre
     <div className="space-y-3">
       {(failure||error)&&<p role="alert">{failure||error}</p>}
       {comparison&&<Compare key={comparison} instance={instance} path={path} revision={comparison} close={()=>setComparison(undefined)} putBack={putBack} refresh={refresh}/>}
-      {!found?!failure&&<p role="status">{t('Loading…')}</p>:!found.total?<p className="muted">{t('No earlier version of this page is kept.')}</p>:<>
+      {!found?!failure&&<p role="status">{t('Loading…')}</p>:!found.total?<p className="muted">{t('No earlier versions.')}</p>:<>
         <p className="muted">{t('What you take out of a page stays in its earlier versions, until you remove them here or Solum does after the days in Settings, Advanced.')}</p>
         <ol className="space-y-3" aria-label={t('Changes of this page')}>{found.versions.map(version=><li key={version.revision} className="card !p-3 space-y-2">
           <p>{t(actions[version.action])} <span className="muted">· {who(version)} · {stamp(version.at,locale)}</span></p>
@@ -110,26 +110,30 @@ export function PageVersions({instance,path,reading,seen,comparing,putBack,refre
         </li>)}</ol>
         {found.total>found.versions.length&&<button type="button" className="btn" onClick={()=>setLimit(limit+PART*5)}>{t('Show more')}</button>}
       </>}
-      {found&&<Forget instance={instance} path={path} refresh={refresh}/>}
+      {found&&<Forget instance={instance} path={path} refresh={refresh} available={!failure&&found.total>0}/>}
     </div>
   </Disclosure>
 }
 
-/** Says what goes and what Solum cannot reach before anything is removed. Without `path`, it is about all pages of this memory. */
-function Forget({instance,path,refresh,button='Remove earlier versions for good'}:{instance:string;path?:string;refresh:Refresh;button?:MessageKey}) {
+function hasHistory(plan:MemoryForgetPlan) {
+  return plan.versions+plan.proposals+plan.damagedLists+plan.otherFiles>0
+}
+
+function Forget({instance,path,refresh,available=true,button='Clear this page’s history…'}:{instance:string;path?:string;refresh:Refresh;available?:boolean;button?:MessageKey}) {
   const api = useApi(), {t,locale} = useI18n()
   const [plan,setPlan] = useState<MemoryForgetPlan>(), [done,setDone] = useState('')
   const {busy,error,run} = useAction()
   const count = (value:number) => formatNumber(locale,value)
   const lines:[number,MessageKey][] = plan?[[plan.pages,'Pages with earlier versions: {count}'],[plan.deletedPages,'Deleted pages, which cannot come back after this: {count}'],
     [plan.proposals,'Texts of proposals that you have decided on, with what the agents gave as evidence: {count}'],[plan.damagedLists,'Damaged lists of proposals that Solum had put aside: {count}'],[plan.otherFiles,'Leftover files that nothing uses any more: {count}']]:[]
-  const any = !!plan&&plan.versions+plan.proposals+plan.damagedLists+plan.otherFiles>0
+  const any = !!plan&&hasHistory(plan)
+  if (!available&&!done&&!error&&!busy) return null
   return <div className="space-y-2">
     {error&&<p role="alert">{error}</p>}
     {done&&<p role="status">{done}</p>}
-    {!plan?<button type="button" className="btn danger" disabled={!!busy} onClick={()=>void run('plan',async()=>{setDone('');setPlan(await api.planForget(instance,path))})}><Trash2/>{t(button)}</button>
-      :<div role="group" aria-label={t('Remove for good')} className="card space-y-3">
-        <p>{!any?t('There is no earlier version to remove.'):path===undefined?t('Remove the earlier versions of all pages of this memory for good?'):t('Remove the earlier versions of {path} for good?',{path})}</p>
+    {!available?null:!plan?<button type="button" className="btn danger" disabled={!!busy} onClick={()=>void run('plan',async()=>{setDone('');setPlan(await api.planForget(instance,path))})}><Trash2/>{t(button)}</button>
+      :<div role="group" aria-label={t('Permanent deletion')} className="card space-y-3">
+        <p>{!any?t('There is no earlier version to remove.'):path===undefined?t('Permanently delete history for all pages in this memory?'):t('Permanently delete the history of {path}?',{path})}</p>
         {any&&<><ul className="list-disc ps-5 space-y-1">
           <li>{t('Earlier versions: {count}',{count:count(plan.versions)})}{plan.oldest&&' · '+t('The oldest version is from {date}.',{date:formatDate(locale,plan.oldest)})}</li>
           {lines.filter(([value,key])=>value&&!(path!==undefined&&key==='Pages with earlier versions: {count}')).map(([value,key])=><li key={key}>{t(key,{count:count(value)})}</li>)}
@@ -144,9 +148,9 @@ function Forget({instance,path,refresh,button='Remove earlier versions for good'
             // Whatever happens, this list is over: it was carried out, or it does not hold any more.
             setPlan(undefined)
             const {versions,filesLeft} = await api.forgetPageVersions({instance,path,digest:plan.digest})
-            setDone(t('Earlier versions removed for good: {count}.',{count:count(versions)})+(filesLeft?' '+t('Files that could not be removed: {count}. Try again later.',{count:count(filesLeft)}):''))
+            setDone(t('Earlier versions deleted permanently: {count}.',{count:count(versions)})+(filesLeft?' '+t('Files that could not be removed: {count}. Try again later.',{count:count(filesLeft)}):''))
             await refresh()
-          })}>{t(busy==='forget'?'Removing…':'Yes, delete for good')}</button>}</div>
+          })}>{t(busy==='forget'?'Removing…':'Delete permanently')}</button>}</div>
       </div>}
   </div>
 }
@@ -176,10 +180,29 @@ export function KeptPages({instance,reading,busy:locked,putBack,refresh}:Reading
   const api = useApi(), {t,locale} = useI18n(), who = useWho()
   const [opened,setOpened] = useState(false)
   const [pages,setPages] = useState<DeletedPage[]>(), [failure,setFailure] = useState('')
+  const [available,setAvailable] = useState(false)
+  const request = useRef(0)
   const {busy,error,run} = useAction()
-  const load = () => api.deletedMemoryPages(instance).then(found=>{setPages(found.pages);setFailure('')},error=>setFailure(errorMessage(error)))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(()=>{ if (opened) void load() },[opened,reading])
+  const load = async () => {
+    const id = ++request.current
+    setAvailable(false)
+    setFailure('')
+    try {
+      const {pages} = await api.deletedMemoryPages(instance)
+      if (id!==request.current) return
+      setPages(pages)
+      // An empty trash can still have revisions of live pages or retained proposals.
+      const any = pages.length>0 || hasHistory(await api.planForget(instance))
+      if (id===request.current) setAvailable(any)
+    } catch (error) {
+      if (id===request.current) setFailure(errorMessage(error))
+    }
+  }
+  useEffect(()=>{
+    if (opened) void load()
+    return ()=>{ request.current++ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[api,instance,opened,reading])
   const after = async() => { await refresh(); await load() }
   return <Disclosure title={t('Deleted pages and earlier versions')} onOpen={setOpened}>
     <div className="space-y-3">
@@ -189,9 +212,9 @@ export function KeptPages({instance,reading,busy:locked,putBack,refresh}:Reading
           <div className="flex flex-wrap items-center gap-2"><div className="flex-1 min-w-40 break-words"><p className="font-medium">{page.title}</p>
             <p className="muted break-all">{page.path} · {t('Deleted {date}',{date:stamp(page.at,locale)})} · {who(page)}</p></div>
             <button type="button" className="btn" disabled={!!busy||locked} aria-label={t('Restore {title}',{title:page.title})} onClick={()=>void run('restore',async()=>{ await putBack({path:page.path,revision:page.revision}); await load() })}>{t('Restore')}</button></div>
-          <Forget instance={instance} path={page.path} refresh={after} button="Delete for good"/>
+          <Forget instance={instance} path={page.path} refresh={after} button="Delete permanently"/>
         </li>)}</ul>}
-      {pages&&<Forget instance={instance} refresh={after} button="Remove earlier versions of all pages for good"/>}
+      {pages&&<Forget instance={instance} refresh={after} available={available} button="Clear all page history…"/>}
     </div>
   </Disclosure>
 }
