@@ -51,6 +51,8 @@ export interface ApiModel {
   efforts?: ("low" | "medium" | "high" | "xhigh" | "max")[];
   /** The longest answer that it can write, where the request has to name one. */
   maxTokens?: number;
+  /** True only when the company's own list of this key's models says the model takes an image (#520). Missing means the list did not say, so it is not given a picture. */
+  seesPictures?: true;
 }
 
 /** What the settings show of one key, or of a company without one. Never the key or a part of it. */

@@ -1,6 +1,6 @@
 import type { ConversationTurn, HomeActive, HomeConversationState, HomeNext } from "@solum/core";
 import { describe, expect, it } from "vitest";
-import { elapsedText, JUST_ENDED_MS, MOST_LINES, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
+import { elapsedText, homeWorksPrompt, JUST_ENDED_MS, MOST_LINES, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
 
 const NOW = Date.parse("2026-12-31T12:45:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -34,6 +34,14 @@ describe("workTitle", () => {
 
   it("has nothing to show when there are no words", () => {
     expect(workTitle(" \n\t ")).toBe("");
+  });
+
+  it("never leaves half of a placeholder where the cut falls", () => {
+    // The value was taken out of the whole text first; its placeholder lies on the 80th character.
+    const title = workTitle("a".repeat(71) + "[EMAIL_1]" + " and more");
+    expect(title).toBe("a".repeat(71) + "…");
+    expect(workTitle("a".repeat(75) + "[EMAIL_1]" + " and more")).toBe("a".repeat(75) + "…");
+    expect(workTitle("a".repeat(70) + "[EMAIL_1]" + " and more")).toBe("a".repeat(70) + "[EMAIL_1]…");
   });
 });
 
@@ -92,13 +100,14 @@ describe("worksOf", () => {
     ]);
   });
 
-  it("leaves out an answer that was interrupted, and a message that goes into the running answer", () => {
+  it("leaves out an answer that was interrupted, a message that goes into the running answer, and one that is held", () => {
     expect(worksOf({ active: active({ phase: "interrupted", end: "stopped" }), turns: [] }, { now: NOW })).toEqual([]);
     const works = worksOf({
       next: [queued({ id: "joins", state: "joining" }), queued({ id: "offline", state: "offline" }), queued({ id: "held", state: "held" })],
       turns: [],
     }, { now: NOW });
-    expect(works.map(({ id, state }) => [id, state])).toEqual([["offline", "waiting"], ["held", "waiting"]]);
+    // A held message does not wait to go out: what held it, such as an excluded word, may not be sent with another question.
+    expect(works.map(({ id, state }) => [id, state])).toEqual([["offline", "waiting"]]);
   });
 
   it("keeps waiting messages in the order that they were sent", () => {
@@ -150,6 +159,13 @@ describe("worksOf", () => {
 
   it("has no work when there is none", () => {
     expect(worksOf({ turns: [] }, { now: NOW })).toEqual([]);
+  });
+
+  it("takes the values out of the whole message before cutting its title", () => {
+    const message = "a".repeat(70) + "minsu.kim@example.com please";
+    const hide = (text: string) => text.replace(/minsu\.kim@example\.com/gu, "[EMAIL_1]");
+    expect(worksOf({ active: active({ message }) }, { now: NOW, hide })[0]!.title).toBe("a".repeat(70) + "[EMAIL_1]…");
+    expect(worksOf({ active: active({ message }) }, { now: NOW })[0]!.title).toBe("a".repeat(70) + "minsu.kim…");
   });
 });
 
@@ -205,5 +221,14 @@ describe("workListText", () => {
     expect(lines).toHaveLength(1 + MOST_LINES + 1);
     expect(lines.at(-1)).toBe("- and 2 more.");
     expect(lines[1]).toBe('- waiting for 40 seconds: "Question 0"');
+  });
+});
+
+describe("homeWorksPrompt", () => {
+  it("gives the same list to the prompt and one short line when there is nothing", () => {
+    const works = worksOf({ active: active(), next: [queued()], turns: [turn()] }, { now: NOW });
+    expect(homeWorksPrompt(works, { now: NOW })).toBe(workListText(works, { now: NOW }));
+    // No time of the clock in the empty line: it is there only to say that nothing is going on.
+    expect(homeWorksPrompt([], { now: NOW })).toBe("Nothing is running, waiting or just ended on Home.");
   });
 });
