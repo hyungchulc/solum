@@ -45,6 +45,22 @@ export interface ToolCall {
   personal?: OutboundKind[];
   /** It asks where the user is (#490), so the window looks that up and shows what would go, and to whom. `exact` is what the user has chosen. */
   position?: { model: string; place: SentPlace; /** It can use it in a search of the web as well. */ web: boolean; exact: boolean };
+  /**
+   * A picture of a marked part of a screen would go to a model that is not on this computer (#520), and the user has
+   * not chosen yet. The window shows the picture, the model and who gets it, with the five answers.
+   */
+  picture?: PictureConsent;
+}
+
+/** A picture of a marked part that would go to a model elsewhere (#520): what the window shows beside the five answers. */
+export interface PictureConsent {
+  /** The model that would get the picture. */
+  model: string;
+  /** Who gets it: the company that runs the model, another computer on the network, or unknown. */
+  to: { kind: "company" | "computer" | "unknown"; name?: string };
+  /** The attachment of the marked part, to show. */
+  attachmentId: string;
+  attachmentName: string;
 }
 
 export type ToolDoubt = "other" | "unknown" | "again";

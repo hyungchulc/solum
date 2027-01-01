@@ -1,9 +1,11 @@
 import { HIDDEN_KINDS } from './PrivateModeTry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AlwaysAllow, Api, ToolCall, ToolStep } from '../api'
+import type { PictureConsentAnswer } from '../../../../packages/core/src/capture/annotationCropDelivery'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
 import { AskPosition, type PositionDecision } from './AskPosition'
+import { AskPicture } from './AskPicture'
 import { Disclosure } from './ui'
 
 const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
@@ -26,8 +28,8 @@ export function useMyTools(use:'chat'|'meeting',shown:boolean,connectedOnly=fals
   return {grant:mine?.grant,names:mine?.names??[],look}
 }
 
-/** `always` also lets this tool go without a question from now on, as it is described here, and `always-to` only for whoever gets this call. */
-export type Decision = boolean|'always'|'always-to'|PositionDecision
+/** `always` also lets this tool go without a question from now on, as it is described here, and `always-to` only for whoever gets this call. A picture question carries one of the five answers. */
+export type Decision = boolean|'always'|'always-to'|PositionDecision|{ pictureChoice: PictureConsentAnswer }
 export const isAlways = (decision:Decision|undefined) => decision==='always'||decision==='always-to'
 /** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
 export const toolActs = ({readOnly,outside}:Pick<ToolCall,'readOnly'|'outside'>) => !readOnly||!!outside
@@ -40,14 +42,18 @@ const DOUBTS = {
   again:'You have always allowed this. Solum asks all the same, because exactly this was done already for your message.',
 } as const
 
-/** The same for the chat in Home, where a model can also ask where the user is. */
+/** The same for the chat in Home, where a model can also ask where the user is, or about a picture going to a model elsewhere. */
 export const homeDecision = (call:ToolCall,decision:Decision):Parameters<Api['decideHomeCall']> => typeof decision==='object'
-  ?[call.id,'position' in decision,undefined,decision]:[call.id,decision!==false,...alwaysOf(call,decision)]
+  ? 'pictureChoice' in decision ? [call.id,true,undefined,{pictureChoice:decision.pictureChoice}]
+    : [call.id,'position' in decision,undefined,decision]
+  : [call.id,decision!==false,...alwaysOf(call,decision)]
 
 /** The user decides about exactly what is here. */
 export function AllowCall(props:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
   const {call} = props
-  return call.position?<AskPosition key={call.id} {...props} position={call.position}/>:<AllowTool {...props}/>
+  return call.position?<AskPosition key={call.id} {...props} position={call.position}/>
+    : call.picture?<AskPicture key={call.id} {...props} callId={call.id} picture={call.picture}/>
+    : <AllowTool {...props}/>
 }
 
 function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {

@@ -188,6 +188,8 @@ export class ApiKeys {
     if (!choice) throw refuse(told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId }));
     if (localOnly) throw refuse(told(ModelError, "It does not run on this computer."));
     if (web || tools || serviceTier) throw new TypeError("This model can neither search the web nor use tools here.");
+    // An API model is given no picture (#520): none of the four companies' lists says which model takes one.
+    if (request.images?.length) throw refuse(told(ModelError, "The picture of the marked part cannot be used."));
     const { vendor, slot } = choice;
     return this.during(slot, signal, async (stopped) => {
       const { key, models, chosen, name } = await this.use(slot, stopped), model = models.find(({ id }) => id === choice.model);

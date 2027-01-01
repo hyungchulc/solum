@@ -61,7 +61,7 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
             const time=(date:Date)=>date.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})
             const record=records.find(r=>r.id===item.recordId)
             const end=record?.endAt
-            return <div key={item.recordId} className="flex gap-3 items-center py-2.5 first:pt-0" title={shortDate(item.at,locale)}>
+            return <div key={item.recordId} className="flex gap-3 items-center py-2.5" title={shortDate(item.at,locale)}>
               <div className="rounded-lg w-11 py-1 text-center bg-accent-soft shrink-0 font-medium" style={{fontSize:'calc(11px * var(--text-scale))'}}>
                 {at.toLocaleDateString(intlLocale(locale),{weekday:'short'})}<div className="text-base font-semibold">{at.getDate()}</div>
               </div>

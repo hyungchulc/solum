@@ -800,7 +800,7 @@ describe('modal dialogs and the focus (#154)', () => {
 
   it('closes each one in the page and gives the focus back to its button, also the second time', async () => {
     await openApp()
-    for (const [button, name] of [[/^Settings/, 'Settings'], ['Quick capture', 'Quick capture'], [/^Help: /, 'Solum Help'], [/Open command palette/, 'Command palette'], ['Timeline', 'Timeline'], [/^Settings/, 'Settings']] as const) {
+    for (const [button, name] of [[/^Settings/, 'Settings'], ['Quick note', 'Quick note'], [/^Help: /, 'Solum Help'], [/Open command palette/, 'Command palette'], ['Timeline', 'Timeline'], [/^Settings/, 'Settings']] as const) {
       const from = screen.getByRole('button', { name: button })
       from.focus(); fireEvent.click(from)
       const dialog = await opened(name)

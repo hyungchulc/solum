@@ -5,12 +5,16 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { Group, Row } from './settingsParts'
 import { errorMessage, useAction } from './ui'
+import { brand, brandOfModel, ProgramMark } from './ProgramBrand'
 
-/** By what it says, and only by its command as long as it does not say it. */
+/** By what it says, and only by its command as long as it does not say it. The catalogue name is the same as in Setup and the pickers. */
 export function programLabel({command,meant,found}:ProgramView):string {
   const {is} = found.find(one=>one.used) ?? found[0] ?? {is:meant}
-  return command!=='cursor-agent' ? PROGRAM_NAMES[meant] : is==='unknown' ? command : PROGRAM_NAMES[is]
+  const raw = command!=='cursor-agent' ? PROGRAM_NAMES[meant] : is==='unknown' ? command : PROGRAM_NAMES[is]
+  const listed = raw === command ? undefined : brandOfModel(command, raw)
+  return listed ? brand(listed).name : raw
 }
+const brandOrder = (program:ProgramView) => { const id = brandOfModel(program.command, programLabel(program)); return id ? brand(id).order : 1000 }
 
 /** Where one program is, in which version, and which others are there under its name. */
 export function ProgramPlaces({program}:{program:ProgramView}) {
@@ -34,12 +38,12 @@ export function ModelPrograms({changed,unnamed=false}:{changed?:()=>void|Promise
     return ()=>stop.abort()
   },[api])
   const choose = (command:string,path:string) => run(command,async()=>{ setPrograms(await api.chooseProgram(command,path||null));void changed?.() })
-  const here = programs?.filter(({found,gone})=>found.length>0||gone)
+  const here = programs?.filter(({found,gone})=>found.length>0||gone).toSorted((a,b)=>brandOrder(a)-brandOrder(b))
   return <Group title={t('Which program answers')} hint={t('Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.')}>
     {here?.map(program=>{
-      const {command,found,gone,chosen,choice} = program, name = programLabel(program), label = t('Which {name} Solum uses',{name})
+      const {command,found,gone,chosen,choice} = program, name = programLabel(program), listed = brandOfModel(command, name), label = t('Which {name} Solum uses',{name})
       return <div key={command}>
-        <Row label={name} id={choice?`program-${command}`:undefined}>{choice && (found.length>1||chosen!==undefined) && <select id={`program-${command}`} className="field" aria-label={label} disabled={!!busy} value={gone?'gone':chosen??''} onChange={event=>void choose(command,event.target.value)}>
+        <Row label={<span className="program-name">{listed&&<ProgramMark id={listed} size={18}/>}{name}</span>} id={choice?`program-${command}`:undefined}>{choice && (found.length>1||chosen!==undefined) && <select id={`program-${command}`} className="field" aria-label={label} disabled={!!busy} value={gone?'gone':chosen??''} onChange={event=>void choose(command,event.target.value)}>
           <option value="">{t('The first one that is found')}</option>
           {gone && <option value="gone" disabled>{t('Gone: {path}',{path:gone})}</option>}
           {found.map(one=><option key={one.path} value={one.path} disabled={one.is!=='unknown'&&one.is!==program.meant}>{[one.shown,one.version].filter(Boolean).join(' · ')}</option>)}

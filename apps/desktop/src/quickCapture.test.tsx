@@ -38,7 +38,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); quickCaptures.clear(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const pressCapture = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true, ...init })
-const panel = () => screen.queryByRole('dialog', { name: 'Quick capture' })
+const panel = () => screen.queryByRole('dialog', { name: 'Quick note' })
 const text = () => screen.getByRole('textbox', { name: 'Note or task' }) as HTMLTextAreaElement
 const write = (value: string) => fireEvent.change(text(), { target: { value } })
 const button = (name: string) => within(panel()!).getByRole('button', { name })
@@ -88,6 +88,20 @@ describe('quick capture', () => {
     expect(text().value).toBe('Mine')
   })
 
+  it('shows the one line of help only the first time it is used', async () => {
+    const { answer } = heldSave()
+    await openCapture()
+    expect(screen.getByText('Write something down without leaving your app.')).toBeTruthy()
+    write('First note')
+    fireEvent.keyDown(text(), { key: 'Enter' })
+    await answer('ok')
+    expect(screen.queryByText('Write something down without leaving your app.')).toBeNull()
+    fireEvent.keyDown(panel()!, { key: 'Escape' })
+    expect(panel()).toBeNull()
+    pressCapture()
+    expect(panel()).toBeTruthy()
+    expect(screen.queryByText('Write something down without leaving your app.')).toBeNull()
+  })
   it('keeps what is written until it is saved or discarded', async () => {
     await openCapture()
     write('Mine')
@@ -97,7 +111,7 @@ describe('quick capture', () => {
     fireEvent.keyDown(text(), { key: 'Escape' })
     expect(panel()).toBeNull()
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /^Security/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Quick capture' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quick note' }))
     expect(text().value).toBe('Mine')
     fireEvent.click(button('Discard'))
     expect(text().value).toBe('')
@@ -182,7 +196,7 @@ describe('quick capture', () => {
     expect([text().value, text().readOnly]).toEqual(['Mine', true])
     fireEvent.click(button('Close'))
     await answer(new Error('No space left.'))
-    expect(screen.getByRole('alert').textContent).toContain('What you wrote in quick capture is not saved. It is still there. No space left.')
+    expect(screen.getByRole('alert').textContent).toContain('What you wrote in Quick note is not saved. It is still there. No space left.')
     pressCapture()
     expect([text().value, text().readOnly]).toEqual(['Mine', false])
     fireEvent.click(button('Save')); fireEvent.click(button('Close'))
@@ -232,7 +246,7 @@ describe('quick capture', () => {
     pressCapture()
     fireEvent.keyDown(text(), { key: 'Escape' })
     expect(panel()).toBeNull()
-    expect(screen.getByRole('button', { name: /^Quick capture shortcut/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Quick note shortcut/ })).toBeTruthy()
   })
 })
 
@@ -299,7 +313,7 @@ describe('the shortcut of the timeline', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     const recorder = screen.getByRole('button', { name: /^Timeline shortcut/ })
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
-    expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of quick capture.')
+    expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of Quick note.')
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', ctrlKey: true, altKey: true })
     await waitFor(() => expect(stored.general.globalShortcut).toBe('CommandOrControl+Alt+Y'))
   })
@@ -332,7 +346,7 @@ describe('the shortcut of a meeting', () => {
 })
 
 describe('the shortcut in Settings', () => {
-  const recorder = () => screen.getByRole('button', { name: /^Quick capture shortcut/ })
+  const recorder = () => screen.getByRole('button', { name: /^Quick note shortcut/ })
   const record = (init: KeyboardEventInit) => { fireEvent.click(recorder()); fireEvent.keyDown(recorder(), init) }
 
   it('is the next keys that are pressed, and works at once', async () => {

@@ -8,6 +8,7 @@ import {EFFORT_NAMES,effortsFor,MODE_NAMES} from '../modelChoice'
 import {OPENCODE_TERMS_VERSION} from '../../../../packages/core/src/models/openCodeTerms'
 import {LearnConsentDialog,needsLearnConsent,type LearnAnswer,type LearnChoice} from './LearnConsent'
 import {errorMessage} from './ui'
+import {brandNameOf,byBrand,MarkOfModel} from './ProgramBrand'
 
 // Named variants are explicitly reported by the daemon. A provider ID or an
 // Ollama tag is not itself evidence of other versions or a Fast capability.
@@ -114,13 +115,15 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
     }else if(versions.some(item=>item.id===next&&item.available))choose(next)
   }
   const canVersion=!!selected&&!isChoosing(provider)&&selected.kind==='cli'
-  const name=(item:Choice)=>isChoosing(item.id)?t(MODE_NAMES[item.id]):item.name
+  const name=(item:Choice)=>isChoosing(item.id)?t(MODE_NAMES[item.id]):item.id.includes('/')||item.id.includes('@')?item.name:brandNameOf(item.id,item.name)
+  const providersInOrder=byBrand(providers)
   return <>
   <div className="home-model-controls" role="group" aria-label={setting?.label??t('Answer model')}>
+    <span className="program-picker-mark"><MarkOfModel id={provider==='solum-local'?'solum-local':provider} name={selected?.name} size={16}/></span>
     <select className="field model-picker home-model-provider" id={setting?.id} aria-label={setting?.label??t('Chat model')} title={t('Provider')} value={provider==='solum-local'?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||providers.some(item=>item.id===next&&item.available))choose(next)}}>
       {provider==='solum-local'&&<option value="__no_ai__" disabled>{t('No model')}</option>}
       {provider!=='solum-local'&&!providers.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
-      {providers.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>)}
+      {providersInOrder.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>)}
       {picked&&defaultModel!=='solum-local'&&<option value="">{t('Use settings default')}</option>}
     </select>
     {canVersion&&<select key={"version:"+provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={[selectedFamily?.name??base?.name??selected?.name,fastHint].filter(Boolean).join('\n')} aria-description={fastHint} value={selectedFamily?.representative.id??base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
