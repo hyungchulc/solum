@@ -2664,7 +2664,6 @@ export const en = {
   "This is the shortcut of the captions. Choose another one.": "This is the shortcut of the captions. Choose another one.",
   "Solum Local cannot translate. Choose another model.": "Solum Local cannot translate. Choose another model.",
   "This app cannot recognize speech here.": "This app cannot recognize speech here.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.",
   "This language cannot be recognized here.": "This language cannot be recognized here.",
   "The speech recognition stopped working. Try again later.": "The speech recognition stopped working. Try again later.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum may not use the microphone any more. What was recorded until then is kept.",

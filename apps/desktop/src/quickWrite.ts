@@ -2,6 +2,7 @@ import { inPlaceOf, isShortText, leftAlone, plainText, whatToWrite, type QuickWr
 import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import type { MessageKey } from './i18n'
 import { WHY_NOT, type Mac } from './macSpeech'
+import { MICROPHONE_DENIED } from './recorder'
 import type { createVoice } from './voice'
 
 /** Why the Mac app reads or inserts nothing, in the words of quick_write.rs. */
@@ -70,7 +71,7 @@ const SAID: Partial<Record<MessageKey, { note?: MessageKey; allow?: QuickWritePa
   'The words are in the message.': {}, 'Cancelled. The message is as it was.': {},
   [WHY_NOT.permission]: { note: 'Solum may not recognize speech yet. Allow it in the settings of Solum, under General, Quick write.' },
   [WHY_NOT.denied]: { note: WHY_NOT.denied, allow: 'speech' },
-  'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.': { note: 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.', allow: 'microphone' },
+  [MICROPHONE_DENIED]: { note: MICROPHONE_DENIED, allow: 'microphone' },
 }
 const of = (said: MessageKey | undefined) => said ? SAID[said] ?? { note: said } : {}
 const TOO_LONG: MessageKey = 'The model took too long, so Solum stopped waiting for it.'

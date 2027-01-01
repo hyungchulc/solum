@@ -3,7 +3,8 @@ import { Pause, Play, Square } from 'lucide-react'
 import { clockOf } from '../../../../packages/core/src/meetings/transcript'
 import { useI18n } from '../i18n'
 import { useComputer } from '../computer'
-import { problemOn, recorder, RecorderProblem } from '../recorder'
+import { MICROPHONE_SETTINGS } from '../microphonePermission'
+import { MICROPHONE_DENIED, problemOn, recorder, RecorderProblem } from '../recorder'
 import { errorMessage } from './ui'
 
 export const useRecorder = () => useSyncExternalStore(recorder.watch, recorder.get)
@@ -40,9 +41,11 @@ export function RecordingBar() {
 export function RecordingProblem() {
   const { t } = useI18n(), { system } = useComputer()
   const { step, problem, lostMs, gapMs } = useRecorder()
+  const refused = system === 'mac' && problem instanceof RecorderProblem && problemOn(system, problem.key) === MICROPHONE_DENIED
   const words = [problem && (problem instanceof RecorderProblem ? t(problemOn(system, problem.key)) : errorMessage(problem)), problem && lostMs && t('The last {time} may be missing.', { time: clockOf(lostMs) }),
     step === 'off' && gapMs && t('The microphone gave nothing for {time}, such as while the computer slept. That time is not in the recording.', { time: clockOf(gapMs) })].filter(Boolean)
   if (!words.length) return null
   return <div className="refresh-error" role="alert"><span>{words.join(' ')}</span>
+    {refused && <a className="btn" href={MICROPHONE_SETTINGS}>{t('Open System Settings')}</a>}
     <button className="btn" onClick={recorder.seen}>{t('Close')}</button></div>
 }
