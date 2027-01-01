@@ -804,8 +804,8 @@ export const ko: Dict = {
             "id": "setup",
             "h": "첫 설정이 찾는 것",
             "p": [
-              "처음 실행하면 첫 설정이 Claude Code(claude), Codex(codex), Gemini(agy), Grok(grok), Cursor CLI, OpenCode(opencode), Ollama를 찾아요. 설치된 Claude, Codex, Gemini에는 로그인되었는지 물어보고, 하나면 그것을, 여러 개면 Auto를 미리 골라 둬요. 마치기 전에 바꿀 수 있어요.",
-              "CLI마다 자기 로그인을 따로 쓰고, Solum은 CLI 토큰을 읽지 않아요. Grok과 Cursor CLI는 감지하지만 아직 둘 중 어디로도 아무것도 보내지 않아요. OpenCode 2는 계정이 필요 없고, 보내는 내용을 개선에 쓸 수 있는 무료 모델은 쓰기 전에 Solum이 물어봐요."
+              "처음 실행하면 첫 설정이 Claude Code(claude), Codex(codex), Gemini(agy), Grok(grok), Cursor CLI, OpenCode(opencode), Ollama를 찾아요. 설치된 Claude, Codex, Gemini, 지원되는 Grok CLI나 Grok Build에는 로그인되었는지 물어보고, 하나면 그것을, 여러 개면 Auto를 미리 골라 둬요. 마치기 전에 바꿀 수 있어요.",
+              "CLI마다 자기 로그인을 따로 쓰고, Solum은 CLI 토큰을 읽지 않아요. Grok CLI(grok 1.x)와 Grok Build(cursor-agent 또는 grok 2.x)는 설치된 버전이 필요한 안전 제어를 모두 지원하면 답할 수 있고, 예전 Cursor CLI는 아직 아무것도 받지 않아요. Mac에서는 xAI 서명을 확인한 뒤 첫 설정에서 Grok 로그인을 시작할 수 있어요. OpenCode 2는 계정이 필요 없고, 보내는 내용을 개선에 쓸 수 있는 무료 모델은 쓰기 전에 Solum이 물어봐요."
             ],
             "list": [
               "Claude Code(claude): Claude 구독이나 Anthropic 계정으로 모델을 써요.",

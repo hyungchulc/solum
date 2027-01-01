@@ -300,12 +300,12 @@ describe("server basics", () => {
   });
 
   it("never searches a custom adapter automatically and bounds live local search session count",async()=>{
-    const base=ctx.memoryHub.active;
+    const base=ctx.memoryHub.active,snapshot=await base.status();
     const custom=Object.create(base);
     Object.defineProperty(custom,"kind",{value:"custom:fixture"});
     const search=vi.fn(async()=>{throw new Error("must not run")});
     Object.defineProperty(custom,"search",{value:search,configurable:true});
-    Object.defineProperty(custom,"status",{value:async()=>({...await base.status(),kind:"custom:fixture"}),configurable:true});
+    Object.defineProperty(custom,"status",{value:async()=>({...snapshot,kind:"custom:fixture"}),configurable:true});
     ctx.memoryHub.registerAdapter(custom);
     await ctx.memoryHub.switchSystem("custom:fixture");
     const route="/api/search/session", body={workspaceKey:ctx.workspaceKey,query:"synthetic"};
@@ -568,7 +568,7 @@ if (process.argv.slice(2).join(" ") === "auth status") {
       expect(report).not.toHaveProperty("workspace");
       expect(ctx.db.listRecords()).toHaveLength(before);
       expect((await call("GET","/api/doctor",undefined,{Origin:"https://untrusted.example"})).status).toBe(403);
-      await ctx.memoryHub.markUnavailable("memory-forest", "/synthetic-gone");
+      ctx.db.setSetting("memory.connectedDirs", { "memory-forest": "/synthetic-gone" });
       const blockedResponse=await call("GET","/api/doctor",undefined,asked);
       expect(blockedResponse.status).toBe(200);
       const blocked=blockedResponse.data.report;
@@ -1202,7 +1202,7 @@ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",tex
     const prompts=await fakeHomeModel([JSON.stringify({tool:"search_memory",query:"daily journal"})]);
     const adapter=ctx.memoryHub.active,original=adapter.search.bind(adapter);
     const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
-      const hits=await original(...args);await ctx.memoryHub.switchSystem("llm-wiki");return hits;
+      const hits=await original(...args);await ctx.memoryHub.activateFolder("llm-wiki", undefined, {}, () => {});return hits;
     });
     try {
       const response=await canonicalCall("daily journal","claude");
@@ -1482,8 +1482,10 @@ describe("memory", () => {
     expect((await recent()).status).toBe(409);
     expect(await instanceOf()).not.toBe(instance);
     await rm(path.join(rootDir, "05-daily", "2098-01-01.md"));
+    ctx.db.setSetting("memory.connectedDirs", { [kind]: "/gone" });
     await ctx.memoryHub.markUnavailable(kind, "/gone");
     expect(await recent({ instance: await instanceOf() })).toMatchObject({ status: 409, data: { error: expect.stringContaining("/gone") } });
+    ctx.db.setSetting("memory.connectedDirs", {});
     await ctx.memoryHub.useFolder(kind, rootDir);
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
   });
@@ -1502,8 +1504,8 @@ describe("memory", () => {
     expect(memoryStatuses.find((found: { kind: string }) => found.kind === kind)).toMatchObject({ rootDir: other, instance: ctx.memoryHub.instance(kind) });
     // A switch there and back during the read counts too: the proposals can be of the other memory.
     const pending = vi.spyOn(ctx.memoryHub, "listProposals").mockImplementationOnce(async () => {
-      await ctx.memoryHub.switchSystem("llm-wiki");
-      await ctx.memoryHub.switchSystem(kind);
+      await ctx.memoryHub.activateFolder("llm-wiki", undefined, {}, () => {});
+      await ctx.memoryHub.activateFolder(kind, undefined, {}, () => {});
       return [{ id: "of-the-wiki" } as never];
     });
     expect((await ok("GET", "/api/bootstrap")).memoryProposals).toEqual([]);
@@ -1555,7 +1557,7 @@ describe("memory", () => {
   it("migrates and switches systems, and keeps the choice after a restart", async () => {
     const migrated = await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" });
     expect(migrated).toEqual({ migrated: 2, from: "memory-forest", to: "llm-wiki" });
-    const switched = await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    const switched = await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "llm-wiki" });
     expect(switched).toMatchObject({ active: "llm-wiki", status: { kind: "llm-wiki" } });
     const { hits } = await ask("/api/memory/search?q=enduring%20principles");
     expect(hits[0].system).toBe("llm-wiki");
@@ -1569,7 +1571,7 @@ describe("memory", () => {
   it("connects an existing folder", async () => {
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-wiki-"));
     try {
-      const connected = await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+      const connected = await ok("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "llm-wiki", dirPath });
       expect(connected).toMatchObject({ active: "llm-wiki", status: { rootDir: dirPath } });
       const reopened = await createSolumContext({ workspaceDir, port: 0 });
       expect(reopened.memoryHub.rootDir).toBe(dirPath);
@@ -1720,7 +1722,7 @@ describe("security and Reprise", () => {
   });
 
   it.each(["memory-forest", "llm-wiki"] as const)("refreshes native Reprise text without duplicate search pages (%s)", async (kind) => {
-    await ok("POST", "/api/memory/switch", { kind });
+    await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind });
     const sourcePath = path.join(workspaceDir, "synthetic-reprise.db");
     const source = new DatabaseSync(sourcePath);
     try {
@@ -1747,7 +1749,7 @@ describe("security and Reprise", () => {
       expect(await readFile(path.join(ctx.memoryHub.rootDir, after[0].path), "utf8")).toBe("# Annotated locally\n");
       // Switching systems indexes this same record in the new destination instead of losing it.
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
-      await ok("POST", "/api/memory/switch", { kind: other });
+      await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: other });
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
       expect((await ask("/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
       expect(ctx.db.listRecords().filter(({ tags }) => tags.includes("reprise"))).toHaveLength(1);
@@ -1755,7 +1757,7 @@ describe("security and Reprise", () => {
   });
 
   it.each(["memory-forest", "llm-wiki"] as const)("refreshes native capture pages copied during memory migration (%s)", async (kind) => {
-    await ok("POST", "/api/memory/switch", { kind });
+    await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind });
     const sourcePath = path.join(workspaceDir, "synthetic-reprise-migrate.db");
     const source = new DatabaseSync(sourcePath);
     try {
@@ -1765,7 +1767,7 @@ describe("security and Reprise", () => {
       expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
       await ok("POST", "/api/memory/migrate", { from: kind, to: other });
-      await ok("POST", "/api/memory/switch", { kind: other });
+      await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: other });
       const copied = (await ask("/api/memory/search?q=initialheron&layer=daily")).hits;
       expect(copied).toHaveLength(1);
       const copiedPath = path.join(ctx.memoryHub.rootDir, copied[0].path);
@@ -1916,8 +1918,9 @@ describe("settings", () => {
     reopened.db.close();
 
     expect((await ok("POST", "/api/settings/reset", { section: "memory" })).settings.appearance.accent).toBe("green");
-    expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+    expect(ctx.memoryHub.activeKind).toBe("llm-wiki");
     await ok("POST", "/api/settings/reset");
+    expect(ctx.memoryHub.activeKind).toBe("llm-wiki");
   });
 
   it("follows what another process on the workspace changed, over HTTP and MCP", async () => {
@@ -1932,7 +1935,7 @@ describe("settings", () => {
       expect(other.memoryHub.activeKind).toBe("llm-wiki");
 
       // A connected folder has to follow too. Otherwise the other process would write to the built-in one.
-      await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+      await ok("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "llm-wiki", dirPath });
       await inOther("memory_search", { query: "heron" });
       expect(other.memoryHub.rootDir).toBe(dirPath);
 
@@ -1976,9 +1979,11 @@ describe("settings", () => {
     await mkdir(dirPath);
     await writeFile(path.join(dirPath, "solum-memory.json"), JSON.stringify({ id: "mock-plugin", name: "Mock", main: "placeholder.txt" }));
     await writeFile(path.join(dirPath, "placeholder.txt"), "");
-    const load = vi.spyOn(ctx.memoryHub, "usePlugin").mockResolvedValue(kind);
-    const getAdapter = ctx.memoryHub.getAdapter.bind(ctx.memoryHub);
-    const adapter = vi.spyOn(ctx.memoryHub, "getAdapter").mockImplementation(id => getAdapter(id === kind ? "memory-forest" : id));
+    const load = vi.spyOn(ctx.memoryHub, "usePlugin").mockImplementation(async (_dir, save) => {
+      save?.(kind);
+      await ctx.memoryHub.markUnavailable(kind, dirPath);
+      return kind;
+    });
     try {
       for (const [body, headers] of [
         [{ dirPath: path.join(workspaceDir, "nonexistent") }, {}],
@@ -1994,11 +1999,13 @@ describe("settings", () => {
       expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual(registered);
       expect(ctx.db.listAudit()).toHaveLength(auditCount);
       expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind });
-      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath);
+      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath, expect.any(Function), kind);
       expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ "mock-plugin": dirPath });
+      // Once the registration changed, a loader that started with the previous snapshot must not publish over it.
+      const beforeRegister = load.mock.calls[0]![1]!;
+      expect(() => beforeRegister(kind)).toThrow("Stale choice");
       expect(ctx.db.listAudit().length).toBeGreaterThan(auditCount);
     } finally {
-      adapter.mockRestore();
       load.mockRestore();
     }
   });
@@ -2025,12 +2032,12 @@ describe("settings", () => {
       expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ kind });
       // Another client loads the same plugin from another folder, so the first folder is not run again.
       await cp(example, moved, { recursive: true });
-      await ok("POST", "/api/memory/plugins", { dirPath: moved }, ASKED);
+      await ok("POST", "/api/memory/plugins", { replace: ctx.memoryHub.instance(), dirPath: moved }, ASKED);
       expect((await shown()).pluginDir).toBe(moved);
       expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
       expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" }, ASKED)).status).toBe(409);
       expect((await shown()).pluginDir).toBe(moved);
-      await ok("POST", "/api/memory/plugins", { dirPath }, ASKED);
+      await ok("POST", "/api/memory/plugins", { replace: ctx.memoryHub.instance(), dirPath }, ASKED);
       await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: kind });
       await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
@@ -2052,7 +2059,7 @@ describe("settings", () => {
       expect(await started.memoryHub.status()).toMatchObject({ kind, unavailableDir: dirPath, fileCount: 0 });
       started.db.close();
 
-      await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+      await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "memory-forest" });
       await ok("DELETE", "/api/memory/plugins/one-file");
       expect((await ok("GET", "/api/memory/status")).statuses.map((status: { kind: string }) => status.kind)).toEqual(["memory-forest", "llm-wiki"]);
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(404);
@@ -2068,7 +2075,7 @@ describe("settings", () => {
     const parent = await mkdtemp(path.join(os.tmpdir(), "solum-drive-"));
     const dirPath = path.join(parent, "wiki");
     await mkdir(dirPath);
-    await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+    await ok("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "llm-wiki", dirPath });
     await rename(dirPath, `${dirPath}-away`);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const started = await createSolumContext({ workspaceDir, port: 0 });
@@ -2092,7 +2099,7 @@ describe("settings", () => {
       await rename(dirPath, `${dirPath}-away`);
       expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ kind: "llm-wiki", unavailableDir: dirPath });
       const builtIn = path.join(workspaceDir, "llm-wiki");
-      const before = await readdir(builtIn, { recursive: true });
+      await expect(readdir(builtIn)).rejects.toMatchObject({ code: "ENOENT" });
       for (const [url, body] of [
         ["memory/propose", { ...page, path: "topics/b.md" }],
         // Copies in both directions, also while the other system is the active one.
@@ -2105,12 +2112,12 @@ describe("settings", () => {
       }
       const { run } = await ok("POST", "/api/scheduler/nightly_maintenance/run");
       expect(run).toMatchObject({ status: "error", summary: expect.stringContaining("cannot be reached") });
-      await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+      await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "memory-forest" });
       expect((await call("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).status).toBe(409);
-      expect(await readdir(builtIn, { recursive: true })).toEqual(before);
+      await expect(readdir(builtIn)).rejects.toMatchObject({ code: "ENOENT" });
 
       await rename(`${dirPath}-away`, dirPath);
-      expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ rootDir: dirPath, pendingProposals: 1 });
+      expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ rootDir: dirPath, pendingProposals: 0, connected: false });
       expect((await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).migrated).toBeGreaterThan(0);
     } finally {
       log.mockRestore();
@@ -2121,7 +2128,7 @@ describe("settings", () => {
 
   it("agrees with the older ways to change the same things", async () => {
     await ok("PUT", "/api/security/exclusions", { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: ["code"] } });
-    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "llm-wiki" });
     expect((await ok("GET", "/api/settings")).settings).toMatchObject({
       privacy: { excludeApps: ["Diary"], excludeNotificationApps: [], excludeNotificationKeywords: ["code"] },
       memory: { activeSystem: "llm-wiki" },
@@ -2902,7 +2909,7 @@ describe("MCP", () => {
     expect(korean.uri).toBe(`solum://memory/${instance}/05-daily/${encodeURIComponent("회의 노트.md")}`);
     expect((await rpc("resources/read", { uri: korean.uri })).result.contents).toEqual([{ uri: korean.uri, mimeType: "text/markdown", text: "# 회의 노트\n\n결정 사항\n" }]);
     // Another memory connection: the old cursor and old URIs are stale, and the new list carries the new instance.
-    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "llm-wiki" });
     const other = ctx.memoryHub.instance() as string;
     expect(other).not.toBe(instance);
     expect((await rpc("resources/list", { cursor: first.result.nextCursor })).error.code).toBe(-32602);
@@ -2911,7 +2918,7 @@ describe("MCP", () => {
     expect(relisted.result.resources.every(({ uri }: { uri: string }) => uri.startsWith(`solum://memory/${other}/`))).toBe(true);
     expect(JSON.stringify(relisted.result.resources)).not.toContain(instance);
     // The same folder connected again is another connection, so the old memory-forest URI stays stale too.
-    await ok("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: root });
+    await ok("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: root });
     const reconnected = ctx.memoryHub.instance() as string;
     expect(reconnected).not.toBe(instance);
     expect((await rpc("resources/read", { uri: korean.uri })).error.code).toBe(-32002);

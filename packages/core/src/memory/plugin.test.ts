@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSafeMode } from "../recovery/recovery.js";
+import { ONE_FILE_PLUGIN } from "../pluginSource.js";
 import { lookAtMemoryFolder, MemoryHub } from "./memoryHub.js";
 import { checkStore, lookAtPlugin, openStore, readManifest, type MemoryStore } from "./plugin.js";
 
@@ -16,8 +17,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // A plugin has no way to close what it keeps open, and Windows deletes no such file before the tests have ended.
-  try { rmSync(dir, { recursive: true, force: true }); } catch (error) { if (process.platform !== "win32") throw error; }
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 async function plugin(main: string, manifest: object = { id: "mine", name: "Mine", main: "index.mjs" }) {
@@ -214,10 +214,11 @@ describe("memory plugins", () => {
   it("runs the example like a built-in memory, with approvals, undo, search and migration", async () => {
     const hub = new MemoryHub(join(dir, "ws"));
     await hub.init();
-    const kind = await hub.usePlugin(example);
+    await expect(readManifest(ONE_FILE_PLUGIN + "#other")).rejects.toThrow();
+    const kind = await hub.usePlugin(ONE_FILE_PLUGIN);
     expect(kind).toBe("custom:one-file");
     expect((await hub.migrate("memory-forest", kind, "user")).migrated).toBe(2);
-    expect(await hub.switchSystem(kind)).toMatchObject({ kind, name: "One file", fileCount: 2 });
+    expect(await hub.switchSystem(kind)).toMatchObject({ kind, name: "SQLite", fileCount: 2 });
 
     const propose = async (content: string) => hub.proposeWrite({
       path: "02-ltm/travel.md", layer: "ltm", content, mode: "replace", provenance: "tool_output",
@@ -230,7 +231,7 @@ describe("memory plugins", () => {
 
     const again = new MemoryHub(join(dir, "ws"));
     await again.init();
-    await again.usePlugin(example);
+    await again.usePlugin(ONE_FILE_PLUGIN);
     await again.switchSystem(kind);
     expect((await again.read("02-ltm/travel.md")).content).toContain("heron");
     await again.rollback(revisionId, "user", "user_direct");

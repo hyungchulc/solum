@@ -204,6 +204,8 @@ export const RESTORED: {
     "database.recovery": "now",
     // `restore.ts` has the code of these. The one of now, but a workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
     "backup.encryption": "narrower",
+    // A revoked memory must not be reactivated by restoring a backup.
+    "memory.disconnected": "now",
     // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
     // Closed, see `closeRestoredInbox`. The ports that a small program of this computer keeps are the ones it has now: they let nobody in, also after a restore.

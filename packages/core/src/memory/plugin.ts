@@ -6,6 +6,8 @@ import type { MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry
 import { datesOf } from "./lineDates.js";
 import { folders, MarkdownAdapter, meta, titleOf, validatePath, type MemoryAudit } from "./memoryForest.js";
 import { memoryPluginParts } from "../includedPlugins.js";
+import { ONE_FILE_PLUGIN } from "../pluginSource.js";
+import type { Mem0Server } from "./mem0.js";
 import { told } from "../texts.js";
 
 /**
@@ -99,7 +101,8 @@ export async function readManifest(source: string): Promise<MemoryPluginManifest
   const inside = relative(resolve(pluginDir), mainPath);
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new TypeError(`${MANIFEST}: "main" must be a file in the plugin's folder.`);
   await access(mainPath).catch(() => { throw new TypeError(`${MANIFEST}: "main" points to a missing file, ${main}.`); });
-  return { id, name: name.trim(), main, mainPath, ...(folder !== undefined && { folder }), ...(keeps !== undefined && { keeps: (keeps as string).trim() }), ...(outside !== undefined && { outside: outside === false ? false : (outside as string).trim() }) };
+  const displayName = source === ONE_FILE_PLUGIN ? "SQLite" : name.trim();
+  return { id, name: displayName, main, mainPath, ...(folder !== undefined && { folder }), ...(keeps !== undefined && { keeps: (keeps as string).trim() }), ...(outside !== undefined && { outside: outside === false ? false : (outside as string).trim() }) };
 }
 
 export interface PluginLook {
@@ -118,12 +121,13 @@ export async function lookAtPlugin(source: string): Promise<PluginLook> {
 }
 
 /** Runs the plugin's code in this process, with everything this process may do. Call it only for a plugin that the user added. */
-export async function openStore(mainPath: string, dataDir: string, folder?: string): Promise<MemoryStore> {
+export async function openStore(mainPath: string, dataDir: string, folder?: string, server?: Mem0Server): Promise<MemoryStore> {
   // Node keeps a loaded module, so a changed file needs an address of its own.
   const { mtimeMs } = await stat(mainPath);
   const module = (await import(`${pathToFileURL(mainPath).href}?changed=${mtimeMs}`)) as { default?: unknown };
   if (typeof module.default !== "function") throw told(TypeError, "The plugin's main file must export a function by default.");
-  const store = await inTime("The plugin", (module.default as CreateMemoryStore)({ dataDir, ...(folder !== undefined && { folder }) })) as MemoryStore | undefined;
+  const options = { dataDir, ...(folder !== undefined && { folder }), ...(server && { server }) };
+  const store = await inTime("The plugin", (module.default as CreateMemoryStore)(options)) as MemoryStore | undefined;
   for (const method of ["list", "read", "write", "remove"] as const) {
     if (typeof store?.[method] !== "function") throw new TypeError(`The plugin's store has no ${method}().`);
   }

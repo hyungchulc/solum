@@ -17,11 +17,11 @@ import {
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, grokLoginOffer, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_AUTHORIZED, TASK_PROPOSED, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -96,6 +96,9 @@ import { answerAsk, askForConnection, clearAsk, listAsks } from "./agentChanges.
 import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
+import { forgetMem0Server, mem0Connection } from "@solum/core";
+import { candidate, chosen, connectedStatus, copyHub, disconnected, followMemory, openChoice, options as memoryOptions, prepareChoice, rememberChoice, storedPlugins } from "./memoryConnection.js";
+import { connectMem0 } from "./mem0.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestChoices, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
@@ -398,6 +401,7 @@ export async function createSolumContext(
     // names are moved, while the rows of the whole-section table still have the time the migration gave them.
     moveFirstDayDefaults(db);
     moveOldSettings(db);
+    rememberChoice(db);
     // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
     if (!storedRecovery && !restoredAtStartup && options.seedDemo === true) seedExamples(db);
     // Solum may have stopped after deleting a record and before removing its files.
@@ -417,8 +421,11 @@ export async function createSolumContext(
     // Only the words about it are lost when that fails.
     if (options.finishRestore) try { noteStop(db, restoredAtStartup); } catch (error) { console.error(error); }
     options.progress?.({ step: "memory", quiet: 120 });
-    const memoryHub = new MemoryHub(workspaceDir);
-    await memoryHub.init();
+    const selected = getSettings(db).memory.activeSystem;
+    const memoryHub = new MemoryHub(workspaceDir, selected, undefined, true);
+    if (disconnected(db) || (options.deferUntilOnboarding && !managedSetupReady(db))) {
+      await memoryHub.markUnavailable(selected, candidate(db, memoryHub, selected).rootDir || selected);
+    } else if (!isPluginKind(selected) && !db.getSetting<Record<string,string>>(MEMORY_DIRS_KEY)?.[selected]) await memoryHub.init();
     options.progress?.({ step: "start", quiet: 60 });
     const scheduler = new SchedulerEngine(db);
     // Before anybody reads how far the last run came. What cannot go back now is tried again before the next pass, and the page says so.
@@ -622,65 +629,16 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
 }
 
 function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, native:()=>void, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
-  const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
+  const followSelected = followMemory(db, hub, forest);
   const follow = async () => {
     usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
     native();
-    const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
-    for (const kind of FOLDER_KINDS) {
-      const dir = stored[kind];
-      if (!dir) {
-        // Taken back, perhaps by another process on the workspace.
-        if (connected.delete(kind) && (hub.unavailableDir(kind) ?? hub.getAdapter(kind).rootDir) !== path.join(db.workspaceDir, kind)) await hub.leaveFolder(kind);
-        continue;
-      }
-      connected.add(kind);
-      const away = hub.unavailableDir(kind);
-      // Checked on every call, because a drive can go away and come back at any time.
-      try {
-        // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
-        await requireDirectory(dir);
-        if (away || hub.getAdapter(kind).rootDir !== path.resolve(dir)) await hub.useFolder(kind, dir, { reader: () => forest.readerOf(dir) });
-      } catch (error) {
-        if (away === dir) continue;
-        console.error(`The connected ${kind} folder cannot be used: ${(error as Error).message}`);
-        await hub.markUnavailable(kind, dir);
-      }
-    }
-    await followPlugins(db, hub, failedPlugins);
-    const { memory } = getSettings(db);
-    // Such as after the plugin was removed by hand. Nothing else may take its place without the user knowing.
-    if (!hub.kinds.includes(memory.activeSystem)) await hub.markUnavailable(memory.activeSystem, memory.activeSystem);
-    if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
+    await followSelected();
   };
   // One at a time, so nobody works with a folder that is still being connected.
   let last: Promise<void> = Promise.resolve();
   return () => (last = last.catch(() => {}).then(follow));
-}
-
-const storedPlugins = (db: OneDb) => db.getSetting<Record<string, string>>(MEMORY_PLUGINS_KEY) ?? {};
-
-/** Loading can be slow, and this runs before every request. */
-const PLUGIN_RETRY_MS = 30_000;
-
-async function followPlugins(db: OneDb, hub: MemoryHub, failedAt: Map<MemorySystemKind, number>) {
-  const stored = new Map(Object.entries(storedPlugins(db)).map(([id, dir]) => [`custom:${id}` as MemorySystemKind, dir]));
-  for (const [kind, dir] of stored) {
-    const away = hub.unavailableDir(kind);
-    if (!away && hub.pluginDir(kind) === dir) continue;
-    if (away === dir && Date.now() - (failedAt.get(kind) ?? 0) < PLUGIN_RETRY_MS) continue;
-    try {
-      if ((await hub.usePlugin(dir)) !== kind) throw new Error("its id has changed");
-    } catch (error) {
-      failedAt.set(kind, Date.now());
-      if (away === dir) continue;
-      // In safe mode it is left out on purpose, which is no error.
-      if (!isSafeMode(db.workspaceDir)) console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
-      await hub.markUnavailable(kind, dir);
-    }
-  }
-  for (const kind of hub.kinds) if (isPluginKind(kind) && !stored.has(kind) && kind !== hub.activeKind) hub.removePlugin(kind);
 }
 
 async function requireDirectory(dir: string) {
@@ -774,14 +732,16 @@ const listDashboards = ({ db }: SolumContext) => {
 
 async function readMemories({ db, memoryHub, vectors }: SolumContext) {
   const active = memoryHub.activeKind;
-  const statuses = await Promise.all(memoryHub.kinds.map(async (kind) => {
+  const selected = chosen(db);
+  const statuses = await Promise.all([...new Set([...memoryOptions(db), active])].map(async (kind) => {
+    if (kind !== active || (!selected && memoryHub.unavailableDir())) return candidate(db, memoryHub, kind);
     // Both before the first wait, so that the id is of the connection that gives the status.
     const memory = memoryHub.getAdapter(kind), instance = memoryHub.instance(kind);
     // One that fails says so in its status. The user still needs the rest of the app, also to switch to another one.
     const status = { ...await memory.status().catch((error: Error): MemoryAdapterStatus => {
       console.error(error);
       return { kind, rootDir: memory.rootDir, fileCount: 0, pendingProposals: 0, currentRevision: "", problem: error.message };
-    }), instance };
+    }), instance, connected: selected };
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
   }));
   const proposals = await memoryHub.listProposals().then((all) => all.filter(({ status }) => status === "pending")).catch((error) => {
@@ -833,7 +793,7 @@ function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo
   const active=display?observingDisplay:observingModels;
   const pending=active.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const raw=await detectAvailableModels();
+    const raw=await detectAvailableModels({ checkGrok: setup });
     const detected=display?await displayModels(ctx,raw):raw;
     if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
     const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup,displayScope:display?ctx:undefined})];
@@ -2766,9 +2726,21 @@ function forgetVectors({ vectors, meaning }: SolumContext, { memory }: SolumSett
 }
 
 async function changeSettings({ ctx, body }: RouteCall) {
-  const active = validateSettingsPatch(body).memory?.activeSystem;
-  if (active) { requireKind(ctx, active); ctx.forest.begin(); }
-  const settings = updateSettings(ctx.db, body);
+  const patch = validateSettingsPatch(body);
+  const active = patch.memory?.activeSystem;
+  if (active && disconnected(ctx.db)) throw new HttpError(409, "Choose a memory to connect first.");
+  if (active && active !== ctx.memoryHub.activeKind) {
+    if (!memoryOptions(ctx.db).includes(active)) throw new InputError(`There is no memory system "${active}". Add its plugin first.`);
+    if (chosen(ctx.db) || isPluginKind(active)) throw new HttpError(409, "Review the current memory before replacing it.");
+    ctx.forest.begin();
+  }
+  const settings = ctx.db.transaction(() => {
+    // Dismissing the reminder cannot turn the default into a saved connection on restart.
+    if (!active && patch.general?.memoryChoiceOffered && !chosen(ctx.db)) ctx.db.setSetting("memory.disconnected", true);
+    const next = updateSettings(ctx.db, patch);
+    if (active) rememberChoice(ctx.db);
+    return active ? getSettings(ctx.db) : next;
+  });
   // The telemetry folder (install ID, local crash summaries, send history) goes the moment the switch is anything but on,
   // also when the Settings route moved it: the trigger already dropped the consent row, and nothing of it may stay.
   if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
@@ -2833,10 +2805,6 @@ function changeExclusions({ ctx, body }: RouteCall) {
   return { exclusionRules: exclusionRules(ctx.db) };
 }
 
-function requireKind({ memoryHub }: SolumContext, kind: string) {
-  if (!memoryHub.kinds.some((known) => known === kind)) throw new InputError(`There is no memory system "${kind}". Add its plugin first.`);
-}
-
 /** With those that come with Solum. Each of these needs the folder of the user behind its name, see `includedIn`. */
 async function listPlugins({ ctx }: RouteCall) {
   const included = await Promise.all(includedMemoryPlugins().map(async ({ source, dir }) => { const { id, name } = await lookAtPlugin(dir); return { source, id, name }; }));
@@ -2865,22 +2833,28 @@ async function addPlugin({ ctx, body }: RouteCall) {
   await requirePluginPlace(dirPath);
   const { id, digest } = await lookAtPlugin(dirPath), seen = optString(body, "digest");
   const reload = optString(body, "reload");
+  const previous = storedPlugins(ctx.db)[id];
+  if ((mem0Connection(dirPath) || mem0Connection(previous ?? "")) && reload !== "custom:mem0") {
+    throw new HttpError(409, "Use the Mem0 connection to set up your server.");
+  }
   // The user agreed to the code in the folder that they saw, for the plugin that they saw.
   if ((seen !== undefined && seen !== digest) || reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
-  // The yes to search it in Home was for the code in the folder of then.
-  if (storedPlugins(ctx.db)[id] !== dirPath) noLongerInHome(ctx.db, id);
-  // Whatever the plugin's code throws is for the user to see, not an error of Solum.
-  const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
+  const expected = `custom:${id}` as const;
+  const choice = prepareChoice(ctx, body, expected, ctx.memoryHub.activeKind === expected && dirPath === previous);
+  const kind = await ctx.memoryHub.usePlugin(dirPath, () => choice.save(() => {
+    if (previous !== dirPath) noLongerInHome(ctx.db, id);
+    ctx.db.setSetting(MEMORY_PLUGINS_KEY, { ...storedPlugins(ctx.db), [id]: dirPath });
+  }), expected).catch((error: Error) => {
+    if (error instanceof HttpError) throw error;
     throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
   });
-  ctx.db.transaction(() => ctx.db.setSetting(MEMORY_PLUGINS_KEY, { ...storedPlugins(ctx.db), [id]: dirPath }));
-  return { kind, status: await ctx.memoryHub.getAdapter(kind).status() };
+  return { kind, status: await connectedStatus(ctx.memoryHub, kind) };
 }
 
-function removePlugin({ ctx, params }: RouteCall) {
+async function removePlugin({ ctx, params }: RouteCall) {
   const id = params[0]!, stored = storedPlugins(ctx.db);
   // An own key only: names such as __proto__ or constructor are on every object, and are no plugin.
   if (!Object.hasOwn(stored, id)) throw new HttpError(404, "Memory plugin not found.");
@@ -2889,6 +2863,7 @@ function removePlugin({ ctx, params }: RouteCall) {
   ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
   noLongerInHome(ctx.db, id);
+  await forgetMem0Server(ctx.db.workspaceDir, stored[id]!);
   return { removed: `custom:${id}` };
 }
 
@@ -2977,33 +2952,41 @@ function leaveOtherChat({ ctx, params }: RouteCall) {
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
-async function switchMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", ctx.memoryHub.kinds);
-  // The connection that the user has confirmed, if the sender names it.
-  const instance = optString(body, "instance");
-  if (instance && ctx.memoryHub.instance(kind) !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
-  ctx.forest.begin();
-  updateSettings(ctx.db, { memory: { activeSystem: kind } });
-  await ctx.followSettings();
-  return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
+async function switchMemory({ ctx, body, asked }: RouteCall) {
+  const { db, memoryHub, forest } = ctx;
+  const kind = reqEnum(body, "kind", memoryOptions(db)), instance = optString(body, "instance");
+  if (instance && candidate(db, memoryHub, kind).instance !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
+  if (kind === memoryHub.activeKind && (chosen(db) || !memoryHub.unavailableDir())) {
+    const initial = chosen(db) ? undefined : prepareChoice(ctx, body, kind);
+    const status = await connectedStatus(memoryHub, kind);
+    if (status.problem !== undefined || status.unavailableDir !== undefined) throw new HttpError(409, "Reconnect this memory before switching to it.");
+    initial?.save();
+    return { active: kind, status };
+  }
+  if (isPluginKind(kind)) requireAsked({ asked });
+  const choice = prepareChoice(ctx, body, kind);
+  await openChoice(db, memoryHub, forest, kind, choice.save).catch((error: Error) => {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(409, "Reconnect this memory before switching to it.");
+  });
+  return { active: kind, status: await connectedStatus(memoryHub, kind) };
 }
 
 async function connectMemory({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", FOLDER_KINDS);
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
-  // Another folder is another forest. Solum has no place there, and the one before gets no more chats.
+  const same = kind === ctx.memoryHub.activeKind && path.resolve(dirPath) === ctx.memoryHub.rootDir;
+  const choice = prepareChoice(ctx, body, kind, same);
+  const status = await useFolder(ctx, kind, dirPath, choice);
   if (kind === "memory-forest" && !ctx.forest.readerOf(dirPath)) ctx.forest.leave();
-  return { active: kind, status: await useFolder(ctx, kind, dirPath, ctx.forest.begin()) };
+  return { active: kind, status: await connectedStatus(ctx.memoryHub, kind, status) };
 }
 
-/** Opening a folder takes time, and what the user has chosen last counts. */
-async function useFolder({ db, forest, memoryHub }: SolumContext, kind: MemorySystemKind, dir: string, newest: () => boolean) {
-  const status = await memoryHub.connectExisting(kind, dir, { reader: () => forest.readerOf(dir) }, newest);
-  if (!newest()) throw superseded();
-  db.setSetting(MEMORY_DIRS_KEY, { ...db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dir });
-  updateSettings(db, { memory: { activeSystem: kind } });
-  return status;
+function useFolder({ db, forest, memoryHub }: SolumContext, kind: MemorySystemKind, dir: string, choice: ReturnType<typeof prepareChoice>) {
+  return memoryHub.activateFolder(kind, dir, { reader: () => forest.readerOf(dir) }, () => choice.save(() => {
+    db.setSetting(MEMORY_DIRS_KEY, { ...db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dir });
+  }));
 }
 
 /** The chat does not wait for it. What fails stands on the page of the forest and is tried again with the next chat. */
@@ -3026,8 +3009,10 @@ function forestAnswers(body: Input) {
 async function setUpForest({ ctx, body }: RouteCall) {
   const answers = forestAnswers(body), { forest } = ctx;
   authorizeUserAction(ctx, "settings_change", `make Solum an agent of the Memory Forest in ${answers.root}`);
-  const newest = forest.begin(), { dir } = await forest.apply(answers, reqString(body, "digest"), newest);
-  await useFolder(ctx, "memory-forest", dir, newest);
+  const same = ctx.memoryHub.activeKind === "memory-forest" && path.resolve(answers.root) === ctx.memoryHub.rootDir;
+  const choice = prepareChoice(ctx, body, "memory-forest", same);
+  const { dir } = await forest.apply(answers, reqString(body, "digest"), choice.newest);
+  await useFolder(ctx, "memory-forest", dir, choice);
   bringToForest(ctx);
   return forestStatus(ctx);
 }
@@ -3049,19 +3034,25 @@ async function leaveForest({ ctx }: RouteCall) {
   const passes = new ForestPasses(ctx.db);
   if (passes.unfinished) await passes.recover().catch(() => passes.giveUp());
   // What the app shows was read as its agent.
-  if (!ctx.memoryHub.unavailableDir("memory-forest")) ctx.memoryHub.registerAdapter(ctx.memoryHub.getAdapter("memory-forest"));
+  if (ctx.memoryHub.activeKind === "memory-forest" && !ctx.memoryHub.unavailableDir()) ctx.memoryHub.renewInstance();
   return forestStatus(ctx);
 }
 
-function migrateMemory({ ctx, body }: RouteCall) {
-  const from = reqEnum(body, "from", ctx.memoryHub.kinds);
-  const to = reqEnum(body, "to", ctx.memoryHub.kinds);
+async function copyRequest({ ctx, body, asked }: RouteCall) {
+  const kinds = memoryOptions(ctx.db), from = reqEnum(body, "from", kinds), to = reqEnum(body, "to", kinds);
   if (from === to) throw new InputError("Choose a different destination memory system.");
-  return ctx.memoryHub.migrate(from, to, UI_ACTOR, optString(body, "digest"));
+  if ([from, to].some(kind => kind !== ctx.memoryHub.activeKind && isPluginKind(kind))) requireAsked({ asked });
+  return { from, to, hub: await copyHub(ctx, from, to) };
 }
 
-async function previewMigration({ ctx, body }: RouteCall) {
-  return { preview: await ctx.memoryHub.previewMigration(reqEnum(body, "from", ctx.memoryHub.kinds), reqEnum(body, "to", ctx.memoryHub.kinds)) };
+async function migrateMemory(call: RouteCall) {
+  const { from, to, hub } = await copyRequest(call);
+  return hub.migrate(from, to, UI_ACTOR, optString(call.body, "digest"));
+}
+
+async function previewMigration(call: RouteCall) {
+  const { from, to, hub } = await copyRequest(call);
+  return { preview: await hub.previewMigration(from, to) };
 }
 
 /** With `instance`, the answer is from that connection only, not from another one after a switch. */
@@ -3103,6 +3094,7 @@ async function recentMemory({ ctx, query, signal }: RouteCall) {
   const before = (await memory.status()).currentRevision;
   const author = optString(query, "author"), authors = new Set<string>();
   const entries = await memory.timeline({ since, until, author, onAuthors: (found) => { for (const name of found) authors.add(name); }, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  check();
   const { currentRevision: revision } = await memory.status();
   check();
   return {
@@ -3442,7 +3434,10 @@ function undoTasks({ ctx, params, body }: RouteCall) {
 async function modelSignIn({ ctx, params, signal }: RouteCall) {
   const id = params[0]!;
   const result = found(await checkSignIn(id, { signal }), "Model with a sign-in");
-  if (!signal.aborted) noteModelSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
+  if (!signal.aborted) {
+    noteModelSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
+    modelInventory.delete(ctx);
+  }
   return result;
 }
 
@@ -3471,7 +3466,7 @@ const currentInstallerWorkspace = (ctx: SolumContext): string => {
   return current;
 };
 /** What is started is in the audit log, under the name that the button had. Only the app itself can ask, for the workspace that it shows. */
-const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, taskAuthorized }) => {
+const withInstaller = (what: "install" | "signIn"): Handler => async ({ ctx, body, taskAuthorized }) => {
   const id = reqString(body, "id");
   if (!isInstallable(id)) throw new InputError("Solum has no installer for this.");
   const workspace = currentInstallerWorkspace(ctx);
@@ -3480,9 +3475,13 @@ const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, tas
   if (installer.busyFor(workspace)) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
   const after = what === "signIn" ? optString(body, "after") : undefined;
   if (after !== undefined && !installer.awaits(id, after, workspace)) throw refuse(409, "This installation is over. Press the button to sign in.");
-  const { product }: Installer = INSTALLERS[id];
+  const grok = what === "signIn" && (id === "grok" || id === "cursor-agent");
+  const offer = grok ? await grokLoginOffer(id) : undefined;
+  if (grok && !offer) throw new InputError("Solum starts no sign-in for this.");
+  if (grok) currentInstallerWorkspace(ctx);
+  const { product }: Installer = offer?.installer ?? INSTALLERS[id];
   authorizeUserAction(ctx, "shell_exec", what === "install" ? `Install ${product}` : `Sign in to ${product}`);
-  return { install: what === "install" ? installer.start(id, workspace) : installer.signIn(id, after, workspace) };
+  return { install: what === "install" ? installer.start(id, workspace) : installer.signIn(id, after, workspace, undefined, offer?.identity.key) };
 };
 /** The installation of this workspace generation only. Nothing begun for another one is read or stopped. */
 const readInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
@@ -3503,7 +3502,10 @@ async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignI
     checkSignIn,
     signal,
   });
-  if (checkSignIn && !signal.aborted) noteModelSignIn(ctx.db, connections.clis);
+  if (checkSignIn && !signal.aborted) {
+    noteModelSignIn(ctx.db, connections.clis);
+    modelInventory.delete(ctx);
+  }
   return { connections };
 }
 
@@ -4416,6 +4418,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", startsPrograms(addPlugin)),
+  route("POST", "/api/memory/mem0", startsPrograms(({ ctx, body }) => {
+    authorizeUserAction(ctx, "settings_change", "connect self-hosted Mem0");
+    return connectMem0(ctx, body);
+  })),
   route("POST", "/api/memory/plugins/look", startsPrograms(lookAtMemoryPlugin)),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),

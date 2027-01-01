@@ -175,14 +175,18 @@ describe("memory pages", () => {
     expect((await get("pages")).data.dailyFolder).toBe("topics/05-daily");
     expect((await save(wikiDailyPath, "# Wiki\n")).data.saved).toBe(true);
     expect((await page(wikiDailyPath)).layer).toBe("daily");
-    await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+    await ok("POST", "/api/memory/switch", { replace: ctx.memoryHub.instance(), kind: "memory-forest" });
 
-    // A switch in the middle of a save. It goes to the memory it was meant for.
+    // Replacing the connection in the middle of a save stops the write to the old folder.
     const { active } = ctx.memoryHub, status = active.status.bind(active);
-    active.status = async () => { ctx.memoryHub.switchSystem("llm-wiki"); return status(); };
-    expect((await save(dailyPath, "# Changed\n", { seen })).status).toBe(200);
-    active.status = status;
-    expect(await active.read(dailyPath)).toMatchObject({ content: "# Changed\n" });
+    const file = onDisk(dailyPath);
+    active.status = async () => {
+      const before = await status();
+      await ctx.memoryHub.activateFolder("llm-wiki", undefined, {}, () => {});
+      return before;
+    };
+    expect((await save(dailyPath, "# Changed\n", { seen })).status).not.toBe(200);
+    expect(await readFile(file, "utf8")).toBe("# Forest\n");
     expect(ctx.memoryHub.activeKind).toBe("llm-wiki");
   });
 
@@ -267,7 +271,7 @@ describe("memory pages", () => {
       deny([".solum-meta/state.json"]);
       vi.spyOn(console, "error").mockImplementation(() => {});
       const { memoryStatuses, memoryProposals } = await ok("GET", "/api/bootstrap");
-      expect(memoryStatuses).toMatchObject([{ kind: "memory-forest", problem: "EACCES: permission denied, open" }, { kind: "llm-wiki", fileCount: 2 }]);
+      expect(memoryStatuses).toMatchObject([{ kind: "memory-forest", problem: "EACCES: permission denied, open" }, { kind: "llm-wiki", fileCount: 0, connected: false }]);
       expect(memoryStatuses[1]).not.toHaveProperty("problem");
       expect(memoryProposals).toEqual([]);
       await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });

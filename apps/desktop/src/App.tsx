@@ -5,6 +5,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } fr
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
+import { openedConnection } from './openedConnection'
 import { WorkspaceApi } from './workspace'
 import { IncognitoBar, useHeldWords } from './components/Incognito'
 import { UpdateNotice } from './components/Updates'
@@ -36,6 +37,7 @@ import { AfterStop } from './components/AfterStop'
 import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
+import { usePermissionNavigation } from './usePermissionNavigation'
 import { AssistantAvatar } from './components/AssistantIdentity'
 import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import { triedModel } from './triedModel'
@@ -114,7 +116,7 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   /** 'connect' when somebody came for an AI, so that the one that is signed in gets chosen. */
-  const [setup,setSetup] = useState<false|'again'|'connect'|'memory'>(false)
+  const [setup,setSetup] = useState<false|'again'|'connect'>(false)
   const [firstRun,setFirstRun] = useState(false)
   const firstRunNow = useRef(true)
   const setupWindowRequested=useRef(false)
@@ -210,6 +212,10 @@ export default function App() {
   const [answer,setAnswer] = useState(0)
   /** Both only while the small window can show what they do. Without it, a key pressed in another app would do something unseen. */
   const can=data?.computer??anyComputer
+  usePermissionNavigation(data, !data?.settings.general.onboardingCompleted || !!waiting || firstRun || !!setup || !!settingsTab, () => {
+    setSettingsPlace('device-permissions')
+    setSettingsTab('privacy')
+  })
   const openCaptureSettings = useCallback(() => {
     setSettingsPlace('capture-switch')
     setSettingsTab('privacy')
@@ -966,7 +972,7 @@ export default function App() {
           <Pages page={page}><HomeView {...props} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
           </div>
           </div>
-          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} chatModel={modelId} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>setSetup('memory')}
+          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} chatModel={modelId} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>{openedConnection.set({source:'memory',account:''});showView('Connections')}}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Capture'){openCaptureSettings();return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
             writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             />}</Pages>
@@ -1015,7 +1021,7 @@ export default function App() {
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
     {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
-    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} startAt={setup==='memory'?'memory':'models'} close={()=>setSetup(false)}/>}
+    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
     </Dialogs>
   </div></SidebarPresetsContext.Provider></OpenReport></ComputerHere></WorkspaceApi>
 }

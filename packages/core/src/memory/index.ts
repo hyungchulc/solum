@@ -11,6 +11,7 @@ export * from "./forestAgent.js";
 export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from "./forestPasses.js";
 export type { ForestPass } from "./forestTools.js";
 export * from "./memoryHub.js";
+export { saveMem0Server, forgetMem0Server, type Mem0Server } from "./mem0.js";
 export { excerptOf } from "./lineDates.js";
 export { isDay } from "./newest.js";
 export { lineDiff } from "./lineDiff.js";

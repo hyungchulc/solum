@@ -68,6 +68,7 @@ pub struct ApplePermission {
 
 extern "C" {
     fn solum_apple_mail_read_preflight() -> i32;
+    fn solum_apple_notes_read_preflight() -> i32;
     fn solum_apple_permission_status(service: i32) -> i32;
     fn solum_apple_permission_pending(service: i32) -> i32;
     fn solum_apple_request_permission(service: i32) -> i32;
@@ -213,6 +214,20 @@ fn mail_preflight(status: i32) -> MailReadPreflight {
 pub async fn check_apple_mail_read_permission(
     window: WebviewWindow,
 ) -> Result<MailReadPreflight, String> {
+    check_read_permission(window, solum_apple_mail_read_preflight).await
+}
+
+#[tauri::command]
+pub async fn check_apple_notes_read_permission(
+    window: WebviewWindow,
+) -> Result<MailReadPreflight, String> {
+    check_read_permission(window, solum_apple_notes_read_preflight).await
+}
+
+async fn check_read_permission(
+    window: WebviewWindow,
+    check: unsafe extern "C" fn() -> i32,
+) -> Result<MailReadPreflight, String> {
     if !trusted(&window) || !window.is_focused().unwrap_or(false) {
         return Err("Invalid native caller.".into());
     }
@@ -229,16 +244,16 @@ pub async fn check_apple_mail_read_permission(
             {
                 MailReadPreflight::Unavailable
             } else {
-                mail_preflight(unsafe { solum_apple_mail_read_preflight() })
+                mail_preflight(unsafe { check() })
             };
             let _ = tx.send(answer);
         })
-        .map_err(|_| "Mail preflight unavailable.")?;
+        .map_err(|_| "Apple Events preflight unavailable.")?;
     let answer = tauri::async_runtime::spawn_blocking(move || {
         rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
     })
     .await
-    .map_err(|_| "Mail preflight unavailable.")?
+    .map_err(|_| "Apple Events preflight unavailable.")?
     .unwrap_or(MailReadPreflight::Unavailable);
     if std::time::Instant::now() >= deadline
         || !trusted(&window)
