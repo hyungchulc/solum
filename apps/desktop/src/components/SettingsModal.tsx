@@ -1,7 +1,7 @@
 import { onWindowFocus } from '../windowFocus'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
+import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
@@ -9,8 +9,6 @@ import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
-import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
-import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { BackupPanel } from './BackupPanel'
 import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
@@ -45,8 +43,7 @@ import { LocalModels } from './LocalModels'
 import { MeaningSearch } from './MeaningSearch'
 import { AiAccounts } from './AiAccounts'
 import { ModelKeys } from './ModelKeys'
-import { ModelPrograms } from './ModelPrograms'
-import { brand, brandNameOf, MarkOfModel, programRowsByBrand, ProgramMark } from './ProgramBrand'
+import { AiProgramsPanel } from './AiProgramsPanel'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
 import { SpeechSetup } from './SpeechSetup'
@@ -142,28 +139,6 @@ function PillList({ id, label, items, onChange }: { id:string; label: string; it
   </div>
 }
 
-function CheckAgain({ look }: { look: () => Promise<void> }) {
-  const { t } = useI18n(), [busy, setBusy] = useState(false)
-  return <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void look().finally(() => setBusy(false)) }}>{t(busy ? 'Checking…' : 'Check again')}</button>
-}
-/** Asks the command itself, and only when the user wants to know. */
-function SignIn({ model,signedIn,onChecked }: { model: string;signedIn?:boolean;onChecked?:()=>Promise<void> }) {
-  const api = useApi()
-  const { t, locale } = useI18n()
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<SignInCheck>()
-  const [error, setError] = useState('')
-  const status = result ? result.signedIn : signedIn
-  return <>
-    {status!==undefined && <StatusPill tone={status ? 'success' : 'warning'}>{t(status ? 'Signed in' : status === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
-    {result?.compatibilityNote&&<span className="muted">{said(result.compatibilityNote,NOTE_TEXTS,locale)}</span>}
-    {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
-    <button type="button" className="btn" disabled={busy} onClick={async () => {
-      setBusy(true); setError('')
-      try { setResult(await api.signIn(model));await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : model==='grok'||model==='cursor-agent'?'Check compatibility and sign-in':'Check sign-in')}</button>
-  </>
-}
 function NativeNoticeSetting() {
   const {t}=useI18n()
   const [enabled,setEnabled]=useState(()=>nativeNotices.enabled())
@@ -228,7 +203,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
+export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, tryModel, help = () => {} }: {
   currentChatModel?: string
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
@@ -242,8 +217,6 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
   openSetup?: () => void
   /** Goes to Home, where what is written next goes to this model. */
   tryModel?: (id: string) => void
-  /** Setup at the step where an AI is installed, signed in to and chosen. */
-  openConnect?: () => void
   /** Records were removed. */
   onData?: () => Promise<void>
   help?: (place: HelpPlace) => void
@@ -412,7 +385,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
     switch (tab) {
       case 'general': return <>
         <Group title={t('Personal assistant')}>
-          <div className="p-3"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
+          <div className="settings-assistant-identity"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
         </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
@@ -527,22 +500,12 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         </Group>
       </>
       case 'models': return <>
+        <AiProgramsPanel key={data.workspaceKey} data={data} refresh={onData}/>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs.')}</p></div></div>
         <Presets {...choice}/>
         <Group title={t('Execution')} hint={t('Auto picks by the kind of message and how hard it is. Quota picks by what is left of your subscriptions. With both, Auto picks how strong a model answers and Quota picks whose. Manual always asks the default provider. You can still pick another model in the chat, and that always counts.')}>
           <RoutingMode {...choice}/>
         </Group>
-        <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli' && (model.installed ?? model.available))).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&model.id!=="cursor-agent"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{!model.id.includes('/')&&(model.available||model.signedIn!==undefined||model.id==='grok'||model.id==='cursor-agent'&&model.name==='Grok Build')
-              ? <SignIn model={model.id} signedIn={model.signedIn} onChecked={onData}/>
-              : !model.available&&<StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
-        </Group>
-        {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
-          <Row label={<span className="program-name"><MarkOfModel id={model.id} name={model.name} size={18}/>{brandNameOf(model.id,model.name)}</span>} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>
-            {onData && <CheckAgain look={onData}/>}</Row>
-        </Group>)}
-        <ModelPrograms key={'programs:'+data.workspaceKey} changed={onData} unnamed={data.models.some(({id,name,installed})=>id==='cursor-agent'&&installed&&name===id)}/>
         <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
         <Group title={t('Model discovery')}>

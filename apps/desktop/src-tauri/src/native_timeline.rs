@@ -906,24 +906,64 @@ fn compact_geometry(
     area: PhysicalSize<u32>,
     scale: f64,
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
-    let scale = if scale.is_finite() {
-        scale.max(1.0)
-    } else {
-        1.0
-    };
-    let width = ((680.0 * scale) as u32).min(area.width);
-    let height = ((440.0 * scale) as u32).min(area.height);
-    let x = i64::from(pos.x) + i64::from(area.width.saturating_sub(width)) / 2;
-    let y = i64::from(pos.y) + i64::from(area.height.saturating_sub(height)) / 5;
-    (
-        (
-            x.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-            y.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        )
-            .into(),
-        (width, height).into(),
-    )
+    let (origin, size, _) =
+        crate::quick_ask_size::geometry((pos.x, pos.y), (area.width, area.height), scale, 56);
+    (origin.into(), size.into())
 }
+
+fn can_resize_quick_ask(window: &WebviewWindow, generation: u64) -> bool {
+    PRESENTATION.owns(generation)
+        && PRESENTATION.mode() == Mode::QuickAsk
+        && owns(window)
+        && !closing(window)
+        && crate::managed_daemon::trusted_window(window)
+}
+
+// The content can finish loading before the window is shown. Fit it while
+// preparing too, but never let a measurement from an earlier opening win.
+#[tauri::command]
+pub async fn resize_quick_ask(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    generation: u64,
+    height: u32,
+) -> Result<u32, String> {
+    if height == 0 || !can_resize_quick_ask(&window, generation) {
+        return Err("Quick Ask unavailable".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            if !can_resize_quick_ask(&window, generation) {
+                return None;
+            }
+            let monitor = window.current_monitor().ok()??;
+            let area = monitor.work_area();
+            let (position, size, limit) = crate::quick_ask_size::geometry(
+                (area.position.x, area.position.y),
+                (area.size.width, area.size.height),
+                monitor.scale_factor(),
+                height,
+            );
+            let size = PhysicalSize::<u32>::from(size);
+            let position = PhysicalPosition::<i32>::from(position);
+            if window.inner_size().ok() != Some(size) {
+                window.set_size(size).ok()?;
+            }
+            if window.outer_position().ok() != Some(position) {
+                window.set_position(position).ok()?;
+            }
+            Some(limit)
+        })();
+        let _ = tx.send(result);
+    })
+    .map_err(|_| "Quick Ask unavailable")?;
+    rx.recv()
+        .ok()
+        .flatten()
+        .ok_or_else(|| "Quick Ask unavailable".into())
+}
+
 pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != LABEL {
         return;
@@ -1054,11 +1094,11 @@ mod tests {
     fn compact_window_fits_selected_work_area_and_switch_waits_on_ticket() {
         assert_eq!(
             compact_geometry((-1920, 48).into(), (1840, 1000).into(), 2.0),
-            ((-1680, 72).into(), (1360, 880).into())
+            ((-1680, 248).into(), (1360, 112).into())
         );
         assert_eq!(
             compact_geometry((0, 0).into(), (320, 280).into(), 1.0),
-            ((0, 0).into(), (320, 280).into())
+            ((0, 56).into(), (320, 56).into())
         );
         let state = Presentation::new();
         let old = state.begin_mode(Mode::Timeline);

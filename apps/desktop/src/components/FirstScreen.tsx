@@ -71,6 +71,7 @@ interface Entry { id: string; at?: number; end?: number; title: string; record?:
 export function todayOf(data: Pick<Bootstrap, 'records' | 'jobs' | 'nextRuns'>, now: number, nameOf: (job: Bootstrap['jobs'][number]) => string): Entry[] {
   const day = new Date(now), entries: Entry[] = []
   for (const record of data.records) {
+    if (record.type !== 'event' && record.type !== 'task') continue
     const value = record.startAt || record.dueAt
     if (!value || record.status === 'archived' || record.type === 'task' && record.status === 'done') continue
     const start = dateOf(value), end = record.startAt && record.endAt ? dateOf(record.endAt) : undefined
@@ -523,7 +524,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       </div>
     </section>}
     {!empty && <div className="first-brief"><MorningBrief data={data} open={open} go={go}/></div>}
-    {data.records.length === 0 && !(data.examples?.count) && <section className="card space-y-3 example-empty">
+    {!data.records.some(record => record.type !== 'capture') && !(data.examples?.count) && <section className="card space-y-3 example-empty">
       <p className="muted">{t('This workspace is empty. Add a record, or look around with examples you can remove whenever you like.')}</p>
       <button type="button" className="btn primary" disabled={starting} onClick={() => void showExamples()}>{t('Show me with examples')}</button>
       {problem && <p role="alert">{problem}</p>}</section>}

@@ -1,11 +1,13 @@
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { privateMode } from "../privacy/privateMode.js";
-import { getSettings } from "../settings/settings.js";
+import type { Effort } from "../types.js";
+import { DEFAULT_RESERVE, getSettings } from "../settings/settings.js";
 import { accountChangedAt, withoutAccount } from "./accountIds.js";
 import { accountById, atAccount } from "./aiAccounts.js";
 import { countsFor, LimitLog, type HitLimit, type LimitReading, type LimitWindow } from "./limits.js";
-import { ledgerOf } from "./namedChoices.js";
+import { groupChoice, membership, type GroupWindow } from "./groupQuota.js";
+import { ledgerOf, recentAgyCatalog, type NamedChoice } from "./namedChoices.js";
 import type { QuotaRow, QuotaStatus } from "./quotaStatus.js";
 import { UsageLog } from "./usage.js";
 
@@ -15,12 +17,11 @@ const HOUR_MS = 3_600_000, LONGEST_MS = 24 * HOUR_MS;
 /** A number this old says little about a refusal now. */
 const FRESH_MS = HOUR_MS;
 
-type Window = Pick<QuotaRow, "window" | "group" | "usedPct" | "reached">;
 /** It refused although its number showed room, `times` in a row, so it is left alone until then. */
 interface Wait { times: number; until: string }
 interface Check {
   /** The last reading in which every limit was understood. `at` is when the asking began. */
-  read?: { at: string; windows: Window[] };
+  read?: { at: string; windows: GroupWindow[] };
   /** The last refusal that no answer has followed, with the name of the model that was asked for. */
   refused?: { at: string; window?: LimitWindow; name?: string };
   /** By which models the limit is for: "opus", or "" for all. */
@@ -37,9 +38,9 @@ const scopeOf = (window?: LimitWindow) => /_(opus|sonnet)$/.exec(window ?? "")?.
 const goesOn = ({ until }: Wait, now: Date) => until > now.toISOString() && Date.parse(until) <= now.getTime() + LONGEST_MS;
 
 /** What the limits that count for a model say together. Undefined when one of them is not known, such as the one that was hit. */
-function roomFor(program: string, windows: readonly Window[], hit: LimitWindow | undefined, name: string | undefined): "room" | "used" | undefined {
+function roomFor(program: string, windows: readonly GroupWindow[], hit: LimitWindow | undefined, name: string | undefined): "room" | "used" | undefined {
   const counting = windows.filter(({ window, group }) => group === undefined ? countsFor(window, name) || window === hit
-    // Antigravity names groups in words, so nobody knows in which one a model is. All of them have to have room.
+    // A refusal need not name its group. Only an unambiguous recovery can clear it.
     : withoutAccount(program) !== "claude" || !!name?.toLowerCase().includes(group.toLowerCase()));
   if (counting.some(({ reached, usedPct }) => reached || (usedPct ?? 0) >= 100)) return "used";
   return counting.length && counting.every(({ usedPct }) => usedPct !== undefined) && (!hit || counting.some(({ window, group }) => window === hit && !group)) ? "room" : undefined;
@@ -49,13 +50,44 @@ function roomFor(program: string, windows: readonly Window[], hit: LimitWindow |
 function forRanking(program: string, readings: readonly QuotaRow[]): LimitReading[] {
   // The groups of Claude are weeks of single models, beside the one for all. Antigravity has nothing but groups.
   const known = readings.filter(({ over, usedPct, group }) => !over && usedPct !== undefined && (program === "agy" || !group));
+  // Without a verified model the program can choose any of its named groups.
+  const grouped = program === "agy" && known.some(({ group }) => group && membership.test(group));
   return [...new Set(known.map(({ window }) => window))].map((window) => {
     const rows = known.filter((row) => row.window === window), open = rows.filter(({ usedPct }) => usedPct! < 100);
-    // Nobody knows in which of its groups the model is that answers. So the one with the least left counts, but one that is used up does not
-    // close the others. When all are, the first one that starts over counts.
-    const { usedPct, resetsAt } = (open.length ? open : rows).sort((a, b) => b.usedPct! - a.usedPct! || (a.resetsAt ?? "~").localeCompare(b.resetsAt ?? "~"))[0]!;
+    // Older opaque groups still report the least room among those open.
+    const { usedPct, resetsAt } = (!grouped && open.length ? open : rows).sort((a, b) => b.usedPct! - a.usedPct! || (a.resetsAt ?? "~").localeCompare(b.resetsAt ?? "~"))[0]!;
     return { window, usedPct, ...(resetsAt && { resetsAt }) };
   });
+}
+
+function checked(db: OneDb, model: string): Check {
+  const row = db.sqlite.prepare("SELECT * FROM model_limits WHERE model = ? AND window = ? AND at >= ?").get(model, ROW, accountChangedAt(model));
+  return row?.checked ? JSON.parse(row.checked as string) as Check : { waits: {} };
+}
+
+export function hasRecentGroups(db: OneDb, now: Date): boolean {
+  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'model_limits'").get()) return false;
+  const read = checked(db, "agy").read;
+  if (!read) return false;
+  const age = now.getTime() - Date.parse(read.at);
+  return age >= 0 && age < FRESH_MS && read.windows.length >= 4 && read.windows.every(({ group }) => group && membership.test(group));
+}
+
+/** The selected ID and its two windows travel together. Never substitute a
+ * group for a newer report or a refusal from the program itself. */
+export function quotaLimits(db: OneDb, now: Date, catalog?: readonly NamedChoice[], effort?: Effort) {
+  const limits = new LimitLog(db).list(now), agy = limits.filter((row) => row.model === "agy");
+  const choices = catalog ?? recentAgyCatalog();
+  if (agy.length === 2 && choices.length) {
+    const read = checked(db, "agy").read;
+    if (read && agy.every((row) => row.asked && !row.reached && row.at === read.at)) {
+      const { models, general } = getSettings(db);
+      const level = catalog || models.reasoningEffort === "auto" ? effort : models.reasoningEffort;
+      const choice = general.onboardingCompleted && groupChoice(read, choices, now, models.reserves.agy ?? DEFAULT_RESERVE, level);
+      if (choice) return { limits: [...limits.filter((row) => row.model !== "agy"), ...choice.limits], agyModel: choice.model };
+    }
+  }
+  return { limits };
 }
 
 /** What is known about each program, and about each account that was added to one, beside its limits: what it said when it was asked, and how often it refused all the same. */
@@ -67,8 +99,7 @@ export class LimitChecks {
 
   /** Nothing of whoever was signed in there before. */
   private get(model: string): Check {
-    const row = this.db.sqlite.prepare("SELECT checked FROM model_limits WHERE model = ? AND window = ? AND at >= ?").get(model, ROW, accountChangedAt(model));
-    return row ? JSON.parse(row.checked as string) as Check : { waits: {} };
+    return checked(this.db, model);
   }
 
   private put(model: string, check: Check, now: Date): void {
@@ -85,7 +116,7 @@ export class LimitChecks {
         if (!isRead(model) || at < accountChangedAt(model)) continue;
         // Whoever signs in next can be somebody else, so no number of this account is used for them.
         if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ?").run(model); continue; }
-        if (!readings.length || !asked) continue;
+        if (!readings.length || !asked || model === "agy" && signedIn !== true) continue;
         this.end(model, { asked, whole, readings }, now);
         new LimitLog(this.db).save(model, forRanking(model, readings), { answered: false, now, asked: new Date(asked) });
       }
@@ -97,7 +128,7 @@ export class LimitChecks {
     const check = this.get(model);
     if (!whole || check.read && check.read.at >= asked && check.read.at <= now.toISOString()) return;
     // A number about a window that is over says nothing about the one that runs now.
-    const windows = readings.map(({ window, group, usedPct, reached, over }): Window => ({ window, reached, ...(group && { group }), ...(!over && { usedPct }) }));
+    const windows = readings.map(({ window, group, usedPct, reached, over, resetsAt }): GroupWindow => ({ window, reached, ...(group && { group }), ...(!over && { usedPct, resetsAt }) }));
     const waits = Object.fromEntries(Object.entries(check.waits).filter(([scope]) => roomFor(model, windows, undefined, scope || undefined) !== "used"));
     this.put(model, { ...check, read: { at: asked, windows }, waits }, now);
     for (const row of this.db.sqlite.prepare("SELECT window FROM model_limits WHERE model = ? AND window <> ? AND at < ? AND (reached = 1 OR used_pct >= 100)").all(model, ROW, asked)) {
