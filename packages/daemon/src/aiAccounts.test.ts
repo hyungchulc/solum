@@ -191,3 +191,10 @@ describe("the accounts of AI programs", () => {
     expect(JSON.stringify(data)).not.toContain("example.com");
   });
 });
+
+it("waits for a confirmed Cursor CLI before showing Cursor account advice", async () => {
+  const file = join(bin, "cursor-agent");
+  runnable(file, `#!${process.execPath}\nconsole.log("grok 2.0.31 (abc) [unified]");`);
+  const oneLogin = async () => (await call("GET", "/api/ai-accounts")).data.oneLogin.map(({ program }: { program: string }) => program);
+  expect(await oneLogin()).not.toContain("cursor-agent");
+});
