@@ -73,7 +73,7 @@ async function packagePlan(name, destination) {
 }
 
 /** The plugins that come with Solum, from the examples. The same names as in packages/core/src/includedPlugins.ts, which finds them there. */
-export const PLUGINS = ['app-plugin-connector','app-plugin-importer','app-plugin-exporter','memory-plugin-markdown'];
+export const PLUGINS = ['app-plugin-connector','app-plugin-importer','app-plugin-exporter','memory-plugin-markdown','memory-plugin','memory-plugin-mem0'];
 async function pluginFiles(dir, prefix = '') {
   const files = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -88,7 +88,14 @@ async function pluginFiles(dir, prefix = '') {
 
 async function stage(output) {
   const plans=await Promise.all([packagePlan('core',join('node_modules','@solum','core')),packagePlan('daemon','daemon')]);
-  const plugins=await Promise.all(PLUGINS.map(async name=>({name,files:await pluginFiles(join(repo,'examples',name))})));
+  // A developer's server.json can hold credentials. Bundle only the memory adapter code and manifest.
+  const plugins=await Promise.all(PLUGINS.map(async name=>{
+    const dir=join(repo,'examples',name);
+    if (!name.startsWith('memory-plugin')) return {name,files:await pluginFiles(dir)};
+    const files=['index.mjs','solum-memory.json'];
+    for (const path of files) await regular(join(dir,path));
+    return {name,files};
+  }));
   await regular(join(repo,'LICENSE'));
   // Exclusive creation: never clear/reuse an existing output, even an empty one.
   try { await mkdir(output,{mode:0o700}); }

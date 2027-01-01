@@ -164,15 +164,22 @@ it("turns a meeting that came as a capture into an event, unless the user has ch
   library(`INSERT INTO moments VALUES ('m', 1900000000, 'Meetings', '', 'Weekly', 'Hello all', '', '', NULL, NULL, 0, 'meeting', 0, NULL, 1, NULL, NULL);`);
   await run({}, false);
   const { id, properties } = db.listRecords({ captures: true }).find(({ title }) => title === "Weekly")!;
-  const old = (body: string) => db.updateOwnRecord(id, { type: "capture", body, properties: { ...properties, kind: "transcript", repriseSourceHash: hash } });
   const { createHash } = await import("node:crypto");
   const hash = createHash("sha256").update(JSON.stringify(["Weekly", "Hello all", "2030-03-17T17:46:40.000Z", "Meetings", undefined])).digest("hex");
+  // An earlier version of Solum kept the meeting as a capture record; in this version that is a moment (#957).
+  const old = (body: string) => {
+    db.sqlite.prepare("DELETE FROM attachments WHERE record_id = ?").run(id);
+    db.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id);
+    db.moments.create({ id, title: "Weekly", body, at: "2030-03-17T17:46:40.000Z", appName: "Meetings", provenance: "ocr",
+      properties: { ...properties, kind: "transcript", repriseSourceHash: hash } });
+  };
   old("Hello all");
   expect(await run({}, false)).toMatchObject({ updated: 1, errors: [] });
   expect(db.getRecord(id)).toMatchObject({ type: "event", properties: { kind: "meeting" } });
   old("My own words");
   expect(await run({}, false)).toMatchObject({ errors: [expect.stringContaining("local edits")] });
   expect(db.getRecord(id)).toMatchObject({ type: "capture", body: "My own words" });
+
 });
 
 it("stops where it is, and another import goes on", async () => {

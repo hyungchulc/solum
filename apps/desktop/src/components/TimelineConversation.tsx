@@ -87,7 +87,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const same=model===requestedModel
   // No per-window privacy switch. An already-private draft or the workspace
   // policy remains private; never lower privacy for this submission.
-  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,needsYes,
+  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,localCards:!conflict,needsYes,
     more:accepted=>({...(model?helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined):{}),...(quickAsk&&{quick:true})}),failed:()=>mine.look(),
     // Before the request, because the window can be gone when it is answered.
     before:()=>{

@@ -3,7 +3,8 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
 import type { ChangeSource, ChangeState } from "./changeReceipts.js";
-import { bringLinksBack, keepLinks } from "./recordLinks.js";
+import { bringLinksBack, isMomentId, keepLinks } from "./recordLinks.js";
+import { momentFieldsOfRecord } from "../capture/momentStore.js";
 import { HAPPENED_MS } from "./recordSearch.js";
 import { followRepeat } from "./repeats.js";
 import { holds } from "./searchIndex.js";
@@ -170,6 +171,8 @@ export class RecordTrash {
   /** The caller holds the transaction. */
   private move(recordId: string, actor: string): boolean {
     const { sqlite } = this.db;
+    // A moment goes to the trash too (#957): its snapshot is shaped like the capture record that it was, so it comes back as a moment.
+    if (!sqlite.prepare("SELECT 1 FROM records WHERE id = ?").get(recordId) && this.db.moments.has(recordId)) return this.moveMoment(recordId, actor);
     const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
     if (!record) return false;
     if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
@@ -184,10 +187,43 @@ export class RecordTrash {
     );
     keepLinks(sqlite, lastInsertRowid, recordId);
     sqlite.prepare("UPDATE chat_note_origins SET trash_id=? WHERE record_id=?").run(lastInsertRowid,recordId);
+    sqlite.prepare("DELETE FROM moment_links WHERE part_id = ? OR whole_id = ?").run(recordId, recordId);
     sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
     // Removing the attachments has noted their files for removal. These stay.
     const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
     for (const { relative_path: path } of attachments) keep.run(path as string);
+    return true;
+  }
+
+  /** A moment into the trash, in the shape of the capture record that it took the place of. Its files stay until it is purged. */
+  private moveMoment(recordId: string, actor: string): boolean {
+    const { sqlite } = this.db;
+    const moment = this.db.getRecord(recordId)!;
+    const attachments = sqlite.prepare("SELECT * FROM attachments WHERE moment_id = ? ORDER BY rowid").all(recordId);
+    // Shaped as an old capture record: the cleanup of captures and a restore know what to do with both.
+    // A moment that a task or note leads to is kept as one that is in use (the old status), so the cleanup leaves it too.
+    const linked = sqlite.prepare("SELECT 1 FROM moment_links WHERE part_id = ? OR whole_id = ? LIMIT 1").get(recordId, recordId) !== undefined
+      || sqlite.prepare("SELECT 1 FROM trash_links WHERE part_id = ? OR whole_id = ? LIMIT 1").get(recordId, recordId) !== undefined;
+    const record = {
+      id: moment.id, type: "capture", title: moment.title, body: moment.body, status: linked ? "todo" : "inbox", priority: "medium",
+      due_at: null, start_at: moment.startAt ?? null, end_at: moment.endAt ?? null, repeats: null, tags: "[]",
+      properties: JSON.stringify(moment.properties), provenance: moment.provenance, created_at: moment.createdAt, updated_at: moment.updatedAt,
+    };
+    const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by, imported) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+      JSON.stringify(record), JSON.stringify(attachments), JSON.stringify([]),
+      moment.bookmarkedAt ?? null, new Date().toISOString(), actor, null,
+    );
+    keepLinks(sqlite, lastInsertRowid, recordId);
+    sqlite.prepare("DELETE FROM moment_links WHERE part_id = ? OR whole_id = ?").run(recordId, recordId);
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'saved_moment_hits'").get()) {
+      sqlite.prepare("DELETE FROM saved_moment_hits WHERE moment_id = ?").run(recordId);
+    }
+    sqlite.prepare("DELETE FROM attachments WHERE moment_id = ?").run(recordId);
+    // Removing the attachments has noted their files for removal. These stay.
+    const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+    for (const { relative_path: path } of attachments) keep.run(path as string);
+    sqlite.prepare("DELETE FROM moments WHERE id = ?").run(recordId);
+    this.db.markScrubNeeded();
     return true;
   }
 
@@ -269,15 +305,35 @@ export class RecordTrash {
       const record = JSON.parse(row.record as string) as Row;
       const recordId = record.id as string;
       if (this.db.getRecord(recordId)) throw told(Error, "Stale item: this record is in One DB again, such as after another import. Nothing was restored.");
-      insert(sqlite, "records", record);
-      for (const table of ["attachments", "changes"] as const) {
-        for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
+      if (record.type === "capture") {
+        // A capture of the screen comes back as a moment, in the moments store (#957).
+        const fields = momentFieldsOfRecord({
+          id: recordId, title: record.title as string, body: record.body as string, start_at: record.start_at, end_at: record.end_at,
+          provenance: record.provenance as string, properties: record.properties as string,
+          created_at: record.created_at as string, updated_at: record.updated_at as string,
+        });
+        const properties = { ...(fields.properties ?? {}) };
+        delete (properties as Record<string, unknown>)["tags"];
+        this.db.moments.create({
+          ...fields, properties, ...(row.bookmarked_at !== null ? { bookmarkedAt: row.bookmarked_at as string } : {}),
+        });
+        for (const item of JSON.parse(row.attachments as string) as Row[]) {
+          const { id: attachmentId, name, mime_type, size_bytes, relative_path, kind, uploaded_at } = item;
+          insert(sqlite, "attachments", {
+            id: attachmentId, record_id: null, moment_id: recordId, name, mime_type, size_bytes, relative_path, kind, uploaded_at,
+          });
+        }
+      } else {
+        insert(sqlite, "records", record);
+        for (const table of ["attachments", "changes"] as const) {
+          for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
+        }
+        if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
+        if (row.imported !== null) insert(sqlite, "imported_notes", JSON.parse(row.imported as string) as Row);
+        noteChange(sqlite, recordId, actor, "restore");
+        sqlite.prepare("UPDATE chat_note_origins SET record_id=?,trash_id=NULL WHERE trash_id=?").run(recordId,id);
       }
-      if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
-      if (row.imported !== null) insert(sqlite, "imported_notes", JSON.parse(row.imported as string) as Row);
       bringLinksBack(sqlite, id, recordId);
-      noteChange(sqlite, recordId, actor, "restore");
-      sqlite.prepare("UPDATE chat_note_origins SET record_id=?,trash_id=NULL WHERE trash_id=?").run(recordId,id);
       sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);
       return this.db.getRecord(recordId);
     });

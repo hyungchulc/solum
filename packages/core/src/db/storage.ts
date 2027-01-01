@@ -7,18 +7,18 @@ import { MEMORY_FOLDERS } from "../backup/backup.js";
 import { getSettings } from "../settings/settings.js";
 import { roomOn, type DiskRoom, type ReadRoom } from "./diskSpace.js";
 import type { OneDb } from "./oneDb.js";
-import { HAPPENED, HAPPENED_MS } from "./recordSearch.js";
+import { MOMENT_MS } from "./recordSearch.js";
 import { told } from "../texts.js";
 
 const BATCH = 500;
 const DAY_MS = 86_400_000;
 
-// Bookmarked captures stay, and so do those that the user has made part of their work by giving them another status.
-const REMOVABLE = `r.type = 'capture' AND r.status IN ('inbox', 'archived') AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.record_id = r.id)`;
-const TEXT_BYTES = "length(CAST(r.title AS BLOB)) + length(CAST(r.body AS BLOB))";
-const IN_MEMORY = `(json_extract(r.properties, '$.memoryIndexed') = 1)`;
+// A moment is kept in its own store (#957). A star stays at its moment, and so does one that a task or a note leads to.
+const REMOVABLE = `m.bookmarked_at IS NULL AND NOT EXISTS (SELECT 1 FROM moment_links l WHERE l.part_id = m.id OR l.whole_id = m.id)`;
+const TEXT_BYTES = "length(CAST(m.title AS BLOB)) + length(CAST(m.body AS BLOB))";
+const IN_MEMORY = `(json_extract(m.properties, '$.memoryIndexed') = 1)`;
 
-const CANDIDATE = `SELECT r.id, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory FROM records r`;
+const CANDIDATE = `SELECT m.id, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory FROM moments m`;
 
 type Row = Record<string, unknown>;
 
@@ -87,7 +87,7 @@ export async function spaceUse(db: OneDb, read: ReadRoom = roomOn): Promise<Spac
     const kind = /^solum\.db/.test(name) ? "database" : name === "uploads" ? "files" : name === "recordings" ? "sound" : MEMORY_FOLDERS.includes(name) ? "memory" : /^(?:before-restore-.*|restore)$/.test(name) ? "earlier" : "other";
     add(kind, await sizeOf(join(workspaceDir, name)));
   }
-  const pictures = sqlite.prepare("SELECT COALESCE(SUM(a.size_bytes), 0) AS n FROM attachments a JOIN records r ON r.id = a.record_id WHERE r.type = 'capture' AND (a.kind = 'image' OR a.mime_type LIKE 'image/%')").get()!.n as number;
+  const pictures = sqlite.prepare("SELECT COALESCE(SUM(a.size_bytes), 0) AS n FROM attachments a JOIN moments m ON m.id = a.moment_id WHERE (a.kind = 'image' OR a.mime_type LIKE 'image/%')").get()!.n as number;
   const sound = auditSound(db).bytes;
   add("pictures", pictures);
   add("sound", sound);
@@ -117,11 +117,11 @@ export class CaptureStorage {
   async audit(): Promise<StorageAudit> {
     const { sqlite, workspaceDir } = this.db;
     const total = sqlite.prepare(
-      `SELECT COUNT(*) captures, SUM(${TEXT_BYTES}) bytes, MIN(${HAPPENED_MS}) oldest, MAX(${HAPPENED_MS}) newest,
-         COUNT(b.record_id) bookmarked FROM records r LEFT JOIN bookmarks b ON b.record_id = r.id WHERE r.type = 'capture'`,
+      `SELECT COUNT(*) captures, SUM(${TEXT_BYTES}) bytes, MIN(${MOMENT_MS}) oldest, MAX(${MOMENT_MS}) newest,
+         COUNT(m.bookmarked_at) bookmarked FROM moments m`,
     ).get()!;
     const grouped = (key: string, order: string) => sqlite.prepare(
-      `SELECT ${key} AS name, COUNT(*) captures, SUM(${TEXT_BYTES}) bytes FROM records r WHERE r.type = 'capture' GROUP BY name ORDER BY ${order}`,
+      `SELECT ${key} AS name, COUNT(*) captures, SUM(${TEXT_BYTES}) bytes FROM moments m GROUP BY name ORDER BY ${order}`,
     ).all();
     const trash = sqlite.prepare(
       `SELECT COUNT(*) records, COALESCE(SUM(length(CAST(record AS BLOB)) + length(CAST(changes AS BLOB))
@@ -134,8 +134,8 @@ export class CaptureStorage {
       ...amount(total),
       ...(total.oldest !== null && { oldest: new Date(total.oldest as number).toISOString(), newest: new Date(total.newest as number).toISOString() }),
       bookmarked: total.bookmarked as number,
-      apps: grouped("COALESCE(json_extract(r.properties, '$.appName'), '')", "bytes DESC, name").map((row) => ({ app: String(row.name), ...amount(row) })),
-      months: grouped(`strftime('%Y-%m', ${HAPPENED}, CASE length(${HAPPENED}) WHEN 10 THEN '+0 days' ELSE 'localtime' END)`, "name DESC")
+      apps: grouped("COALESCE(NULLIF(m.app_name, ''), json_extract(m.properties, '$.appName'), '')", "bytes DESC, name").map((row) => ({ app: String(row.name ?? ""), ...amount(row) })),
+      months: grouped("strftime('%Y-%m', m.at, 'localtime')", "name DESC")
         .map((row) => ({ month: String(row.name ?? ""), ...amount(row) })),
       disk: disk.sort((a, b) => b.bytes - a.bytes),
       sound: auditSound(this.db),
@@ -153,7 +153,7 @@ export class CaptureStorage {
     const row = this.db.sqlite.prepare(
       `SELECT SUM(removable) captures, SUM(bytes * removable) bytes, SUM(NOT removable) kept, SUM(in_memory AND removable) pages FROM (
          SELECT (${REMOVABLE}) AS removable, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory
-         FROM records r WHERE r.type = 'capture' AND ${HAPPENED_MS} < ?)`,
+         FROM moments m WHERE ${MOMENT_MS} < ?)`,
     ).get(before)!;
     return {
       before: new Date(before).toISOString(), captures: (row.captures as number | null) ?? 0, textBytes: (row.bytes as number | null) ?? 0,
@@ -162,7 +162,7 @@ export class CaptureStorage {
   }
 
   private removable(before: number): Row[] {
-    return this.db.sqlite.prepare(`SELECT r.id, r.updated_at, ${TEXT_BYTES} AS bytes FROM records r WHERE ${REMOVABLE} AND ${HAPPENED_MS} < ? ORDER BY r.id`).all(before);
+    return this.db.sqlite.prepare(`SELECT m.id, m.updated_at, ${TEXT_BYTES} AS bytes FROM moments m WHERE ${REMOVABLE} AND ${MOMENT_MS} < ? ORDER BY m.id`).all(before);
   }
 
   /**
@@ -171,7 +171,7 @@ export class CaptureStorage {
    * a setting: it ends when that says 0, and goes by the longer time when that has changed.
    */
   async clean(days: number, now = new Date(), current = () => days): Promise<CleanupResult> {
-    const next = this.db.sqlite.prepare(`${CANDIDATE} WHERE ${REMOVABLE} AND ${HAPPENED_MS} < ? LIMIT ${BATCH}`);
+    const next = this.db.sqlite.prepare(`${CANDIDATE} WHERE ${REMOVABLE} AND ${MOMENT_MS} < ? LIMIT ${BATCH}`);
     return this.remove(this.plan(days, now), () => {
       const keep = current();
       if (keep === 0) return "stopped";
@@ -189,7 +189,7 @@ export class CaptureStorage {
     if (!(limit <= this.limit(1, now))) throw new TypeError("The time of the plan is not valid.");
     const { plan, planned } = this.db.transaction(() => ({ plan: this.planBefore(limit), planned: this.removable(limit) }));
     if (plan.receipt !== receipt) throw told(Error, "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.");
-    const find = this.db.sqlite.prepare(`${CANDIDATE} WHERE r.id = ? AND r.updated_at = ? AND ${REMOVABLE} AND ${HAPPENED_MS} < ?`);
+    const find = this.db.sqlite.prepare(`${CANDIDATE} WHERE m.id = ? AND m.updated_at = ? AND ${REMOVABLE} AND ${MOMENT_MS} < ?`);
     let done = 0;
     return this.remove(plan, () => {
       const batch = planned.slice(done, done += BATCH);
@@ -201,14 +201,14 @@ export class CaptureStorage {
   /** `next` runs in the same step as the removal of what it returns. */
   private async remove(plan: CleanupPlan, next: () => { rows: Row[]; more: boolean } | "stopped"): Promise<CleanupResult> {
     const result = { ...plan, captures: 0, textBytes: 0, memoryPages: 0, stopped: false };
-    const remove = this.db.sqlite.prepare("DELETE FROM records WHERE id = ?");
     for (;;) {
       const more = this.db.transaction(() => {
         const batch = next();
         result.stopped = batch === "stopped";
         if (batch === "stopped") return false;
         for (const row of batch.rows) {
-          remove.run(row.id as string);
+          // Its pictures, star and links go with it, in the same transaction; the files are noted for removal by the trigger.
+          this.db.moments.remove(row.id as string, { mark: false });
           result.captures++;
           result.textBytes += row.bytes as number;
           result.memoryPages += row.in_memory as number;

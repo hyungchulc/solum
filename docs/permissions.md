@@ -388,7 +388,7 @@ each start for `providers.ts`. What that means for the user, and what it does no
   for in between, and `providers.ts` puts the flags of the choice in place of those that lock the program down (`raise`). Without a
   `CliStart`, or with any doubt, the arguments are those of Manual.
 - **What Solum can make true.** `cliPresetOffers` says for a measured program what can be chosen and why not. The mapping has Auto and
-  Bypass for Grok and Auto for OpenCode, but Solum does not start the first and gives the second no tools, so neither is offered.
+  Bypass for Grok and Auto for OpenCode, but Solum starts the first with a setup that refuses it every tool and gives the second no tools, so neither is offered.
 - **Raising needs the app.** Auto and Bypass need the managed owner request (403 without it) and a fresh probe in the same request:
   400 when the help does not list what the choice needs, 409 when the version is not the one of the yes or the choice has
   changed meanwhile. Manual and revoking need neither.
@@ -515,6 +515,10 @@ nothing and is not audited.
 A widget is a [description](widgets.md) in One DB (`dashboards`, with a `version`; `packages/core/src/widgets/`). It holds
 no permission: it can read only what its fixed list of queries can say, and do only what the user presses.
 
+- **What stays local.** A complete request for a supported card can produce the same preview directly in Home and its
+  floating chat. Solum skips the model for that request. The usual chat history and on-device settings still apply.
+  The usage part reads aggregate counts from this workspace, grouped by model or day if requested. Those values stay
+  out of the description, conversation and model input.
 - **What a model may do.** In a direct message on Home it can say that the message is about a widget (`consider_widget`).
   Then a second request gets only that message, the day and, for a change, the description that is there: no record, no
   value of the widget, no history, no older wish (`packages/daemon/src/homeWidgets.ts`). Its answer is checked by
@@ -523,8 +527,11 @@ no permission: it can read only what its fixed list of queries can say, and do o
 - **What counts as the yes.** Only the button in the app: `POST /api/widgets` and `PUT /api/widgets/:id`
   (`packages/daemon/src/widgetRoutes.ts`). A change names the version that was seen (`seen`), and is refused with 409 when
   that is not the present one, or when the new description shows or does more than the old one (`widgetAdds`: other
-  records, more lines, another part, a check box, a button) and the request does not say that this was on the screen
+  records, more lines, another part, a usage period or grouping, a check box, a button) and the request does not say that this was on the screen
   (`agreed`). No agent over MCP, no messenger, no plugin and no paired device can add, change or see a widget.
+- **Restoring a matching card.** The preview can offer **Show** for a hidden card. The app sends
+  `PUT /api/layouts/dashboard?show=<card id>` with the description and, for a custom widget, its id and last-seen version.
+  Solum checks the match and updates visibility in the latest layout. Incognito blocks this action.
 - **What leaves a widget.** `widgetValues` reads of a record only its id, title, kind, status, priority and times, and gives out
   the id, the title, one time and whether it can be checked off. A test holds that no text, tag or place of a record is
   in it. Captures are no kind that a widget can ask for. A proposal from a message that stays on this computer is

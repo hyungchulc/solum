@@ -96,9 +96,10 @@ describe("settings", () => {
   it("resets one section or everything, and leaves Solum's own notes alone", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": "/notes" });
     updateSettings(db, { appearance: { theme: "dark" }, memory: { activeSystem: "llm-wiki" } });
-    expect(resetSettings(db, "memory")).toEqual({ ...defaults, appearance: { ...defaults.appearance, theme: "dark" } });
-    expect(resetSettings(db)).toEqual(defaults);
-    expect(storedKeys()).toEqual(["memory.connectedDirs"]);
+    const retained = { ...defaults, memory: { ...defaults.memory, activeSystem: "llm-wiki" } };
+    expect(resetSettings(db, "memory")).toEqual({ ...retained, appearance: { ...defaults.appearance, theme: "dark" } });
+    expect(resetSettings(db)).toEqual(retained);
+    expect(storedKeys()).toEqual(["memory.activeSystem", "memory.connectedDirs"]);
   });
 
   it("does not ask for Setup again, or bring back the memory line, after the General tab is reset", () => {
@@ -116,6 +117,14 @@ describe("settings", () => {
     expect(() => validateSettingsPatch(raw)).toThrow(TypeError);
     expect(() => updateSettings(db, raw)).toThrow(TypeError);
     expect(storedKeys()).toEqual([]);
+  });
+
+  it("keeps a saved memory choice across a full preferences reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, memoryChoiceOffered: true }, memory: { activeSystem: "llm-wiki" } });
+    const reset = resetSettings(db);
+    expect(reset.memory.activeSystem).toBe("llm-wiki");
+    expect(reset.general.memoryChoiceOffered).toBe(true);
+    expect(reset.general.onboardingCompleted).toBe(false);
   });
 
   it("keeps how One DB opens, as a table until the user says otherwise, and takes no view that is not there", () => {

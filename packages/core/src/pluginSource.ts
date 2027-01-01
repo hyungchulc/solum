@@ -4,6 +4,13 @@
  * of the name. The app and solumd both read this, so nothing here needs Node.
  */
 export const WITH_SOLUM = "solum:";
+export const MARKDOWN_PLUGIN = "solum:memory-plugin-markdown";
+export const ONE_FILE_PLUGIN = "solum:memory-plugin";
+export const MEM0_PLUGIN = "solum:memory-plugin-mem0";
+
+/** Only this exact bundled source can receive a credential from its workspace. */
+export const mem0Connection = (source: string): string | undefined =>
+  /^solum:memory-plugin-mem0#([a-f0-9]{32})$/.exec(source)?.[1];
 
 /** `solum:<folder of the plugin>`, and for a memory plugin the folder with the pages behind a `#`. Undefined for the path of a folder. */
 export function includedIn(source: string): { name: string; folder?: string } | undefined {
@@ -13,4 +20,4 @@ export function includedIn(source: string): { name: string; folder?: string } | 
 }
 
 /** What the user knows it by: the folder that they chose, or the path as it is. */
-export const placeOfSource = (source: string) => includedIn(source)?.folder ?? source;
+export const placeOfSource = (source: string) => mem0Connection(source) ? "Mem0" : source === ONE_FILE_PLUGIN ? "SQLite" : includedIn(source)?.folder ?? source;

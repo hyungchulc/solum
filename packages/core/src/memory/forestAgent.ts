@@ -133,6 +133,13 @@ export class ForestAgent {
   }
 
   info(): ForestAgentInfo | undefined {
+    const selected = this.db.getSetting("memory.activeSystem");
+    if (this.db.getSetting("memory.disconnected") === true || (selected && selected !== "memory-forest")) return undefined;
+    return this.registration();
+  }
+
+  /** A dormant grant is still revocable. Reading it never opens its folder. */
+  registration(): ForestAgentInfo | undefined {
     return this.db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY) ?? undefined;
   }
 
@@ -140,7 +147,7 @@ export class ForestAgent {
   start(): void {
     this.sweep();
     // Such as after a restore. What was marked was marked for a forest that Solum is no agent of any more.
-    if (!this.info()) this.forgetMarks();
+    if (!this.registration()) this.forgetMarks();
   }
 
   /** For anything that takes time to say where memory is. The answer is false as soon as the user wants something else. */

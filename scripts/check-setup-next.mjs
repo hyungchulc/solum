@@ -91,11 +91,6 @@ try {
   };
   const stateNow = async () => (await (await fetch(`http://127.0.0.1:${DAEMON_PORT}/api/bootstrap`, { headers })).json());
 
-  const memoryName = state => {
-    const active = state.memoryStatuses.find(status => status.kind === state.activeMemorySystem);
-    return active?.name ?? (state.activeMemorySystem === "llm-wiki" ? "LLM Wiki" : "Memory Forest");
-  };
-
   const failures = [];
   const check = (condition, message) => { if (!condition) failures.push(message); };
 
@@ -186,6 +181,8 @@ try {
     await secondPageShown("Space");
 
     // 5. An explicit press of Finish setup on the second page finishes Setup, and that new workspace never gets the line.
+    const forest = page.getByRole("radio", { name: /^Memory Forest/ });
+    if (!await forest.isChecked()) await forest.check();
     const finish = page.getByRole("button", { name: "Finish setup" });
     await waitFor(() => finish.isEnabled(), { timeout: 5_000, label: "Finish setup enabled" });
     await finish.click();
@@ -199,24 +196,30 @@ try {
     await page.locator(".first-screen").waitFor({ timeout: 20_000 });
     check(await page.getByText("You have not chosen a memory yet.").count() === 0, `${engine}/finish: the memory line came back after a reload`);
 
-    // 6. A workspace set up with the old fault gets the line once, with what is in use now.
+    // A persisted connection wins even if the old Setup marker is missing.
     await patchSettings({ general: { onboardingCompleted: true, memoryChoiceOffered: false } });
     await page.reload({ waitUntil: "load" });
     await page.locator(".first-screen").waitFor({ timeout: 20_000 });
     const line = page.getByText("You have not chosen a memory yet.");
-    await line.waitFor({ timeout: 10_000 });
-    const current = memoryName(await stateNow());
-    check(await page.getByText(`${current} is in use now.`).isVisible(), `${engine}/old fault: it does not say that ${current} is in use now`);
-    check(await page.getByRole("region", { name: "Choose a memory" }).count() === 1, `${engine}/old fault: the line is shown more than once`);
+    check(await line.count() === 0, `${engine}/upgrade: Setup asks again despite a saved memory`);
 
-    // Its button opens Setup on the second page, not the first.
+    // Reproduce a workspace with no saved choice without deleting the connection used by the other browser.
+    await page.route("**/api/bootstrap*", async route => {
+      const response = await route.fetch();
+      const snapshot = await response.json();
+      for (const status of snapshot.memoryStatuses) status.connected = false;
+      await route.fulfill({ response, json: snapshot });
+    });
+    await page.reload({ waitUntil: "load" });
+    await line.waitFor({ timeout: 20_000 });
+    check(await page.getByText(/is in use now/).count() === 0, `${engine}/unselected: a disconnected memory looks active`);
     await page.getByRole("button", { name: "Choose a memory" }).click();
-    await page.locator("dialog.setup-dialog[open]").waitFor({ timeout: 10_000 });
-    check(await page.getByRole("heading", { name: "Workspace & Memory" }).isVisible(), `${engine}/old fault: Choose a memory does not open the second page`);
-    check(await page.getByText("2 of 2").isVisible(), `${engine}/old fault: Setup does not say 2 of 2`);
-    await page.getByRole("button", { name: "Close" }).click();
-    await page.locator("dialog.setup-dialog[open]").waitFor({ state: "detached", timeout: 5_000 }).catch(() => undefined);
-    await line.waitFor({ timeout: 5_000 });
+    const catalog = page.locator("[data-memory-connections]");
+    await catalog.waitFor({ timeout: 10_000 });
+    check(await page.locator("dialog.setup-dialog[open]").count() === 0, `${engine}/unselected: opened Setup`);
+    await waitFor(() => catalog.evaluate(node => node === document.activeElement), { timeout: 5_000, label: "Memory focus" });
+    await page.goto(APP_URL, { waitUntil: "load" });
+    await line.waitFor({ timeout: 20_000 });
 
     // Closing it for good takes it away, and it stays away after a reload.
     await page.getByRole("button", { name: "Do not show this again" }).click();
@@ -226,21 +229,6 @@ try {
     await page.reload({ waitUntil: "load" });
     await page.locator(".first-screen").waitFor({ timeout: 20_000 });
     check(await page.getByText("You have not chosen a memory yet.").count() === 0, `${engine}/old fault: the line came back after it was closed for good`);
-
-    // Opening the second page from the line and finishing there also settles it.
-    await patchSettings({ general: { onboardingCompleted: true, memoryChoiceOffered: false } });
-    await page.reload({ waitUntil: "load" });
-    await page.locator(".first-screen").waitFor({ timeout: 20_000 });
-    await page.getByRole("button", { name: "Choose a memory" }).click();
-    await page.locator("dialog.setup-dialog[open]").waitFor({ timeout: 10_000 });
-    const dialogFinish = page.locator("dialog.setup-dialog").getByRole("button", { name: "Finish setup" });
-    await waitFor(() => dialogFinish.isEnabled(), { timeout: 5_000, label: "Setup dialog Finish enabled" });
-    await dialogFinish.click();
-    await page.locator("dialog.setup-dialog[open]").waitFor({ state: "detached", timeout: 15_000 });
-    await page.waitForTimeout(300);
-    check(await page.getByText("You have not chosen a memory yet.").count() === 0, `${engine}/old fault: the line stays after the second page was finished`);
-    const settled = await stateNow();
-    check(settled.settings.general.memoryChoiceOffered === true, `${engine}/old fault: finishing the second page did not record the choice`);
 
     check(pageErrors.length === 0, `${engine}: the page threw: ${pageErrors.join(" | ")}`);
 

@@ -60,7 +60,7 @@ function fixture(state: Partial<Record<ProgramKey, State>> = {}) {
   settings.general.onboardingCompleted = false
   const data = {
     settings, workspaceDir: '/w', workspaceKey: 'key', models,
-    memoryStatuses: [], memoryProposals: [], activeMemorySystem: 'memory-forest',
+    memoryStatuses: [{ kind: 'memory-forest', rootDir: '/memory', fileCount: 0, pendingProposals: 0, currentRevision: '1', instance: 'existing', connected: true }], memoryProposals: [], activeMemorySystem: 'memory-forest',
     exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } },
     budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
     databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC', savedViews: [], captures: { total: 0, listed: 0 }, records: [], dashboards: [], evaluatedDashboards: [],
@@ -328,6 +328,45 @@ describe('a note is never cut with an ellipsis', () => {
       expect(entry.messages?.['More'], locale).toBeTruthy()
       expect(entry.messages?.['These need no account. Solum Local cannot answer questions.'], locale).toBeTruthy()
       expect(entry.messages?.['With Auto and Quota off, the one you choose above answers every message.'], locale).toBeTruthy()
+    }
+  })
+})
+
+describe('Mac setup permission step', () => {
+  it.each(['Later', 'Finish setup', 'Finish setup and open again'])('keeps Setup unsaved until %s and requires no grant', async exit => {
+    const { appleConnectionClient } = await import('./appleConnections')
+    const permissions = await import('./macPermissions')
+    vi.spyOn(appleConnectionClient, 'here').mockReturnValue(true)
+    vi.spyOn(permissions, 'readMacPermissions').mockResolvedValue([
+      { id: 'screen', name: 'Screen & System Audio Recording', purpose: 'Record the screen', state: 'missing' },
+    ])
+    const ask = vi.spyOn(permissions, 'askPermission').mockResolvedValue(undefined)
+    const reopen = vi.spyOn(permissions, 'reopenForPermissions').mockResolvedValue(undefined)
+    vi.spyOn(api, 'capturePermission').mockResolvedValue({ state: 'off', supported: true, permission: 'missing' })
+    const change = vi.spyOn(api, 'changeCapture').mockRejectedValue(Error('unexpected recording'))
+    const { complete, updateSettings } = open({})
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', false))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('heading', { name: 'What Solum may use on this Mac' })).toBeTruthy()
+    expect(updateSettings).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+    if (exit === 'Finish setup and open again') {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Allow' })) })
+      expect(ask).toHaveBeenCalledOnce()
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: exit })).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('button', { name: exit }))
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings).toHaveBeenCalledOnce()
+    expect(change).not.toHaveBeenCalled()
+    if (exit === 'Finish setup and open again') {
+      expect(reopen).toHaveBeenCalledExactlyOnceWith('key')
+      expect(updateSettings.mock.invocationCallOrder[0]).toBeLessThan(reopen.mock.invocationCallOrder[0])
+    } else {
+      expect(ask).not.toHaveBeenCalled()
+      expect(reopen).not.toHaveBeenCalled()
     }
   })
 })

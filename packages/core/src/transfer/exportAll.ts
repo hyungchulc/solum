@@ -133,7 +133,7 @@ const MEETING = "type = 'event' AND json_extract(properties, '$.kind') = 'meetin
 
 function countsOf(sqlite: DatabaseSync): ExportPlan["counts"] {
   return {
-    records: number(sqlite, `SELECT COUNT(*) FROM records WHERE ${NO_CAPTURE}`), captures: number(sqlite, "SELECT COUNT(*) FROM records WHERE type = 'capture'"),
+    records: number(sqlite, `SELECT COUNT(*) FROM records WHERE ${NO_CAPTURE}`), captures: number(sqlite, "SELECT COUNT(*) FROM moments"),
     trash: number(sqlite, "SELECT COUNT(*) FROM trash"), chats: has(sqlite, "conversations") ? number(sqlite, "SELECT COUNT(*) FROM conversations") : 0,
     meetings: number(sqlite, `SELECT COUNT(*) FROM records WHERE ${MEETING}`), files: attachmentPaths(sqlite).length,
   };
@@ -391,9 +391,11 @@ class Export {
     };
     // Read as a list, because each file takes its time.
     for (const row of this.sqlite.prepare("SELECT * FROM attachments ORDER BY rowid").all()) {
-      const recordId = row.record_id as string | null, note = recordId === null ? undefined : names.get(recordId);
+      const recordId = row.record_id as string | null, momentId = row.moment_id as string | null, note = recordId === null ? undefined : names.get(recordId);
       if (note !== undefined) await take(row, `notes/attachments/${note}`, recordId!);
-      else await take(row, recordId !== null ? `files/captures/${dayOf(String(row.uploaded_at))}` : `files/chats/${chats.files.get(row.id as string) ?? "Not sent"}`);
+      // A picture of a moment (or of an old capture record) goes with the captures; a chat file is not one of those.
+      else if (momentId !== null || recordId !== null) await take(row, `files/captures/${dayOf(String(row.uploaded_at))}`);
+      else await take(row, `files/chats/${chats.files.get(row.id as string) ?? "Not sent"}`);
     }
     for (const row of this.sqlite.prepare("SELECT json_extract(record, '$.title') AS title, attachments FROM trash ORDER BY id").all()) {
       const files = JSON.parse(row.attachments as string) as Row[];
@@ -522,10 +524,16 @@ class Export {
   private async memories(chosen: readonly ElsewhereMemory[], connected: readonly ElsewhereMemory[]): Promise<{ pages: number; copied: Set<ElsewhereMemory> }> {
     const names = new Set<string>(), before = this.output.files.length, copied = new Set<ElsewhereMemory>();
     const leave = (name: string, reason: LeftOut["reason"]) => this.leftOut.push({ what: `memory/${name}`, reason });
+    const active = setting<boolean>(this.sqlite, "memory.disconnected") ? undefined : setting<string>(this.sqlite, "memory.activeSystem");
     for (const system of OWN_MEMORIES) {
+      // Only the selected local memory is expected to exist. Previously used folders still belong in the export.
+      const expected = system === active && !connected.some((item) => item.system === system);
+      if (!expected) {
+        const missing = await lstat(join(this.root, system)).then(() => false, (error: unknown) => problemOf(error) === "missing");
+        if (missing) continue;
+      }
       const name = freeName(system, "", names), problem = await this.memoryFolder(this.root, system, name);
-      // Solum makes no folder in the workspace for one that is elsewhere.
-      if (problem && !(problem === "no_folder" && connected.some((item) => item.system === system))) leave(name, problem);
+      if (problem) leave(name, problem);
     }
     for (const item of chosen) {
       const name = freeName(safeName(`${item.system}, ${basename(item.dir)}`), "", names), before = [this.output.files.length, this.leftOut.length];

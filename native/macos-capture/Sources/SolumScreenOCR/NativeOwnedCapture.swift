@@ -55,6 +55,16 @@ public struct NativeWirePolicy: Codable, Equatable, Sendable {
                              excludedNotificationApps: excludedNotificationApps, excludedNotificationKeywords: excludedNotificationKeywords)
     }
 }
+/// The picture of one capture, sent as soon as the pixels are there and before the text is read, so that it is stored at once.
+public struct NativeWireFrame: Codable, Equatable, Sendable {
+    public let context: NativeWireContext
+    public let capturedAt: String
+    /// The picture as JPEG in Base64.
+    public let picture: String
+    public init(context: NativeWireContext, capturedAt: String, picture: String) {
+        self.context = context; self.capturedAt = capturedAt; self.picture = picture
+    }
+}
 public struct NativeWireSample: Codable, Equatable, Sendable {
     public let context: NativeWireContext
     public let text: String
@@ -108,7 +118,10 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         return NativeWireContext(context, secure:secure)
     }
     /// `fresh` when solumd did not keep the last one, so that a screen without a change since is not left out for good.
-    public func capture(policy: NativeWirePolicy, fresh: Bool, authorize: @MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome {
+    /// `frame` sends the picture at once, right after the pixels are checked and before the text is read; when it answers false,
+    /// nothing is read from the screen. The returned sample carries the text only (no picture), and only when it was read.
+    public func capture(policy: NativeWirePolicy, fresh: Bool, authorize: @MainActor (NativeWireContext) async -> Bool,
+                        frame: @MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome {
         guard let expected=prepared else{return .skipped}; prepared=nil
         if fresh { reader=ScreenOCRSession() }
         var secureEver=false
@@ -127,14 +140,24 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
             let image=screen.image
             let captured=Date()
             // Immediate check before any OCR, then again after potentially suspended work.
-            guard secureAllowed(), await stillAllowed(expected,policy), secureAllowed(),
-                  case .accepted(let result)=try await reader.process(image,context:expected,privacy:policy.privacy,ignoringTopRows:screen.menuBarRows),
+            guard secureAllowed(), await stillAllowed(expected,policy), secureAllowed() else{return .skipped}
+            // Nothing new: the screen below the menu bar is the one the last text and picture were taken of.
+            if await reader.isUnchanged(image, context: expected, privacy: policy.privacy, ignoringTopRows: screen.menuBarRows) {
+                kept=true
+                return .unchanged
+            }
+            let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
+            let at=time.string(from:captured)
+            // The picture goes before the text is read, so that it is stored while macOS still reads the text.
+            if let picture=CapturePicture.jpeg(image,cutTop:screen.menuBarRows),
+               !frame(NativeWireFrame(context:NativeWireContext(expected,secure:secureEver),capturedAt:at,picture:picture.base64EncodedString())) {
+                return .skipped
+            }
+            guard case .accepted(let result)=try await reader.process(image,context:expected,privacy:policy.privacy,ignoringTopRows:screen.menuBarRows),
                   secureAllowed(), await stillAllowed(expected,policy), secureAllowed() else{return .skipped}
             kept=true
             if let areas=result.changedAreas, areas.isEmpty { return .unchanged }
-            let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
-            return .taken(NativeWireSample(context:NativeWireContext(expected,secure:secureEver),text:result.text,
-                                           capturedAt:time.string(from:captured),picture:CapturePicture.jpeg(image,cutTop:screen.menuBarRows)?.base64EncodedString()))
+            return .taken(NativeWireSample(context:NativeWireContext(expected,secure:secureEver),text:result.text,capturedAt:at))
         } catch { return .skipped }
     }
 }

@@ -98,21 +98,21 @@ it("brings nothing more after another folder was connected, also when the first 
   const { preview } = (await call("POST", "/api/forest/preview", answers())).data;
   await call("POST", "/api/forest/setup", { ...answers(), digest: preview.digest });
   // The same one again changes nothing.
-  await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: answers().root });
+  await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: answers().root });
   expect((await call("GET", "/api/forest")).data.agent.id).toBe("solum");
   mkdirSync(join(dir, "own"));
-  expect((await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: join(dir, "own") })).status).toBe(200);
-  await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: answers().root });
+  expect((await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: join(dir, "own") })).status).toBe(200);
+  await call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: answers().root });
   expect((await call("GET", "/api/forest")).data).toEqual({ version: "1.0.0b6" });
 });
 
 it("lets what the user wants last win over a setup that is on its way", async () => {
   installForest(); mkdirSync(join(dir, "own"));
-  const setUp = async (more: object) => { const all = { ...answers(), ...more }, { preview } = (await call("POST", "/api/forest/preview", all)).data; return call("POST", "/api/forest/setup", { ...all, digest: preview.digest }); };
+  const setUp = async (more: object) => { const all = { ...answers(), ...more }, { preview } = (await call("POST", "/api/forest/preview", all)).data; return call("POST", "/api/forest/setup", { replace: ctx.memoryHub.instance(), ...all, digest: preview.digest }); };
   const newer = [
     () => call("DELETE", "/api/forest"),
-    () => call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: join(dir, "own") }),
-    () => call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: answers().root }),
+    () => call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: join(dir, "own") }),
+    () => call("POST", "/api/memory/connect", { replace: ctx.memoryHub.instance(), kind: "memory-forest", dirPath: answers().root }),
   ];
   for (const [index, choose] of newer.entries()) {
     expect((await setUp({ conversations: "asked" })).status).toBe(200);
