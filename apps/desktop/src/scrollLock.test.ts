@@ -31,8 +31,8 @@ describe('locked app shell scrolling', () => {
   it('scrolls the sidebar, content canvas and inspector independently without local rubber-band', () => {
     expect(css).toMatch(/\.content-canvas\s*\{[^}]*overflow-y:\s*auto/)
     expect(css).toMatch(/\.content-canvas\s*\{[^}]*overscroll-behavior:\s*none/)
-    expect(css).toMatch(/\.sidebar\s*\{[^}]*overflow-y:\s*auto/)
-    expect(css).toMatch(/\.sidebar\s*\{[^}]*overscroll-behavior:\s*none/)
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*overflow:\s*clip/)
+    expect(css).toMatch(/\.sidebar\s*>\s*nav\s*\{[^}]*min-block-size:\s*0[^}]*overflow-y:\s*auto[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.inspector\s*\{[^}]*overflow-y:\s*auto/)
     expect(css).toMatch(/\.inspector\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.page\s*\{[^}]*overflow:\s*auto/)

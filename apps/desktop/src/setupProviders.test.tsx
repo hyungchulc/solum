@@ -297,14 +297,14 @@ describe('same logo, name and order in Settings and the pickers', () => {
     })
   })
 
-  it('uses the same names and order, with the mark of the chosen program, in the model pickers', async () => {
+  it('orders CLI choices in the model picker and shows the mark of the chosen program', async () => {
     const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
     const models = data.models.filter(model => model.id !== 'solum-local' && model.id !== 'opencode/model-one')
     const view = render(<HomeModelControls models={models} picked="codex" defaultModel="claude" disabled={false} change={vi.fn()} />)
     const provider = screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement
     const picker = [...provider.options].filter(option => option.value && option.value !== '__no_ai__')
-    expect(picker.map(option => option.value)).toEqual(['claude', 'codex', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
-    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
+    expect(picker.map(option => option.value)).toEqual(['codex', 'claude', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
+    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Codex CLI', 'Claude CLI', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
     expect(view.container.querySelector('.home-model-controls .program-mark')?.getAttribute('data-logo')).toBe('codex')
   })
 })
