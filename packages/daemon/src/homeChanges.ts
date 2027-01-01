@@ -1,6 +1,7 @@
 import { buildQuickCaptureRecord, ChangeReceipts, computerZone, HOME_CHANGE_TEXTS, instantOfWall, nightEnd, repeatFor, type CreateRecordInput, type OneDb, type OneDbRecord, type RecordStatus, type ToolStep, type UpdateRecordInput, usualEnd } from "@solum/core";
 import { refuse } from "./refuse.js";
 import { optRepeat, RECORD_STATUSES } from "./validate.js";
+import { momentIn, validTimeZone, wallClock } from "./questionClock.js";
 
 export const MAX_NOTE = 20_000;
 /** The text as it stands in the message, or undefined. The model chooses which part of it is meant, and can add or change nothing. A name that was pasted from the Finder has its letters in parts, and a model writes them whole. */
@@ -49,10 +50,15 @@ function moment(value: unknown): string | undefined {
 const isDay = (value: string) => value.length === 10;
 const TIME = /^T(\d{2}:\d{2})$/;
 /** A day without a time, or a time without a day, for something that has the other half already: "to Wednesday" says nothing about three o'clock. Undefined when it has not. */
-function completed(value: unknown, now: string | undefined): string | undefined {
-  const time = typeof value === "string" ? TIME.exec(value)?.[1] : undefined, said = time ? undefined : moment(value);
+function completed(value: unknown, now: string | undefined, zone?: string): string | undefined {
+  const time = typeof value === "string" ? TIME.exec(value)?.[1] : undefined, said = time ? undefined : zone ? momentIn(value, zone) ?? moment(value) : moment(value);
   if (time ? !now : !said || !isDay(said) || !now || isDay(now)) return said;
-  const at = new Date(isDay(now!) ? `${now}T00:00` : now!), two = (part: number) => String(part).padStart(2, "0");
+  const two = (part: number) => String(part).padStart(2, "0");
+  if (zone) {
+    const at = isDay(now!) ? now! : wallClock(Date.parse(now!), zone), day = typeof at === "string" ? at : at.date, hour = typeof at === "string" ? "00" : two(at.hour), minute = typeof at === "string" ? "00" : two(at.minute);
+    return momentIn(`${said ?? day}T${time ?? `${hour}:${minute}`}`, zone);
+  }
+  const at = new Date(isDay(now!) ? `${now}T00:00` : now!);
   return moment(`${said ?? `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`}T${time ?? `${two(at.getHours())}:${two(at.getMinutes())}`}`);
 }
 /** The end of an event that begins at another time and lasts as long as before. Undefined when that cannot be said. */
@@ -72,13 +78,14 @@ function named(db: OneDb, words: string): (OneDbRecord & { type: Kind })[] {
 
 type Refused = { refused: Exclude<keyof typeof HOME_CHANGE_TEXTS, "created" | "edited"> };
 /** What the model has understood, held against the message and One DB. */
-export function plannedChange(db: OneDb, message: string, reply: string): HomeChange | Refused {
+export function plannedChange(db: OneDb, message: string, reply: string, timeZone?: string): HomeChange | Refused {
+  const zone = timeZone !== undefined && validTimeZone(timeZone) ? timeZone : undefined;
   let call: Record<string, unknown>;
   try { call = JSON.parse(reply.trim()) as Record<string, unknown>; } catch { return { refused: "unclear" }; }
   const unclear: Refused = { refused: "unclear" };
   if (!call || typeof call !== "object" || Array.isArray(call)) return unclear;
   const { tool, title: given, when, until, status, repeat: again, ...more } = call, title = typeof given === "string" ? wordsFrom(message, given) : undefined;
-  const from = moment(when), to = nightEnd(from, moment(until));
+  const from = zone ? momentIn(when, zone) ?? moment(when) : moment(when), to = nightEnd(from, zone ? momentIn(until, zone) ?? moment(until) : moment(until));
   // Only of something that is there. The other half comes from each record that can be meant.
   const half = (value: unknown) => tool === "change_record" && typeof value === "string" && TIME.test(value), halves = half(when) || half(until);
   if (Object.keys(more).length || !title || /[\r\n]/.test(title) || (when !== undefined && !from && !half(when)) || (until !== undefined && (halves ? when === undefined || !to && !half(until) : !to || !from || isDay(from) !== isDay(to) || to < from))) return unclear;
@@ -87,14 +94,21 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
     if (!draft || (tool === "create_event" ? !from || again !== undefined : until !== undefined)) return unclear;
     // Checked as the record itself would be, so what Solum cannot repeat, or has no first day, is asked again and never made as something else.
     let repeat: CreateRecordInput["repeat"];
-    try { repeat = optRepeat(call, "repeat"); if (repeat) repeatFor("", from, repeat); } catch { return unclear; }
+    try {
+      repeat = optRepeat(call, "repeat");
+      if (repeat) {
+        // A series counts its weekday or day of the month in the computer's zone. A timed task whose day on the phone is another day on the computer would repeat on the wrong day there, so it is refused until a series can keep a zone.
+        if (zone && from && !isDay(from) && wallClock(Date.parse(from), zone).date !== wallClock(Date.parse(from), computerZone()).date) return unclear;
+        repeatFor("", from, repeat);
+      }
+    } catch { return unclear; }
     return { made: "create", record: tool === "create_task" ? { ...draft, type: "task", ...(from && { dueAt: from }), ...(repeat && { repeat }) } : { ...draft, type: "event", startAt: from, ...((to ?? usualEnd(from)) && { endAt: to ?? usualEnd(from) }) } };
   }
   if (tool !== "change_record" || again !== undefined || (status === undefined && when === undefined) || (status !== undefined && !RECORD_STATUSES.includes(status as RecordStatus))) return unclear;
   const fits = named(db, title);
   if (!fits.length) return { refused: "unknown" };
   const changes = fits.map((record) => {
-    const { id, type, startAt, endAt, dueAt } = record, from = until === undefined || halves ? completed(when, type === "event" ? startAt : dueAt) : moment(when), to = nightEnd(from, half(until) ? completed(until, from) : moment(until));
+    const { id, type, startAt, endAt, dueAt } = record, from = until === undefined || halves ? completed(when, type === "event" ? startAt : dueAt, zone) : zone ? momentIn(when, zone) ?? moment(when) : moment(when), to = nightEnd(from, half(until) ? completed(until, from, zone) : zone ? momentIn(until, zone) ?? moment(until) : moment(until));
     if (when !== undefined && !from || until !== undefined && (!to || isDay(to) !== isDay(from!) || to < from!)) return undefined;
     const patch: UpdateRecordInput = { ...(status !== undefined && { status: status as RecordStatus }) };
     if (from && type !== "event") patch.dueAt = from;
@@ -116,12 +130,28 @@ export function plannedChange(db: OneDb, message: string, reply: string): HomeCh
   return open.length === 1 ? open[0]! : { refused: differ.length ? "several" : "already" };
 }
 
+// #903: the lookup before Home writes a record. Kept next to its only use, so this slice stays clear of the shared import block above.
+import { lookForExisting, type DuplicateReason } from "@solum/core";
+
 /** Writes the change and its receipt. The caller holds the transaction, in which the turn that shows it is stored too. */
 export function makeChange(db: OneDb, change: HomeChange): NonNullable<ToolStep["change"]> {
   const receipts = new ChangeReceipts(db), from = { by: "home" } as const;
   if (change.made === "create") {
+    // #903: look before a record is written. The same outside thing (a calendar UID, a plugin key, an id) is the same record,
+    // so it is never written twice. Anything else that looks alike is only noted beside the new record: nothing is merged,
+    // nothing is dropped, and words alone decide nothing here.
+    const found = lookForExisting(change.record, db.listRecords({ type: change.record.type }));
+    if (found.sameSource.length) throw refuse(409, "It is there already.");
+    // A shared day alone is not a sign of the same matter: #903 keeps two appointments on one day two, so only records
+    // that share something more than a day or a near day are noted.
+    const worthNoting = ({ reasons }: { reasons: readonly DuplicateReason[] }) => reasons.some((reason) => reason !== "same-day" && reason !== "near-day");
+    // The step keeps only the id and why, never the title, dates or words. A record removed for good then leaves nothing
+    // of itself in the chat turn or its backups, and a later notice reads the record fresh by id.
+    const note = ({ recordId, reasons }: { recordId: string; reasons: DuplicateReason[] }) => ({ recordId, reasons });
+    const candidates = found.candidates.filter(worthNoting).map(note), staysFinished = found.staysFinished.filter(worthNoting).map(note);
     const { id: recordId, title } = db.createRecord(change.record);
-    return { recordId, title, receiptId: receipts.created(recordId, ASSISTANT, from), made: "create", type: change.record.type };
+    const similar = candidates.length || staysFinished.length ? { similar: { candidates, staysFinished } } : {};
+    return { recordId, title, receiptId: receipts.created(recordId, ASSISTANT, from), made: "create", type: change.record.type, ...similar };
   }
   const { recordId, seen, patch } = change, now = db.getRecord(recordId);
   const receiptId = now && Object.entries(seen).every(([name, value]) => (now[name as keyof OneDbRecord] ?? null) === value) ? receipts.edit(recordId, patch, ASSISTANT, from) : undefined;

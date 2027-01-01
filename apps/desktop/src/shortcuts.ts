@@ -8,7 +8,7 @@ type General = SolumSettings['general']
 
 /** Where the keys work, in the order of the list. */
 export const shortcutPlaces = {
-  app: 'Everywhere in Solum', anywhere: 'In any app, with Quick write on in the Mac app', chat: 'In a message', palette: 'In the command palette', capture: 'In quick capture', timeline: 'In the timeline',
+  app: 'Everywhere in Solum', anywhere: 'In any app, with Quick write on in the Mac app', chat: 'In a message', palette: 'In the command palette', capture: 'In Quick note', timeline: 'In the timeline',
   notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
 } as const satisfies Record<string, MessageKey>
 
@@ -34,6 +34,7 @@ interface Shortcut {
 export const shortcuts = {
   palette: { place: 'app', does: 'Open or close the command palette', keys: ['CommandOrControl+K'] },
   goto: { place: 'app', does: 'Go to a view, record or memory page', keys: ['CommandOrControl+P'] },
+  refresh: { place: 'app', does: 'Refresh', keys: ['CommandOrControl+R'] },
   quickCapture: { place: 'app', does: 'Write a note or a task', setting: 'quickCaptureShortcut' },
   timeline: { place: 'app', does: 'Open or close the timeline', setting: 'globalShortcut' },
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
