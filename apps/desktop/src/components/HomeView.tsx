@@ -36,6 +36,7 @@ import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNex
 import { useChatScroll } from '../useChatScroll'
 import { useForChat } from '../widgets'
 import { PrivateModeButton, PrivateModeNote, privateNow } from './PrivateModeChoice'
+import { ComposerModels, HomeTaskAccess, type TaskAccess } from './HomeTaskAccess'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 import { ContextMenuArea } from '../contextMenu'
 import { messageMenuItems, quoted, taskFromText } from '../contextMenus'
@@ -115,12 +116,17 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const modelAvailable=availabilityOfChoice(models,model)
   const picks=model===requestedModel
   const widget=useForChat(canonical.ready&&!canonical.conflict,question=>canonical.editDraft(now=>({value:[now.value.trimEnd(),question].filter(Boolean).join('\n\n')})))
+  const [consent,setConsent]=useState<{workspace:string;grant:TaskAccess}>()
+  const taskAccess=consent?.workspace===draftKey?consent.grant:undefined
+  useEffect(()=>{setConsent(undefined)},[draftKey,data.settings.models.autoTaskProposals,data.settings.privacy.homeLocalOnly])
+  const eligible=taskAccess&&!widget.changing&&!privateNow(canonical)&&!onDevice&&!files.length
   const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
-    more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id})}),
+    more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id}),...(eligible&&{taskAccess})}),
     before:()=>{widget.goes();canonical.newest()},
     failed:()=>{widget.failed();if(tools)mine.look()},
     after:async result=>{
       if('next' in result)return
+      if(eligible&&'taskProposal' in result&&result.taskProposal?.start==='not_started')setConsent(undefined)
       if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -211,7 +217,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const history=useMemo(()=>messages.map((m,i)=>{
     // By its turn, so that it stays what it is when earlier ones come before it.
     const key=m.of===undefined?i:(m.model?'answer-':'question-')+m.of
-    return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined} menu={messageMenu}
+    return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{message:m.turn?.message,reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined} menu={messageMenu}
       rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<ContextMenuArea key={key} className="message-user" items={()=>messageMenu(m.text)}>{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
   </ContextMenuArea>}),[messages,!!active,!!askAgain,onDevice,visible,withoutAi,models,data.models,data.records,data.settings.general,
     conversation?.id,locale,openSource,openTaskRecord,openModelSettings,openSetup,api,refresh,canonical.editDraft,canonical.refresh])
@@ -268,7 +274,10 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
+            <ComposerModels name={isChoosing(model)?t(MODE_NAMES[model]):models.find(item=>item.id===model)?.name??model}>
+              <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
+            </ComposerModels>
+            <HomeTaskAccess key={draftKey} enabled={!!taskAccess} disabled={!canonical.ready||preparing||canonical.conflict} change={grant=>setConsent(grant&&{workspace:draftKey,grant})}/>
             <PrivateModeButton canonical={canonical} disabled={!canonical.ready||preparing||canonical.conflict}/>
             {/* A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */}
             <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||active?.waiting?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice||!!privateNow(canonical)}
