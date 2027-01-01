@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, Crosshair, Expand, Maximize, Network, Search, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { MemoryPage, MemoryPageList, MemorySystemKind } from '../api'
+import { isImeEvent } from '../commandPalette'
 import { useI18n } from '../i18n'
 import { textScaleOf, useTheme } from '../theme'
 import { forestCodes, type ForestLayer } from './MemoryStructure'
@@ -118,7 +119,7 @@ export function MemoryGraph({list, groups, kind, branch, choose, filter, search,
         <input type="search" aria-label={t('Search the graph')} placeholder={t('Search the graph')} value={filter}
           onChange={event => search(event.target.value)}
           onKeyDown={event => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && nodes.length) {
+            if (event.key === 'Enter' && !isImeEvent(event) && nodes.length) {
               center(nodes[0]); canvas.current?.focus({preventScroll: true})
             }
           }}/>

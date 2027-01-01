@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { isImeEvent } from '../commandPalette'
 import { useTheme } from '../theme'
 import { drawGraph, hitTest, home, viewport, zoomAt, type Camera } from './memoryGraphCanvas'
 import type { Graph, PageNode, Point } from './memoryGraphLayout'
@@ -104,7 +105,7 @@ export function useMemoryGraph(graph: Graph, expanded: boolean, open: (path: str
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLCanvasElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (isImeEvent(event) || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key === '+' || event.key === '=') zoom(1.25)
     else if (event.key === '-') zoom(0.8)
     else if (event.key === '0') fit()
