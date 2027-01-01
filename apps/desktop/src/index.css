@@ -1209,7 +1209,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .memory-graph-key button { text-align:start; color:var(--label-primary); padding:4px; overflow-wrap:anywhere; }
 .memory-graph-key button:hover { text-decoration:underline; }
 .memory-graph-frame { overflow:auto; overscroll-behavior-x:none; outline-offset:-2px; }
-.memory-graph-plane { position:relative; transform-origin:0 0; font:500 12px/16px var(--font-sans); }
+.memory-graph-plane { position:relative; transform-origin:0 0; font:500 calc(12px * var(--text-scale))/calc(16px * var(--text-scale)) var(--font-sans); }
 .memory-graph-tree { stroke:var(--label-secondary); stroke-width:1.5; stroke-dasharray:2 4; stroke-linecap:round; }
 .memory-graph-link { cursor:pointer; stroke:var(--accent); stroke-width:1.8; }
 .memory-graph-link:is(:hover,[data-emphasis=true]) { stroke-width:3; }
