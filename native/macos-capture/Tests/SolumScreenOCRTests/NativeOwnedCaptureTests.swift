@@ -170,7 +170,7 @@ import XCTest
         let picture=try XCTUnwrap(NSBitmapImageRep(data:data))
         XCTAssertEqual(picture.pixelsWide,900);XCTAssertEqual(picture.pixelsHigh,160)
     }
-    func testTheSameScreenMeansTheSameAppsBesideIt() {
+    func testTheSameScreenMeansTheSameAppsBesideIt() throws {
         let source=Source(image:try image())
         let other=CaptureApp(name:"Beside",bundleID:"example.beside")
         let beside=ScreenCaptureContext(activeApp:source.context.activeApp,windowTitle:source.context.windowTitle,
