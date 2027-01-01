@@ -208,7 +208,7 @@ it('can close a small window of its own, also with Escape, and makes the report 
 
 it('shows the timeline window and the quick capture window with the sentence, and closes them', async () => {
   const ready = vi.spyOn(nativeTimelineWindow, 'ready').mockResolvedValue(), close = vi.spyOn(nativeTimelineWindow, 'close').mockResolvedValue(), hide = vi.spyOn(nativeQuickCapture, 'hide').mockResolvedValue(undefined as never)
-  vi.spyOn(api, 'timelineContext').mockResolvedValue({ workspaceKey: 'key', shortcut: 'Command+Shift+Space', language: 'en', homeLocalOnly: false, defaultModel: 'auto', identity: { assistantName: '', assistantIcon: 'solum' }, appearance: DEFAULT_SOLUM_SETTINGS.appearance })
+  vi.spyOn(api, 'timelineContext').mockResolvedValue({ workspaceKey: 'key', shortcut: 'Command+Shift+Space', language: 'en', homeLocalOnly: false, defaultModel: 'auto', pictureOutside: '', identity: { assistantName: '', assistantIcon: 'solum' }, appearance: DEFAULT_SOLUM_SETTINGS.appearance })
   state.broken.add('Timeline').add('QuickCapture')
   render(<NativeTimelineWindow/>); await settle()
   expect(document.activeElement).toBe(sentence()); expect(ready).toHaveBeenCalledOnce()

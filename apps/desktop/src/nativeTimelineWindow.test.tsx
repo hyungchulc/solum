@@ -10,7 +10,7 @@ const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -117,7 +117,7 @@ describe('protected native timeline window',()=>{
       await waitFor(()=>expect(button('Draw to ask').disabled).toBe(false))
       const area=await draw()
       expect(document.activeElement).toBe(area)
-      expect(screen.getByText(/It does not get the picture\.$/)).toBeTruthy()
+      expect(screen.getByText(/A model on this computer that can see pictures gets the picture of the marked part/)).toBeTruthy()
       expect(button('Use this part').disabled).toBe(true)
       circle()
       expect(area.querySelectorAll('.timeline-draw-line')).toHaveLength(1)
@@ -128,7 +128,7 @@ describe('protected native timeline window',()=>{
       expect(take.mock.lastCall).toEqual(['moment',{region:{x:0.2,y:0.2,width:expect.closeTo(0.4),height:expect.closeTo(0.4)},picture:'/9j/'}])
       await waitFor(()=>expect(screen.queryByRole('application')).toBeNull())
       expect(document.activeElement).toBe(question())
-      expect(screen.getByText(/It does not get the picture\.$/)).toBeTruthy()
+      expect(screen.getByText(/A model on this computer that can see pictures gets the picture of the marked part/)).toBeTruthy()
       // The user's own question stays.
       fireEvent.change(question(),{target:{value:'What is this?'}})
       await draw();circle();fireEvent.click(button('Use this part'))

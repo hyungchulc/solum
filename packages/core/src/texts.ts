@@ -1354,6 +1354,10 @@ export const ERROR_TEXTS = [
   "This is not the position that Solum can send. Look it up again.",
   "This position was looked up too long ago. Look it up again.",
   "Solum asks each time before a model gets where you are.",
+  "Solum asks about pictures of the screen, and remembers the answer in Settings.",
+  "The question about the picture was closed, so nothing was sent.",
+  "You chose that screen pictures go only to an AI on this computer, so nothing was sent to {model}. Choose a model on this computer, or change it in Settings.",
+  "pictureChoice must be one of always, this_time, text_only, local_only or never.",
   "Write at least {count} characters of the name.",
   // The Mail app on a Mac, and a draft for it. See connectors/appleMail.ts and appleMailDraft.ts.
   "Apple Mail can only be used on a Mac.",
