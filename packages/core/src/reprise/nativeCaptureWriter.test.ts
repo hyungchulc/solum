@@ -7,7 +7,7 @@ import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import { captureWindow } from "../timeline/captureWindow.js";
-import { MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext, type NativeCaptureSample } from "./nativeCaptureWriter.js";
+import { MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext, type NativeCaptureFrame, type NativeCaptureSample } from "./nativeCaptureWriter.js";
 
 /** Every answer about password fields that the owner could give. Only `false` is a no. */
 const ANSWERS: unknown[] = [undefined, null, "false", 0, true, false];
@@ -40,11 +40,14 @@ function arm() {
 function commit(ticket: NonNullable<ReturnType<NativeCaptureWriter["begin"]>>, text = "syntheticheron", source = context, capturedAt = new Date().toISOString()) {
   return writer.commit(ticket, { context: source, text, capturedAt });
 }
+const uploads = () => { const folder = join(dir, "uploads"); return existsSync(folder) ? readdirSync(folder) : []; };
 async function noStorage() {
   expect(db.listRecords({ captures: true })).toEqual([]);
   expect(await search.search("syntheticheron")).toEqual([]);
   expect(db.sqlite.prepare("SELECT count(*) AS n FROM search_pending").get()!.n).toBe(0);
-  expect(readdirSync(dir)).not.toContain("uploads");
+  // A picture stored at once and removed again when its text was refused may leave the empty uploads folder.
+  expect(uploads()).toEqual([]);
+  expect(db.listAttachments()).toEqual([]);
 }
 
 describe("native OCR write boundary", () => {
@@ -289,5 +292,123 @@ describe("native OCR write boundary", () => {
     const ticket = writer.begin(context)!;
     updateSettings(other, { appearance: { theme: "dark" } });
     expect(commit(ticket)).not.toBeNull();
+  });
+});
+
+describe("the picture before the text", () => {
+  const picture = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(3000, 7)]);
+  const begin = (source = context) => {
+    const ticket = writer.begin(source)!;
+    const capturedAt = new Date().toISOString();
+    const record = writer.commitPicture(ticket, { context: source, capturedAt, picture } satisfies NativeCaptureFrame);
+    return { ticket, capturedAt, record };
+  };
+
+  it("stores the picture at once with no text yet, and adds the text when it is read", async () => {
+    arm();
+    const { ticket, capturedAt, record } = begin();
+    expect(record).toMatchObject({ type: "capture", provenance: "ocr", title: "Synthetic window", body: "",
+      properties: { source: "solum-native-screen", appName: "Notes", bundleId: "example.notes", capturedAt },
+      attachments: [{ kind: "image", mimeType: "image/jpeg", sizeBytes: picture.length }] });
+    expect(captureWindow(db).frames).toMatchObject([{ id: record!.id, picture: record!.attachments[0]!.id, text: "" }]);
+    expect(await search.search("예산안")).toEqual([]);
+    expect(writer.begin(context)).toBeNull();
+    const updated = writer.attachText(ticket, { context, text: "syntheticheron 예산안은 다음 주에 확정한다", capturedAt })!;
+    expect(updated).toMatchObject({ id: record!.id, body: "syntheticheron 예산안은 다음 주에 확정한다", attachments: [{ sizeBytes: picture.length }] });
+    expect(await search.search("예산안")).toMatchObject([{ recordId: record!.id, inText: true }]);
+    expect(db.listRecords({ captures: true })).toHaveLength(1);
+    expect(writer.attachText(ticket, { context, text: "late words", capturedAt })).toBeNull();
+    expect(writer.begin(context)).not.toBeNull();
+  });
+
+  it("keeps a picture whose screen had no text, and scrubs title and text together", async () => {
+    arm();
+    const photo = begin();
+    expect(writer.attachText(photo.ticket, { context, text: "", capturedAt: photo.capturedAt })).toMatchObject({ id: photo.record!.id, body: "", attachments: [{}] });
+    const source = { ...context, windowTitle: "Deploy with Bearer syntheticBearerToken0123456789" };
+    const secret = begin(source);
+    const updated = writer.attachText(secret.ticket, { context: source, text: "Authorization: Bearer syntheticBearerToken0123456789", capturedAt: secret.capturedAt })!;
+    expect(updated).toMatchObject({ title: "Deploy with Bearer [redacted]", body: "Authorization: Bearer [redacted]", properties: { secretsRemoved: 2 } });
+    expect(JSON.stringify(db.listRecords({ captures: true }))).not.toMatch(/syntheticBearerToken/);
+    expect(await search.search("syntheticBearerToken0123456789")).toEqual([]);
+  });
+
+  it("drops the stored picture whole when the text meets an excluded word", async () => {
+    arm();
+    updateSettings(other, { privacy: { excludeNotificationKeywords: ["invented code"] } });
+    const { ticket, capturedAt } = begin();
+    expect(db.countRecords({ captures: true })).toBe(1);
+    expect(writer.attachText(ticket, { context, text: "Your invented code", capturedAt })).toBeNull();
+    expect([db.countRecords({ captures: true }), db.listAttachments(), uploads()]).toEqual([0, [], []]);
+    await noStorage();
+  });
+
+  it("drops the stored picture whole when the rules or the permission change while the text is read", async () => {
+    arm();
+    let openTicket: string | undefined;
+    for (const change of [
+      () => updateSettings(other, { privacy: { excludeApps: ["Notes"] } }),
+      () => updateSettings(other, { privacy: { scrubCaptures: false } }),
+      () => { permitted = false; },
+      () => writer.pause(),
+      () => writer.cancel(openTicket!),
+    ]) {
+      updateSettings(db, { privacy: { excludeApps: [], scrubCaptures: true } });
+      permitted = true; expect(writer.arm()).toBe(true);
+      const { ticket, capturedAt } = begin();
+      openTicket = ticket;
+      change();
+      expect(writer.attachText(ticket, { context, text: "syntheticheron", capturedAt })).toBeNull();
+      expect([db.countRecords({ captures: true }), db.listAttachments(), uploads()]).toEqual([0, [], []]);
+    }
+    permitted = true;
+    await noStorage();
+  });
+
+  it("drops the stored picture when the text comes late, names another screen, or is too large", async () => {
+    arm();
+    const wrongAt = begin();
+    expect(writer.attachText(wrongAt.ticket, { context, text: "syntheticheron", capturedAt: new Date(0).toISOString() })).toBeNull();
+    await noStorage();
+    arm();
+    const otherScreen = begin();
+    expect(writer.attachText(otherScreen.ticket, { context: { ...context, windowIdentity: "other" }, text: "syntheticheron", capturedAt: otherScreen.capturedAt })).toBeNull();
+    await noStorage();
+    arm();
+    const large = begin();
+    expect(writer.attachText(large.ticket, { context, text: "x".repeat(1024 * 1024 + 1), capturedAt: large.capturedAt })).toBeNull();
+    await noStorage();
+    const clock = vi.spyOn(performance, "now");
+    try {
+      arm();
+      clock.mockReturnValue(1000);
+      const ticket = writer.begin(context)!;
+      const capturedAt = new Date().toISOString();
+      expect(writer.commitPicture(ticket, { context, capturedAt, picture })).not.toBeNull();
+      clock.mockReturnValue(301_001);
+      expect(writer.attachText(ticket, { context, text: "syntheticheron", capturedAt })).toBeNull();
+    } finally { clock.mockRestore(); }
+    await noStorage();
+  });
+
+  it("stores no picture that is not a JPEG within bounds, or for a ticket that is not owed", async () => {
+    arm();
+    const ticket = writer.begin(context)!;
+    expect(writer.commitPicture(ticket, { context, capturedAt: new Date().toISOString(), picture: Buffer.from("<svg/>") })).toBeNull();
+    expect(writer.commitPicture(ticket, { context, capturedAt: new Date().toISOString(), picture })).toBeNull();
+    await noStorage();
+    arm();
+    const next = writer.begin(context)!;
+    expect(writer.commitPicture(next, { context, capturedAt: new Date().toISOString(), picture: Buffer.concat([picture, Buffer.alloc(MAX_CAPTURE_PICTURE_BYTES)]) })).toBeNull();
+    expect(writer.commitPicture(next, { context, capturedAt: "2020-01-01T00:00:00Z", picture })).toBeNull();
+    expect(writer.commitPicture("foreign-ticket", { context, capturedAt: new Date().toISOString(), picture })).toBeNull();
+    await noStorage();
+    arm();
+    const pending = writer.begin(context)!;
+    expect(writer.commitPicture(pending, { context, capturedAt: new Date().toISOString(), picture })).not.toBeNull();
+    expect(writer.commitPicture(pending, { context, capturedAt: new Date().toISOString(), picture })).toBeNull();
+    expect(writer.attachText("foreign-ticket", { context, text: "syntheticheron", capturedAt: new Date().toISOString() })).toBeNull();
+    writer.cancel(pending);
+    await noStorage();
   });
 });

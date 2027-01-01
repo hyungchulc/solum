@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { terms } from "../memory/ranking.js";
 
 /** Raise this when terms() changes, so that existing workspaces build their index again. */
-export const INDEX_VERSION = 2;
+export const INDEX_VERSION = 3;
 export const VERSION_KEY = "search.indexVersion";
 
 // Triggers note what changed, whichever process or module wrote it, and the next search indexes it. Deleted text leaves at
@@ -16,6 +16,9 @@ export const SEARCH_INDEX_SQL = `
 DROP TRIGGER IF EXISTS search_record_added;
 DROP TRIGGER IF EXISTS search_record_changed;
 DROP TRIGGER IF EXISTS search_record_deleted;
+DROP TRIGGER IF EXISTS search_moment_added;
+DROP TRIGGER IF EXISTS search_moment_changed;
+DROP TRIGGER IF EXISTS search_moment_deleted;
 DROP TABLE IF EXISTS search_index;
 DROP TABLE IF EXISTS search_docs;
 DROP TABLE IF EXISTS search_pending;
@@ -36,7 +39,21 @@ CREATE TRIGGER search_record_deleted AFTER DELETE ON records BEGIN
   DELETE FROM search_docs WHERE record_id = old.id;
   DELETE FROM search_pending WHERE record_id = old.id;
 END;
-INSERT INTO search_pending SELECT id FROM records;
+-- Moments are found by the search too, in a group of their own (#957); the same index holds both.
+CREATE TRIGGER search_moment_added AFTER INSERT ON moments BEGIN
+  INSERT OR IGNORE INTO search_pending VALUES (new.id);
+END;
+CREATE TRIGGER search_moment_changed AFTER UPDATE OF title, body, app_name, properties ON moments
+WHEN old.title <> new.title OR old.body <> new.body OR old.app_name <> new.app_name
+  OR json_extract(old.properties, '$.appName') IS NOT json_extract(new.properties, '$.appName') BEGIN
+  INSERT OR IGNORE INTO search_pending VALUES (new.id);
+END;
+CREATE TRIGGER search_moment_deleted AFTER DELETE ON moments BEGIN
+  DELETE FROM search_index WHERE rowid = (SELECT doc FROM search_docs WHERE record_id = old.id);
+  DELETE FROM search_docs WHERE record_id = old.id;
+  DELETE FROM search_pending WHERE record_id = old.id;
+END;
+INSERT INTO search_pending SELECT id FROM records UNION SELECT id FROM moments;
 `;
 
 /** What a built search index consists of, all or nothing. */
@@ -47,6 +64,9 @@ const INDEX_OBJECTS: readonly { name: string; type: "table" | "trigger" }[] = [
   { name: "search_record_added", type: "trigger" },
   { name: "search_record_changed", type: "trigger" },
   { name: "search_record_deleted", type: "trigger" },
+  { name: "search_moment_added", type: "trigger" },
+  { name: "search_moment_changed", type: "trigger" },
+  { name: "search_moment_deleted", type: "trigger" },
 ];
 
 /** What the index has of a record beside its text. */
@@ -89,7 +109,7 @@ export function writeSearchIndexVersion(sqlite: DatabaseSync): void {
 
 /** True when the full-text index and every table and trigger that belongs to it exist. */
 export function searchIndexIsComplete(sqlite: DatabaseSync): boolean {
-  const rows = sqlite.prepare("SELECT name, type FROM sqlite_schema WHERE name IN ('search_index', 'search_docs', 'search_pending', 'search_record_added', 'search_record_changed', 'search_record_deleted')").all() as { name: string; type: string }[];
+  const rows = sqlite.prepare("SELECT name, type FROM sqlite_schema WHERE name IN ('search_index', 'search_docs', 'search_pending', 'search_record_added', 'search_record_changed', 'search_record_deleted', 'search_moment_added', 'search_moment_changed', 'search_moment_deleted')").all() as { name: string; type: string }[];
   const have = new Set(rows.map(({ name, type }) => `${type}:${name}`));
   return INDEX_OBJECTS.every(({ name, type }) => have.has(`${type}:${name}`));
 }
@@ -129,5 +149,5 @@ export function resetSearchIndex(sqlite: DatabaseSync): boolean {
 }
 
 function hasAnyIndexObject(sqlite: DatabaseSync): boolean {
-  return sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('search_index', 'search_docs', 'search_pending', 'search_record_added', 'search_record_changed', 'search_record_deleted') LIMIT 1").get() !== undefined;
+  return sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('search_index', 'search_docs', 'search_pending', 'search_record_added', 'search_record_changed', 'search_record_deleted', 'search_moment_added', 'search_moment_changed', 'search_moment_deleted') LIMIT 1").get() !== undefined;
 }

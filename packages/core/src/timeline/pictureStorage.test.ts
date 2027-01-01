@@ -68,9 +68,12 @@ function shrink(days = 7, options: { platform?: NodeJS.Platform; now?: Date; onC
   return new CapturePictures(db).shrink(days, { platform: options.platform ?? "darwin", run, now: options.now ?? NOW });
 }
 
-function startRecording(recordId = "old") {
-  db.sqlite.prepare("INSERT INTO recordings (lane, record_id, lease, attachment_id, started_at, heard_at) VALUES (1, ?, 'lease', 'att', ?, ?)")
-    .run(recordId, NOW.toISOString(), NOW.toISOString());
+function startRecording() {
+  // A recording belongs to a meeting (a record of One DB), never to a moment (#957); it only says that one is going on.
+  if (!db.sqlite.prepare("SELECT 1 FROM records WHERE id = 'recording-meeting'").get())
+    db.createRecord({ id: "recording-meeting", type: "event", title: "Call", provenance: "user_direct" });
+  db.sqlite.prepare("INSERT INTO recordings (lane, record_id, lease, attachment_id, started_at, heard_at) VALUES (1, 'recording-meeting', 'lease', 'att', ?, ?)")
+    .run(NOW.toISOString(), NOW.toISOString());
 }
 
 function setDays(days: number) {
@@ -284,7 +287,7 @@ describe("old capture pictures", () => {
     let pmset = 0;
     const result = await shrink(7, {
       onCall: (program) => {
-        if (program === "/usr/bin/pmset" && ++pmset === 2) queueMicrotask(() => startRecording("first"));
+        if (program === "/usr/bin/pmset" && ++pmset === 2) queueMicrotask(() => startRecording());
       },
     });
     expect(result).toEqual({ compressed: 1, bytesSaved: 500, kept: 0, unchanged: 0, failed: 0, skipped: "recording" });
@@ -406,7 +409,7 @@ describe("old capture pictures", () => {
   it("only touches canonical uploads paths directly inside the uploads folder", async () => {
     db.createRecord({ id: "old", ...OLD, title: "Old" });
     const add = (id: string, relativePath: string) => db.sqlite.prepare(
-      "INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at) VALUES (?, 'old', 'shot.png', 'image/png', 1000, ?, 'image', ?)",
+      "INSERT INTO attachments (id, moment_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at) VALUES (?, 'old', 'shot.png', 'image/png', 1000, ?, 'image', ?)",
     ).run(id, relativePath, new Date().toISOString());
     writeFileSync(join(dir, "outside.png"), Buffer.alloc(1000, 1));
     mac.pictures.set(join(dir, "outside.png"), { width: 100, height: 80, bytes: 1000 });

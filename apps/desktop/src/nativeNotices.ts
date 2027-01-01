@@ -1,4 +1,5 @@
 import type { SupportedLocale } from './i18n'
+import { appleConnectionClient } from './appleConnections'
 
 type ActionEvent = { actionId?: unknown; notification?: { id?: unknown } | null }
 type ActionListener = { unregister(): Promise<void> }
@@ -130,6 +131,15 @@ export const nativeNotices=createNativeNoticeController({
   storage:{getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value)},
   load:async()=>{
     const [{isPermissionGranted,requestPermission,onAction},{invoke}]=await Promise.all([import('@tauri-apps/plugin-notification'),import('@tauri-apps/api/core')])
-    return {isPermissionGranted,requestPermission,onAction,showGenericNotice:(locale,id)=>invoke<void>('show_generic_notice',{locale,id})}
+    const permissions = appleConnectionClient.here() ? {
+      isPermissionGranted: async () => {
+        const { readNativePermissions } = await import('./devicePermissions')
+        const { notifications } = await readNativePermissions()
+        return notifications === 'granted' || notifications === 'limited'
+      },
+      // macOS prompts are owned by the permission page, never a background observer.
+      requestPermission: async () => 'denied',
+    } : {isPermissionGranted,requestPermission}
+    return {...permissions,onAction,showGenericNotice:(locale,id)=>invoke<void>('show_generic_notice',{locale,id})}
   },
 })

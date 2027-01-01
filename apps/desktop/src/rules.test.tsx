@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_RULES_LENGTH as CORE_LIMIT, TASK_SCOPES } from '../../../packages/core/src/models/harness'
@@ -98,6 +100,26 @@ describe('Rules',()=>{
     write('Be exact.');expect(restore().disabled).toBe(true)
     await click('Undo changes');await act(async()=>{fireEvent.click(restore())})
     expect(api.restoreRules).toHaveBeenCalledExactlyOnceWith(1);await waitFor(()=>expect(box().value).toBe('Be brief.'))
+  })
+  it('says right above the box that Solum\'s built-in instructions apply even when the box is empty', async () => {
+    await open()
+    const notice = screen.getByText("Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.")
+    expect(notice.className).toContain('rules-builtin')
+    expect(notice.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+  it('wraps every model scope instead of clipping the last models at any width', async () => {
+    const many = [...models, ...['codex', 'grok', 'agy', 'opencode'].map(id => ({ id, name: id, kind: 'cli', available: true, note: '' })),
+      { id: 'opencode/big-pickle', name: 'DeepSeek V4.1 Flash (OpenCode)', kind: 'cli', available: true, note: '' }] as Bootstrap['models']
+    vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
+    vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
+    render(<RulesView data={{ models: many } as Bootstrap} refresh={async () => {}} visible/>)
+    const group = await screen.findByRole('radiogroup', { name: 'Rules for' })
+    await waitFor(() => expect(within(group).getAllByRole('radio')).toHaveLength(ruleScopes(many, []).length))
+    expect(group.parentElement!.className).toBe('rules-scopes')
+    expect(within(group).getByRole('radio', { name: /DeepSeek V4\.1 Flash \(OpenCode\)/ })).toBeTruthy()
+    const css = readFileSync(join(import.meta.dirname, 'index.css'), 'utf8')
+    expect(css).toMatch(/\.rules-scopes \.segments \{[^}]*flex-wrap: wrap/)
+    expect(css).not.toMatch(/\.rules-scopes \.segments \{[^}]*overflow-x: auto/)
   })
   it('keeps the text when saving fails',async()=>{
     vi.mocked(api.saveStandingRules).mockRejectedValueOnce(new Error('Daemon offline'))

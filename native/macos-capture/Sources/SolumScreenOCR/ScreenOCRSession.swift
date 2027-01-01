@@ -161,6 +161,20 @@ public actor ScreenOCRSession {
         recognizer = TextRecognizer()
     }
 
+    /// Whether `image` is the same screen below the menu bar as the last one this session read, with nothing to read again.
+    /// False when there is nothing to compare, when the rules of now refuse the screen, or when its pixels cannot be tiled.
+    /// Lets a picture be stored at once without waiting for the text: an unchanged screen sends neither picture nor text.
+    func isUnchanged(_ image: CGImage, context: ScreenCaptureContext, privacy: ScreenCapturePrivacy,
+                     languages: [String] = ["en-US", "ko-KR"], ignoringTopRows: Int = 0, scaleLimit: Int = 2400) -> Bool {
+        guard privacy.preflight(context), previousContext == context, previousPrivacy == privacy,
+              previous?.languages == languages, previousBand == ignoringTopRows, previousScaleLimit == scaleLimit,
+              let earlier = previous?.tiles else { return false }
+        let pixels = image.dataProvider?.data.map { $0 as Data } ?? Data()
+        guard let tiles = TileGrid(image, pixels: pixels, top: ignoringTopRows),
+              let changes = tiles.changes(since: earlier) else { return false }
+        return changes.isEmpty
+    }
+
     public func process(_ image: CGImage, context: ScreenCaptureContext, privacy: ScreenCapturePrivacy,
                         languages: [String] = ["en-US", "ko-KR"], ignoringTopRows: Int = 0,
                         scaleLimit: Int = 2400) throws -> ScreenOCRResult {

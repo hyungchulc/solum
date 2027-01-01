@@ -399,10 +399,14 @@ async function importItem(
   const endAt = meeting?.seconds && item.capturedAt ? new Date(Date.parse(item.capturedAt) + meeting.seconds * 1000).toISOString() : undefined;
   let record = db.getRecord(id);
   if (!record) {
-    record = db.createRecord({
-      id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
-      tags: ["reprise"], properties: { ...sourceProps, ...(native && { repriseSeen: { ...(url && { url }), ...(endAt && { endAt }) } }) },
-    });
+    // A capture of the screen goes straight into the moments store (#957); a meeting is an ordinary record.
+    const properties = { ...sourceProps, ...(native && { repriseSeen: { ...(url && { url }), ...(endAt && { endAt }) } }) };
+    record = type === "capture"
+      ? db.moments.create({
+          id, title, body, at: item.capturedAt ?? new Date().toISOString(), ...(endAt && { endAt }),
+          provenance: "ocr", properties,
+        })
+      : db.createRecord({ id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt, tags: ["reprise"], properties });
     report.imported += 1;
     if (secretsRemoved) report.secretsRemoved = (report.secretsRemoved ?? 0) + secretsRemoved;
     // An earlier version brought meetings as captures.
@@ -410,7 +414,7 @@ async function importItem(
     report.errors.push(`${item.source}: existing record does not match this Reprise capture; not overwritten.`);
     return;
   } else if (native && (record.type !== type || record.properties.repriseSourceHash !== incomingHash)) {
-    const previous = sourceHash(record.title, record.body, record.startAt,
+    const previous = sourceHash(record.title, record.body, record.properties.capturedAt as string | undefined,
       record.properties.appName, record.properties.bundleId);
     if (previous !== record.properties.repriseSourceHash) {
       report.errors.push(`${item.source}: existing capture has local edits; not overwritten.`);
@@ -474,8 +478,9 @@ function bringRest({ id }: OneDbRecord, now: Seen, secretsRemoved: number, scrub
   // An address stored by an earlier import that carries a credential is taken out too, when nothing of it changed otherwise.
   const unsafeUrl = scrub && typeof properties.url === "string" && scrubSecrets(properties.url) !== properties.url;
   if (now.url === seen.url && now.endAt === seen.endAt && now.bookmarked === seen.bookmarked && properties.repriseSeen && !unsafeUrl) return;
-  // Somebody who took the bookmark off does not want it back.
-  if (now.bookmarked && !seen.bookmarked && !bookmarkedAt && !new RecordTrash(db).history(id).some(({ action }) => action === "unbookmark")) db.setBookmark(id, true);
+  // Somebody who took the bookmark off does not want it back. A moment keeps that on itself; a record in its history.
+  const unstarred = properties.starCleared === true || new RecordTrash(db).history(id).some(({ action }) => action === "unbookmark");
+  if (now.bookmarked && !seen.bookmarked && !bookmarkedAt && !unstarred) db.setBookmark(id, true);
   const next: Record<string, unknown> = { ...properties, repriseSeen: now };
   if (properties.url === seen.url || unsafeUrl) {
     delete next.url;

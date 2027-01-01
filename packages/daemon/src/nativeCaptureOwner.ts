@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type OneDb, type NativeCaptureContext, type NativeCaptureSample } from "@solum/core";
+import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type OneDb, type NativeCaptureContext, type NativeCaptureFrame, type NativeCaptureSample } from "@solum/core";
 import type { TrustedHelper } from "./nativeSpeechOwner.js";
 
 export type CaptureChild = ChildProcessByStdio<Writable, Readable, null>;
@@ -36,6 +36,8 @@ export interface NativeCapturePort {
 /**
  * The one helper that looks at the screen, over the pipes that solumd made for it. No route, port or other program gets to them. For each
  * picture the helper first says which window is in front, the writer answers for exactly that one, and only then macOS is asked for pixels.
+ * The helper sends the picture as soon as the pixels are there, and the text later: the picture is stored at once, the text when it was
+ * read. Anything that says no to the text removes the whole capture, its picture too.
  */
 export class NativeCaptureOwner implements NativeCapturePort {
   permitted: boolean | undefined;
@@ -45,6 +47,8 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private epoch = 0;
   /** Whether what the helper remembers of the screen is what is stored. */
   private kept = false;
+  /** Whether the capture under way got its picture already, before its text. */
+  private framed = false;
   private readonly writer: NativeCaptureWriter;
   private pending?: {
     id: number; type: string; resolve: (result: Packet | undefined) => void; timer?: ReturnType<typeof setTimeout>;
@@ -99,7 +103,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
     if (!this.alive || this.busy || !this.authorized() || !this.writer.arm()) return "skipped";
     this.busy = true;
     const epoch = this.epoch, fresh = !this.kept;
-    this.kept = false;
+    this.kept = false; this.framed = false;
     let ticket: string | null = null;
     const allowed = (answer: Packet | undefined): answer is Packet => {
       if (this.epoch !== epoch || !answer) return false;
@@ -117,7 +121,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
       if (final.unchanged === true) { this.kept = true; return "unchanged"; }
       const sample = sampleOf(final.sample);
       if (!sample) return "skipped";
-      this.kept = !!this.writer.commit(ticket, sample);
+      // A picture came first: the text joins the capture that is stored already, or the whole capture is dropped.
+      if (this.framed) {
+        this.kept = !!this.writer.attachText(ticket, sample);
+      } else {
+        this.kept = !!this.writer.commit(ticket, sample);
+      }
       return this.kept ? "stored" : "skipped";
     } catch {
       // Such as a full disk. The next try begins with a new helper.
@@ -155,6 +164,16 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private handle(value: Packet): boolean {
     const { pending } = this;
     if (!pending || value.id !== pending.id || typeof value.permitted !== "boolean") return false;
+    if (value.type === "frame") {
+      const { grant } = pending;
+      // The picture comes only after the daemon's yes to exactly this screen, and at most once. Its checks are the writer's.
+      if (pending.type !== "capture" || !grant || !grant.checked || !grant.allowed) return false;
+      const frame = frameOf(value.frame);
+      if (!frame) return false;
+      this.framed = true;
+      try { this.writer.commitPicture(grant.ticket, frame); } catch { return false; }
+      return true;
+    }
     if (value.type === "revalidate") {
       const { grant } = pending;
       if (pending.type !== "capture" || !grant || grant.checked || !packet(value.context)) return false;
@@ -178,6 +197,15 @@ function sampleOf(value: unknown): NativeCaptureSample | undefined {
   const { context, text, capturedAt, picture } = sample;
   if (picture !== undefined && (typeof picture !== "string" || picture.length > Math.ceil(MAX_CAPTURE_PICTURE_BYTES / 3) * 4)) return undefined;
   return { context, text, capturedAt, ...(picture !== undefined && { picture: Buffer.from(picture as string, "base64") }) } as NativeCaptureSample;
+}
+
+/** One picture that came before its text, in Base64, as one line of the wire. */
+function frameOf(value: unknown): NativeCaptureFrame | undefined {
+  const frame = packet(value);
+  if (!frame || !packet(frame.context) || typeof frame.capturedAt !== "string" || typeof frame.picture !== "string") return undefined;
+  const { context, capturedAt, picture } = frame;
+  if (picture.length === 0 || picture.length > Math.ceil(MAX_CAPTURE_PICTURE_BYTES / 3) * 4) return undefined;
+  return { context: context as unknown as NativeCaptureContext, capturedAt, picture: Buffer.from(picture, "base64") };
 }
 
 /** Exactly the file of the app, looked at again before each start. It gets no key, no folder of the workspace and no search path of the user. */

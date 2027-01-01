@@ -21,7 +21,9 @@ import { EXAMPLE_DASHBOARD_ID, EXAMPLE_SQL, SAMPLE_DASHBOARD } from "./exampleRe
 import { followRepeat, repeatFor, repeatPatch } from "./repeats.js";
 import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
-import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
+import { TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
+import { MomentStore } from "../capture/momentStore.js";
+import { migrateCapturesToMoments, MOMENTS_MIGRATION_SCHEMA } from "../capture/momentMigration.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { AGENT_HISTORY_SCHEMA } from "../agentHistory/store.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
@@ -98,8 +100,8 @@ export interface ListRecordsFilter {
   /** Only these. */
   ids?: string[];
   /**
-   * Whether what was on the screen is among the records. One DB does not hold it (#957): left out unless asked for, and `type`
-   * "capture" or `ids` asks for it. False leaves them out even then.
+   * Whether the moments of the screen history are among what is listed, from their own store (#957). Left out unless asked
+   * for, and `type` "capture" or `ids` asks for them. False leaves them out even then.
    */
   captures?: boolean;
   limit?: number;
@@ -690,8 +692,11 @@ export function recordsOf(sqlite: DatabaseSync, rows: Row[]): OneDbRecord[] {
     .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
     .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
   const partOf = new Map<string, string[]>();
-  const links = sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
-  for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
+  // Links that lead to a moment are kept beside record_links (#957); a record shows them the same way.
+  const links = sqlite.prepare(`SELECT part_id, whole_id, created_at FROM record_links WHERE part_id IN (SELECT value FROM json_each(?))
+    UNION ALL SELECT part_id, whole_id, created_at FROM moment_links WHERE part_id IN (SELECT value FROM json_each(?))
+    ORDER BY created_at, whole_id`);
+  for (const row of links.all(ids, ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
   const byRecord = new Map<string, AttachmentMeta[]>();
   const attachmentRows = sqlite
     .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
@@ -732,6 +737,8 @@ export class OneDb {
   rights: DatabaseRights = "private";
   /** True only for the opener that exclusively created this database. */
   readonly createdDatabase:boolean;
+  /** The store of moments: captures of the screen live here, not in `records` (#957). */
+  readonly moments: MomentStore;
   private readonly persistent: boolean;
   private transactionDepth = 0;
   /** Why SQLite has taken back the whole transaction in the middle of an inner one. */
@@ -771,7 +778,11 @@ export class OneDb {
       migrateLegacySettingsTable(this.sqlite);
       allowMoreChats(this.sqlite);
     } catch (error) { this.sqlite.close(); throw error; }
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + MOMENTS_MIGRATION_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
+    // Pictures of a moment are attachments with its id here and no record (`record_id` is NULL).
+    addColumn(this, "attachments", "moment_id", "TEXT");
+    this.sqlite.exec("CREATE INDEX IF NOT EXISTS idx_attachments_moment ON attachments(moment_id)");
+    this.moments = new MomentStore(this);
     addColumn(this, "meeting_completion", "failure_reason", "TEXT");
     addColumn(this, "agent_history_records", "project", "TEXT NOT NULL DEFAULT ''");
     addColumn(this, "meeting_completion", "speech_language", "TEXT");
@@ -792,6 +803,16 @@ export class OneDb {
       // Into the file itself, because the app reads it there while no solumd runs (`app_update.rs`).
       this.sqlite.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
     }
+    // Captures of an earlier version move once into their own store (#957), in parts that pick up where a stop left them.
+    // What they were stays in `moments_migration_backup`.
+    migrateCapturesToMoments(this);
+    // Nothing may put a capture of the screen into One DB again; a capture is a moment, in its own store (#957).
+    this.sqlite.exec(`
+      CREATE TRIGGER IF NOT EXISTS records_no_capture_insert BEFORE INSERT ON records WHEN NEW.type = 'capture'
+        BEGIN SELECT RAISE(ABORT, 'A capture is a moment, not a record.'); END;
+      CREATE TRIGGER IF NOT EXISTS records_no_capture_update BEFORE UPDATE OF type ON records WHEN NEW.type = 'capture'
+        BEGIN SELECT RAISE(ABORT, 'A capture is a moment, not a record.'); END;
+    `);
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
     if (this.hasPendingScrub) {
       try {
@@ -955,6 +976,23 @@ export class OneDb {
   // Records
 
   createRecord(input: CreateRecordInput): OneDbRecord {
+    // A capture of the screen is a moment (#957). Callers that still ask OneDb for a capture record get that moment back,
+    // kept in `moments`, never as a row of `records` (a trigger refuses that too).
+    if (input.type === "capture") {
+      const properties = { ...(input.properties ?? {}) };
+      delete (properties as Record<string, unknown>)["tags"];
+      const moment = this.moments.create({
+        ...(input.id !== undefined && { id: input.id }),
+        title: input.title, body: input.body ?? "", at: input.startAt ?? new Date().toISOString(),
+        ...(input.endAt !== undefined && { endAt: input.endAt }),
+        provenance: input.provenance, properties,
+      });
+      // One that somebody had already marked as work becomes a note of that status, with a link to its moment (#957).
+      if (input.status && input.status !== "inbox" && input.status !== "archived") {
+        this.promoteMoment(moment.id, { status: input.status, ...(input.priority !== undefined && { priority: input.priority }), ...(input.tags !== undefined && { tags: input.tags }) });
+      }
+      return moment;
+    }
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
     this.sqlite
@@ -985,21 +1023,54 @@ export class OneDb {
 
   getRecord(id: string): OneDbRecord | null {
     const row = this.sqlite.prepare("SELECT * FROM records WHERE id = ?").get(id);
-    return row ? this.hydrate([row])[0]! : null;
+    if (row) return this.hydrate([row])[0]!;
+    // A moment is found by its id too: an old link, a source in a chat or a hit of a search names it the same way.
+    return this.moments.get(id);
+  }
+
+  /** The moments that a record filter asks for, when it asks for captures. */
+  private momentsOf(filter: ListRecordsFilter): OneDbRecord[] {
+    if (filter.tag !== undefined || (filter.status !== undefined && filter.status !== "inbox")) return [];
+    return this.moments.list({
+      ...(filter.ids !== undefined && { ids: filter.ids }),
+      ...(filter.search !== undefined && { search: filter.search }),
+      ...(filter.bookmarked !== undefined && { bookmarked: filter.bookmarked }),
+      ...(filter.limit !== undefined && { limit: filter.limit }),
+    });
+  }
+
+  private countMomentsOf(filter: ListRecordsFilter): number {
+    if (filter.tag !== undefined || (filter.status !== undefined && filter.status !== "inbox")) return 0;
+    return this.moments.count({
+      ...(filter.ids !== undefined && { ids: filter.ids }),
+      ...(filter.search !== undefined && { search: filter.search }),
+      ...(filter.bookmarked !== undefined && { bookmarked: filter.bookmarked }),
+    });
   }
 
   /** Most recently updated first; unlimited unless `limit` is set. */
   listRecords(filter: ListRecordsFilter = {}): OneDbRecord[] {
-    const { where, params } = buildWhere(filter);
+    // One DB reads no capture of the screen; asked for by its type ("capture"), or with captures: true, they come from their own store.
+    if (filter.type === "capture") return this.momentsOf(filter);
+    const { where, params } = buildWhere({ ...filter, captures: false });
     const rows = this.sqlite
       .prepare(`SELECT * FROM records ${where} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(...params, limitParam(filter.limit));
-    return this.hydrate(rows);
+    const records = this.hydrate(rows);
+    const withMoments = filter.captures === true || filter.ids !== undefined;
+    if (!withMoments) return records;
+    const moments = this.momentsOf(filter);
+    if (!moments.length) return records;
+    const merged = [...records, ...moments].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
+    return filter.limit === undefined ? merged : merged.slice(0, Math.max(0, Math.floor(filter.limit)));
   }
 
   countRecords(filter: ListRecordsFilter = {}): number {
-    const { where, params } = buildWhere(filter);
-    return this.sqlite.prepare(`SELECT COUNT(*) AS n FROM records ${where}`).get(...params)!.n as number;
+    if (filter.type === "capture") return this.countMomentsOf(filter);
+    const { where, params } = buildWhere({ ...filter, captures: false });
+    const records = this.sqlite.prepare(`SELECT COUNT(*) AS n FROM records ${where}`).get(...params)!.n as number;
+    if (filter.captures === true || filter.ids !== undefined) return records + this.countMomentsOf(filter);
+    return records;
   }
 
   /**
@@ -1007,19 +1078,14 @@ export class OneDb {
    * with. The screen is captured every few seconds, and all of them would be read and sent with each refresh.
    */
   recordsAtHand(newest = 300): { records: OneDbRecord[]; captures: { total: number; listed: number } } {
-    const rows = this.sqlite.prepare(
-      `SELECT * FROM records WHERE rowid IN (
-         SELECT rowid FROM records WHERE type < 'capture' OR type > 'capture'
-         UNION ALL ${NEWEST_CAPTURES}
-         UNION ALL SELECT rowid FROM records WHERE type = 'capture' AND status IN ('todo', 'in_progress', 'done')
-         UNION ALL SELECT r.rowid FROM bookmarks JOIN records r ON r.id = record_id
-         UNION ALL SELECT r.rowid FROM record_links JOIN records r ON r.id = part_id OR r.id = whole_id
-       ) ORDER BY updated_at DESC, rowid DESC`,
-    ).all(newest, Math.ceil(newest / 3));
-    return {
-      records: this.hydrate(rows),
-      captures: { total: this.countRecords({ type: "capture" }), listed: rows.filter(({ type }) => type === "capture").length },
-    };
+    // Every record of One DB, and of the moments only the newest, those with a star and those a task or note leads to.
+    // The screen is captured every few seconds, and all of them would be read and sent with each refresh (#957).
+    const records = this.hydrate(this.sqlite.prepare("SELECT * FROM records ORDER BY updated_at DESC, rowid DESC").all());
+    const byId = new Map<string, OneDbRecord>();
+    for (const moment of [...this.moments.newest(newest), ...this.moments.special()]) byId.set(moment.id, moment);
+    const moments = [...byId.values()];
+    const all = [...records, ...moments].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
+    return { records: all, captures: { total: this.moments.count(), listed: moments.length } };
   }
 
   /**
@@ -1079,7 +1145,69 @@ export class OneDb {
    * names none. What Solum keeps for itself (`OWN_PROPERTIES`) stays as it was stored: a form, a phone or an older app can neither
    * change nor remove it. Only `updateOwnRecord` changes it.
    */
+  /**
+   * A capture that somebody gives the status of work becomes an ordinary note of that status, with a link to its moment
+   * (#957). A moment itself has no status.
+   */
+  private promoteMoment(id: string, patch: UpdateRecordInput): void {
+    const status = patch.status;
+    if (!status || status === "inbox" || status === "archived") return;
+    const moment = this.moments.get(id);
+    if (!moment) return;
+    this.transaction(() => {
+      const noteId = `moment-note-${id}`;
+      if (!this.sqlite.prepare("SELECT 1 FROM records WHERE id = ?").get(noteId)) {
+        this.createRecord({
+          id: noteId, type: "note", title: moment.title, body: moment.body, status,
+          ...(patch.priority !== undefined && { priority: patch.priority }), provenance: moment.provenance,
+          tags: patch.tags ?? [], properties: { ...moment.properties, fromMoment: id, ...(moment.startAt ? { momentAt: moment.startAt } : {}) },
+        });
+      } else {
+        this.sqlite.prepare("UPDATE records SET status = ?, updated_at = ? WHERE id = ?").run(status, new Date().toISOString(), noteId);
+      }
+      this.sqlite.prepare("INSERT OR IGNORE INTO moment_links (part_id, whole_id, created_at) VALUES (?, ?, ?)").run(noteId, id, new Date().toISOString());
+    });
+  }
+
+  /**
+   * A moment that becomes something else than a capture of the screen, such as a meeting that an earlier import kept
+   * as one, becomes the record that it is (#957). Its pictures go with it.
+   */
+  private convertMoment(id: string, type: RecordType, patch: UpdateRecordInput): OneDbRecord | null {
+    return this.transaction(() => {
+      const row = this.moments.raw(id);
+      if (!row) return null;
+      const properties = patch.properties ?? (JSON.parse(row.properties as string) as Record<string, unknown>);
+      const title = patch.title ?? (row.title as string), body = patch.body ?? (row.body as string);
+      const startAt = patch.startAt === null ? null : patch.startAt ?? (row.at as string);
+      const endAt = patch.endAt === null ? null : patch.endAt ?? (row.end_at as string | null);
+      this.sqlite.prepare(
+        `INSERT INTO records (id, type, title, body, status, priority, due_at, start_at, end_at, repeats, tags, properties, provenance, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'inbox', 'medium', NULL, ?, ?, NULL, '[]', ?, ?, ?, ?)`,
+      ).run(id, type, title, body, startAt, endAt, JSON.stringify(properties), row.provenance as string, row.created_at as string, new Date().toISOString());
+      this.sqlite.prepare("UPDATE attachments SET record_id = ?, moment_id = NULL WHERE moment_id = ?").run(id, id);
+      this.sqlite.prepare("DELETE FROM moment_links WHERE part_id = ? OR whole_id = ?").run(id, id);
+      if (this.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'saved_moment_hits'").get()) {
+        this.sqlite.prepare("DELETE FROM saved_moment_hits WHERE moment_id = ?").run(id);
+      }
+      this.sqlite.prepare("DELETE FROM moments WHERE id = ?").run(id);
+      return this.getRecord(id);
+    });
+  }
+
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
+    // A moment has no status, priority, due date or tags (#957); only its own fields can change, and a status of work makes a note of it.
+    if (this.moments.has(id)) {
+      if (patch.type !== undefined && patch.type !== "capture") return this.convertMoment(id, patch.type, patch);
+      this.promoteMoment(id, patch);
+      return this.moments.update(id, {
+        ...(patch.title !== undefined && { title: patch.title }),
+        ...(patch.body !== undefined && { body: patch.body }),
+        ...(patch.startAt !== undefined && { at: patch.startAt }),
+        ...(patch.endAt !== undefined && { endAt: patch.endAt }),
+        ...(patch.properties !== undefined && { properties: patch.properties }),
+      });
+    }
     if (actor === undefined) this.write(id, this.setOf(id, patch, scope), "solum");
     else this.transaction(() => this.editRecord(id, patch, actor, scope));
     return this.getRecord(id);
@@ -1090,6 +1218,17 @@ export class OneDb {
    * came from. Nothing that a save from outside Solum can do.
    */
   updateOwnRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
+    if (this.moments.has(id)) {
+      if (patch.type !== undefined && patch.type !== "capture") return this.convertMoment(id, patch.type, patch);
+      this.promoteMoment(id, patch);
+      return this.moments.update(id, {
+        ...(patch.title !== undefined && { title: patch.title }),
+        ...(patch.body !== undefined && { body: patch.body }),
+        ...(patch.startAt !== undefined && { at: patch.startAt }),
+        ...(patch.endAt !== undefined && { endAt: patch.endAt }),
+        ...(patch.properties !== undefined && { properties: patch.properties }),
+      }, true);
+    }
     if (actor === undefined) this.write(id, this.setOf(id, patch, scope, true), "solum");
     else this.transaction(() => this.editRecord(id, patch, actor, scope, true));
     return this.getRecord(id);
@@ -1109,6 +1248,8 @@ export class OneDb {
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
   setBookmark(id: string, bookmarked: boolean, actor = "solum"): OneDbRecord | null {
+    // The star of a moment stays at its moment (`moments.bookmarked_at`), not in `bookmarks`, which names records.
+    if (this.moments.has(id)) return this.moments.star(id, bookmarked);
     this.transaction(() => {
       const { changes } = bookmarked
         ? this.sqlite.prepare("INSERT OR IGNORE INTO bookmarks SELECT id, ? FROM records WHERE id = ?").run(new Date().toISOString(), id)
@@ -1151,6 +1292,11 @@ export class OneDb {
    * start) scrubs the marked generation.
    */
   deleteRecord(id: string): boolean {
+    if (this.moments.has(id)) {
+      const deleted = this.moments.remove(id);
+      if (deleted) this.removeDeletedFiles({ scrub: false });
+      return deleted;
+    }
     const remove = () => {
       const changed = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
       if (changed) this.markScrubNeeded();
@@ -1215,21 +1361,26 @@ export class OneDb {
 
   /** Makes a stored file an attachment. The caller holds the transaction. */
   listFile({ id, name, mimeType, sizeBytes, relativePath, kind, uploadedAt }: AttachmentMeta, recordId?: string): void {
+    // A picture of a moment belongs to the moment (`moment_id`), and is no attachment of a record.
+    const moment = recordId !== undefined && this.moments.has(recordId);
     this.sqlite
       .prepare(
-        `INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO attachments (id, record_id, moment_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+      .run(id, moment ? null : recordId ?? null, moment ? recordId : null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
     this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
-    if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
+    if (recordId !== undefined) {
+      if (moment) this.sqlite.prepare("UPDATE moments SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
+      else this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
+    }
   }
 
   listAttachments(recordId?: string): AttachmentMeta[] {
     const rows =
       recordId === undefined
         ? this.sqlite.prepare("SELECT * FROM attachments ORDER BY rowid").all()
-        : this.sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
+        : this.sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? OR moment_id = ? ORDER BY rowid").all(recordId, recordId);
     return rows.map(toAttachment);
   }
 

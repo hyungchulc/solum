@@ -36,6 +36,7 @@ import { AfterStop } from './components/AfterStop'
 import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
+import { usePermissionNavigation } from './usePermissionNavigation'
 import { AssistantAvatar } from './components/AssistantIdentity'
 import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import { triedModel } from './triedModel'
@@ -210,6 +211,10 @@ export default function App() {
   const [answer,setAnswer] = useState(0)
   /** Both only while the small window can show what they do. Without it, a key pressed in another app would do something unseen. */
   const can=data?.computer??anyComputer
+  usePermissionNavigation(data, !data?.settings.general.onboardingCompleted || !!waiting || firstRun || !!setup || !!settingsTab, () => {
+    setSettingsPlace('device-permissions')
+    setSettingsTab('privacy')
+  })
   const openCaptureSettings = useCallback(() => {
     setSettingsPlace('capture-switch')
     setSettingsTab('privacy')
