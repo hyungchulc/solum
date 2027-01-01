@@ -9,7 +9,7 @@ import { StatusPill, useAction, type ViewProps } from './ui'
 const EVERY = 3000
 /** Beside every switch, so that nobody says yes without it. */
 export const RECORDING: MessageKey = 'Every few seconds, Solum keeps a picture of the whole screen that you are using and the text in it, in your workspace on this computer, until you delete it or for the days that you set under Advanced. Never kept: sound, excluded apps and, unless you change that, anything while an app reports a password field. Keys and passwords that it recognizes are taken out of the text, but not out of the picture. The recording sends nothing by itself. An AI that you ask later can get what fits, as from your other records.'
-/** Asked once of a workspace that recorded the window in front before the whole screen was recorded (#955). */
+/** Asked once of a workspace that recorded the window in front before the whole screen was recorded (issue 955). */
 export const SCOPE_WAIT: MessageKey = 'So far Solum kept a picture of one window. To go on, it needs your yes once to recording the whole screen that you are using.'
 export const ALLOW_SCREEN: MessageKey = 'Record the whole screen'
 const WHY: Record<CaptureWait, MessageKey> = {
