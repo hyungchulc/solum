@@ -165,3 +165,55 @@ it("warns once before the limit of Codex too, by the number that it gives when i
   await read(); await read();
   expect(await limits()).toMatchObject([{ model: "codex", window: "seven_day", usedPct: 85 }]);
 });
+
+describe("an Antigravity subscription with named groups", () => {
+  const listing = [
+    "default-mid\tExample One (Medium)", "other-low\tExample Two (Low)",
+    "other-mid\tExample Two (Medium)", "other-high\tExample Two (High)",
+  ];
+  const installGroups = (first = [100, 2], second = [100, 80], names = listing) => {
+    updateSettings(db, { general: { onboardingCompleted: true }, models: { providerPriority: ["agy"], autoDifficulty: true } });
+    const groups = [first, second].map((values, i) => ({
+      description: "Models within this group: " + (i ? "Example Two, Example Three" : "Example One, Orchestrator (One)"),
+      buckets: values.map((left, j) => ({ window: j ? "weekly" : "5h", remaining_fraction: left / 100, reset_time: i && !j && left === 100 ? undefined : inHours(j ? 4 * DAY : 4).toISOString() })),
+    }));
+    install("agy", `
+      if (all === "usage --json") say({ status: "SUCCESS", command: { data: { groups: ${JSON.stringify(groups)} } } });
+      else if (all === "--help") console.log("  --model   Model for the current CLI session\\n  models    List available models");
+      else if (all === "models") console.log(${JSON.stringify(names.join("\n"))});
+      else {
+        fs.readFileSync(0);
+        const id = args.includes("--model") ? args[args.indexOf("--model") + 1] : "default";
+        if (id !== "default" && args.includes("--effort")) process.exit(8);
+        say({ event: "result", result: { status: "SUCCESS", response: id } });
+      }`);
+  };
+  const ask = (modelId: string, paced = false) => runRouted(db, {
+    modelId, usedFor: "agent_task", about: [], task: "chat", paced, textLength: 1,
+    need: { tier: "top", effort: "high", why: "care" },
+    run: async (modelUsed, standing, send) => ({ reply: (await send({ system: "", prompt: "x", effort: standing.effort })).text, modelUsed }),
+  });
+
+  it("sends a listed ID for the open group under the same provider, including Auto's thinking level", async () => {
+    installGroups(); await read();
+    await expect(ask("quota", true)).resolves.toMatchObject({ reply: "other-mid", modelUsed: "agy", routing: { reason: expect.stringContaining("80%") } });
+    expect(taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom).toBe(true);
+    expect(quotaOrder(db)[0]!.why.key).toContain("is left by its last report");
+    await expect(ask("auto_quota", true)).resolves.toMatchObject({ reply: "other-high", modelUsed: "agy" });
+    await expect(ask("auto")).resolves.toMatchObject({ reply: "default" });
+    await expect(ask("agy")).resolves.toMatchObject({ reply: "default" });
+    await expect(ask("agy/default-mid")).resolves.toMatchObject({ reply: "default-mid" });
+  });
+
+  it("cannot combine two groups blocked in opposite windows", async () => {
+    installGroups([0, 80], [100, 0]); await read();
+    await expect(ask("quota", true)).rejects.toThrow();
+    expect(taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom).toBe(false);
+  });
+
+  it("keeps the reserve when the open family is missing or has a similar name", async () => {
+    installGroups(undefined, undefined, [listing[0]!, "unrelated\tExample Two Plus (Medium)"]); await read();
+    await expect(ask("quota", true)).rejects.toThrow("nothing that runs by itself uses that");
+    await expect(ask("quota")).resolves.toMatchObject({ reply: "default-mid" });
+  });
+});
