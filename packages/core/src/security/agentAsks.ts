@@ -4,6 +4,7 @@ import { addColumn, type CreateRecordInput, type OneDb } from "../db/oneDb.js";
 import type { RepeatScope } from "../calendar/repeat.js";
 import type { RowScope } from "../calendar/rows.js";
 import { dayIn, nextSlot } from "../scheduler/cron.js";
+import { CONNECTION_ASK, type ConnectionWish } from "../connectors/connectionAsks.js";
 import { settingPaths } from "../settings/settings.js";
 import type { SchedulerJob, SettingsPatch, SolumSettings } from "../types.js";
 import { scrubSecrets } from "./scrubSecrets.js";
@@ -76,7 +77,8 @@ export function askUntil(wait: SolumSettings["privacy"]["agentAskWait"], now: nu
   return evening && dayIn(timeZone, evening) === dayIn(timeZone, new Date(now)) ? Math.max(hour, evening.getTime()) : hour;
 }
 
-export type AgentWay = "mcp_http" | "mcp_stdio";
+/** Over MCP for changes, and in the inbox for the right to use a connection. */
+export type AgentWay = "mcp_http" | "mcp_stdio" | "inbox";
 export type AgentAskState = "waiting" | "doing" | "done" | "refused" | "unclear" | "expired";
 /** Exactly what would be done, with what it is about as that is now. */
 export type AgentChange =
@@ -89,7 +91,9 @@ export type AgentChange =
    */
   | { kind: "task"; task: { id: string; title: string; dueAt?: string; list?: string }; sends: boolean; scope?: RepeatScope; next?: string; takesNext?: true; changes: { field: "dueAt" | "status"; from: string | null; to: string | null }[] }
   | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name" | "description">; /** Of its steps, when it has some. */ version?: number }
-  | { kind: "settings"; changes: { path: string; from: unknown; to: unknown }[] };
+  | { kind: "settings"; changes: { path: string; from: unknown; to: unknown }[] }
+  /** To use a connection, for `ttlMs` from the yes on. `scopes` are those of the provider, in words. `reason` is what the agent says. */
+  | { kind: "connection"; connection: { connector: string; service: string; account?: string; capabilities: ConnectionWish["capabilities"]; scopes: string[]; ttlMs: number }; reason?: string };
 
 export interface AgentAsk {
   id: string;
@@ -112,10 +116,12 @@ export type AskBrief =
   | { kind: "record"; type: CreateRecordInput["type"]; title: string }
   | { kind: "event" | "task"; recordId: string }
   | { kind: "job"; jobId: string }
-  | { kind: "settings"; paths: string[] };
+  | { kind: "settings"; paths: string[] }
+  | { kind: "connection"; connectorId: string; serviceId: string };
 /** By the name of the tool. Undefined for one that this version does not know. */
 function briefOf(tool: string, input: unknown): AskBrief | undefined {
   if (tool === "scheduler_run") return { kind: "job", jobId: (input as { jobId: string }).jobId };
+  if (tool === CONNECTION_ASK) { const { connectorId, serviceId } = input as ConnectionWish; return { kind: "connection", connectorId, serviceId }; }
   if (tool === "settings_update") return { kind: "settings", paths: settingPaths(input as SettingsPatch) };
   if (tool === "db_change_event" || tool === "db_change_task") return { kind: tool === "db_change_task" ? "task" : "event", recordId: (input as { id: string }).id };
   if (tool !== "db_create_record") return undefined;
@@ -126,7 +132,7 @@ function briefOf(tool: string, input: unknown): AskBrief | undefined {
 
 /** A question that nobody answered in time. It can do nothing any more. */
 export interface ExpiredAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent" | "known"> {
-  change: Exclude<AskBrief, { kind: "job" | "event" | "task" }> | { kind: "event" | "task"; /** Missing when it is not there any more. */ title?: string } | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name"> };
+  change: Exclude<AskBrief, { kind: "job" | "event" | "task" | "connection" }> | { kind: "connection"; service: string } | { kind: "event" | "task"; /** Missing when it is not there any more. */ title?: string } | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name"> };
   /** The agent has heard of it, so the same call of it is a new question already. */
   told?: true;
 }

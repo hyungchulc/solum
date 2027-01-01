@@ -45,7 +45,7 @@ async function pair(name = "Phone", may = ["chat"]) {
   return {
     id: id as string, token: token as string, chat,
     /** What the app on the phone does: it has shown who answers, and says so. */
-    ask: async (text: string, key: string = crypto.randomUUID()) => send(token, "POST", "/v1/chat", { text, key, to: (await chat()).who.id }),
+    ask: async (text: string, key: string = crypto.randomUUID(), more: { timeZone?: string } = {}) => send(token, "POST", "/v1/chat", { text, key, to: (await chat()).who.id, ...more }),
     one: async (id: string) => (await send(token, "GET", `/v1/chat/${id}`)).data,
     send: (method: string, route: string, body?: unknown, cut?: AbortSignal) => send(token, method, route, body, cut),
   };
@@ -117,6 +117,70 @@ describe("asking from a phone", () => {
     await is(phone, data.id, "done");
     expect(desk.runs().at(-1)!.input).not.toContain("me@example.com");
     expect((await desk.state()).turns).toMatchObject([{ message: "Write to me@example.com about herons", privateMode: true, device: "Phone" }]);
+  });
+
+  it("takes the phone's time zone only when it is one, and keeps a question without it on the computer's clock", async () => {
+    const phone = await pair(), { db } = desk.ctx!;
+    for (const timeZone of ["Mars/Olympus", "+09:00", "", 7]) {
+      const said = await phone.send("POST", "/v1/chat", { text: "What is due today?", key: crypto.randomUUID(), to: "claude", timeZone });
+      expect(said.status, JSON.stringify(said.data)).toBe(400);
+    }
+    expect([db.sqlite.prepare("SELECT count(*) AS n FROM home_next").get()!.n, db.sqlite.prepare("SELECT count(*) AS n FROM device_questions").get()!.n]).toEqual([0, 0]);
+    vi.stubEnv("TZ", "Europe/Berlin");
+    try {
+      const { id } = (await phone.ask("What is due today?")).data;
+      await is(phone, id, "done");
+      const run = desk.runs().at(-1)!;
+      expect(run.system).toContain("On the user's computer:");
+      expect(run.system).not.toContain("On the user's phone");
+      // The zone the computer is in already is no different zone, so the facts stay as they were.
+      const same = (await phone.ask("What is due today?", undefined, { timeZone: "Europe/Berlin" })).data;
+      await is(phone, same.id, "done");
+      expect(desk.runs().at(-1)!.system).toContain("On the user's computer:");
+      expect(desk.runs().at(-1)!.system).not.toContain("On the user's phone");
+    } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
+  });
+
+  it("reads today and now on the phone's clock, and tells the model both clocks when the phone is in another zone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-05T02:00:00Z") });
+    vi.stubEnv("TZ", "Europe/Berlin");
+    try {
+      const phone = await pair();
+      // 21:00 Monday in New York; 03:00 Tuesday on the computer in Berlin.
+      const { status, data } = await phone.ask("What is due today and tomorrow?", undefined, { timeZone: "America/New_York" });
+      expect(status).toBe(200);
+      for (let i = 0; i < 400; i++) { if ((await phone.one(data.id)).state === "done") break; await new Promise((resolve) => setTimeout(resolve, 15)); }
+      expect((await phone.one(data.id)).state).toBe("done");
+      const run = desk.runs().at(-1)!;
+      expect(run.system).toContain("Monday, 2027-01-04, 21:00 (America/New_York, UTC-05:00)");
+      expect(run.system).toContain("Tuesday, 2027-01-05, 03:00 (Europe/Berlin, UTC+01:00)");
+      expect(run.system).toContain('"today" is 2027-01-04');
+      expect(run.system).toContain('"tomorrow" is 2027-01-05');
+      expect(run.system).toContain('"21:00 in New York (03:00 at home)"');
+      expect(run.input).toContain('"localDay":"2027-01-04"');
+      expect(run.input).toContain('"utcDay":"2027-01-05"');
+    } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
+  });
+
+  it("keeps the zone and the moment a message was written while it waits for its turn", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    try {
+      const phone = await pair(), { ctx } = desk;
+      desk.play([SLOW]);
+      const first = (await phone.ask("What is a heron?", undefined, { timeZone: "America/New_York" })).data;
+      await is(phone, first.id, "running", ({ answer }) => answer);
+      const second = (await phone.ask("What is due tomorrow?", undefined, { timeZone: "America/New_York" })).data;
+      // Written at 21:00 on Monday 4 January in New York: 03:00 on Tuesday in Berlin. It goes out later.
+      ctx!.db.sqlite.prepare("UPDATE home_next SET created_at = ? WHERE id = ?").run("2027-01-05T02:00:00.000Z", second.id);
+      expect(homeConversation(ctx!).store.next.get(second.id)).toMatchObject({ help: { timeZone: "America/New_York" }, createdAt: "2027-01-05T02:00:00.000Z" });
+      desk.go();
+      await is(phone, first.id, "done"); await is(phone, second.id, "done");
+      const run = desk.runs().filter(({ asked }) => asked === "What is due tomorrow?").at(-1)!;
+      expect(run.system).toContain("Monday, 2027-01-04, 21:00 (America/New_York, UTC-05:00)");
+      expect(run.system).toContain("Tuesday, 2027-01-05, 03:00 (Europe/Berlin, UTC+01:00)");
+      expect(run.system).toContain('"tomorrow" is 2027-01-05');
+      expect(run.input).toContain('"localDay":"2027-01-04"');
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("goes only to whom the phone has shown, and says when nobody is there", async () => {

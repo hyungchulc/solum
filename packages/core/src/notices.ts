@@ -5,6 +5,7 @@ import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
+import { CONNECTION_ASK, connectionAskWaits, type ConnectionWish } from "./connectors/connectionAsks.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { workspaceKey } from "./db/workspaceKey.js";
@@ -62,7 +63,7 @@ export type Notice = {
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
-  | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
+  | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** From an agent of the inbox, so the name is the one that the user gave it. */ viaInbox?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
   /** A Task that Solum has proposed. Nothing of it begins before the user has seen what goes to whom and says yes. */
   | { kind: "task_waiting"; recordId: string; title: string }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true; /** Of this computer, with its key. */ onThisComputer?: true }
@@ -290,9 +291,11 @@ export class Notices {
     const asks = new AgentAsks(this.db, () => now.getTime());
     asks.settle();
     const [last, ...more] = asks.expired(), same = last?.agent && more.every(({ agent }) => agent === last.agent);
-    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), ...(same && last.known && more.every(({ known }) => known) && { known: true as const }), tool: last.tool, expired: 1 + more.length }] : [];
-    return [...expired, ...[...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, known, tool, state }) =>
-      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), ...(known && { known }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
+    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), ...(same && last.known && more.every(({ known }) => known) && { known: true as const }), ...(same && [last, ...more].every(({ way }) => way === "inbox") && { viaInbox: true as const }), tool: last.tool, expired: 1 + more.length }] : [];
+    // What an agent of the inbox asks for is over with its token, with the right itself and in an incognito session.
+    const waiting = asks.waiting().filter(({ tool, input }) => tool !== CONNECTION_ASK || connectionAskWaits(this.db, input as ConnectionWish, now));
+    return [...expired, ...[...waiting, ...asks.unclear()].map(({ id, at, agent, known, way, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), ...(known && { known }), ...(way === "inbox" && { viaInbox: true as const }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
   }
 
   /**

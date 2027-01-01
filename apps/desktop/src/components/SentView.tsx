@@ -84,7 +84,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
     } catch (failure) { if (newest.current === mine) setError(errorMessage(failure)) }
   }
   useEffect(() => { void load(); return () => { newest.current++ } }, [api, usedFor, name, days, left, privacy.keepSentText, privacy.sentRetentionDays])
-  const save = (format: 'json' | 'csv',trusted:boolean) => run(format, async () => { const { content } = await api.exportSent(format, filter()); await saveFile(api,`solum-sent.${format}`,new Blob([content],{type:format === 'json' ? 'application/json' : 'text/csv'}),trusted) })
+  const save = (format: 'json' | 'csv',trusted:boolean) => run(format, async () => { const { content = '', download } = await api.exportSent(format, filter()); await saveFile(api,`solum-sent.${format}`,download ?? new Blob([content],{type:format === 'json' ? 'application/json' : 'text/csv'}),trusted) })
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('What leaves your computer')}</h2>

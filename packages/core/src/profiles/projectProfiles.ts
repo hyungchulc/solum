@@ -313,6 +313,22 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
   return out;
 }
 
+/** What an exported file holds, checked. The name is as it is in the file. */
+export function readProfileFile(json: string): { name: unknown; overrides: ProfileOverrides } {
+  if (typeof json !== "string") throw new TypeError("The profile file must be text.");
+  if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 5 MB.");
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); } catch { throw new TypeError("The profile file is not valid JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("The profile file must be a JSON object.");
+  const record = parsed as Record<string, unknown>;
+  onlyKeys(record, EXPORT_KEYS, "profile file field");
+  if (record.format !== "solum-project-profile" || record.version !== 1) throw new TypeError("The file is not a Solum project profile.");
+  if (!record.overrides || typeof record.overrides !== "object" || Array.isArray(record.overrides)) {
+    throw new TypeError("The profile file needs an overrides object.");
+  }
+  return { name: record.name, overrides: validateProfileOverrides(record.overrides) };
+}
+
 function profileFromRow(row: Row): ProjectProfile {
   return {
     id: row.id as string,
@@ -568,19 +584,8 @@ export class ProjectProfileStore {
    * make it a child of this workspace's default instead.
    */
   importProfile(json: string, options: { name?: string; inheritDefault?: boolean } = {}): ProjectProfile {
-    if (typeof json !== "string") throw new TypeError("The profile file must be text.");
-    if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 5 MB.");
-    let parsed: unknown;
-    try { parsed = JSON.parse(json); } catch { throw new TypeError("The profile file is not valid JSON."); }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("The profile file must be a JSON object.");
-    const record = parsed as Record<string, unknown>;
-    onlyKeys(record, EXPORT_KEYS, "profile file field");
-    if (record.format !== "solum-project-profile" || record.version !== 1) throw new TypeError("The file is not a Solum project profile.");
-    if (!record.overrides || typeof record.overrides !== "object" || Array.isArray(record.overrides)) {
-      throw new TypeError("The profile file needs an overrides object.");
-    }
-    const overrides = validateProfileOverrides(record.overrides);
-    const name = cleanName(options.name ?? record.name);
+    const { name: given, overrides } = readProfileFile(json);
+    const name = cleanName(options.name ?? given);
     return this.createProfile({ name, ...(options.inheritDefault === true ? {} : { extends: null }), overrides });
   }
 
