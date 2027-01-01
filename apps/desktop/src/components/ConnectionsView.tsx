@@ -145,7 +145,10 @@ function ConnectionDirectory({data,refresh,openModels}:CatalogProps) {
   const backButton=useRef<HTMLButtonElement>(null), opener=useRef<HTMLButtonElement|null>(null)
   useEffect(()=>{
     if(!wanted)return
-    if(wanted.source==='google'||wanted.source==='calendar'||wanted.source==='mcp'){
+    if(wanted.source==='memory'){
+      opener.current=null
+      setQuery('');setDetail('');setChannel('')
+    }else if(wanted.source==='google'||wanted.source==='calendar'||wanted.source==='mcp'){
       setDetail(wanted.source==='mcp'?'server:'+wanted.account:wanted.source)
     }else if(data.channels.some(channel=>channel.id===wanted.source)){
       setQuery('');setDetail('');setChannel(wanted.source)

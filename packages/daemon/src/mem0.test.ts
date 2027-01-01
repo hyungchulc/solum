@@ -147,6 +147,11 @@ it("remembers even an explicit default choice and repairs old profiles without t
   await start();
   const choices = async () => (await call("bootstrap", undefined, "GET")).data.memoryStatuses.filter((row: {connected:boolean}) => row.connected);
   expect(await choices()).toEqual([]);
+  expect((await call("settings", { general: { memoryChoiceOffered: true } }, "PATCH")).status).toBe(200);
+  expect(await choices()).toEqual([]);
+  await stop();
+  await start();
+  expect(await choices()).toEqual([]);
   expect((await call("memory/switch", { kind: "memory-forest", instance: ctx.memoryHub.instance() })).status).toBe(200);
   expect(ctx.db.getSetting("memory.activeSystem")).toBe("memory-forest");
   expect(ctx.db.getSetting("general.memoryChoiceOffered")).toBe(true);

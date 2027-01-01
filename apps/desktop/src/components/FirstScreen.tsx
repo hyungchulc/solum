@@ -251,8 +251,9 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const [starting, setStarting] = useState(false)
   /** The one-time line about the memory that Setup skipped (issue 935), and its own busy and error states. */
   const [closingMemory, setClosingMemory] = useState(false), [memoryProblem, setMemoryProblem] = useState('')
-  const memoryReminder = data.settings.general.onboardingCompleted && !data.settings.general.memoryChoiceOffered
-  const currentMemory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)?.name ?? memoryNames[data.activeMemorySystem]
+  const activeMemory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)
+  const memoryReminder = data.settings.general.onboardingCompleted && !data.settings.general.memoryChoiceOffered && !activeMemory?.connected
+  const currentMemory = activeMemory && activeMemory.connected !== false && (activeMemory.name ?? memoryNames[data.activeMemorySystem])
   const closeMemoryReminder = () => {
     if (closingMemory) return
     setClosingMemory(true); setMemoryProblem('')
@@ -509,7 +510,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     {memoryReminder && <section className="card first-memory-choice" aria-label={t('Choose a memory')}>
       <div className="min-w-0">
         <p>{t('You have not chosen a memory yet.')}</p>
-        <p className="muted">{t('{name} is in use now.', { name: currentMemory })}</p>
+        {currentMemory && <p className="muted">{t('{name} is in use now.', { name: currentMemory })}</p>}
         {memoryProblem && <p role="alert">{memoryProblem}</p>}
       </div>
       <div className="actions">

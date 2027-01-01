@@ -2657,7 +2657,8 @@ function forgetVectors({ vectors, meaning }: SolumContext, { memory }: SolumSett
 }
 
 async function changeSettings({ ctx, body }: RouteCall) {
-  const active = validateSettingsPatch(body).memory?.activeSystem;
+  const patch = validateSettingsPatch(body);
+  const active = patch.memory?.activeSystem;
   if (active && disconnected(ctx.db)) throw new HttpError(409, "Choose a memory to connect first.");
   if (active && active !== ctx.memoryHub.activeKind) {
     if (!memoryOptions(ctx.db).includes(active)) throw new InputError(`There is no memory system "${active}". Add its plugin first.`);
@@ -2665,7 +2666,9 @@ async function changeSettings({ ctx, body }: RouteCall) {
     ctx.forest.begin();
   }
   const settings = ctx.db.transaction(() => {
-    const next = updateSettings(ctx.db, body);
+    // Dismissing the reminder cannot turn the default into a saved connection on restart.
+    if (!active && patch.general?.memoryChoiceOffered && !chosen(ctx.db)) ctx.db.setSetting("memory.disconnected", true);
+    const next = updateSettings(ctx.db, patch);
     if (active) rememberChoice(ctx.db);
     return active ? getSettings(ctx.db) : next;
   });

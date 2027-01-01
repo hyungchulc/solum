@@ -438,7 +438,7 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
     for (const path of paths) {
       // A reset never changes the connected storage or asks for it again.
       if (path === "memory.activeSystem") continue;
-      if (path === "general.memoryChoiceOffered" && (section || db.getSetting("memory.activeSystem") !== undefined)) continue;
+      if (path === "general.memoryChoiceOffered" && (section || db.getSetting("memory.activeSystem") !== null)) continue;
       if (path === "general.onboardingCompleted" && section) continue;
       remove.run(path);
     }

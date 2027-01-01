@@ -10,14 +10,15 @@ import { optString, type Input } from "./validate.js";
 export const storedPlugins = (db: OneDb) => db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {};
 const folders = (db: OneDb) => db.getSetting<Partial<Record<MemorySystemKind, string>>>(CONNECTED_DIRS_KEY) ?? {};
 const DETACHED = "memory.disconnected";
-export const chosen = (db: OneDb) => db.getSetting(DETACHED) !== true && (db.getSetting("memory.activeSystem") !== null || getSettings(db).general.memoryChoiceOffered);
+export const chosen = (db: OneDb) => db.getSetting(DETACHED) !== true && db.getSetting("memory.activeSystem") !== null;
 export const disconnected = (db: OneDb) => db.getSetting(DETACHED) === true || (db.getSetting("general.onboardingCompleted") === true && !chosen(db));
 
 /** Upgrades can have a saved connection but no record of having seen the picker. */
 export function rememberChoice(db: OneDb) {
   if (db.getSetting(DETACHED) === true) return;
   const active = getSettings(db).memory.activeSystem;
-  if (db.getSetting("memory.activeSystem") === null && !folders(db)[active] && !chosen(db)) return;
+  // Older Setup only stored the offered flag when the local default was accepted.
+  if (!chosen(db) && !folders(db)[active] && !getSettings(db).general.memoryChoiceOffered) return;
   if (getSettings(db).general.memoryChoiceOffered && db.getSetting("memory.activeSystem") === active) return;
   updateSettings(db, { memory: { activeSystem: active }, general: { memoryChoiceOffered: true } });
 }

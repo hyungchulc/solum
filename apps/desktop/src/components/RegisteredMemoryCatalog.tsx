@@ -3,6 +3,7 @@ import {placeOfSource} from '../../../../packages/core/src/pluginSource'
 import type {Bootstrap} from '../api'
 import {bundled,memoryLocation,useMemoryEntries,useMemoryReview,type Status} from './MemoryChoice'
 import {useI18n} from '../i18n'
+import {useLedHere} from '../openedConnection'
 import {useApi} from '../workspace'
 import {MemoryAbout} from './MemoryAbout'
 import {AddPlugin} from './MemoryManagement'
@@ -16,6 +17,7 @@ const ready=(status?:Status)=>!!status&&status.connected!==false&&status.problem
 
 /** Only the workspace snapshot drives discovery. No server requests or plugin code run on display or search. */
 export function RegisteredMemoryCatalog({memoryStatuses,activeMemorySystem,refresh,query='',onConnectedCount,onMatchCount}:CatalogProps) {
+  const target=useLedHere('memory')
   const {t}=useI18n(),api=useApi(),{run,busy,error,clear}=useAction(refresh)
   const [open,setOpen]=useState<string>(), [removing,setRemoving]=useState<string>()
   const [workingOn,setWorkingOn]=useState<string>()
@@ -27,7 +29,7 @@ export function RegisteredMemoryCatalog({memoryStatuses,activeMemorySystem,refre
   useEffect(()=>onConnectedCount?.(count),[count,onConnectedCount])
   useEffect(()=>onMatchCount?.(matches.length),[matches.length,onMatchCount])
   if(!matches.length)return null
-  return <section className="space-y-3" aria-label={t('Memory')}>
+  return <section ref={target} tabIndex={-1} data-memory-connections className="space-y-3" aria-label={t('Memory')}>
     <h2>{t('Memory')}</h2>
     <p className="muted">{t('Only the connected memory receives new notes and searches.')}</p>
     {review}
