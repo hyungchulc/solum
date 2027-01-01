@@ -12,6 +12,7 @@ export const ptBR: LoadedTexts = {
   "Choose a memory in Connections.": "Escolha uma memória em Conexões.",
   "Ready to connect when you finish setup.": "A conexão será feita ao concluir a configuração.",
   "Only the connected memory receives new notes and searches.": "Somente a memória conectada recebe novas notas e buscas.",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "O Solum não conseguiu registrar o atalho de {name}. Outro aplicativo pode já estar usando esse atalho.",
   "System & App Protection Override": "Ignorar Proteção do Sistema e dos Apps",
   "Device Control and Data Access": "Controle do Dispositivo e Acesso a Dados",
   "All apps": "Todos os apps",

@@ -221,6 +221,8 @@ pub fn run() {
         .manage(native_shortcuts::NativeShortcuts::default())
         .setup(|app| {
             native_shortcuts::setup(app)?;
+            #[cfg(target_os = "macos")]
+            native_timeline::setup(app.handle());
             #[cfg(target_os = "linux")]
             if let Some(instance) = instance {
                 let handle = app.handle().clone();
@@ -379,6 +381,8 @@ pub fn run() {
                 tray::shutdown(app);
                 #[cfg(target_os = "macos")]
                 quick_write::shutdown();
+                #[cfg(target_os = "macos")]
+                native_timeline::invalidate(app, "shutdown");
                 #[cfg(target_os = "linux")]
                 if let Some(instance) = app.try_state::<linux_instance::Instance>() {
                     instance.close();

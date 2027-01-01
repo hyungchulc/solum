@@ -12,6 +12,7 @@ export const fr: LoadedTexts = {
   "Choose a memory in Connections.": "Choisissez une mémoire dans Connexions.",
   "Ready to connect when you finish setup.": "La connexion se fera à la fin de la configuration.",
   "Only the connected memory receives new notes and searches.": "Seule la mémoire connectée reçoit les nouvelles notes et les recherches.",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum n’a pas pu enregistrer le raccourci de {name}. Une autre application l’utilise peut-être déjà.",
   "System & App Protection Override": "Ignorer les protections du système et des apps",
   "Device Control and Data Access": "Contrôle de l’appareil et accès aux données",
   "All apps": "Toutes les apps",

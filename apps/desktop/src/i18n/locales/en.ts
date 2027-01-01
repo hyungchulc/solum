@@ -6781,6 +6781,7 @@ export const en = {
   "This task repeats. The new date counts only for this one.": "This task repeats. The new date counts only for this one.",
   "This task repeats. The new date counts for this one and all that follow.": "This task repeats. The new date counts for this one and all that follow.",
   "This task repeats. The next one is due on {date}.": "This task repeats. The next one is due on {date}.",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum couldn’t register the {name} shortcut. Another app may already use it.",
   "This task repeats. The next one is taken away again, unless somebody has changed it.": "This task repeats. The next one is taken away again, unless somebody has changed it.",
   "Every repeat": "Every repeat",
   "Change it and let them know": "Change it and let them know",

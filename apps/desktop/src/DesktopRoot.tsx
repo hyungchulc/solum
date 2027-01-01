@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
+import { useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import App from './App'
 import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
@@ -10,22 +11,66 @@ import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWin
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
 import { isQuickWriteWindow } from './nativeQuickWrite'
 import { QuickWriteWindow } from './components/QuickWriteWindow'
-import {isNativeQuickAskWindow} from './nativeQuickAsk'
+import { nativeQuickAsk } from './nativeQuickAsk'
+import { timelineGeneration, watchTimelineOpenings } from './timelinePresentation'
+import { keptWords } from './faults'
 import { isImeEvent } from './commandPalette'
 import { useI18n } from './i18n'
 import { isCaptionsOverlay } from './captionsOverlay'
 import { CaptionsOverlay } from './components/CaptionsOverlay'
 import { publishTrayLabels,trayLabels } from './nativeTray'
 import { publishMenuLanguage } from './nativeMenu'
-import { ContextMenuLayer, installContextMenu } from './contextMenu'
+import { closeContextMenu, ContextMenuLayer, installContextMenu } from './contextMenu'
 
 function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
 function TimelinePending({starting}:{starting:boolean}) {
-  const {t}=useI18n()
   const close=()=>void nativeTimelineWindow.close().catch(()=>{})
   useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!isImeEvent(event))close()};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[])
-  return <main className="loading-screen"><p role="status">{t(starting?(isNativeQuickAskWindow()?'Loading Quick Ask…':'Loading the timeline…'):'Packaged workspace connection unavailable')}</p><button className="btn" onClick={close}>{t('Close')}</button></main>
+  return <main aria-busy={starting}/>
 }
+
+function RetainedTimeline() {
+  const [opening, setOpening] = useState<number | undefined>(() => timelineGeneration() ?? 0)
+  useLayoutEffect(() => watchTimelineOpenings(next => {
+    // A warm opening can arrive in the same event loop turn as close.
+    // Run unmounts and cancel the old daemon session before accepting it.
+    closeContextMenu(false)
+    keptWords.clear()
+    flushSync(() => setOpening(undefined))
+    if (next) setOpening(next)
+  }), [])
+  return opening === undefined ? null : <><ManagedRoot key={opening}/><ContextMenuLayer/></>
+}
+
+type OverlayFailure = {quickAsk: boolean; timeout: boolean}
+function OverlayNotice() {
+  const {t} = useI18n()
+  const [failure, setFailure] = useState<OverlayFailure>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const notice = (event: Event) => setFailure((event as CustomEvent<OverlayFailure>).detail)
+    window.addEventListener('solum:timeline-failed', notice)
+    return () => window.removeEventListener('solum:timeline-failed', notice)
+  }, [])
+  useLayoutEffect(() => {
+    const node = dialog.current
+    if (!node) return
+    node.showModal()
+    return () => node.close()
+  }, [failure])
+  if (!failure) return null
+  const retry = () => {
+    setFailure(undefined)
+    void (failure.quickAsk ? nativeQuickAsk.open() : nativeTimelineWindow.open()).catch(() => setFailure({...failure, timeout: false}))
+  }
+  const name = t(failure.quickAsk ? 'Quick Ask' : 'Timeline')
+  return <dialog ref={dialog} className="card" aria-label={name} onCancel={() => setFailure(undefined)}>
+    <p role="alert">{failure.timeout ? t('{name} did not answer within {seconds} seconds.', {name, seconds: 3}) : t(failure.quickAsk ? 'Quick Ask could not be opened.' : 'The timeline could not be loaded.')}</p>
+    <button className="btn primary" onClick={retry}>{t('Retry')}</button>
+    <button className="btn" onClick={() => setFailure(undefined)}>{t('Close')}</button>
+  </dialog>
+}
+
 function ManagedRoot() {
   const status=useSyncExternalStore(watchManagedDaemon,managedDaemonSnapshot)
   const wasReady=useRef(false)
@@ -59,6 +104,7 @@ export function DesktopRoot() {
     void publishMenuLanguage(locale).catch(()=>{})
   },[locale,t])
   // It has no connection of its own, so there is none to wait for.
+  if (isNativeTimelineWindow()) return <RetainedTimeline/>
   if (isCaptionsOverlay()) return <><CaptionsOverlay/><ContextMenuLayer/></>
-  return <>{usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>}<ContextMenuLayer/></>
+  return <>{usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>}<ContextMenuLayer/>{usesManagedDaemon() && !isNativeCaptureWindow() && !isQuickWriteWindow() && <OverlayNotice/>}</>
 }

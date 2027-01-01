@@ -12,6 +12,7 @@ export const sv: LoadedTexts = {
   "Choose a memory in Connections.": "Välj ett minne i Anslutningar.",
   "Ready to connect when you finish setup.": "Ansluts när inställningarna är klara.",
   "Only the connected memory receives new notes and searches.": "Bara det anslutna minnet tar emot nya anteckningar och sökningar.",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum kunde inte registrera kortkommandot för {name}. Det kan redan användas av en annan app.",
   "System & App Protection Override": "Förbigå skydd för system och appar",
   "Device Control and Data Access": "Enhetsstyrning och dataåtkomst",
   "All apps": "Alla appar",
