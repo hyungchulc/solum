@@ -32,8 +32,9 @@ export interface TimelineLines {
   later?: LinePlace;
 }
 
-/** When Solum captured nothing because the disk was almost full. */
+/** A known gap. Without a reason it is the existing disk-space pause. */
 export interface SpacePause {
+  reason?: "permission" | "paused" | "incognito";
   from: number;
   /** Missing while it goes on. */
   until?: number;

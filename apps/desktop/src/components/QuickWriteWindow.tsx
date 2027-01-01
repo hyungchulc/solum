@@ -28,7 +28,7 @@ export function connectQuickWrite(native: QuickWriteNative = nativeQuickWrite, v
   }, voice, () => initializeI18n().getSnapshot().locale, ({ general, appearance }) => syncSettingsPresentation({ general, appearance }))
 }
 
-const PANES = { accessibility: 'Open Accessibility settings', microphone: 'Open Microphone settings', speech: 'Open Speech Recognition settings' } as const satisfies Record<QuickWritePane, MessageKey>
+const PANES = { accessibility: 'Open System Settings', microphone: 'Open Microphone settings', speech: 'Open Speech Recognition settings' } as const satisfies Record<QuickWritePane, MessageKey>
 const DOES = {
   starting: 'Starting…', listening: 'Listening', ending: 'Turning it into text…', writing: 'Writing…', cleaning: 'Cleaning up the words…', inserting: 'Inserting…',
 } as const satisfies Record<string, MessageKey>
@@ -64,6 +64,10 @@ export function QuickWriteWindow({ connect = connectQuickWrite }: { connect?: ()
       {step in DOES && <p role="status">{t(DOES[step as keyof typeof DOES])}</p>}
       {step === 'listening' && heard && <p aria-hidden="true" className="muted break-words">{heard}</p>}
       {note && <p role={step === 'note' ? 'status' : 'alert'}>{t(note)}</p>}
+      {view.permission && <div className="muted" aria-live="polite">
+        <strong>{t(view.permission.name)}</strong>
+        {view.permission.steps && <p>{t(view.permission.steps)}</p>}
+      </div>}
       {said && <p role="alert">{said}</p>}
       {step === 'typing' && <textarea ref={field} className="field" rows={3} aria-label={t('What to write')} placeholder={t('Such as: reply that Thursday works')} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)}
         onKeyDown={event => { if (!isImeEvent(event) && pressed(event, 'send')) { event.preventDefault(); send() } }}/>}
@@ -90,7 +94,7 @@ export function QuickWriteWindow({ connect = connectQuickWrite }: { connect?: ()
         {(written || action !== 'dictate' || said) && <button type="button" className="btn" onClick={() => quickWrite.again()}>{t('Try again')}</button>}
       </>}
       {step === 'failed' && <button type="button" className="btn primary" onClick={() => quickWrite.again()}>{t('Try again')}</button>}
-      {allow && <button type="button" className="btn" onClick={() => quickWrite.allow(allow)}>{t(PANES[allow])}</button>}
+      {allow && <button type="button" className="btn" onClick={() => void quickWrite.allow(allow)}>{t(PANES[allow])}</button>}
       {step !== 'inserting' && <button type="button" className="btn" onClick={() => quickWrite.cancel()}>{t(step === 'preview' ? 'Discard' : step === 'note' ? 'Close' : 'Cancel')}</button>}
       {step !== 'inserting' && <span className="muted">{t('Esc cancels.')}</span>}
     </footer>
