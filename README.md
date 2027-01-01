@@ -302,7 +302,7 @@ flowchart LR
 
 - **Node.js >= 22.13** (tested on Node 24)
 - **pnpm >= 10**
-- For models: the Claude Code, Codex or Gemini CLI, signed in, OpenCode 2, Ollama, or an API key of your own. Without them, your notes, search and live dashboards still work (**Solum Local**), but the chat cannot answer questions. It says so and has a button that connects an AI.
+- Setup offers Apple Intelligence where macOS reports it ready, or an installed on-device Ollama language model. Choose a remote provider or enable automatic routing yourself. In Settings → Models you can connect a CLI or API provider and choose a workspace default. Notes, search and live dashboards work offline even without an answer model.
 - *(Optional, for native desktop builds)* **Rust + Tauri v2** system prerequisites
 
 ### Install and run in a browser

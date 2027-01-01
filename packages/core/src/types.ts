@@ -515,6 +515,8 @@ export interface ModelProviderInfo {
   /** Installed executable and separate runtime-safety compatibility evidence (Grok CLI and Grok Build). */
   installed?: boolean;
   compatibility?: GrokCompatibility;
+  /** Last definite sign-in status received in an explicit check on this device. */
+  signedIn?: boolean;
   /** What the installed Grok version cannot do, when a required property is missing (#941). */
   compatibilityMissing?: string;
   command?: string;
