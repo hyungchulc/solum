@@ -162,7 +162,9 @@ it.each([
   const surface = document.querySelector('.first-screen')!
   surface.setAttribute('tabindex', '-1')
   await act(async () => {
-    pointer('down', start, 10, 150)
+    const down = Object.assign(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, buttons: 1, clientX: 10, clientY: 150 }), { pointerType: 'mouse', pointerId: 1 })
+    expect(fireEvent(start, down)).toBe(false)
+    expect(fireEvent(start, new Event('selectstart', { bubbles: true, cancelable: true }))).toBe(false)
     pointer('move', window, 10, 310)
   })
   const preview = shown()

@@ -375,6 +375,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     const control = target.closest('button, a, input, select, textarea, label, summary, dialog, pre, code, [contenteditable], [tabindex], [draggable="true"], [role="menu"], [role="button"], [role="link"]')
     if (control && event.currentTarget.contains(control)) return
     const { pointerId, clientX: startX, clientY: startY } = event
+    // WebKit can start a text selection before the first pointermove.
+    event.preventDefault()
     const original = shown.map(card => card.id)
     // Hit-test the original slots. Measuring the rearranged cards would move the drop target under a stationary pointer.
     const origin = surface.getBoundingClientRect()
@@ -391,14 +393,17 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       const current = surface.getBoundingClientRect()
       return droppedOrder(original, id, x + origin.left - current.left, y + origin.top - current.top, boxes) ?? original
     }
-    // Leave clicks and double-click word selection native. Prevent selection once the pointer starts traveling.
-    let traveling = false
-    document.addEventListener('selectstart', select => { if (traveling) select.preventDefault() }, { signal })
+    // The grid stays mounted when a preview moves its child cards.
+    if (surface.setPointerCapture && surface.isConnected) surface.setPointerCapture(pointerId)
+    signal.addEventListener('abort', () => {
+      if (surface.hasPointerCapture?.(pointerId)) surface.releasePointerCapture(pointerId)
+    }, { once: true })
+    surface.addEventListener('lostpointercapture', gone => { if (gone.pointerId === pointerId) release() }, { signal })
+    document.addEventListener('selectstart', select => select.preventDefault(), { signal })
     window.addEventListener('pointermove', move => {
       if (move.pointerId !== pointerId) return
       if (!(move.buttons & 1)) { release(); return }
       const distance = Math.hypot(move.clientX - startX, move.clientY - startY)
-      if (distance > 0) traveling = true
       if (!moved && distance < 5) return
       if (!moved) {
         moved = true
