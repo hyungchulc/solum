@@ -261,7 +261,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} {...canonical.composerEvents} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+          <textarea ref={composer} {...canonical.composerEvents} data-home-composer rows={3} disabled={preparing} placeholder={t('Ask {assistant} anything…',{assistant:identity.assistantName||t('Home')})} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(!canonical.composing.current&&!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>
@@ -416,7 +416,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={t('Ask {assistant} anything…',{assistant:identity.assistantName||t('Home')})} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>

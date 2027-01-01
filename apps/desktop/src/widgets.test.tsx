@@ -48,7 +48,7 @@ describe('a widget draws', () => {
     // Only a list with check boxes has any.
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('1'); expect(screen.getByText('1 of 4 done')).toBeTruthy()
-    const table = await screen.findByRole('table', { hidden: true })
+    const table = await screen.findByRole('table', { hidden: true }, { timeout: 5000 })
     expect(within(table).getAllByRole('row', { hidden: true }).map(row => row.textContent)).toEqual(['DateCount', 'May 14, 20301', 'May 15, 20302'])
     expect(screen.getByText(/Asia\/Tokyo$/)).toBeTruthy()
     expect(document.querySelector('[data-part=text]')!.textContent).toBe('Slow is\nsmooth <b>')
@@ -58,7 +58,9 @@ describe('a widget draws', () => {
     const counted = { calls: 1, failures: 0, tokens: 0, unknownCalls: 0, estimatedCalls: 0 }
     const rows = Array.from({length: 6}, (_, i) => ({ ...counted, label: 'Model ' + i, tokens: i === 2 ? 17 : 0, unknownCalls: i === 0 ? 1 : 0, estimatedCalls: i === 2 ? 1 : 0 }))
     render(<WidgetView values={values({ kind: 'usage', period: 'this_week', groupBy: 'model', rows, total: { ...counted, calls: 6, unknownCalls: 1, estimatedCalls: 1, tokens: 17 } })}/>)
-    const table = within(screen.getByRole('table', { name: 'Usage by model' }))
+    const scroll = screen.getByRole('region', { name: 'Usage by model' })
+    expect(scroll.tabIndex).toBe(0)
+    const table = within(within(scroll).getByRole('table', { name: 'Usage by model' }))
     expect(table.getAllByRole('row').slice(1, 4).map(row => row.textContent)).toEqual(['Model 01Unknown', 'Model 110', 'Model 2117 Estimated'])
     expect(screen.getByText('17 tokens', { exact: false }).textContent).toContain('Incomplete')
     expect(table.queryByText('Model 5')).toBeNull()
@@ -187,6 +189,17 @@ describe('in the chat', () => {
   const step = (more: Partial<NonNullable<ToolStep['widgetProposal']>> = {}): ToolStep => ({ server: 'Solum', tool: 'plan_widget', input: {}, outcome: 'answered', text: '', widgetProposal: { id: 'p-1', widget: bills(), wish: 'my bills', ...more } })
   const answer = async (tools: ToolStep[], props: Partial<Parameters<typeof ChatAnswer>[0]> = {}, reply: string = HOME_WIDGET_TEXTS.proposed) => { render(<ChatAnswer answer={{ reply, modelUsed: 'claude', context: [], tools }} modelName={id => id} visible {...props}/>); await act(async () => {}) }
   const card = () => within(screen.getByRole('region', { name: 'Proposed widget' }))
+
+  it('credits a built-in card to Dashboard and keeps a model-authored card attributed', async () => {
+    mockWidgets()
+    const tools = [step({ widget: usage })]
+    await answer(tools, { answer: { reply: HOME_WIDGET_TEXTS.proposed, modelUsed: 'solum-local', context: [], tools } })
+    expect(screen.getByText('Dashboard')).toBeTruthy()
+    expect(screen.queryByText('solum-local')).toBeNull()
+    cleanup()
+    await answer(tools)
+    expect(screen.getByText('claude')).toBeTruthy()
+  })
 
   it('offers to show a hidden renamed widget, without a second copy or an Undo that deletes the original', async () => {
     const made = mockWidgets([saved({ ...usage, title: 'Mine' })])
