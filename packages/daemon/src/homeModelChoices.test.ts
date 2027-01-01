@@ -26,6 +26,10 @@ if(${JSON.stringify(name)}==="grok"&&["--version","--help","models"].includes(ar
   const models=fs.existsSync(${JSON.stringify(join(dir,"signed-out"))})?"You are not authenticated.":"You are logged in with private-account\\nAvailable models:\\n  * grok-test (default)";
   console.log(args==="--version"?"grok 1.0.122 (abc)":args==="--help"?help:models);process.exit(0);
 }
+if(${JSON.stringify(name)}==="codex"&&["--version","exec --help"].includes(args)){
+  fs.appendFileSync(${JSON.stringify(metadata)},"codex "+args+"\\n");
+  console.log(args==="--version"?"codex-cli 0.180.0":"Options:\\n  --web-search <MODE>");process.exit(0);
+}
 if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);runnable(file);
  }
  let discoveries=0;
@@ -78,6 +82,7 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  expect(picked.status).toBe(200);expect(discoveries).toBe(initial+3);
  const edited=await call("PATCH","/api/home/draft",{value:"draft text only",onDevice:false,modelId:"claude",effort:"low",attachmentIds:[],expectedRevision:picked.data.draft.revision});
  expect(edited.status).toBe(200);expect(discoveries).toBe(initial+3);
+ expect(readFileSync(metadata,"utf8").split("\n").filter(text=>text.startsWith("codex"))).toEqual(["codex --version","codex exec --help"]);
  // A cache entry expires. No app/provider call is sent; a new passive check observes removal.
  removeProgram(join(dir,"claude"+ending));
  const realNow=performance.now.bind(performance);vi.spyOn(performance,"now").mockImplementation(()=>realNow()+31_000);
