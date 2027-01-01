@@ -1,9 +1,9 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import type { Bootstrap, Effort, SettingsPatch, SolumSettings, Tier } from '../api'
-import { DEFAULT_RESERVE, isChoosing, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
+import { DEFAULT_RESERVE, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
 import { PRESETS, presetChanges, presetOf, startAuto, type Preset } from '../../../../packages/core/src/settings/presets'
-import { changeText, counted, countedName, EFFORT_NAMES, effortsToSet, MODE_NAMES, modelName, orderedName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
+import { changeText, counted, countedName, EFFORT_NAMES, effortsToSet, isLanguageModel, MODE_NAMES, modelName, orderedName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
 import { useI18n } from '../i18n'
 import { Disclosure, SegmentedControl } from './ui'
 import { useRowDrag } from './rowDrag'
@@ -61,9 +61,9 @@ export function OrderList({ label, order, models, save, pick }: { label: string;
   const { t } = useI18n()
   // By its name, because the order can change in another window meanwhile.
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
-  const others = models.filter(({ id }) => id!=="solum-local" && !isChoosing(id) && !order.includes(id))
+  const others = models.filter(model => model.available && isLanguageModel(model) && !order.includes(model.id))
   // A model whose provider may learn from what is sent to it says so wherever Auto can be set to ask it.
-  const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):orderedName(models, id, t)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (id==="grok"&&!models.some(model=>model.id===id&&model.available) ? ' · '+t("Unavailable") : '') }
+  const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):orderedName(models, id, t)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (!models.some(model=>model.available&&(model.id===id||model.kind==='local'&&model.command===id&&isLanguageModel(model))) ? ' · '+t('Unavailable') : '') }
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
   const { held, over, hold } = useRowDrag(list, label, (id, at) => { if (id !== at.id && order.includes(at.id)) move(id, order.indexOf(at.id)) })
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
@@ -98,7 +98,8 @@ export function Roles({ models, settings, save, options, pick }: Props & { optio
       const summary = [effort && (effort === 'auto' ? t('Automatic') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
         <Row id={`override-${role}`} label={label} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => { const id = event.target.value, apply = () => void save({ taskOverrides: { [role]: id } }); if (pick) pick(id, apply); else apply() }}>
-          <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select></Row>
+          <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+          {picked&&!options.some(option=>option.value===picked)&&<option value={picked} disabled>{picked==='solum-local'?t('No model'):modelName(models,picked,t)+' · '+t('Unavailable')}</option>}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
           {/* Models in Ollama have neither levels nor strengths. */}
           {role !== 'local_private' && <>{select(`role-${role}-effort`, t('Thinking for {role}', { role: label }), effort, <>
@@ -119,7 +120,8 @@ export function Roles({ models, settings, save, options, pick }: Props & { optio
 
 export function AutoAndQuota({ models, settings, save, busy }: Props) {
   const { t } = useI18n()
-  const programs = [...new Set([...counted(models).filter(({ kind, available }) => kind === 'cli' && available).map(({ id }) => id), ...Object.keys(settings.reserves), ...Object.keys(settings.tierModels).filter(id => id !== 'claude')])]
+  const programs = counted(models).filter(model => model.kind === 'cli' && model.available && isLanguageModel(model)).map(({ id }) => id)
+  const savedReserves = Object.keys(settings.reserves).filter(id => !programs.includes(id))
   const named = programs.filter(id => settings.tierModels[id] || models.find(model => model.id === id && !model.account)?.takesModel)
   return <>
     <Group title={t('Auto')} hint={t('Auto guesses from the kind, the length and the words of a message, such as “quickly” or “carefully”. When it is off, Auto goes by your order alone.')}>
@@ -132,7 +134,7 @@ export function AutoAndQuota({ models, settings, save, busy }: Props) {
     </Group>
     <Group title={t('Quota')} hint={t('Quota asks the subscription whose room would expire first: what is left of it, without the reserve, by the time until it resets. It never takes a weaker model because a message looks easy. One that does not report how much is left, such as Codex, gets the place of a week that is used evenly, and equals take turns. The reserve is free on the last day before a reset. Before that, it is used only for you, and only when nothing else is left.')}>
       <Toggle id="settings-models-quotaTurns" label={t('Take turns')} hint={t('Instead of what expires first.')} on={settings.quotaTurns} change={quotaTurns => void save({ quotaTurns })}/>
-      {programs.map(id => <Row key={id} id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: countedName(models, id, t) })}><ValueInput id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: countedName(models, id, t) })} value={settings.reserves[id] ?? DEFAULT_RESERVE}
+      {[...programs, ...savedReserves].map(id => <Row key={id} id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: countedName(models, id, t) })} hint={programs.includes(id)?undefined:t('Unavailable')}><ValueInput id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: countedName(models, id, t) })} value={settings.reserves[id] ?? DEFAULT_RESERVE}
         min={SETTING_RANGES['models.reserves'][0]} max={SETTING_RANGES['models.reserves'][1]} onChange={share => save({ reserves: { [id]: share as number } })}/></Row>)}
     </Group>
   </>

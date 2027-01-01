@@ -513,6 +513,8 @@ export interface ModelProviderInfo {
   /** Installed executable and separate runtime-safety compatibility evidence (currently Grok). */
   installed?: boolean;
   compatibility?: GrokCompatibility;
+  /** Last definite sign-in status received in an explicit check on this device. */
+  signedIn?: boolean;
   command?: string;
   /** Explicit named CLI choice, not an additional provider. */
   provider?: string;

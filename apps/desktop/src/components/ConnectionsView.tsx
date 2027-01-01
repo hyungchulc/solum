@@ -1,3 +1,4 @@
+import { isLanguageModel } from '../modelChoice'
 import { GoogleAccountsPanel } from './GoogleAccountsPanel'
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
@@ -96,6 +97,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
   // Extensions can add a server to the chat or take one out, and then that list is read again.
   const [chat,setChat] = useState(0)
   const managed=usesManagedDaemon(), {appleApps}=useComputer()
+  const installedModels=data.models.filter(model=>!model.account&&isLanguageModel(model,data.settings.memory?.embeddingModel)&&(model.installed??model.available))
   const [mac,setMac] = useState<CalendarAccountInfo>()
   const openCalendars = async()=>{ const {account} = await api.addCalendar({kind:'mac'});setMac(account);openedConnection.set({source:'calendar',account:account.id}) }
   return <>
@@ -103,12 +105,12 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <section className="space-y-3">
         <h2>{t('Installed Models')}</h2>
         <div className="card divide-y">
-          {data.models.map(model=><article key={model.id} className="flex items-center gap-4 py-3">
+          {installedModels.map(model=><article key={model.id} className="flex items-center gap-4 py-3">
             <div className="icon-well !size-8 !mb-0"><Monitor/></div>
             <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{said(model.note,NOTE_TEXTS,locale)}</p></div>
             <StatusPill tone={model.available?'success':'neutral'}>{t(model.available?'Available':'Unavailable')}</StatusPill>
           </article>)}
-          {!data.models.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Settings, Models to review your model configuration.')}/>}
+          {!installedModels.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Settings, Models to review your model configuration.')}/>}
         </div>
       </section>
       <section className="space-y-3">

@@ -4,7 +4,7 @@ import { brand, brandOfModel, ProgramMark, type BrandId } from './ProgramBrand'
 import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
-import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { DEFAULT_SOLUM_SETTINGS, isChoosing } from '../../../../packages/core/src/settings/settings'
 import { startAuto } from '../../../../packages/core/src/settings/presets'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
@@ -18,7 +18,8 @@ import { SetupKey } from './ModelKeys'
 import { providerOfChoice } from './HomeModelControls'
 import { MemoryAbout } from './MemoryAbout'
 import { AddPlugin } from './MemoryManagement'
-import { everyModel } from '../modelChoice'
+import { everyModel, hasModelSelection, isLanguageModel } from '../modelChoice'
+import { onDeviceDefault, setupModelAvailable, setupRouteModels } from '../onboardingModels'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
@@ -38,30 +39,17 @@ const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['active
   return status ? [status.kind,status.instance,status.rootDir,status.unavailableDir,status.pluginDir] : undefined
 }
 
-const chosenModel = (settings: ViewProps['data']['settings']) =>
-  isChoosing(settings.models.routingMode) ? settings.models.routingMode : settings.models.defaultProvider
+const modelPreference = (settings: ViewProps['data']['settings']) =>
+  JSON.stringify([settings.models.routingMode,settings.models.defaultProvider])
 
-/** A model in Ollama that only compares texts cannot answer. */
-const answers=(id:string)=>id.startsWith('ollama/')&&!/embed|bge-|minilm/i.test(id)
-type Start={route:'manual'|'auto'|'quota';model:string}
-/** The one AI that is signed in, or Auto when there are more. Without one, a model of the user's own key, which is here only when they chose it before, and then one that runs on this computer. Undefined when there is none at all. */
-function startFor(found:OnboardingConnections,models:ViewProps['data']['models']):Start|undefined{
-  const ready=found.clis.filter(cli=>cli.installed&&cli.runnable&&cli.signedIn===true)
-  const own=ready.length?undefined:models.find(model=>model.kind==='api'&&model.available)
-  if(own)return {route:'manual',model:own.id}
-  const ids=ready.length?ready.map(({id})=>id):models.filter(model=>model.available&&answers(model.id)).map(({id})=>id)
-  if(ids.length>1&&models.some(model=>model.id==='auto'&&model.available)&&ids[0])return {route:'auto',model:ids[0]}
-  return ids[0]?{route:'manual',model:ids[0]}:undefined
-}
-
-type ModelCard={id:string;name:string;available:boolean;installed:boolean;cli:boolean;note:string;accountNote?:string;status:MessageKey;tone:'success'|'warning'|'neutral'}
-function modelCards(models:ViewProps['data']['models'],found?:OnboardingConnections):ModelCard[]{
+type ModelCard={id:string;name:string;available:boolean;installed:boolean;cli:boolean;note:string;accountNote?:string;learns?:boolean;status:MessageKey;tone:'success'|'warning'|'neutral'}
+function modelCards(models:ViewProps['data']['models'],found:OnboardingConnections|undefined,embeddingModel?:string):ModelCard[]{
   const detected=new Map(found?.clis.map(cli=>[cli.id,cli]))
-  const rows:ModelCard[]=models.map(model=>{
+  const rows:ModelCard[]=models.filter(model=>!model.account&&(isLanguageModel(model,embeddingModel)||model.id==='ollama')).map(model=>{
     const cli=detected.get(model.id)
     detected.delete(model.id)
     const status:MessageKey=cli&&!cli.installed?'Not installed':cli&&!cli.runnable?'Installed, not used yet':cli?.signedIn===true?'Signed in':cli?.signedIn===false?'Not signed in':cli&&found?.signInChecked?'Unknown':model.kind==='cli'&&model.available?'Installed':model.id==='grok'&&model.installed?'Installed, not used yet':model.available?'Available':'Unavailable'
-    return {id:model.id,name:model.name,available:model.available&&cli?.signedIn!==false&&(!cli||cli.runnable),installed:cli?.installed??model.installed??(model.kind!=='cli'||model.available),cli:model.kind==='cli',note:cli?.compatibility?cli.compatibilityNote??model.note:cli?.note??model.note,...(cli?.compatibility&&found?.signInChecked&&{accountNote:cli.note}),status,tone:status==='Signed in'||status==='Available'?'success':status==='Not signed in'?'warning':'neutral'}
+    return {id:model.id,name:model.name,available:setupModelAvailable(model,found),installed:cli?.installed??model.installed??(model.kind!=='cli'||model.available),cli:model.kind==='cli',learns:model.learns,note:cli?.compatibilityNote??model.note,...(cli&&found?.signInChecked&&{accountNote:cli.note}),status,tone:status==='Signed in'||status==='Available'?'success':status==='Not signed in'?'warning':'neutral'}
   })
   for(const cli of detected.values()){
     const status:MessageKey=!cli.installed?'Not installed':!cli.runnable?'Installed, not used yet':cli.signedIn===true?'Signed in':cli.signedIn===false?'Not signed in':found?.signInChecked?'Unknown':'Installed'
@@ -83,7 +71,7 @@ function programRows(cards:ModelCard[],chosen?:string):{brand?:BrandId;card:Mode
     const mine=cards.filter(card=>isProgramRow(card.id)&&brandOfModel(card.id,card.name)===id)
     if(id==='cursor-cli'&&!mine.length)continue
     // OpenCode is one program, whatever models it offers: the chosen one stands for it.
-    const card=id==='opencode'?(mine.find(one=>one.id===chosen)??mine.find(one=>one.available)??mine[0]):mine[0]
+    const card=id==='opencode'?(mine.find(one=>one.id===chosen)??mine.find(one=>one.available&&!one.learns)??mine.find(one=>one.available)??mine[0]):mine[0]
     if(card){rows.push({brand:id,card});continue}
     if(id==='grok-build')rows.push({brand:id,card:{id:'cursor-agent',name:brand(id).name,available:false,installed:false,cli:true,note:'',status:'Not installed',tone:'neutral'}})
   }
@@ -102,7 +90,7 @@ function SetupFrame({firstRun,close,busy,children}:{firstRun:boolean;close:()=>v
 
 export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,suggest=firstRun,complete}:ViewProps & {
   defaultModel:string; close:()=>void; firstRun?:boolean
-  /** Start with the AI that is signed in. Not for somebody who has chosen before, such as when Setup is opened again. */
+  /** Suggest a model that runs on this computer if no answer has been configured. */
   suggest?:boolean; /** `histories` when the person wants to go on with their earlier conversations. */
   complete?:(verified:ViewProps['data'],histories?:boolean)=>void
 }) {
@@ -115,12 +103,17 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const [kind,setKind] = useState(data.activeMemorySystem)
   const startMode = isChoosing(defaultModel) ? defaultModel : 'manual'
   const startChosen = isChoosing(defaultModel) ? data.settings.models.defaultProvider : defaultModel
-  const [model,setModel] = useState(startChosen)
+  const suggestLocal = suggest && startMode === 'manual' && !hasModelSelection(startChosen)
+  const firstRouting = firstRun && suggestLocal
+    && JSON.stringify(data.settings.models.providerPriority)===JSON.stringify(DEFAULT_SOLUM_SETTINGS.models.providerPriority)
+    && !Object.values(data.settings.models.taskOverrides??{}).some(Boolean)
+    && !Object.values(data.settings.models.roles??{}).some(({order})=>order.length)
+  const [selected,setSelected] = useState<string>()
+  const embeddingModel = data.settings.memory?.embeddingModel
+  const model = selected ?? (suggestLocal ? onDeviceDefault(data.models,embeddingModel) : undefined) ?? startChosen
   /** Which one answers (issue 946): neither on is always the one that is chosen above. */
   const [auto,setAuto] = useState(startMode==='auto'||startMode==='auto_quota')
   const [quota,setQuota] = useState(startMode==='quota'||startMode==='auto_quota')
-  /** The person has touched Auto or Quota, so what the check finds does not move them. */
-  const routingTouched = useRef(false)
   /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
   const [asking,setAsking] = useState<ViewProps['data']['models'][number]>()
   const [askError,setAskError] = useState('')
@@ -133,30 +126,18 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const {run,busy,error,clear} = useAction(refresh), folderLook = useAction()
   const formId=useId(), scroll=useRef<HTMLDivElement>(null), heading=useRef<HTMLHeadingElement>(null)
   useEffect(()=>{if(scroll.current)scroll.current.scrollTop=0;heading.current?.focus({preventScroll:true})},[step])
-  const opened = useRef({ memoryIdentities: new Map(data.memoryStatuses.map(item=>[item.kind,memoryIdentity(data,item.kind)])), workspace: data.workspaceKey, chosen: startChosen, route: startMode, model: defaultModel, savedModel: chosenModel(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules })
+  const opened = useRef({ memoryIdentities: new Map(data.memoryStatuses.map(item=>[item.kind,memoryIdentity(data,item.kind)])), workspace: data.workspaceKey, chosen: startChosen, route: startMode, priority: data.settings.models.providerPriority, savedModel: modelPreference(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules })
   const alive = useRef(true)
   const completionSaved=useRef(false)
   const pending = useRef<AbortController | undefined>(undefined)
-  /** The person has picked one. Whatever the check finds after that changes nothing. */
-  const picked = useRef(false)
   const [installing,setInstalling] = useState(false)
   /** A key that is typed and not saved would be lost with the next step. */
   const [keyWaits,setKeyWaits] = useState<'typed'|'busy'>(), [keyOpened,setKeyOpened] = useState(false)
-  /** The check that goes on or was the last, with the AI to start with. Undefined when there is none, or when a saved choice stays. */
-  const suggested = useRef<Promise<Start | undefined>>(Promise.resolve(undefined))
-  /** What is known now, also for a step that began before it was. */
-  const known = useRef<{found?:OnboardingConnections;models:ViewProps['data']['models']}>({models:data.models})
-  known.current.models=data.models
-  /** What the check found as the AI to start with: a real program, and Auto when more than one is signed in. */
-  const applyStart = (start:Start) => {
-    setModel(start.model)
-    if(!routingTouched.current){setAuto(start.route==='auto');setQuota(start.route==='quota')}
-  }
+  const checked = useRef<Promise<void>>(Promise.resolve())
+  const known = useRef<OnboardingConnections | undefined>(undefined)
   const routingNow = ():'manual'|'auto'|'quota'|'auto_quota' => auto&&quota?'auto_quota':auto?'auto':quota?'quota':'manual'
-  const toggleAuto=(on:boolean)=>{routingTouched.current=true;setAuto(on)}
-  const toggleQuota=(on:boolean)=>{routingTouched.current=true;setQuota(on)}
 
-  const look = async (signIn: boolean): Promise<Start | undefined> => {
+  const look = async (signIn: boolean) => {
     pending.current?.abort()
     const abort = new AbortController()
     pending.current = abort
@@ -164,13 +145,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     try {
       const next = (signIn ? await api.onboardingSignIn(abort.signal) : await api.onboarding(abort.signal)).connections
       if (!alive.current || abort.signal.aborted || data.workspaceKey !== opened.current.workspace) return
-      known.current.found=next;setFound(next)
-      if (!signIn) return
-      await refresh()
-      if (!alive.current || abort.signal.aborted) return
-      const start = startFor(next,known.current.models)
-      if (start && suggest && !picked.current) applyStart(start)
-      return suggest ? start : undefined
+      known.current=next;setFound(next)
+      if (signIn) await refresh()
     } catch (failure) {
       if (alive.current && !abort.signal.aborted) setDetectError(errorMessage(failure))
     } finally { if (alive.current && pending.current === abort) setDetecting(false) }
@@ -180,7 +156,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     alive.current = true
     let gone = false
     // What is installed shows at once. Whether somebody is signed in takes each command a moment.
-    suggested.current = look(false).then(() => gone ? undefined : look(true))
+    checked.current = look(false).then(() => gone ? undefined : look(true))
     return () => { gone = true; alive.current = false; pending.current?.abort() }
   }, [])
 
@@ -193,13 +169,14 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     }
     const ok = await run('finish', async () => {
       if(firstRun&&completionSaved.current){await verify();return}
-      // Finished before the check was: the AI that is signed in still gets chosen, as it would have been on the first step.
-      // One that was picked meanwhile waits for it too, because nobody may be signed in to it.
-      const start = await suggested.current
-      const chosen = picked.current ? model : start?.model ?? model
-      const chosenRoute = routingTouched.current ? routingNow() : !picked.current && start ? start.route : routingNow()
+      // Finish uses one fresh inventory, also when it was pressed before the sign-in check finished.
+      await checked.current
       const fresh = await api.bootstrap()
       if (!alive.current || fresh.workspaceKey !== opened.current.workspace) throw new Error('This workspace changed. Setup was not saved.')
+      const chosen = selected ?? (suggestLocal ? onDeviceDefault(fresh.models,fresh.settings.memory?.embeddingModel) : undefined) ?? startChosen
+      const chosenRoute = routingNow()
+      const afterCheck = setupRouteModels(fresh.models,fresh.settings,known.current,firstRouting).map(item=>item.id)
+      const beginRouting = firstRouting && chosenRoute !== 'manual'
       const identityEdited = identityName!==initialIdentity.assistantName || identity.assistantIcon!==initialIdentity.assistantIcon
       if (identityEdited && JSON.stringify(assistantIdentity(fresh.settings.general))!==JSON.stringify(initialIdentity)) throw new Error(t('Assistant identity changed while Setup was open. Setup was not saved.'))
       const rulesEdited = !sameRules(rules, opened.current.rules)
@@ -208,8 +185,10 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       const memoryEdited = kind !== opened.current.memory
       const folderEdited = folder.trim() !== ''
       if (rulesEdited && !sameRules(fresh.exclusionRules, opened.current.rules)) throw new Error('Exclusions changed while Setup was open. Setup was not saved.')
-      if ((modelEdited || routeEdited) && chosenModel(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
-      if (modelEdited && !modelCards(fresh.models,known.current.found).some(item=>item.id===chosen&&item.available)) throw new Error(t('The selected model is no longer available. Choose another.'))
+      if ((modelEdited || routeEdited) && modelPreference(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
+      if (modelEdited && !everyModel(fresh).some(item=>item.id===chosen&&isLanguageModel(item,fresh.settings.memory?.embeddingModel)&&setupModelAvailable(item,known.current))) throw new Error(t('The selected model is no longer available. Choose another.'))
+      if (beginRouting && JSON.stringify(fresh.settings.models.providerPriority)!==JSON.stringify(opened.current.priority)) throw new Error('The default model changed while Setup was open. Setup was not saved.')
+      if (beginRouting && (afterCheck.length < 2 || afterCheck.some(id=>!routeModels.some(item=>item.id===id)))) throw new Error(t('The selected model is no longer available. Choose another.'))
       if ((memoryEdited || folderEdited) && (fresh.activeMemorySystem !== opened.current.memory
         || JSON.stringify(memoryIdentity(fresh,opened.current.memory)) !== JSON.stringify(opened.current.memoryIdentities.get(opened.current.memory))
         || JSON.stringify(memoryIdentity(fresh,kind)) !== JSON.stringify(opened.current.memoryIdentities.get(kind))))
@@ -221,6 +200,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         routingMode: chosenRoute,
         ...(routeEdited && (chosenRoute === 'auto' || chosenRoute === 'auto_quota') && startAuto(fresh.settings.models)),
         ...((modelEdited || chosenRoute === 'manual') && { defaultProvider: chosen }),
+        ...(beginRouting && { providerPriority: afterCheck }),
       }
       const saved=await api.updateSettings({
         general: { onboardingCompleted: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
@@ -244,23 +224,29 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     // The folder says what it is. An empty one can become the kind that is picked.
     if(found.kind&&(found.is!=='empty'||kind.startsWith('custom:')))setKind(found.kind)
   })
-  const cards = modelCards(data.models, found)
-  const ollama=cards.filter(card=>card.id.startsWith('ollama/'))
+  const cards = modelCards(data.models, found, embeddingModel)
+  const localIds = new Set(data.models.filter(item=>item.kind==='local').map(item=>item.id))
+  const ollama=cards.filter(card=>card.id.startsWith('ollama/')&&localIds.has(card.id))
+  const remoteOllama=cards.filter(card=>card.id.startsWith('ollama/')&&!localIds.has(card.id))
   const chosenCard=providerOfChoice(everyModel(data),model)
   /** The three groups of the first page (issue 946): programs, this computer, and which one answers. */
   const programs=programRows(cards,chosenCard)
   const herePrograms=programs.filter(({card})=>card.installed), morePrograms=programs.filter(({card})=>!card.installed)
-  const apple=cards.find(card=>card.id===APPLE_MODEL), solum=cards.find(card=>card.id==='solum-local')
-  const ollamaAlone=ollama.length===1?ollama:ollama.length===0?cards.filter(card=>card.id==='ollama'):[]
+  const apple=cards.find(card=>card.id===APPLE_MODEL)
+  const ollamaProgram=cards.find(card=>card.id==='ollama')
   const apiCards=cards.filter(card=>{const id=brandOfModel(card.id,card.name);return !!id&&brand(id).group==='api'})
-  const autoCard=cards.find(card=>card.id==='auto'), quotaCard=cards.find(card=>card.id==='quota')
-  /** What can really answer: not Solum Local, such as a model that only compares texts, and not a routing mode. */
-  const canAnswer=cards.filter(card=>card.available&&card.id!=='solum-local'&&!isChoosing(card.id)&&!(card.id.startsWith('ollama/')&&!answers(card.id)))
-  /** A choice of its own below the programs, and only when at least two of them can answer. */
-  const showWhich=canAnswer.length>=2
-  /** Picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
+  const routeModels = setupRouteModels(data.models,data.settings,found,firstRouting)
+  const routeNames = [...new Set(routeModels.map(item=>item.name))].join(', ')
+  const canRoute = routeModels.length >= 2
+  const showWhich = canRoute || auto || quota
+  const manualChoice = (id:string) => {
+    setSelected(id)
+    setAuto(false)
+    setQuota(false)
+  }
+  /** A change of selection only takes effect after any required consent. */
   const pickModel=(id:string)=>{
-    if(!needsLearnConsent(data.models,data.settings?.models?.learnsConsent,id)){setModel(id);return}
+    if(!needsLearnConsent(data.models,data.settings?.models?.learnsConsent,id)){manualChoice(id);return}
     setAskError('');setAsking(data.models.find(item=>item.id===id)!)
   }
   const answerModel=async(how:LearnAnswer)=>{
@@ -269,14 +255,14 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     try{
       if(how==='once')await api.allowLearnOnce(picking.id)
       else{await api.updateSettings({models:{learnsConsent:{[picking.id]:OPENCODE_TERMS_VERSION}}});await refresh()}
-      setAsking(undefined);setModel(picking.id)
+      setAsking(undefined);manualChoice(picking.id)
     }catch(failure){setAskError(errorMessage(failure))}
   }
   // The default can be an exact version. Its program is the one that is chosen then, and it stays that version.
   const tile=(card:ModelCard,title=card.name,brandId=brandOfModel(card.id,card.name))=>{
-    const listed=brandId?brand(brandId):undefined, withLogo=!!listed&&(!!listed.logo||listed.id==='solum-local')
+    const withLogo=brandId&&brand(brandId).logo
     return <label key={(brandId??card.id)+':'+card.id} className="setup-provider" data-selected={chosenCard===card.id} data-disabled={!card.available} data-program={brandId}>
-      <input className="sr-only" type="radio" name="model" checked={chosenCard===card.id} disabled={!card.available} onClick={()=>{picked.current=true;routingTouched.current=true;setAuto(false);setQuota(false)}} onChange={()=>pickModel(card.id)}/>
+      <input className="sr-only" type="radio" name="model" checked={chosenCard===card.id} disabled={!card.available} onClick={()=>{if(chosenCard===card.id)manualChoice(model)}} onChange={()=>pickModel(card.id)}/>
       {withLogo&&<span className="setup-provider-mark" aria-hidden="true"><ProgramMark id={brandId!} size={24}/></span>}
       <span className="setup-provider-content"><strong>{title}</strong><StatusPill tone={card.tone}>{t(card.status)}</StatusPill>
         {!!said(card.note,NOTE_TEXTS,locale)&&<span className="setup-provider-note muted">{said(card.note,NOTE_TEXTS,locale)}</span>}{card.accountNote&&card.accountNote!==card.note&&<span className="setup-provider-note muted">{said(card.accountNote,NOTE_TEXTS,locale)}</span>}</span>
@@ -294,24 +280,16 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     <div ref={scroll} className="setup-scroll">
     {/* Beside the steps, so that an installation goes on while another one is looked at. */}
     {found&&<ConnectAi clis={found.clis} checked={found.signInChecked&&!detecting} shown={step===0} onBusy={setInstalling} ready={(id,unasked)=>{
-      // Whoever has just installed one wants that one, when Solum can ask it.
-      const one=!unasked&&id!=='opencode'
-      if(one){picked.current=true;routingTouched.current=true;setAuto(false);setQuota(false);setModel(id)}
-      const looked=look(true)
-      // OpenCode is there with its models, so it is the first one that needs no yes to its terms.
-      suggested.current=one||unasked?looked:looked.then(async start=>{
-        const {models,settings}=await api.bootstrap()
-        const free=models.find(item=>item.id.startsWith('opencode/')&&item.available&&!needsLearnConsent(models,settings.models?.learnsConsent,item.id))?.id
-        if(!free||picked.current||!alive.current)return start
-        setModel(free);return {route:'manual' as const,model:free}
-      }).catch(()=>undefined)
+      // The user explicitly installed or signed in to this program.
+      if(!unasked&&id!=='opencode')manualChoice(id)
+      checked.current=look(true)
     }}/>}
     {step===0 && <div className="space-y-4">
-      <p className="muted">{t('Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.')}</p>
-      <div className="setup-detection"><button type="button" className="btn" disabled={detecting} onClick={() => { suggested.current = look(true) }}>{t(detecting?'Looking…':'Check again')}</button>
+      <p className="muted">{t('Installed does not mean signed in. Each CLI manages its own authentication.')}</p>
+      <div className="setup-detection"><button type="button" className="btn" disabled={detecting} onClick={() => { checked.current = look(true) }}>{t(detecting?'Looking…':'Check again')}</button>
         {detecting&&<span role="status" className="muted">{t('Looking…')}</span>}</div>
       {detectError&&<p role="alert">{detectError}</p>}
-      {found?.signInChecked&&!detecting&&!cards.some(card=>card.available&&card.id!=='solum-local'&&!isChoosing(card.id))&&<p role="status">{t('No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.')}</p>}
+      {found?.signInChecked&&!detecting&&!cards.some(card=>card.available)&&<p role="status">{t('No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.')}</p>}
       <fieldset className="setup-models"><legend>{t('Default model')}</legend>
         <p className="muted">{t('Choose a default language model. Solum Local is an offline fallback, not a language model.')}</p>
         <section className="setup-group" aria-label={t('Your AI programs')}>
@@ -321,26 +299,33 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         </section>
         <section className="setup-group" aria-label={t('On this computer')}>
           <h3 className="setup-group-heading">{t('On this computer')}</h3>
-          <p className="setup-group-hint muted">{t('These need no account. Solum Local cannot answer questions.')}</p>
           {ollama.length>1&&<Disclosure title={t('Ollama models ({count})',{count:ollama.length})} defaultOpen={model.startsWith('ollama/')}><div className="setup-provider-grid">{ollama.map(card=>tile(card))}</div></Disclosure>}
-          <div className="setup-provider-grid">{[...ollamaAlone,...(apple?[apple]:[]),...(solum?[solum]:[])].map(card=>tile(card))}</div>
+          <div className="setup-provider-grid">{[...(apple?[apple]:[]),...(ollama.length===1?ollama:[])].map(card=>tile(card))}
+            {ollamaProgram&&<article className="setup-provider" data-disabled="true">
+              <span className="setup-provider-mark" aria-hidden="true"><ProgramMark id="ollama" size={24}/></span>
+              <div className="setup-provider-content"><strong>{ollamaProgram.name}</strong><StatusPill>{t(!ollamaProgram.installed?'Not installed':ollamaProgram.status)}</StatusPill>
+                <span className="setup-provider-note muted">{ollamaProgram.installed?said(ollamaProgram.note,NOTE_TEXTS,locale):t('Ollama was not found on this computer. Install it from ollama.com and open it, then refresh. Solum does not install it.')}</span>
+              </div>
+            </article>}</div>
+          {!apple&&!ollama.length&&!ollamaProgram&&<p className="muted">{t('No models detected')}</p>}
         </section>
+        {!!remoteOllama.length&&<Disclosure title={t('Ollama models ({count})',{count:remoteOllama.length})}><div className="setup-provider-grid">{remoteOllama.map(card=>tile(card))}</div></Disclosure>}
         {showWhich&&<section className="setup-group setup-routing" aria-label={t('Which one answers?')}>
           <h3 className="setup-group-heading">{t('Which one answers?')}</h3>
-          <label className="setup-routing-option" data-disabled={autoCard?!autoCard.available:undefined}>
-            <input type="checkbox" aria-label={t('Auto')} checked={auto} disabled={autoCard?!autoCard.available:false} onChange={event=>toggleAuto(event.target.checked)}/>
-            <span><strong>{t('Auto')}</strong>{autoCard&&!!said(autoCard.note,NOTE_TEXTS,locale)&&<span className="muted">{said(autoCard.note,NOTE_TEXTS,locale)}</span>}</span>
+          <label className="setup-routing-option" data-disabled={!canRoute&&!auto}>
+            <input type="checkbox" aria-label={t('Auto')} checked={auto} disabled={!canRoute&&!auto} onChange={event=>setAuto(event.target.checked)}/>
+            <span><strong>{t('Auto')}</strong>{routeNames&&<span className="muted">{t('Picks for each message and says why. It may ask {models}.',{models:routeNames})}</span>}</span>
           </label>
-          <label className="setup-routing-option" data-disabled={quotaCard?!quotaCard.available:undefined}>
-            <input type="checkbox" aria-label={t('Quota')} checked={quota} disabled={quotaCard?!quotaCard.available:false} onChange={event=>toggleQuota(event.target.checked)}/>
-            <span><strong>{t('Quota')}</strong>{quotaCard&&!!said(quotaCard.note,NOTE_TEXTS,locale)&&<span className="muted">{said(quotaCard.note,NOTE_TEXTS,locale)}</span>}</span>
+          <label className="setup-routing-option" data-disabled={!canRoute&&!quota}>
+            <input type="checkbox" aria-label={t('Quota')} checked={quota} disabled={!canRoute&&!quota} onChange={event=>setQuota(event.target.checked)}/>
+            <span><strong>{t('Quota')}</strong>{routeNames&&<span className="muted">{t('Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.',{models:routeNames})}</span>}</span>
           </label>
           {!auto&&!quota&&<p className="setup-group-hint muted">{t('With Auto and Quota off, the one you choose above answers every message.')}</p>}
           {auto&&quota&&<StatusPill tone="info">{t('Auto + Quota')}</StatusPill>}
         </section>}
       </fieldset>
-      <Disclosure title={t('Use an API key of your own')} onOpen={open=>{ if(open)setKeyOpened(true) }}>{keyOpened&&<SetupKey model={model} changed={refresh} pending={setKeyWaits} pick={id=>{ picked.current=true;routingTouched.current=true;setAuto(false);setQuota(false);setModel(id) }}
-        gone={()=>{ picked.current=false;void suggested.current.then(start=>{ if(!picked.current&&alive.current)setModel(start?.model??defaultModel) }) }}/>}
+      <Disclosure title={t('Use an API key of your own')} onOpen={open=>{ if(open)setKeyOpened(true) }}>{keyOpened&&<SetupKey model={model} changed={refresh} pending={setKeyWaits} pick={manualChoice}
+        gone={()=>setSelected(undefined)}/>}
         {!!apiCards.length&&<div className="setup-provider-grid">{apiCards.map(card=>tile(card))}</div>}</Disclosure>
       {keyWaits==='typed'&&<p role="status">{t('Save your API key or cancel it before you go on.')}</p>}
       {found&&<Disclosure title={t('Cloud agents')}><div className="setup-provider-grid" aria-live="polite">

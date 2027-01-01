@@ -29,7 +29,7 @@ beforeEach(async () => {
     return found ? real(${JSON.stringify(companies.address)} + url.pathname + url.search, { ...init, headers: { ...init.headers, "x-test-vendor": found[0] } }) : url.hostname === "127.0.0.1" ? real(to, init) : Promise.reject(new Error("not here")) }`
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--import', 'data:text/javascript,' + encodeURIComponent(stand), 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...surroundings, PATH: join(dir, 'bin'), HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { ...surroundings, SOLUM_CREDENTIALS: 'file', PATH: join(dir, 'bin'), HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { said += part })
   await vi.waitFor(() => { if (!said.includes('listening on')) throw new Error('solumd is not ready: ' + said) }, { timeout: 15_000, interval: 50 })
@@ -90,7 +90,7 @@ it('goes on with a model of the company whose key was put in, and has the key no
   const models = await screen.findByLabelText<HTMLSelectElement>('Model to start with')
   expect([...models.options].map(({ value }) => value)).toEqual(['', 'gpt-6.3-astra', 'gpt-4o'])
   // Nothing is chosen for the person, because each has a price of its own.
-  expect(models.value).toBe(''); expect(tile(/^Solum Local/)!.checked).toBe(true); expect(data.models.some(({ kind }) => kind === 'api')).toBe(false)
+  expect(models.value).toBe(''); expect(screen.queryByRole('radio', { checked: true })).toBeNull(); expect(data.models.some(({ kind }) => kind === 'api')).toBe(false)
   await start('gpt-4o')
   // Another choice takes the place of the first.
   await start('gpt-6.3-astra')
@@ -131,16 +131,18 @@ it('does not go on over a key that is not saved, says what is wrong with one, an
   await start('gpt-4o')
   await waitFor(() => expect(button('Remove the key for OpenAI API').disabled).toBe(false))
   fireEvent.click(button('Remove the key for OpenAI API')); fireEvent.click(button('Remove the key'))
-  await waitFor(() => expect(tile(/^Solum Local/)!.checked).toBe(true))
+  await waitFor(() => expect(screen.queryByRole('radio', { checked: true })).toBeNull())
   expect(tile(/^gpt-4o/)).toBeNull(); expect((await api.modelKeys()).some(({ hasKey }) => hasKey)).toBe(false)
   expect(said).not.toContain(KEY.slice(3))
 }, 40_000)
 
-it('starts with the model of the own key when Setup was left before its end and no program is signed in', async () => {
+it('keeps the configured key but does not select its model when Setup was left before its end', async () => {
   const first = open(); await looked()
   await choose(); await save()
   await start('gpt-4o')
   first.view.unmount(); data = await api.bootstrap()
   open()
-  await waitFor(() => expect(tile(/^gpt-4o/)?.checked).toBe(true), { timeout: 10_000 })
+  fireEvent.click(screen.getByText('Use an API key of your own'))
+  await waitFor(() => expect(tile(/^gpt-4o/)?.checked).toBe(false), { timeout: 10_000 })
+  expect((await api.bootstrap()).settings.models.defaultProvider).toBe('solum-local')
 }, 40_000)

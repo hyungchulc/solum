@@ -50,7 +50,7 @@ describe('Setup without an AI', () => {
     vi.spyOn(api, 'onboarding').mockImplementation(async () => more(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => more(true))
   }
 
-  it('chooses the first free model of OpenCode that needs no yes, and starts no sign-in for it', async () => {
+  it('offers a free OpenCode model without preselecting it or starting sign-in', async () => {
     const has: Record<string, boolean> = {}; others(has)
     const models = [{ id: 'opencode/one', name: 'One (OpenCode)', kind: 'cli', available: true, note: '', learns: true }, { id: 'opencode/two', name: 'Two (OpenCode)', kind: 'cli', available: true, note: '' }]
     const full = () => ({ ...data(), models: [...data().models, ...(has.opencode ? models : [])] }) as Bootstrap
@@ -60,7 +60,11 @@ describe('Setup without an AI', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Install OpenCode' }))
     await screen.findByText('Getting OpenCode from Anomaly…'); has.opencode = true
     await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is ready.')
-    await waitFor(() => expect((screen.getByRole('radio', { name: /^OpenCode/ }) as HTMLInputElement).checked).toBe(true))
+    const model = await screen.findByRole<HTMLInputElement>('radio', { name: /^OpenCode/ })
+    await waitFor(() => expect(model.disabled).toBe(false))
+    expect(model.checked).toBe(false)
+    fireEvent.click(model)
+    expect(model.checked).toBe(true)
     expect(signIn).not.toHaveBeenCalled()
   })
 
@@ -74,7 +78,7 @@ describe('Setup without an AI', () => {
     fireEvent.click(button('Install Grok CLI')); await screen.findByText('Getting Grok CLI from xAI…'); has.grok = true
     await goes({ id: 'grok', run: 'r', step: 'done', installed: true }, 'Grok CLI is installed.')
     await waitFor(() => expect(screen.queryByRole('button', { name: /Grok CLI$/ })).toBeNull())
-    expect(signIn).not.toHaveBeenCalled(); expect((screen.getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
+    expect(signIn).not.toHaveBeenCalled(); expect(screen.queryByRole('radio', { checked: true })).toBeNull()
   })
 
   it('installs one after a press on its name, goes on to the sign-in, and chooses it', async () => {

@@ -1232,11 +1232,13 @@ describe('desktop workflow preservation', () => {
     return {signIn,settings,complete,close}
   }
 
-  it('checks by itself who is signed in, and starts a new workspace with that AI', async () => {
+  it('checks by itself who is signed in and saves a remote AI only after it is chosen', async () => {
     const {signIn,settings,complete}=first(unset('claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:false}])
-    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
+    await screen.findByText('Signed in')
+    expect(tile(/^Claude/).checked).toBe(false)
     expect(signIn).toHaveBeenCalledOnce()
     expect(tile(/^Codex/).disabled).toBe(true)
+    fireEvent.click(tile(/^Claude/))
     // Nothing is saved by the choice alone.
     expect(settings).not.toHaveBeenCalled()
     next();done()
@@ -1254,20 +1256,21 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
 
-  it('starts with Auto switched on, and a program that really answers chosen, when more than one AI is signed in', async () => {
+  it('only switches on Auto explicitly, with a list of programs that can answer', async () => {
     const {settings,complete}=first(unset('auto','claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:true}])
     const autoBox=()=>screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement
-    await waitFor(()=>expect(autoBox().checked).toBe(true))
+    await waitFor(()=>expect(autoBox().checked).toBe(false))
+    fireEvent.click(autoBox())
     // Auto and Quota are no tiles between the programs any more.
     expect(screen.queryByRole('radio',{name:/^Auto/})).toBeNull()
     expect(screen.queryByRole('radio',{name:/^Quota/})).toBeNull()
-    expect(tile(/^Claude/).checked).toBe(true)
+    expect(tile(/^Claude/).checked).toBe(false)
     next();done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto'}})
+    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto',providerPriority:['claude','codex']}})
   })
 
-  it('takes the AI that is signed in also when Setup is finished before the check is', async () => {
+  it('does not adopt a remote AI when setup is finished during a sign-in check', async () => {
     const data=unset('claude'),clis=[{id:'claude',name:'Claude',signedIn:true}]
     const {settings,signIn,complete}=first(data,clis)
     let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
@@ -1277,10 +1280,10 @@ describe('desktop workflow preservation', () => {
     expect(settings).not.toHaveBeenCalled()
     answer(detected(clis,true))
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'claude'}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
   })
 
-  it('starts with the model on this computer when no other AI is signed in', async () => {
+  it('starts with a real model on this computer and keeps routing opt-in', async () => {
     const local=(...names:string[])=>{const data=unset('auto','claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
     const {settings,complete}=first(local('nomic-embed-text','qwen4'),[{id:'claude',name:'Claude',signedIn:false}])
     await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
@@ -1289,12 +1292,11 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
     cleanup()
     first(local('qwen4','gemma5'),[{id:'claude',name:'Claude',signedIn:false}])
-    // Two models that can answer: Auto is a switch below the programs, and the first one is chosen.
-    await waitFor(()=>expect((screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement).checked).toBe(true))
+    // Two models that can answer: Auto is a separate switch and stays off until asked.
+    await waitFor(()=>expect((screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement).checked).toBe(false))
     cleanup()
-    // Somebody who is signed in comes first.
     first(local('qwen4'),[{id:'claude',name:'Claude',signedIn:true}])
-    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
+    await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
   })
 
   it('does not save an AI that was picked during the check when nobody is signed in to it', async () => {
@@ -1310,23 +1312,26 @@ describe('desktop workflow preservation', () => {
     expect(settings).not.toHaveBeenCalled();expect(complete).not.toHaveBeenCalled()
   })
 
-  it('never replaces what the person has picked, or has chosen before', async () => {
+  it('never replaces a remote model the person picked or chose before', async () => {
     const clis=[{id:'claude',name:'Claude',signedIn:true}]
-    const one=first(unset('claude'),clis)
+    const data=unset('claude')
+    data.models.push({id:'apple-intelligence',name:'Apple Intelligence',kind:'local',available:true,note:''})
+    const one=first(data,clis)
     let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
     one.signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
-    fireEvent.click(tile(/^Solum Local/))
+    fireEvent.click(tile(/^Claude/))
     await waitFor(()=>expect(one.signIn).toHaveBeenCalledOnce())
     await act(async()=>{answer(detected(clis,true))})
     expect(await screen.findByText('Signed in')).toBeTruthy()
-    expect(tile(/^Solum Local/).checked).toBe(true)
+    expect(tile(/^Claude/).checked).toBe(true)
     next();done()
     await waitFor(()=>expect(one.complete).toHaveBeenCalledOnce())
-    expect(one.settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(one.settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'claude'}})
     cleanup()
-    const again=first(unset('claude'),clis,{})
+    data.settings.models.defaultProvider='claude'
+    const again=first(data,clis,{defaultModel:'claude',suggest:true})
     expect(await screen.findByText('Signed in')).toBeTruthy()
-    expect(tile(/^Solum Local/).checked).toBe(true)
+    expect(tile(/^Claude/).checked).toBe(true)
     next();done()
     await waitFor(()=>expect(again.close).toHaveBeenCalledOnce())
     expect(again.settings).toHaveBeenLastCalledWith({general:{onboardingCompleted:true}})
@@ -1336,10 +1341,11 @@ describe('desktop workflow preservation', () => {
     const {signIn}=first(unset('claude'),[{id:'claude',name:'Claude',signedIn:false}])
     const text='No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.'
     expect(await screen.findByText(text)).toBeTruthy()
-    expect(tile(/^Solum Local/).checked).toBe(true)
+    expect(screen.queryByRole('radio',{checked:true})).toBeNull()
     signIn.mockResolvedValue(detected([{id:'claude',name:'Claude',signedIn:true}],true))
     fireEvent.click(screen.getByRole('button',{name:'Check again'}))
-    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
+    await waitFor(()=>expect(tile(/^Claude/).disabled).toBe(false))
+    expect(tile(/^Claude/).checked).toBe(false)
     expect(screen.queryByText(text)).toBeNull()
   })
 

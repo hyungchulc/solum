@@ -19,7 +19,7 @@ import {
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -58,6 +58,7 @@ import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settle
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
+import { displayModelSignIns, noteModelSignIn } from "./modelSignInDisplay.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";
@@ -833,13 +834,14 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
 }
 /** The names of those that are there and that Auto may ask. */
 function autoMayAsk(db: OneDb, models: ModelProviderInfo[]): string {
-  const { providerPriority, taskOverrides, roles } = getSettings(db).models;
+  const { models: { providerPriority, taskOverrides, roles, learnsConsent }, memory: { embeddingModel } } = getSettings(db);
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
-  return models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+  return models.filter(model => model.available && isLanguageModel(model, embeddingModel) && listed.includes(model.id)
+    && (!model.learns || hasLearnConsent(learnsConsent, model.id) || hasLearnOnce(db, model.id))).map(model => model.name).join(", ");
 }
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
-  const models = [...withAccounts(detected), ...new ApiKeys(db).models()];
+  const models = displayModelSignIns(db, [...withAccounts(detected), ...new ApiKeys(db).models()]);
   const names = autoMayAsk(db, models);
   const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
     ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
@@ -3342,8 +3344,11 @@ function undoTasks({ ctx, params, body }: RouteCall) {
   return undoMeetingTasks(ctx.db, params[0]!, ids.map((id, index) => ({ id, updatedAt: times[index]! })), UI_ACTOR);
 }
 
-async function modelSignIn({ params, signal }: RouteCall) {
-  return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
+async function modelSignIn({ ctx, params, signal }: RouteCall) {
+  const id = params[0]!;
+  const result = found(await checkSignIn(id, { signal }), "Model with a sign-in");
+  if (!signal.aborted) noteModelSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
+  return result;
 }
 
 /** Looks for CLIs and agents. This does not start a sign-in command. */
@@ -3397,14 +3402,14 @@ const stopInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
 };
 
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
-  return {
-    connections: await detectOnboardingConnections({
-      inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
-      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
-      checkSignIn,
-      signal,
-    }),
-  };
+  const connections = await detectOnboardingConnections({
+    inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
+    inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
+    checkSignIn,
+    signal,
+  });
+  if (checkSignIn && !signal.aborted) noteModelSignIn(ctx.db, connections.clis);
+  return { connections };
 }
 
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
