@@ -53,6 +53,7 @@ beforeEach(() => {
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{initializeI18n().setPreference('en');initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance)})
   mockHome('key')
+  vi.spyOn(api,'modelKeys').mockResolvedValue([])
   vi.spyOn(api,'usage').mockResolvedValue(report())
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([])
@@ -186,21 +187,28 @@ describe('limits that programs report',()=>{
   const at=(ms:number)=>new Date(Date.now()+ms).toISOString()
   const limit=(values:Partial<ModelLimit>):ModelLimit=>({model:'claude',window:'five_hour',reached:false,over:false,room:false,at:at(-5*MINUTE-1000),...values})
   const show=async(limits:ModelLimit[],data=fixture())=>{
+    for (const model of data.models) if (model.kind === 'cli') model.signedIn = true
     vi.mocked(api.usage).mockResolvedValue({...report(),limits})
     render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
     await screen.findByText('Reported spend')
-    return within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
+    const list = screen.getByRole('list',{name:'Limits of your subscriptions'})
+    for (const detail of list.querySelectorAll('details')) {
+      expect(detail.open).toBe(false)
+      fireEvent.click(detail.querySelector('summary')!)
+      expect(detail.open).toBe(true)
+    }
+    return within(list)
   }
 
   it('shows remaining quota before history with accessible bars and hides stale values',async()=>{
     const resetsAt=at(40*MINUTE), time=formatMoment('en',resetsAt)
     const list=await show([limit({usedPct:29,resetsAt,room:true}),limit({window:'seven_day',usedPct:94,resetsAt:at(50*HOUR),at:at(-30*MINUTE)}),limit({window:'seven_day_sonnet',usedPct:40,resetsAt:at(50*HOUR),at:at(-26*HOUR)})])
     const [five,week]=list.getAllByRole('progressbar') as HTMLProgressElement[]
-    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude, 5-hour limit','71% left',71])
-    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude, weekly limit','6% left'])
+    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude CLI, 5-hour limit','71% left',71])
+    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude CLI, weekly limit','6% left'])
     expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit71% leftResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
     expect(week!.closest('.limit-window')!.textContent).toContain('Reported 30 minutes ago.')
-    expect(list.getByText('Report is stale')).toBeTruthy()
+    expect(list.getByText('Report is stale',{selector:'.limit-window strong'})).toBeTruthy()
     expect(list.queryByText('60% left')).toBeNull()
     expect(screen.getByRole('heading',{name:'Limits of your subscriptions'}).compareDocumentPosition(screen.getByText('Reported spend')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'}).compareDocumentPosition(screen.getByRole('heading',{name:'History'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -218,10 +226,10 @@ describe('limits that programs report',()=>{
     expect(list.getAllByText(name)).toHaveLength(1);expect(list.getAllByText(other)).toHaveLength(1)
     const [five,week,distinct]=list.getAllByRole('progressbar') as HTMLProgressElement[]
     expect([five!.value,week!.value,distinct!.value]).toEqual([99.875,0.125,62.375])
-    expect(five!.getAttribute('aria-label')).toBe(`Gemini, ${name}, 5-hour limit`)
+    expect(five!.getAttribute('aria-label')).toBe(`Antigravity CLI, ${name}, 5-hour limit`)
     expect(week!.getAttribute('aria-valuetext')).toBe('0.125% left')
     expect(five!.getAttribute('aria-valuetext')).toBe('99.875% left')
-    expect(list.getByText('<1% left')).toBeTruthy();expect(list.getByText('>99% left')).toBeTruthy();expect(list.getByText('62% left')).toBeTruthy()
+    expect(list.getByText('<1% left',{selector:'.limit-window strong'})).toBeTruthy();expect(list.getByText('>99% left',{selector:'.limit-window strong'})).toBeTruthy();expect(list.getByText('62% left',{selector:'.limit-window strong'})).toBeTruthy()
     expect(list.getAllByText('No quota reported')).toHaveLength(2)
   })
 
@@ -234,11 +242,13 @@ describe('limits that programs report',()=>{
     render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
     await screen.findByText(translate('ko','Reported spend'))
     const list=within(screen.getByRole('list',{name:translate('ko','Limits of your subscriptions')}))
-    expect(list.getByText('이 그룹의 모델: Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(list.getByText('Gemini Ultra +1')).toBeTruthy()
+    expect(list.getByText('Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(list.queryByText(/이 그룹의 모델/)).toBeNull()
     expect(list.getByRole('progressbar').getAttribute('aria-label')).toContain('이 그룹의 모델: Gemini Ultra, Claude Sonnet')
     cleanup()
     render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]}/>)
-    expect(screen.getByText('이 그룹의 모델: Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(screen.getByText('Gemini Ultra +1')).toBeTruthy()
     expect(quotaGroups(rows)[0]!.name).toBe(group)
     expect(quotaGroupName('ja',group)).toBe('このグループのモデル: Gemini Ultra, Claude Sonnet')
     expect(quotaGroupName('ko','Provider: Another model')).toBe('Provider: Another model')
@@ -285,14 +295,14 @@ describe('limits that programs report',()=>{
     ]}/>)
     const quotas=within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
     expect(quotas.queryAllByRole('progressbar')).toHaveLength(0)
-    expect(quotas.getByText('Not signed in')).toBeTruthy();expect(quotas.getByText('No quota reported')).toBeTruthy()
+    expect(quotas.queryByText('Claude CLI')).toBeNull();expect(quotas.getByText('No quota reported')).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'})).toBeTruthy()
     expect(screen.getByText('Loading usage…')).toBeTruthy()
   })
 
-  it('says used up, signed out, check failed and no number in four ways and in each language, and names the billing period',async()=>{
+  it('hides signed-out accounts, distinguishes reached, failed and missing quota, and names the billing period',async()=>{
     const data=fixture(),now=at(0),resetsAt=at(50*HOUR)
-    data.models.push({id:'agy',name:'Gemini',kind:'cli',command:'agy',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',command:'grok',available:false,installed:true,note:''},{id:'cursor-agent',name:'Grok Build',kind:'cli',command:'cursor-agent',available:false,note:''})
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',command:'agy',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',command:'grok',available:false,installed:true,note:''},{id:'cursor-agent',name:'Grok Build',kind:'cli',command:'cursor-agent',available:false,installed:true,note:''})
     vi.mocked(api.usage).mockResolvedValue(report())
     const row=(model:string,usedPct:number):QuotaRow=>({...limit({model,window:'billing_period',usedPct,resetsAt,at:now})})
     const status=(model:string,values:Partial<QuotaStatus>={}):QuotaStatus=>({model,at:now,signedIn:true,supported:true,readings:[],...values})
@@ -307,9 +317,11 @@ describe('limits that programs report',()=>{
       const card=(name:string)=>[...container.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent===name)!.textContent!
       const said=[texts.claude,texts.codex,texts.agy,texts.grok]
       expect(new Set(said).size).toBe(4)
-      for(const [index,name] of ['Claude','Codex','Gemini','Grok'].entries()) for(const text of said) expect(card(name).includes(text),`${language} ${name} ${text}`).toBe(text===said[index])
+      expect(container.querySelector('.usage-connections')?.textContent).not.toContain('Codex CLI')
+      for(const [name,expected] of [['Claude CLI',texts.claude],['Antigravity CLI',texts.agy],['Grok CLI',texts.grok]] as const)
+        for (const text of said) expect(card(name).includes(text),name).toBe(text===expected)
       expect(card('Grok Build')).toContain(texts.period);expect(card('Grok Build')).toContain(formatMoment(language as 'en',resetsAt));expect(card('Grok Build')).toContain('37%')
-      expect(card('Grok Build')).toContain(texts.nothing);expect(card('Grok')).toContain(texts.nothing);expect(card('Claude')).not.toContain(texts.nothing)
+      expect(card('Grok Build')).toContain(texts.nothing);expect(card('Grok CLI')).toContain(texts.nothing);expect(card('Claude CLI')).not.toContain(texts.nothing)
       expect(container.textContent).not.toMatch(/(?<!\d)0% /)
       cleanup()
     }
@@ -319,19 +331,64 @@ describe('limits that programs report',()=>{
     cleanup()
     // An account of a program that answers nothing is no model, so it stands here only while there is something to say about it.
     const {container:accounts}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('grok',{readings:[row('grok',10)]}),status('grok@1a2b3c4d',{name:'Work',readings:[row('grok@1a2b3c4d',25)]})]}/>)
-    const work=[...accounts.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent==='Grok (Work)')!
+    const work=[...accounts.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent==='Grok CLI (Work)')!
     expect(work.textContent).toContain('75%');expect(work.textContent).toContain('Solum asks it for nothing but its usage.')
   })
 
   it('shows no bar for what nobody reported or what has started over since',async()=>{
     const list=await show([limit({over:true,resetsAt:at(-HOUR)}),limit({window:'seven_day',resetsAt:at(HOUR)}),limit({model:'codex',window:undefined,reached:true,resetsAt:at(HOUR)})])
-    expect(list.getByText('Started over since').closest('.limit-window')!.textContent).toMatch(/How much is used now comes with the next answer\./)
-    expect(list.getByText('Not reported')).toBeTruthy()
-    const bars=list.queryAllByRole('progressbar');expect(bars).toHaveLength(0);expect(list.getByText('Limit reached')).toBeTruthy()
+    expect(list.getByText('Started over since',{selector:'.limit-window strong'}).closest('.limit-window')!.textContent).toMatch(/How much is used now comes with the next answer\./)
+    expect(list.getByText('Not reported',{selector:'.limit-window strong'})).toBeTruthy()
+    const bars=list.queryAllByRole('progressbar');expect(bars).toHaveLength(0);expect(list.getByText('Limit reached',{selector:'.limit-window strong'})).toBeTruthy()
+  })
+
+  it('lists only connected programs in the same order even when a stale quota or a named variant exists',async()=>{
+    const data=fixture()
+    data.models.push(
+      {id:'agy',name:'Antigravity CLI',kind:'cli',available:true,note:''},
+      {id:'grok',name:'Grok',kind:'cli',available:true,signedIn:false,note:''},
+      {id:'codex/example',name:'Example',kind:'cli',provider:'codex',available:true,signedIn:true,note:''},
+      {id:'cursor-agent',name:'Grok Build',kind:'cli',available:true,signedIn:true,note:''})
+    data.models[1]!.signedIn=true
+    data.models[2]!.signedIn=true
+    vi.mocked(api.usage).mockResolvedValue({...report(),limits:[limit({model:'gone',usedPct:34}),limit({model:'grok',usedPct:41})]})
+    const {container}=render(<UsageView data={data} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
+    await screen.findByText('Reported spend')
+    expect(Array.from(container.querySelectorAll('.subscription-quota-card strong:first-of-type')).map(el=>el.textContent))
+      .toEqual(['Codex CLI','Claude CLI','Grok Build'])
+    expect(screen.queryByText('Your own API keys')).toBeNull()
+  })
+
+  it('shows registered API slots with their own Solum totals, retaining partial, absent and zero costs',async()=>{
+    const key={vendor:'openai-api' as const,slot:'openai-api',chosen:[],models:[],hasKey:true,ready:true}
+    vi.mocked(api.modelKeys).mockResolvedValue([key,{...key,slot:'openai-api@1a2b3c4d',name:'Work'},
+      {...key,slot:'openai-api@1a2b3c4e',name:'No calls'},{...key,slot:'openai-api@1a2b3c4f',name:'Removed',hasKey:false,ready:false}])
+    vi.mocked(api.usage).mockResolvedValue({...report(),totals:[
+      total('openai-api/first',{inputTokens:70,outputTokens:30,costUsd:0,estimatedCalls:1}),
+      total('openai-api/second',{callsWithoutCost:1,unknownCalls:1}),
+      total('openai-api@1a2b3c4d/first',{costUsd:1.5,inputTokens:12}),
+      total('openai-api@1a2b3c4f/old',{costUsd:777})]})
+    render(<UsageView data={fixture()} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
+    const apis=await screen.findByRole('list',{name:'Your own API keys'})
+    const rows=within(apis).getAllByRole('listitem')
+    expect(rows).toHaveLength(3)
+    const summary=rows[0]!.querySelector('summary')!
+    expect(summary.textContent).toContain('100')
+    expect(summary.textContent).toContain('$0.00 reported')
+    expect(summary.textContent).toContain('Incomplete')
+    expect(apis.textContent).not.toMatch(/Removed|777|1a2b3c4/)
+    expect(rows[1]!.textContent).toContain('Work')
+    expect(rows[1]!.textContent).toContain('$1.50 reported')
+    expect(rows[2]!.textContent).toContain('No requests yet.')
+    expect(rows[2]!.querySelector('details')).toBeNull()
+    fireEvent.click(summary)
+    expect(rows[0]!.querySelector('details')!.open).toBe(true)
+    expect(rows[0]!.textContent).toContain('No cost reported')
+    expect(rows[0]!.textContent).toContain('Estimated')
   })
 
   it('shows none without a program, and says so when nothing has come yet',async()=>{
-    expect((await show([])).getAllByText('No quota reported')[0]).toBeTruthy()
+    expect((await show([])).getAllByText('No quota reported')).toHaveLength(2)
     cleanup()
     const data=fixture();data.models=data.models.filter(({kind})=>kind!=='cli')
     vi.mocked(api.usage).mockResolvedValue(report())
