@@ -107,7 +107,7 @@ export function AppleConnections({services,mail=false,client=appleConnectionClie
     finally{if(mine===generation.current)setOperation(undefined)}
   }
   return <section className="space-y-3" aria-label={t('Permissions')}>
-    {!available&&<p role="status">{t('Apple permission controls require the packaged macOS app.')}</p>}
+    {!available&&<p className="muted" role="status">{t('Apple permission controls require the packaged macOS app.')}</p>}
     {error&&<p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
     {services.map(service=>{
       const row=rows.find(item=>item.service===service), count=counts[service]
