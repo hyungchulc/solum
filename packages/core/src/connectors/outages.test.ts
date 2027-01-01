@@ -156,7 +156,7 @@ describe("every connection", () => {
     expect(built.filter((id) => !decided.includes(id))).toEqual([]);
     expect(built).toEqual(expect.arrayContaining(["google", "apple-notes", "telegram", "slack", "imessage"]));
     // Whatever is signed in keeps its secret in `Credentials`. A new folder there is a new connection, so somebody has to say here whose it is.
-    const owners: Record<string, string> = { credentials: "telegram", "credentials-calendar": "calendar", "credentials-devices": "devices", "credentials-mcp": "mcp", "credentials-connectors": "google", "credentials-models": "model-keys", "credentials-sync": "sync" };
+    const owners: Record<string, string> = { credentials: "telegram", "credentials-calendar": "calendar", "credentials-devices": "devices", "credentials-mcp": "mcp", "credentials-connectors": "google", "credentials-memory": "memory", "credentials-models": "model-keys", "credentials-sync": "sync" };
     const sources = (readdirSync(CONTEXT, { recursive: true }) as string[]).filter((name) => name.endsWith(".ts") && !/\.test\w*\.ts$/.test(name)).map((name) => readFileSync(join(CONTEXT, name), "utf8"));
     const folders = new Set(sources.flatMap((text) => [...text.matchAll(/"(credentials(?:-[a-z]+)?)"/g)].map(([, folder]) => folder!)));
     expect([...folders].filter((folder) => !decided.includes(owners[folder] ?? ""))).toEqual([]);
