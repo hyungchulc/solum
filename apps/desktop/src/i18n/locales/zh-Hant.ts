@@ -3,6 +3,16 @@ import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 無法註冊{name}快速鍵。其他應用程式可能已在使用這個快速鍵。",
+  "System & App Protection Override": "覆蓋系統與App防護",
+  "Device Control and Data Access": "裝置控制與資料取用",
+  "All apps": "所有App",
+  "Only some apps": "僅部分App",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "選取Solum，或按一下「+」加入。若只允許部分App，請選「選擇App」。若要允許所有App，請選「覆蓋系統防護」。",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "開啟Solum。若列表中沒有，請按一下「+」並選取Solum。",
+  "macOS does not let Solum read text in this app.": "macOS不允許Solum讀取此App中的文字。",
+  "The text was copied. macOS does not let Solum insert it in this app.": "文字已拷貝。macOS不允許Solum在此App中插入文字。",
+  "Solum could not check the active field. Click a text field and try again.": "Solum無法檢查目前的輸入欄位。請按一下文字欄位，然後再試一次。",
+  "The text was copied because Solum could not check the active field.": "Solum無法檢查目前的輸入欄位，已拷貝文字。",
   "Workspace summary": "工作區摘要",
   "Dashboard summary": "儀表板摘要",
   "Memory Forest proposals": "Memory Forest 提案",
