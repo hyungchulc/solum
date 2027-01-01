@@ -833,8 +833,17 @@ export interface SolumSettings {
     defaultSearchLimit: number; timelineWindowDays: number;
     retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
-    /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
+    /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning with it. */
     embeddingModel: string;
+    /**
+     * Search by meaning with OpenAI's embeddings: one of OPENAI_EMBEDDING_MODELS, and empty when it is off. Nothing goes to OpenAI
+     * before `openaiEmbeddingAgreed` matches exactly what the user was shown.
+     */
+    openaiEmbedding: string;
+    /** What may go to OpenAI for it: "pages", "records" and "captures". The app starts with pages and records; captures are off until chosen. */
+    openaiEmbeddingSources: string[];
+    /** The exact wording, model and places the user agreed to (see meaningConsent). Empty until they agreed. */
+    openaiEmbeddingAgreed: string;
     /** The memory plugin that Home may search, or empty. It gets words of the question, and can be a program that sends them on, so a yes counts for this one alone. */
     homePlugin: string;
   };

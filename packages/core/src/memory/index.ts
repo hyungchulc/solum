@@ -3,6 +3,7 @@ export * from "./memoryForest.js";
 export * from "./plugin.js";
 export * from "./retrieval.js";
 export * from "./vectors.js";
+export * from "./meaningSearch.js";
 export * from "./llmWiki.js";
 export * from "./agentForest.js";
 export { NOBODY, THE_USER } from "./authors.js";
