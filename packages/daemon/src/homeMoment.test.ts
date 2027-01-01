@@ -372,3 +372,39 @@ it("keeps the picture back from an official API model whose company's list does 
     for (const { parts } of entries) expect(parts.some(({ kind }) => kind === "crop")).toBe(false);
   } finally { await stub.close(); }
 });
+
+it("sends nothing at all to a company's model without image input for 'only an AI on this computer'", async () => {
+  const stub = await anthropicStub({ seesPictures: false });
+  try {
+    vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    const modelId = await anthropicKey();
+    updateSettings(ctx.db, { privacy: { pictureOutside: "local_only" } });
+    const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+    const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
+    const answered = await askHome(modelId, [data.attachment.id, data.picture!.id]) as unknown as { error?: string; reply?: string };
+    // Neither the picture nor the text of the screen goes to that company: the turn stops and it is never called.
+    expect(answered.error).toContain("You chose that screen pictures go only to an AI on this computer, so nothing was sent to " + modelId);
+    expect(stub.asked).toHaveLength(0);
+  } finally { await stub.close(); }
+});
+
+it("gives the text to a local model without vision when the chat stays on this computer and 'Always' is chosen", async () => {
+  const stub = await ollamaStub({ vision: false });
+  try {
+    vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${stub.port}`);
+    runnable(join(dir, "ollama"), `#!${process.execPath}\nprocess.exit(0)\n`);
+    updateSettings(ctx.db, { privacy: { pictureOutside: "always" } });
+    const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+    const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
+    // The chat stays on this computer and Auto picks there: a local model without vision gets the text, not a picture it would refuse.
+    const { reply, error } = await askHome("auto", [data.attachment.id, data.picture!.id], true);
+    expect(error).toBeUndefined();
+    expect(reply).toContain("Invented answer");
+    expect(stub.asked.length).toBeGreaterThan(0);
+    for (const { messages } of stub.asked) for (const message of messages ?? []) expect(message.images).toBeUndefined();
+    expect(stub.asked.some(({ messages }) => messages?.some(({ content }) => content.includes("Not included: the picture of that part. This model cannot be given pictures here.")))).toBe(true);
+    expect(JSON.stringify(stub.asked)).not.toContain(picture.toString("base64"));
+    const entries = new SentLog(ctx.db).list({ usedFor: "chat" }).entries;
+    for (const { parts } of entries) expect(parts.some(({ kind }) => kind === "crop")).toBe(false);
+  } finally { await stub.close(); }
+});
