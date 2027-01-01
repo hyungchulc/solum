@@ -40,8 +40,8 @@ const seen = new Map<string, { said: ProgramSaid; at: number }>();
 const AGAIN_MS = 5 * 60_000;
 
 /** Asks a program for its version, in the bounds of `metadataCommand`. It gets no message and no question about an account. */
-async function look(command: ProgramCommand, path: string): Promise<ProgramSaid> {
-  const before = await catalogIdentity(path), output = before && await metadataCommand(path, "version");
+export async function inspectProgram(command: ProgramCommand, path: string): Promise<ProgramSaid> {
+  const before = await catalogIdentity(path), output = before && await metadataCommand(path, command === "codex" ? "codex-version" : "version");
   const said = recognizeProgram(command, output?.stdout);
   if (before && (await catalogIdentity(path))?.key === before.key) seen.set(before.key, { said, at: Date.now() });
   return said;
@@ -55,7 +55,7 @@ export async function programSaid(path: string): Promise<ProgramSaid | undefined
 /** The same, with a look when there was none yet. */
 export async function askedProgram(command: ProgramCommand, path: string): Promise<ProgramSaid> {
   const identity = await catalogIdentity(path), known = identity && seen.get(identity.key);
-  return known && (known.said.is !== "unknown" || Date.now() - known.at < AGAIN_MS) ? known.said : look(command, path);
+  return known && (known.said.is !== "unknown" || Date.now() - known.at < AGAIN_MS) ? known.said : inspectProgram(command, path);
 }
 
 /** A Grok program that says 2.x is Grok Build, the successor of Cursor CLI (#941). 1.x is Grok CLI. */
@@ -129,7 +129,7 @@ export async function lookAtPrograms(commands: readonly ProgramCommand[] = PROGR
       const real = (await catalogIdentity(used))?.executable, same = (await Promise.all(paths.map((path) => catalogIdentity(path)))).findIndex((one) => one !== undefined && one.executable === real);
       paths.splice(same < 0 ? 0 : same, same < 0 ? 0 : 1, used);
     }
-    const found = await Promise.all(paths.map(async (path) => ({ path, shown: shownPath(path), ...await look(command, path), used: path === used })));
+    const found = await Promise.all(paths.map(async (path) => ({ path, shown: shownPath(path), ...await inspectProgram(command, path), used: path === used })));
     return { command, meant: programOf(command), found, choice: command !== "cursor-agent", ...(chosen !== undefined && { chosen }), ...(gone && { gone: shownPath(gone) }) };
   }));
 }

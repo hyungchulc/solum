@@ -225,6 +225,16 @@ function collectAcceptedValues(option: HelpOption, cli: CliPermissionCli): strin
   return values;
 }
 
+/** Search mode values must belong to this option, never to a sandbox flag or an example. */
+export function hasCodexSearchMode(output: unknown): boolean {
+  const section = optionSectionLines("codex", cleanProbeText(output, CLI_PROBE_HELP_MAX_LENGTH));
+  const options = parseHelpOptions(section ?? []).filter((option) => option.flags.includes("--web-search"));
+  if (options.length !== 1 || !/^\s+<MODE>(?:\s|$)/.test(options[0].text[0])) return false;
+  const values = collectAcceptedValues(options[0], "codex");
+  return values.length === 0 ? !/(?:possible values|choices):/i.test(options[0].text.join(" "))
+    : values.includes("disabled") && values.includes("live");
+}
+
 const unique = (items: readonly string[]): string[] => [...new Set(items)];
 
 function parseHelpCapabilities(cli: CliPermissionCli, help: string): { flags: string[]; accepts: string[] } {
