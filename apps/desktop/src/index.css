@@ -263,7 +263,7 @@
   .source-row[aria-current] { background: var(--fill-active); color: var(--label-primary); font-weight: 550; }
   .source-row[aria-current] svg { color: var(--label-primary); }
 
-  .sidebar > nav { min-block-size:0; flex:0 1 auto; overflow-y:auto; overscroll-behavior:contain; }
+  .sidebar > nav { min-block-size:0; flex:0 1 auto; overflow-y:auto; overscroll-behavior:none; }
   .sidebar .brand { flex:none; }
   .sidebar-footer { padding:0 4px 2px; display:flex; flex-direction:column; flex:1 0 auto; min-inline-size:0; }
   .accent-picker { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px; }
