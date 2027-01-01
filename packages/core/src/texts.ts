@@ -415,6 +415,7 @@ export const ERROR_TEXTS = [
   "Your limit for Auto of {limit} tokens a day for all models is reached.",
   "Your limit for Auto of {limit} tokens a month for all models is reached.",
   "It is not signed in.",
+  "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
   "Its models are weaker or stronger than you allow for this kind of message.",
   "Only the part of its limit that you keep is left, and nothing that runs by itself uses that.",
   "Its {window} limit is used up. It resets on {resetsAt}.",
