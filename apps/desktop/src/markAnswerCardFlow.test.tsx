@@ -27,7 +27,7 @@ const question = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const pointer = (type: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel', clientX = 0, clientY = 0) => fireEvent[type](surface(), { clientX, clientY, button: 0, pointerId: 1 })
 const circle = () => { pointer('pointerDown', 200, 100); pointer('pointerMove', 600, 100); pointer('pointerMove', 600, 300); pointer('pointerMove', 200, 300); pointer('pointerUp', 200, 300) }
-const openChat = async () => { const open = await screen.findByRole('button', { name: 'Conversation' }); if (open.getAttribute('aria-pressed') !== 'true') fireEvent.click(open) }
+const openChat = async () => { const open = await screen.findByRole('button', { name: 'Find a moment' }); if (open.getAttribute('aria-pressed') !== 'true') fireEvent.click(open) }
 const drawAndUse = async () => {
   await openChat()
   const draw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Draw to ask' })
