@@ -5,6 +5,7 @@ export * from "./annotationPipeline.js";
 export * from "./annotationPlace.js";
 export * from "./annotationPolicy.js";
 export * from "./annotationSentLog.js";
+export * from "./answerDrawing.js";
 export * from "./captureConsent.js";
 export * from "./quickCapture.js";
 export * from "./quickWrite.js";

@@ -27,6 +27,8 @@ import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {Disclosure,StatusPill} from './ui'
+import {parseDrawnAnswer} from '../../../../packages/core/src/capture/answerDrawing'
+import {AnswerDrawing,answerDrawingParts} from './AnswerDrawing'
 
 /** Older chats hold this text. */
 const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
@@ -52,9 +54,12 @@ function AnswerHeader({identity,model,children}:{identity?:Identity;model?:strin
 
 /** What there is of an answer that is not complete. A screen reader gets the answer once, when it is there, and not each piece. */
 export function PartialAnswer({text,identity,model,writing}:{text:string;identity?:Identity;model?:string;writing:boolean}) {
+  // While a drawn answer streams, the solum-drawing block stays out of the text and the drawing appears under the sentences once it is whole.
+  const drawn=parseDrawnAnswer(text),shown=drawn.hasDrawingBlock?drawn.sentences:text
   return <article className="message-assistant chat-answer" aria-live="off" aria-busy={writing}>
     <AnswerHeader identity={identity} model={model}/>
-    <Markdown text={closeMarkdown(text)}/>
+    {shown&&<Markdown text={closeMarkdown(shown)}/>}
+    {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
   </article>
 }
 const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory',...CONNECTED_PLACES} as const satisfies Record<LookPlace,MessageKey>
@@ -82,6 +87,10 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   stays?:boolean}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const text=answerText(answer,t,locale)
+  // A drawn answer (issue 954): the sentences first, the drawing after them. The raw solum-drawing block never shows as text.
+  const drawn=parseDrawnAnswer(text)
+  const shownText=drawn.hasDrawingBlock?drawn.sentences:text
+  const copyText=drawn.hasDrawingBlock?[drawn.sentences,...(drawn.drawing?[answerDrawingParts(drawn.drawing,t).join('\n')]:[])].filter(Boolean).join('\n\n'):text
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
@@ -105,7 +114,8 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
     <AnswerHeader identity={identity} model={nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
-    {text&&<Markdown text={answer.unfinished?closeMarkdown(text):text} citations={citationActions}/>}
+    {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
+    {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
@@ -124,7 +134,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {!count&&!!looked.nothing.length&&<p className="chat-answer-warning">{t('Looked here and found nothing that fits: {places}',{places:looked.nothing.map(whereText).join(' · ')})}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
     <div className="chat-answer-actions">
-      <span className="chat-answer-buttons"><CopyButton text={text} label={t('Copy answer')}/>
+      <span className="chat-answer-buttons"><CopyButton text={copyText} label={t('Copy answer')}/>
         {onAskAgain&&<button type="button" className="icon" aria-label={t('Ask again')} title={t('Put this question back into the box. Nothing is sent before you send it.')} onClick={onAskAgain}><RotateCcw/></button>}</span>
       {rating}
       {detailsExist&&<details ref={details} className="chat-answer-details" onToggle={event=>setShown(event.currentTarget.open)}>
