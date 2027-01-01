@@ -158,6 +158,28 @@ proposal or Full access reply only when the matching Solum task receipt also car
 without editing the saved turn. Workers and the model combining their results
 are asked to follow any explicit output language, otherwise the language of the original request.
 
+Home asks for the kind of work in each part. The optional `work` field is one of
+`quick_lookup`, `analysis`, `summary`, `writing`, `coding` and `complex`. Older proposals
+use the role and instruction to estimate the need. Solum validates the original plan
+before choosing among its allowed recipients on the same program and login. It checks
+the resulting plan against the same scope again before admission. No model, effort or
+recipient changes after approval.
+
+A routine extraction favors a light model. Ordinary analysis, summaries, writing and
+coding favor standard models. Difficult reasoning can use a top model. Quota alone aims
+for standard strength. The two Quota modes order the programs by available headroom
+without disclosing usage figures. A named assignment in the request or an applicable
+role override takes priority. Otherwise Solum uses the configured tiers and role limits,
+the available effort controls and reported quota windows. Familiar model families give
+an estimate when a tier is unset. An unfamiliar name alone establishes no strength or
+price. A bare command leaves the actual model choice to the program.
+
+Workers and the final answer have no web search, files or other tools. A dependency
+sets the order without sharing a worker's output. When the isolated planner replies
+`{"needsWeb":true}`, only the ordinary Home read flow can request an enabled search.
+Without a search, Home explains in the language of the request that it needs a current
+source. The planner cannot supply a search query or turn on web access.
+
 Each new plan records a thinking setting for each known route separately. A named model uses the closest supported level to the
 configured choice for its task. A bare command or an automatic choice with no difficulty estimate leaves the level to the provider.
 Local models without a selector show that the setting is unsupported. A missing catalog or a legacy plan leaves the level unknown.
