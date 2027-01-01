@@ -5,7 +5,7 @@ import {TimelineConversation} from './TimelineConversation'
 import { TimelineSearch } from './TimelineSearch'
 import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { Bookmark, ChevronLeft, ChevronRight, MessageSquareQuote, Search, Scan, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Bookmark, ChevronLeft, ChevronRight, MessageSquareQuote, Pencil, Search, Scan, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react'
 import {
   appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type SpacePause, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
@@ -169,7 +169,7 @@ export interface Moment { id: string; at: number; spoken?: true }
 export const momentOf = ({ recordId: id, at, spoken }: RecordSearchHit): Moment => ({ id, at: Date.parse(at), ...(spoken && { spoken }) })
 
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
-export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault,start,openSource,pictureChoice }: { shortcut: string; close: () => void; onFirstFrame?: (ready: boolean) => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;
+export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault,start,openSource,pictureChoice }: { shortcut: string; close: () => void; onFirstFrame?: (ready: boolean) => void; /** Opens the screen frozen for a mark, from the same overlay (#954). */ onFreeze?: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;
   /** A capture to begin at, instead of the newest. */
   start?:Moment;openSource?:(place:AnswerPlace)=>void|Promise<unknown> }) {
   const { t, locale } = useI18n()
@@ -522,6 +522,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       <h2 className="sr-only">{t('Timeline')}</h2>
       {current && captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
       <span className="timeline-tools">
+        {onFreeze && <button type="button" className="btn" title={t('Freeze the screen now, draw on it, and ask about a part of it.')} onClick={onFreeze}><Pencil aria-hidden="true"/>{t('Freeze screen')}</button>}
         {!current && heard && spokenControl}
         {!current && place && findMoment}
         {current && <>

@@ -134,6 +134,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/capture` | — | read | — | #11 | How the capture of the screen stands: whether this solumd can do it, the state and why it waits, and what macOS said last |
 | PATCH | `/api/capture` | yes | write | — | #11 | `{ on }` gives or ends the yes of the user, `{ paused }` pauses or goes on. The setting alone is no yes |
 | POST | `/api/capture/permission` | yes | — | — | #11 | Looks what macOS allows, and with `ask` lets macOS ask the user. Starts a helper for it |
+| POST | `/api/capture/freeze` | yes | — | — | #954 | One picture of the screen now for a mark, also while recording is off; `ask` lets macOS ask for its permission. Keeps nothing on disk: the answer's `id` names it in memory for a few minutes, and a refusal carries one closed `reason` |
+| DELETE | `/api/capture/freeze/:id` | yes | — | — | #954 | Forgets a frozen screen at once, such as when the overlay closes without a question |
 | GET | `/api/meetings/watch` | — | read | — | #13 | What the user has allowed about calls, whether this solumd can notice them, and the call of this moment |
 | PATCH | `/api/meetings/watch` | yes | write | — | #13 | One yes or no: `{ notice }`, `{ others }`, or `{ app, own }` for calls of one app without asking |
 | POST | `/api/meetings/watch/permission` | yes | — | — | #13 | Looks whether macOS lets Solum hear other apps, and with `ask` lets macOS ask the user. Starts a helper for it |
@@ -310,7 +312,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now, or tries one that waits for a connection. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
-| POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
+| POST | `/api/home/moment` | yes | write | — | #479 · #520 · #954 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer. The `id` of a screen frozen by `/api/capture/freeze` works the same way, from memory only |
 | GET | `/api/home/live` | yes | read | — | #718 | The text of the running answer up to now, as `{ turn, at, partial, doing?, ended }`. Waits up to 20 seconds until `at` is larger than `after` (`?turn=<active id>&after=<n>`); `partial` is always the whole text. A turn that is over answers at once with `ended: true`. It writes nothing and opens nothing |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |

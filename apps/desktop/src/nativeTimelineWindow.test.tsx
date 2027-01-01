@@ -328,6 +328,16 @@ describe('protected native timeline window',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))
   })
+  it('opens the frozen screen from the overlay and takes one picture of the screen then (#954)',async()=>{
+    const freeze=vi.spyOn(api,'freezeScreen').mockResolvedValue({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}})
+    vi.spyOn(api,'releaseFreeze').mockResolvedValue({released:true})
+    render(<NativeTimelineWindow/>)
+    await screen.findByRole('heading',{name:'No captures yet'})
+    fireEvent.click(screen.getByRole('button',{name:'Freeze screen'}))
+    expect(await screen.findByRole('application',{name:'Frozen screen to draw on'})).toBeTruthy()
+    expect(freeze).toHaveBeenCalledExactlyOnceWith(false)
+    expect(screen.queryByRole('heading',{name:'No captures yet'})).toBeNull()
+  })
   it('restricts monitor inset values to finite nonnegative display padding',()=>{
     expect(timelineInsets('?top=24&right=-5&bottom=99999&left=NaN')).toEqual({top:24,right:0,bottom:300,left:0})
   })
