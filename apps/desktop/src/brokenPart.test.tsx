@@ -149,16 +149,21 @@ describe('a view that fails', () => {
   })
 })
 
-it('keeps the chat when the inspector fails, beside Home and beside the others', async () => {
+it('keeps chat usable when Home workspace facts fail and leaves other pages free of the inspector', async () => {
   vi.stubGlobal('innerWidth', 1400)
-  state.broken.add('LiveActivity').add('WorkspaceFacts'); await start()
+  state.broken.add('WorkspaceFacts'); await start()
   const inspector = document.getElementById('workspace-inspector')!
   if (inspector.hidden) await press('Toggle inspector')
   within(inspector).getByText(FAILED); expect(document.querySelector('[data-home-composer]')).not.toBeNull()
+  state.broken.clear(); await press('Try again', inspector)
+  within(inspector).getByText('Your local workspace')
   await go('Rules')
-  expect(within(inspector).getAllByText(FAILED).filter(found => !found.closest('[hidden]'))).toHaveLength(1)
+  expect(inspector.hidden).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Toggle inspector' })).toBeNull()
+  expect(within(inspector).queryByText('Your local workspace')).toBeNull()
   screen.getByRole('button', { name: 'Save rules' })
-  state.broken.clear(); fireEvent.click(within(inspector).getAllByRole('button', { name: 'Try again' }).at(-1)!)
+  await go('Home')
+  expect(inspector.hidden).toBe(false)
   within(inspector).getByText('Your local workspace')
 })
 
