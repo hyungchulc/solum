@@ -14,6 +14,7 @@ import { Mark, SegmentedControl, StatusDot, errorMessage } from './components/ui
 import { OpenReport, Part } from './components/Part'
 import { Dialogs, Pages } from './components/Parts'
 import { KeptWords } from './components/KeptWords'
+import { ExampleNotice } from './components/Examples'
 import { diskText, WorkspaceFacts } from './components/WorkspaceFacts'
 import { LayoutDashboard, Maximize2, X } from 'lucide-react'
 import { FirstScreen } from './components/FirstScreen'
@@ -868,6 +869,7 @@ export default function App() {
             setIncognitoNote(t('You have left incognito. Discarded: {what}',{what:heldWords(discarded)}))
             void refresh()
           }}/>
+          {!data.incognito?.session && <ExampleNotice data={data} refresh={refresh}/>}
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
             <button className="btn" onClick={()=>{ setKept('');showView('Meetings',true) }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
@@ -888,7 +890,7 @@ export default function App() {
           </div>
           <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
-            writeNote={openCapture} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
+            writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
           </div>
           <Pages page={page}>
