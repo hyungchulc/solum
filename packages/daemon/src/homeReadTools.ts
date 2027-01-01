@@ -1,8 +1,9 @@
 import {
   liveSteps,liveThrough,type AnswerLive,type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type MemoryLayer, type OneDb, type RecordSearchFilters,
-  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, SentLog, type SentPart,
+  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, SentLog, type SentPart, outgoingCover, privateMode,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
+import { homeWorksPrompt, worksInDb } from "./homeWorks.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
 import { HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { CONSIDER_JOB_RULE,HOME_JOB_RULES,type HomeJobOffer } from "./homeJobPlanner.js";
@@ -145,7 +146,10 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   // pinned route until a real reply proves that it received the request. Routing
   // only advances candidates after its whole-attempt zero-send certificate.
   const preflight=(texts:string[],to:Destination)=>{
-    validate(to);check?.(texts,to);checkedDestination=structuredClone(to);
+    validate(to);
+    // A check that refuses has sent nothing, so the message did not leave and is not one that may have arrived.
+    try{check?.(texts,to);}catch(error){if(error instanceof Error)(error as {unsent?:true}).unsent=true;throw error;}
+    checkedDestination=structuredClone(to);
   };
   const commitRoute=()=>{
     if(!checkedDestination||!candidateRoute)throw stopped();
@@ -306,16 +310,25 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       ...(where&&{location:where.note}),
       capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote,changeRecords:maySaveNote}});
     const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(question.askWhere?LOCATION_RULES:"")+(connected?connectedRules(connected.sources):""),prompt=promptOf(earlier);
-    let entry:string|undefined;
-    const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+facts.length+prompt.length,bare:!question.directReply,hide:where?.place?.hide,
+    // What Home is running, waiting and just ended, as a short list for a model of a turn of the Home conversation (#906). A request that stays on this computer keeps its prompt lean: a local model has a small window.
+    // The values are taken out of each whole message before its title is cut, with the cover that then goes on the request, so the placeholders are shared and come back in the answer. The list is about now, not the clock of a question that waited (#925).
+    const worksHere=!!question.continuity&&!question.onDevice,cover=worksHere&&!privateMode(db).localOnly?outgoingCover(db):undefined;
+    const works=worksHere?worksInDb(db,{now:Date.now(),modelId:question.modelId,cover}):undefined,workNote=works?`\n\n${homeWorksPrompt(works)}`:"",workTitles=works?.map(({title})=>title)??[];
+    let entry:string|undefined,tail="",sentCharacters=rules.length+facts.length+prompt.length+workNote.length;
+    const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
       run:async(id,standing,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
-        const system=standing.system?[standing.system,rules,facts].join("\n\n"):`${rules}\n\n${facts}`;
+        const base=standing.system?[standing.system,rules,facts].join("\n\n"):`${rules}\n\n${facts}`;
         // What it says is the answer only when it comes in that form, and when no other request writes it.
         const live=question.live&&(allowsDirect&&!question.answerApart?.(id)?liveThrough(question.live,said=>homeAnswerSoFar(said)??""):liveSteps(question.live));
-        // Only now is it certain who gets it. A smaller window takes fewer of the earlier messages.
-        const fitted=fitHistory(earlier,await windowOf(id),tokensOf(system+promptOf([])));
-        const {text,usage}=await send({system,prompt:promptOf(fitted),effort:question.directReply?standing.effort:"low"},{signal,live,began:id=>{entry=id;},check:to=>preflight([question.message,...earlierText,...snippets],to)});
+        // Only now is it certain who gets it. A smaller window takes fewer of the earlier messages; the work list goes before the history does.
+        const window=await windowOf(id),bare=promptOf([]),budget=window===undefined?Infinity:window-Math.min(16_000,Math.floor(window/4));
+        const without=fitHistory(earlier,window,tokensOf(base+bare)),withList=workNote?fitHistory(earlier,window,tokensOf(base+workNote+bare)):without;
+        // The list is left out before any earlier message is, and when it would not fit in the window beside the rules and the question.
+        const note=workNote&&tokensOf(base+workNote+bare)<=budget&&JSON.stringify(withList)===JSON.stringify(without)?workNote:"",fitted=note?withList:without,system=cover?base:base+note,sentPrompt=promptOf(fitted);
+        tail=note;
+        sentCharacters=base.length+workNote.length+sentPrompt.length;
+        const {text,usage}=await send({system,prompt:sentPrompt,effort:question.directReply?standing.effort:"low"},{signal,live,began:id=>{entry=id;},check:to=>preflight([question.message,...earlierText,...snippets,...(note?workTitles:[])],to)});
         commitRoute();
         return {reply:text,modelUsed:id,...(usage&&{usage})};
       }});
